@@ -4,6 +4,8 @@ import {
   _seedProject,
   createProjectFromWizard,
   getProject,
+  listProjects,
+  softDeleteProject,
   type Project,
 } from "@/modules/projects/store";
 
@@ -15,6 +17,20 @@ describe("projects store globalThis singleton", () => {
       creator: { id: "u1", name: "Tester" },
     });
     expect(getProject(project.id)?.name).toBe("Singleton Probe");
+    expect(project.created_by).toBe("u1");
+  });
+
+  it("soft-delete hides project from list and get", () => {
+    const { project } = createProjectFromWizard({
+      org_id: "00000000-0000-4000-8000-000000000001",
+      name: "Delete Probe",
+      code: `DEL-${Date.now().toString(36)}`,
+      creator: { id: "u1", name: "Tester" },
+    });
+    expect(listProjects().some((p) => p.id === project.id)).toBe(true);
+    softDeleteProject(project.id);
+    expect(getProject(project.id)).toBeNull();
+    expect(listProjects().some((p) => p.id === project.id)).toBe(false);
   });
 
   it("seeded id is readable after seed", () => {
@@ -34,6 +50,7 @@ describe("projects store globalThis singleton", () => {
           end_date: null,
           health: "green",
           custom_fields: {},
+          created_by: "u1",
           version: 1,
           deleted_at: null,
         } satisfies Project,

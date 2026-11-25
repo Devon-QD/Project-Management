@@ -4,11 +4,14 @@ import {
   ProjectSubNav,
   type ProjectSubNavItem,
 } from "@/components/layout/project-sub-nav";
+import { PageBreadcrumbs } from "@/components/page-breadcrumbs";
 import { pageShellHeaderPadClass } from "@/components/page-shell";
 import { requirePermission } from "@/lib/permissions/check";
 import { cn } from "@/lib/utils";
 import { requireSession } from "@/modules/auth/actions";
 import { getProjectWorkspaceAction } from "@/modules/projects/actions";
+import { canDeleteProject } from "@/modules/projects/can-delete";
+import { DeleteProjectButton } from "@/modules/projects/delete-project-button";
 
 type Props = {
   children: React.ReactNode;
@@ -19,7 +22,6 @@ export default async function ProjectWorkspaceLayout({
   children,
   params,
 }: Props) {
-  // Parallelize params + session (session is React.cache'd with page fetches).
   const [{ id }, session] = await Promise.all([params, requireSession()]);
   await requirePermission(session, "projects.view");
   const data = await getProjectWorkspaceAction(id);
@@ -36,6 +38,7 @@ export default async function ProjectWorkspaceLayout({
     { href: `/projects/${id}/team`, label: "Team" },
     { href: `/projects/${id}/budget`, label: "Budget" },
     { href: `/projects/${id}/cost`, label: "Cost" },
+    { href: `/projects/${id}/procurement`, label: "Procurement" },
     { href: `/projects/${id}/documents`, label: "Documents" },
     { href: `/projects/${id}/field`, label: "Field" },
     { href: `/projects/${id}/control`, label: "Control" },
@@ -48,16 +51,37 @@ export default async function ProjectWorkspaceLayout({
         <div
           className={cn("mx-auto w-full max-w-7xl", pageShellHeaderPadClass)}
         >
-          <div className="mb-4">
-            <p className="text-muted-foreground font-mono text-xs">
-              {project.code}
-            </p>
-            <h1 className="font-heading text-2xl font-bold tracking-tight">
-              {project.name}
-            </h1>
-            <p className="text-muted-foreground text-sm capitalize">
-              {project.status.replace("_", " ")} · health {project.health}
-            </p>
+          <div className="mb-4 space-y-2">
+            <PageBreadcrumbs
+              backHref="/projects"
+              backLabel="Projects"
+              crumbs={[
+                { label: "Projects", href: "/projects" },
+                { label: project.name },
+              ]}
+            />
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 space-y-2">
+                <p className="text-muted-foreground font-mono text-xs">
+                  {project.code}
+                </p>
+                <h1 className="font-heading text-2xl font-bold tracking-tight">
+                  {project.name}
+                </h1>
+                <p className="text-muted-foreground text-sm capitalize">
+                  {project.status.replace("_", " ")} · health {project.health}
+                </p>
+              </div>
+              {canDeleteProject(session, project) ? (
+                <DeleteProjectButton
+                  projectId={project.id}
+                  projectName={project.name}
+                  redirectTo="/projects"
+                  variant="outline"
+                  size="sm"
+                />
+              ) : null}
+            </div>
           </div>
           <ProjectSubNav items={tabs} overviewHref={overviewHref} />
         </div>

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Can } from "@/components/can";
 import { FilterBar } from "@/components/filter-bar";
 import { PageHeader } from "@/components/page-header";
+import { PageShell } from "@/components/page-shell";
 import { Card } from "@/components/ui/card";
 import { ensureDemoSeed } from "@/lib/demo/seed";
 import { requirePermission } from "@/lib/permissions/check";
@@ -11,7 +12,8 @@ import {
   listProjectsAction,
   listViewsAction,
 } from "@/modules/projects/actions";
-import { PageShell } from "@/components/page-shell";
+import { canDeleteProject } from "@/modules/projects/can-delete";
+import { DeleteProjectButton } from "@/modules/projects/delete-project-button";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -85,12 +87,15 @@ export default async function ProjectsPage({ searchParams }: Props) {
               <th className={dataTableThClass}>Status</th>
               <th className={dataTableThClass}>Health</th>
               <th className={dataTableThClass}>Dates</th>
+              <th className={dataTableThClass}>
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody>
             {projects.length === 0 ? (
               <tr>
-                <td colSpan={5} className={dataTableEmptyClass}>
+                <td colSpan={6} className={dataTableEmptyClass}>
                   No projects yet. Create one from a template.
                 </td>
               </tr>
@@ -112,6 +117,17 @@ export default async function ProjectsPage({ searchParams }: Props) {
                   <td className={`${dataTableTdClass} capitalize`}>{p.health}</td>
                   <td className={`${dataTableTdClass} text-xs`}>
                     {p.start_date ?? "—"} → {p.end_date ?? "—"}
+                  </td>
+                  <td className={`${dataTableTdClass} text-right`}>
+                    {canDeleteProject(session, p) ? (
+                      <DeleteProjectButton
+                        projectId={p.id}
+                        projectName={p.name}
+                        redirectTo="/projects"
+                        variant="ghost"
+                        size="xs"
+                      />
+                    ) : null}
                   </td>
                 </tr>
               ))

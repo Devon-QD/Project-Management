@@ -58,6 +58,7 @@ export function ensureDemoSeed() {
       end_date: "2026-04-30",
       health: "green",
       custom_fields: { contract_no: "CDA-2026-01", ward: "Diego Martin" },
+      created_by: pm.id,
       version: 1,
       deleted_at: null,
     };
@@ -174,6 +175,7 @@ export function ensureDemoSeed() {
       end_date: null,
       health: "green",
       custom_fields: {},
+      created_by: pm.id,
       version: 1,
       deleted_at: null,
     };

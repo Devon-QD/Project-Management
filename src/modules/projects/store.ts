@@ -33,6 +33,8 @@ export type Project = {
   end_date: string | null;
   health: "green" | "amber" | "red";
   custom_fields: Record<string, string>;
+  /** User id of the creator — own-scope delete. */
+  created_by: string;
   version: number;
   deleted_at: string | null;
 };
@@ -228,6 +230,7 @@ export function createProjectFromWizard(input: {
     end_date: input.end_date ?? null,
     health: "green",
     custom_fields: input.custom_fields ?? {},
+    created_by: input.creator.id,
     version: 1,
     deleted_at: null,
   };
@@ -259,6 +262,15 @@ export function addProjectMember(input: {
   };
   mem.members.push(row);
   return row;
+}
+
+/** Soft-delete — hidden from listProjects / getProject / portfolio. */
+export function softDeleteProject(id: string) {
+  const project = getProject(id);
+  if (!project) return null;
+  project.deleted_at = new Date().toISOString();
+  project.version += 1;
+  return project;
 }
 
 /** Seed helper used by Phase 1.16 */

@@ -6,9 +6,13 @@ import { z } from "zod";
 import { logAudit } from "@/lib/audit/log";
 import { ensureDemoSeed } from "@/lib/demo/seed";
 import { emitEvent } from "@/lib/events/emit";
-import { requirePermission } from "@/lib/permissions/check";
+import {
+  PermissionDeniedError,
+  requirePermission,
+} from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { listLocalUsers } from "@/lib/auth/local-users";
+import { canDeleteProject } from "@/modules/projects/can-delete";
 import {
   addProjectMember,
   createProjectFromWizard,
@@ -19,6 +23,7 @@ import {
   listProjects,
   listSavedViews,
   listTemplates,
+  softDeleteProject,
 } from "@/modules/projects/store";
 import { createTasksFromTemplate } from "@/modules/tasks/store";
 
@@ -193,6 +198,60 @@ export async function listViewsAction() {
   const session = await requireSession();
   await requirePermission(session, "projects.view");
   return listSavedViews();
+}
+
+export async function deleteProjectAction(projectId: string) {
+  ensureDemoSeed();
+  const session = await requireSession();
+  const project = getProject(projectId);
+  if (!project) {
+    return { ok: false as const, error: "Project not found." };
+  }
+  if (!canDeleteProject(session, project)) {
+    await logAudit({
+      session,
+      org_id: session.org_id,
+      action: "permission_denied",
+      entity_type: "project",
+      entity_id: projectId,
+      entity_label: "projects.delete",
+      project_id: projectId,
+    });
+    throw new PermissionDeniedError("projects.delete");
+  }
+
+  const before = { ...project };
+  const deleted = softDeleteProject(projectId);
+  if (!deleted) {
+    return { ok: false as const, error: "Project not found." };
+  }
+
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "delete",
+    entity_type: "project",
+    entity_id: project.id,
+    entity_label: project.name,
+    project_id: project.id,
+    before_data: before,
+    after_data: deleted,
+  });
+  await emitEvent({
+    session,
+    org_id: session.org_id,
+    event_key: "project.deleted",
+    entity_type: "project",
+    entity_id: project.id,
+    project_id: project.id,
+    payload: { name: project.name, code: project.code },
+  });
+
+  revalidatePath("/");
+  revalidatePath("/projects");
+  revalidatePath(`/projects/${projectId}`);
+
+  return { ok: true as const, projectId };
 }
 
 export async function listOrgUsersForProjectAction() {
