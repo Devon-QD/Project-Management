@@ -1,4 +1,6 @@
 -- Phase 6 — portals, alert channels, AI summaries (for later Supabase)
+-- App runtime today uses src/modules/extend/store.ts (in-memory), not these tables.
+-- Never applied to local Docker appdb as of 2026-11-25 inventory.
 
 create table public.portal_users (
   id uuid primary key default gen_random_uuid(),

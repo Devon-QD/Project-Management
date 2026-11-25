@@ -63,6 +63,10 @@ create table public.po_line_items (
   amount_base numeric(16, 2) not null
 );
 
+-- UNUSED_BY_APP (2026-11-25): local procurement store keeps task links as
+-- purchase_orders.task_ids (string[]); no reader of this join table exists.
+-- Kept for SPEC procurement schema / future Supabase normalize. Auth/audit/
+-- procurement hubs remain in use — do not drop this migration file.
 create table public.po_task_links (
   po_id uuid not null references public.purchase_orders (id) on delete cascade,
   task_id uuid not null references public.tasks (id) on delete cascade,

@@ -164,6 +164,9 @@ for each row execute function public.set_updated_at();
 
 -- ---------------------------------------------------------------------------
 -- Feature flags
+-- UNUSED_BY_APP (2026-11-25): no TypeScript store or reader references this
+-- table; kept for SPEC §schema / future Supabase. Do not drop without a
+-- follow-up that either wires a local store or removes SPEC expectations.
 -- ---------------------------------------------------------------------------
 
 create table public.feature_flags (
