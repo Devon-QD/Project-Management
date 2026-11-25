@@ -71,7 +71,7 @@ export function Sidebar({
   }) {
     const active = isNavActive(pathname, href);
     return (
-      <Link
+      <Link prefetch
         href={href}
         title={label}
         data-active={active ? "true" : undefined}

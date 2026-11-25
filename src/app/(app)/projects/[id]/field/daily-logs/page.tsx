@@ -2,6 +2,7 @@ import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { notFound } from "next/navigation";
 
 import { PageHeader } from "@/components/page-header";
+import { PageShell } from "@/components/page-shell";
 import { ensureDemoSeed } from "@/lib/demo/seed";
 import { requireSession } from "@/modules/auth/actions";
 import { listDailyLogsAction } from "@/modules/field/actions";
@@ -19,16 +20,21 @@ export default async function DailyLogsPage({ params }: Props) {
   const logs = await listDailyLogsAction(id);
 
   return (
-    <div className="flex flex-col gap-6 p-6">
+    <PageShell>
       <PageHeader
         title="Daily logs"
         description="Copy from yesterday · weather · workforce."
+        backHref={`/projects/${id}/field`}
+        crumbs={[
+          { label: "Field", href: `/projects/${id}/field` },
+          { label: "Daily logs" },
+        ]}
       />
       <DailyLogsClient
         projectId={id}
         initial={logs}
         canEdit={session.role_name !== "Viewer"}
       />
-    </div>
+    </PageShell>
   );
 }

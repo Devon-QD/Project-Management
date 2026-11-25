@@ -17,6 +17,10 @@ import {
 } from "@/lib/auth/constants";
 import { logoutAction, touchSessionAction } from "@/modules/auth/actions";
 
+/** Module-scoped so React Strict Mode double-mount can't dual-fire. */
+const TOUCH_EVERY_MS = 60_000;
+let lastTouchAt = 0;
+
 export function IdleTimeout() {
   const [open, setOpen] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(IDLE_WARNING_SECONDS);
@@ -25,11 +29,15 @@ export function IdleTimeout() {
   const warned = useRef(false);
 
   useEffect(() => {
+    // Track activity locally; only slide the session cookie on a throttle.
+    // Calling touchSessionAction on every mousemove floods POSTs and stalls nav.
     const bump = () => {
       lastActive.current = Date.now();
-      if (!warned.current) {
-        void touchSessionAction();
-      }
+      if (warned.current) return;
+      const now = Date.now();
+      if (now - lastTouchAt < TOUCH_EVERY_MS) return;
+      lastTouchAt = now;
+      void touchSessionAction();
     };
     const events = ["mousemove", "keydown", "click", "scroll", "touchstart"] as const;
     events.forEach((e) => window.addEventListener(e, bump, { passive: true }));
@@ -83,6 +91,7 @@ export function IdleTimeout() {
             onClick={() => {
               warned.current = false;
               lastActive.current = Date.now();
+              lastTouchAt = Date.now();
               setOpen(false);
               startTransition(async () => {
                 await touchSessionAction();
