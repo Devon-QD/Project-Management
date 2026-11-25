@@ -4,3 +4,7 @@ out
 build
 package-lock.json
 public
+.env
+.env.*
+!.env.example
+supabase/.temp
