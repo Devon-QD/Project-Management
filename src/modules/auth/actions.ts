@@ -65,11 +65,14 @@ export async function syncSessionFullName(
   full_name: string,
   session?: SessionPayload | null
 ): Promise<boolean> {
-  const active =
-    session ??
-    // Read cookie directly — avoid React cache() returning a stale pre-rename session.
-    (await verifySession((await cookies()).get(SESSION_COOKIE)?.value));
-  if (!active || active.sub !== userId) return false;
+  // Prefer the action's session for identity (avoids React cache() races), but
+  // always re-read the cookie for the payload we mutate so we never write a
+  // stale pre-login snapshot after concurrent MFA/session touches.
+  const jar = await cookies();
+  const fromCookie = await verifySession(jar.get(SESSION_COOKIE)?.value);
+  const identity = session ?? fromCookie;
+  if (!identity || identity.sub !== userId) return false;
+  const active = fromCookie ?? identity;
   if (active.full_name === full_name) return true;
   await setSessionCookie({ ...active, full_name });
   return true;
