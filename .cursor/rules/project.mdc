@@ -1,0 +1,15 @@
+---
+description: Project rules for PM-TU
+alwaysApply: true
+---
+- Source of truth is docs/SPEC.md. Build only the step requested.
+- Next.js 15 App Router, TypeScript strict, Tailwind, shadcn/ui, Supabase, TanStack Query.
+- Feature modules live in src/modules/<module>/ (components, server, schemas, permissions, events).
+- All DB changes as SQL migrations in supabase/migrations. Every table: id, org_id, audit columns, deleted_at, version, RLS enabled, audit trigger attached.
+- Write path: zod validate → permission check → write → emit domain event → typed result.
+- Never expose the service-role key or SMTP secrets to the client.
+- Money = numeric(16,2) + currency; store UTC; display America/Port_of_Spain, DD/MM/YYYY.
+- Use design tokens and status colors from SPEC §6; every screen has skeleton, empty and error states.
+- Optimistic updates for user edits; lazy-load heavy libraries; respect §7 performance budgets.
+- Notifications only via the notification engine (never send email directly from UI code).
+- After each step: list files changed, assumptions, and how to test.
