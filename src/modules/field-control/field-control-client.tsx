@@ -17,7 +17,9 @@ import {
   createSubmittalAction,
   decideChangeOrderAction,
   decideSubmittalAction,
+  installRecipeAction,
   restoreTrashAction,
+  runAutomationAction,
   softDeleteAction,
   toggleAutomationAction,
 } from "@/modules/field-control/actions";
@@ -499,6 +501,37 @@ export function FieldControlClient({
 
       {tab === "automations" ? (
         <Section title="Automations">
+          <div className="mb-4 space-y-2">
+            <h3 className="text-sm font-medium">Recipes</h3>
+            <ul className="space-y-1 text-sm">
+              {data.recipes.map((r) => (
+                <li key={r.id} className="flex flex-wrap items-center gap-2">
+                  <span>
+                    {r.name} · {r.trigger} → {r.action}
+                  </span>
+                  {canEdit ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={pending}
+                      onClick={() =>
+                        start(async () => {
+                          const res = await installRecipeAction(r.id);
+                          if (res.ok)
+                            refresh({
+                              automations: [res.row, ...data.automations],
+                            });
+                        })
+                      }
+                    >
+                      Install
+                    </Button>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </div>
           {canEdit ? (
             <form
               className="mb-4 grid max-w-lg gap-2"
@@ -512,45 +545,75 @@ export function FieldControlClient({
                 })
               }
             >
-              <Input name="name" placeholder="Name" required />
-              <Input name="trigger" placeholder="Trigger event" required />
-              <Input name="action" placeholder="Action" required />
+              <Input name="name" placeholder="When → Then name" required />
+              <Input name="trigger" placeholder="When (trigger)" required />
+              <Input name="action" placeholder="Then (action)" required />
               <Button type="submit" disabled={pending}>
-                Add automation
+                Add custom rule
               </Button>
             </form>
           ) : null}
           <ul className="space-y-2 text-sm">
             {data.automations.map((a) => (
-              <li key={a.id} className="flex items-center justify-between border-b py-2">
+              <li key={a.id} className="flex flex-wrap items-center gap-2 border-b py-2">
                 <span>
                   {a.name} · {a.trigger} → {a.action} ·{" "}
                   {a.enabled ? "on" : "off"}
                 </span>
                 {canEdit ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={pending}
-                    onClick={() =>
-                      start(async () => {
-                        const res = await toggleAutomationAction(a.id);
-                        if (res.ok)
-                          refresh({
-                            automations: data.automations.map((x) =>
-                              x.id === a.id ? res.row : x
-                            ),
-                          });
-                      })
-                    }
-                  >
-                    Toggle
-                  </Button>
+                  <>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={pending}
+                      onClick={() =>
+                        start(async () => {
+                          const res = await toggleAutomationAction(a.id);
+                          if (res.ok)
+                            refresh({
+                              automations: data.automations.map((x) =>
+                                x.id === a.id ? res.row : x
+                              ),
+                            });
+                        })
+                      }
+                    >
+                      Toggle
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={pending || !a.enabled}
+                      onClick={() =>
+                        start(async () => {
+                          const res = await runAutomationAction(a.id);
+                          if (res.ok)
+                            refresh({ automationRuns: res.runs });
+                        })
+                      }
+                    >
+                      Run once
+                    </Button>
+                  </>
                 ) : null}
               </li>
             ))}
           </ul>
+          <div className="mt-4">
+            <h3 className="text-sm font-medium">Run history</h3>
+            <ul className="text-muted-foreground mt-1 space-y-1 text-xs">
+              {data.automationRuns.length === 0 ? (
+                <li>No runs yet.</li>
+              ) : (
+                data.automationRuns.map((r) => (
+                  <li key={r.id}>
+                    {r.ran_at}: {r.result}
+                  </li>
+                ))
+              )}
+            </ul>
+          </div>
         </Section>
       ) : null}
 

@@ -8,6 +8,7 @@ import { emitEvent } from "@/lib/events/emit";
 import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import {
+  AUTOMATION_RECIPES,
   INSPECTION_TEMPLATES,
   addPin,
   answerRfi,
@@ -21,6 +22,8 @@ import {
   decideChangeOrder,
   decideSubmittal,
   ensureFieldControlSeed,
+  installRecipe,
+  listAutomationRuns,
   listAutomations,
   listChangeOrders,
   listInspections,
@@ -31,6 +34,7 @@ import {
   listSubmittals,
   listTrash,
   restoreTrash,
+  runAutomation,
   softDelete,
   toggleAutomation,
   advancePunchStatus,
@@ -62,6 +66,8 @@ export async function fieldControlBundleAction(projectId?: string) {
     inspections: listInspections(pid),
     meetings: listMeetings(pid),
     automations: listAutomations(),
+    automationRuns: listAutomationRuns(),
+    recipes: AUTOMATION_RECIPES.map((r) => ({ ...r })),
     pins: listPins(pid),
     templates: INSPECTION_TEMPLATES,
     trash: [
@@ -408,6 +414,39 @@ export async function createAutomationAction(formData: FormData) {
     recipe: "custom",
   });
   return { ok: true as const, row };
+}
+
+export async function installRecipeAction(recipeId: string) {
+  const session = await requireSession();
+  await requirePermission(session, "automations.create");
+  const row = installRecipe(session.org_id, recipeId);
+  if (!row) return { ok: false as const, error: "not_found" };
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "create",
+    entity_type: "automation",
+    entity_id: row.id,
+    entity_label: row.name,
+    after_data: { recipe: row.recipe, actor: `Automation: ${row.name}` },
+  });
+  return { ok: true as const, row };
+}
+
+export async function runAutomationAction(id: string) {
+  const session = await requireSession();
+  await requirePermission(session, "automations.edit");
+  const result = runAutomation(id);
+  if (!result) return { ok: false as const, error: "disabled_or_missing" };
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "update",
+    entity_type: "automation_run",
+    entity_id: result.run.id,
+    entity_label: result.run.result,
+  });
+  return { ok: true as const, ...result, runs: listAutomationRuns() };
 }
 
 export async function addPinAction(formData: FormData) {

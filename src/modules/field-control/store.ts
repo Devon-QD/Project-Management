@@ -109,6 +109,46 @@ export type Automation = {
   recipe: string;
 };
 
+export type AutomationRun = {
+  id: string;
+  automation_id: string;
+  ran_at: string;
+  result: string;
+};
+
+export const AUTOMATION_RECIPES = [
+  {
+    id: "po_delivered_ready",
+    name: "PO delivered → task ready",
+    trigger: "delivery.received",
+    action: "task.set_ready",
+  },
+  {
+    id: "task_overdue_alert",
+    name: "Task overdue 3 days → notify PM",
+    trigger: "task.overdue_3d",
+    action: "notify.project_managers",
+  },
+  {
+    id: "rfi_answered_reopen",
+    name: "RFI answered → notify + reopen task",
+    trigger: "rfi.answered",
+    action: "task.reopen_linked",
+  },
+  {
+    id: "daily_log_missing",
+    name: "Daily log missing 18:00 → remind site",
+    trigger: "daily_log.missing",
+    action: "notify.site_supervisor",
+  },
+  {
+    id: "co_approved_budget",
+    name: "CO approved → update budget + notify",
+    trigger: "change_order.approved",
+    action: "budget.apply_and_notify",
+  },
+] as const;
+
 export type DrawingPin = {
   id: string;
   org_id: string;
@@ -146,6 +186,7 @@ const automations: Automation[] = [
     recipe: "rfi_aging",
   },
 ];
+const automationRuns: AutomationRun[] = [];
 const pins: DrawingPin[] = [];
 
 let rfiN = 1;
@@ -360,6 +401,36 @@ export function createAutomation(input: Omit<Automation, "id">) {
   const row: Automation = { ...input, id: randomUUID() };
   automations.push(row);
   return row;
+}
+
+export function listAutomationRuns() {
+  return [...automationRuns].sort((a, b) => b.ran_at.localeCompare(a.ran_at));
+}
+
+export function runAutomation(id: string) {
+  const a = automations.find((x) => x.id === id);
+  if (!a || !a.enabled) return null;
+  const run: AutomationRun = {
+    id: randomUUID(),
+    automation_id: a.id,
+    ran_at: new Date().toISOString(),
+    result: `Automation: ${a.name} as system actor`,
+  };
+  automationRuns.unshift(run);
+  return { automation: a, run };
+}
+
+export function installRecipe(orgId: string, recipeId: string) {
+  const recipe = AUTOMATION_RECIPES.find((r) => r.id === recipeId);
+  if (!recipe) return null;
+  return createAutomation({
+    org_id: orgId,
+    name: recipe.name,
+    trigger: recipe.trigger,
+    action: recipe.action,
+    enabled: true,
+    recipe: recipe.id,
+  });
 }
 
 export function listPins(projectId: string) {
