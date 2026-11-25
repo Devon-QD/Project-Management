@@ -1,8 +1,9 @@
 "use client";
 
-import { Bell, Menu, Moon, Search, Sun } from "lucide-react";
+import { Bell, LogOut, Menu, Moon, Search, Sun } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { logoutAction } from "@/modules/auth/actions";
 import { useThemeToggle } from "@/hooks/use-theme-toggle";
 import { cn } from "@/lib/utils";
 
@@ -82,12 +83,11 @@ export function TopBar({ onMenuClick, onSearchClick, className }: TopBarProps) {
           <Bell className="size-5" />
         </Button>
 
-        <div
-          className="bg-secondary text-secondary-foreground ml-1 flex size-8 items-center justify-center rounded-full text-xs font-semibold"
-          aria-hidden
-        >
-          PM
-        </div>
+        <form action={logoutAction}>
+          <Button type="submit" variant="ghost" size="icon" aria-label="Sign out">
+            <LogOut className="size-5" />
+          </Button>
+        </form>
       </div>
     </header>
   );

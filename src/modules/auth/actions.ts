@@ -1,0 +1,177 @@
+"use server";
+
+import { cookies, headers } from "next/headers";
+import { redirect } from "next/navigation";
+
+import {
+  DEFAULT_AUTH_POLICY,
+  SESSION_COOKIE,
+} from "@/lib/auth/constants";
+import {
+  getLocalUser,
+  hashPassword,
+  isLocalAuthMode,
+  saveLocalUser,
+} from "@/lib/auth/local-users";
+import {
+  newSessionId,
+  signSession,
+  verifySession,
+  type SessionPayload,
+} from "@/lib/auth/session";
+import { extractClientIp, extractUserAgent } from "@/lib/request-context";
+
+export type AuthResult =
+  | { ok: true; mfaRequired?: boolean }
+  | { ok: false; error: string };
+
+async function setSessionCookie(payload: SessionPayload) {
+  const jar = await cookies();
+  jar.set(SESSION_COOKIE, await signSession(payload), {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    expires: new Date(payload.exp * 1000),
+  });
+}
+
+export async function getSession(): Promise<SessionPayload | null> {
+  const jar = await cookies();
+  return verifySession(jar.get(SESSION_COOKIE)?.value);
+}
+
+export async function requireSession(): Promise<SessionPayload> {
+  const session = await getSession();
+  if (!session) redirect("/login");
+  if (session.mfa_required && !session.mfa_ok) redirect("/login/mfa");
+  return session;
+}
+
+export async function loginAction(formData: FormData): Promise<AuthResult> {
+  const email = String(formData.get("email") ?? "")
+    .trim()
+    .toLowerCase();
+  const password = String(formData.get("password") ?? "");
+  const remember = formData.get("remember") === "on";
+
+  if (!email || !password) {
+    return { ok: false, error: "Enter email and password." };
+  }
+  if (password.length < DEFAULT_AUTH_POLICY.password_min_length) {
+    return {
+      ok: false,
+      error: `Password must be at least ${DEFAULT_AUTH_POLICY.password_min_length} characters.`,
+    };
+  }
+
+  if (!isLocalAuthMode()) {
+    // Supabase path — reserved for when local/cloud Supabase is available.
+    return {
+      ok: false,
+      error:
+        "Supabase auth is not configured in this environment. Set AUTH_MODE=local or start Supabase.",
+    };
+  }
+
+  const user = getLocalUser(email);
+  if (!user) {
+    return { ok: false, error: "Invalid email or password." };
+  }
+
+  if (user.status === "deactivated") {
+    return { ok: false, error: "This account is deactivated." };
+  }
+
+  if (user.locked_until && user.locked_until > Date.now()) {
+    const mins = Math.ceil((user.locked_until - Date.now()) / 60_000);
+    return {
+      ok: false,
+      error: `Account locked. Try again in ${mins} minute(s).`,
+    };
+  }
+
+  if (user.password_hash !== hashPassword(password)) {
+    user.failed_login_count += 1;
+    if (user.failed_login_count >= DEFAULT_AUTH_POLICY.lockout_attempts) {
+      user.status = "locked";
+      user.locked_until =
+        Date.now() + DEFAULT_AUTH_POLICY.lockout_minutes * 60_000;
+      user.failed_login_count = 0;
+      saveLocalUser(user);
+      return {
+        ok: false,
+        error: `Too many failed attempts. Locked for ${DEFAULT_AUTH_POLICY.lockout_minutes} minutes.`,
+      };
+    }
+    saveLocalUser(user);
+    return { ok: false, error: "Invalid email or password." };
+  }
+
+  user.failed_login_count = 0;
+  user.locked_until = null;
+  if (user.status === "locked") user.status = "active";
+  saveLocalUser(user);
+
+  const headerMap = await headers();
+  const ip = extractClientIp(headerMap);
+  const ua = extractUserAgent(headerMap);
+  void ip;
+  void ua;
+
+  const now = Math.floor(Date.now() / 1000);
+  const ttlHours = remember ? 24 * 30 : 12;
+  const payload: SessionPayload = {
+    sub: user.id,
+    email: user.email,
+    full_name: user.full_name,
+    org_id: user.org_id,
+    role_id: user.role_id,
+    role_name: user.role_name,
+    status: user.status,
+    mfa_required: user.mfa_required,
+    mfa_ok: !user.mfa_required,
+    sid: newSessionId(),
+    iat: now,
+    exp: now + ttlHours * 3600,
+  };
+
+  await setSessionCookie(payload);
+
+  if (user.mfa_required) {
+    return { ok: true, mfaRequired: true };
+  }
+  return { ok: true };
+}
+
+export async function completeMfaAction(formData: FormData): Promise<AuthResult> {
+  const code = String(formData.get("code") ?? "").trim();
+  const session = await getSession();
+  if (!session) return { ok: false, error: "Session expired. Sign in again." };
+
+  // Local stub: accept 123456 until real TOTP (Supabase MFA) is wired.
+  if (code !== "123456") {
+    return { ok: false, error: "Invalid code. Use 123456 in local mode." };
+  }
+
+  await setSessionCookie({ ...session, mfa_ok: true });
+  return { ok: true };
+}
+
+export async function logoutAction() {
+  const jar = await cookies();
+  jar.delete(SESSION_COOKIE);
+  redirect("/login");
+}
+
+export async function touchSessionAction(): Promise<{ ok: boolean }> {
+  const session = await getSession();
+  if (!session) return { ok: false };
+  const now = Math.floor(Date.now() / 1000);
+  const remaining = session.exp - now;
+  if (remaining <= 0) return { ok: false };
+  // Sliding expiry on activity (cap at original idle window)
+  const idle = DEFAULT_AUTH_POLICY.idle_timeout_minutes * 60;
+  await setSessionCookie({ ...session, exp: now + Math.min(idle * 2, remaining + idle) });
+  return { ok: true };
+}

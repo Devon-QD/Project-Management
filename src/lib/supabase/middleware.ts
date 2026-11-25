@@ -1,6 +1,8 @@
 import { createServerClient } from "@supabase/ssr";
 import { type NextRequest, NextResponse } from "next/server";
 
+import { SESSION_COOKIE } from "@/lib/auth/constants";
+import { verifySession } from "@/lib/auth/session";
 import {
   CLIENT_IP_HEADER,
   CLIENT_UA_HEADER,
@@ -10,10 +12,16 @@ import {
   supabaseForwardHeaders,
 } from "@/lib/request-context";
 
+const PUBLIC_PREFIXES = ["/login", "/api/health", "/api/inngest"];
+
+function isPublic(pathname: string) {
+  return PUBLIC_PREFIXES.some(
+    (p) => pathname === p || pathname.startsWith(`${p}/`)
+  );
+}
+
 /**
- * Session refresh + IP/UA header normalization for the edge middleware.
- * Auth redirects land in Phase 1 — this only keeps the session fresh and
- * ensures downstream server code sees stable client IP / UA headers.
+ * Session refresh + IP/UA header normalization + auth gate.
  */
 export async function updateSession(request: NextRequest) {
   const requestId =
@@ -31,11 +39,37 @@ export async function updateSession(request: NextRequest) {
     request: { headers: requestHeaders },
   });
 
+  const pathname = request.nextUrl.pathname;
+  const token = request.cookies.get(SESSION_COOKIE)?.value;
+  const session = await verifySession(token);
+
+  if (!isPublic(pathname)) {
+    if (!session) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/login";
+      url.searchParams.set("next", pathname);
+      return NextResponse.redirect(url);
+    }
+    if (session.mfa_required && !session.mfa_ok && !pathname.startsWith("/login/mfa")) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/login/mfa";
+      return NextResponse.redirect(url);
+    }
+  } else if (
+    session &&
+    pathname.startsWith("/login") &&
+    (!session.mfa_required || session.mfa_ok) &&
+    !pathname.startsWith("/login/mfa")
+  ) {
+    const url = request.nextUrl.clone();
+    url.pathname = "/";
+    return NextResponse.redirect(url);
+  }
+
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
-  // Allow the app shell to boot before env is configured (e.g. first clone).
-  if (!url || !anonKey) {
+  if (!url || !anonKey || (process.env.AUTH_MODE ?? "local") === "local") {
     supabaseResponse.headers.set(REQUEST_ID_HEADER, requestId);
     return supabaseResponse;
   }
@@ -68,8 +102,6 @@ export async function updateSession(request: NextRequest) {
     },
   });
 
-  // Touches the session so cookies stay fresh. Do not add logic between
-  // createServerClient and getUser — see @supabase/ssr Next.js guide.
   await supabase.auth.getUser();
 
   supabaseResponse.headers.set(REQUEST_ID_HEADER, requestId);
