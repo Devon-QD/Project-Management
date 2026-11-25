@@ -102,6 +102,13 @@ export const LOCAL_USERS: LocalUser[] = [
 /** Mutable in-memory store for lockout / MFA during local sessions. */
 const runtimeUsers = new Map(LOCAL_USERS.map((u) => [u.email.toLowerCase(), { ...u }]));
 
+// Local boot: never start with leftover lockouts from a previous process state.
+for (const user of runtimeUsers.values()) {
+  user.failed_login_count = 0;
+  user.locked_until = null;
+  if (user.status === "locked") user.status = "active";
+}
+
 export function getLocalUser(email: string) {
   const user = runtimeUsers.get(email.toLowerCase()) ?? null;
   if (user?.locked_until && user.locked_until <= Date.now()) {

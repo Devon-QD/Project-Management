@@ -98,7 +98,11 @@ export async function loginAction(formData: FormData): Promise<AuthResult> {
     return { ok: false, error: "This account is deactivated." };
   }
 
-  if (user.locked_until && user.locked_until > Date.now()) {
+  if (
+    DEFAULT_AUTH_POLICY.lockout_enabled &&
+    user.locked_until &&
+    user.locked_until > Date.now()
+  ) {
     const mins = Math.ceil((user.locked_until - Date.now()) / 60_000);
     await logAuthEvent({
       org_id: user.org_id,
@@ -116,28 +120,30 @@ export async function loginAction(formData: FormData): Promise<AuthResult> {
   }
 
   if (user.password_hash !== hashPassword(password)) {
-    user.failed_login_count += 1;
-    if (user.failed_login_count >= DEFAULT_AUTH_POLICY.lockout_attempts) {
-      user.status = "locked";
-      user.locked_until =
-        Date.now() + DEFAULT_AUTH_POLICY.lockout_minutes * 60_000;
-      user.failed_login_count = 0;
+    if (DEFAULT_AUTH_POLICY.lockout_enabled) {
+      user.failed_login_count += 1;
+      if (user.failed_login_count >= DEFAULT_AUTH_POLICY.lockout_attempts) {
+        user.status = "locked";
+        user.locked_until =
+          Date.now() + DEFAULT_AUTH_POLICY.lockout_minutes * 60_000;
+        user.failed_login_count = 0;
+        saveLocalUser(user);
+        await logAuthEvent({
+          org_id: user.org_id,
+          event_type: "login_failed",
+          user_id: user.id,
+          email_attempted: email,
+          ip,
+          user_agent: ua,
+          failure_reason: "bad_password_lockout",
+        });
+        return {
+          ok: false,
+          error: `Too many failed attempts. Locked for ${DEFAULT_AUTH_POLICY.lockout_minutes} minutes.`,
+        };
+      }
       saveLocalUser(user);
-      await logAuthEvent({
-        org_id: user.org_id,
-        event_type: "login_failed",
-        user_id: user.id,
-        email_attempted: email,
-        ip,
-        user_agent: ua,
-        failure_reason: "bad_password_lockout",
-      });
-      return {
-        ok: false,
-        error: `Too many failed attempts. Locked for ${DEFAULT_AUTH_POLICY.lockout_minutes} minutes.`,
-      };
     }
-    saveLocalUser(user);
     await logAuthEvent({
       org_id: user.org_id,
       event_type: "login_failed",
@@ -150,6 +156,7 @@ export async function loginAction(formData: FormData): Promise<AuthResult> {
     return { ok: false, error: "Invalid email or password." };
   }
 
+  // Always clear any leftover demo lockout state on successful password.
   user.failed_login_count = 0;
   user.locked_until = null;
   if (user.status === "locked") user.status = "active";
