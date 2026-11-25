@@ -4,7 +4,7 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Brand tokens from SPEC §6 — refined further in Phase 0.3 */
+/* SPEC §6 design tokens */
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -41,17 +41,40 @@
   --color-card: var(--card);
   --color-canvas: var(--canvas);
   --color-info: var(--info);
+  --color-status-not-started: var(--status-not-started);
+  --color-status-in-progress: var(--status-in-progress);
+  --color-status-under-review: var(--status-under-review);
+  --color-status-on-hold: var(--status-on-hold);
+  --color-status-at-risk: var(--status-at-risk);
+  --color-status-delayed: var(--status-delayed);
+  --color-status-complete: var(--status-complete);
+  --color-status-cancelled: var(--status-cancelled);
+  --color-health-on-track: var(--health-on-track);
+  --color-health-at-risk: var(--health-at-risk);
+  --color-health-delayed: var(--health-delayed);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) * 1.4);
   --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.5rem;
+  --text-2xl: 2rem;
+  --text-3xl: 2.5rem;
+  --spacing-1: 0.25rem;
+  --spacing-2: 0.5rem;
+  --spacing-3: 0.75rem;
+  --spacing-4: 1rem;
+  --spacing-6: 1.5rem;
+  --spacing-8: 2rem;
+  --spacing-12: 3rem;
 }
 
 :root {
-  /* Hi-Vis Orange · Steel Navy · Caution Yellow · Blueprint Blue · Concrete */
+  /* Brand — Hi-Vis Orange · Steel Navy · Caution Yellow · Blueprint Blue · Concrete */
   --background: #f3f4f6;
   --foreground: #1b2635;
   --card: #ffffff;
@@ -86,6 +109,21 @@
   --sidebar-accent-foreground: #f3f4f6;
   --sidebar-border: #2d3d52;
   --sidebar-ring: #f26b1d;
+
+  /* Status (§6.2) — identical everywhere */
+  --status-not-started: #94a3b8;
+  --status-in-progress: #2563eb;
+  --status-under-review: #7c3aed;
+  --status-on-hold: #f59e0b;
+  --status-at-risk: #f26b1d;
+  --status-delayed: #dc2626;
+  --status-complete: #16a34a;
+  --status-cancelled: #475569;
+
+  /* Health RAG (§6.3) */
+  --health-on-track: #16a34a;
+  --health-at-risk: #f26b1d;
+  --health-delayed: #dc2626;
 }
 
 .dark {
@@ -125,8 +163,9 @@
   }
 
   body {
-    @apply bg-background text-foreground antialiased;
+    @apply bg-canvas text-foreground antialiased;
     font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+    font-feature-settings: "tnum" 1;
   }
 
   h1,
@@ -134,5 +173,33 @@
   h3,
   h4 {
     font-family: var(--font-heading), ui-sans-serif, system-ui, sans-serif;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer utilities {
+  .font-heading {
+    font-family: var(--font-heading), ui-sans-serif, system-ui, sans-serif;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .motion-safe {
+    transition-property:
+      color, background-color, border-color, opacity, transform, box-shadow;
+    transition-duration: 180ms;
+    transition-timing-function: ease-out;
   }
 }
