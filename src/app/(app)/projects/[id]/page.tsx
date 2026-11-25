@@ -1,8 +1,11 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { PageShell } from "@/components/page-shell";
 import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { getProjectWorkspaceAction } from "@/modules/projects/actions";
+import { isBlankTemplate } from "@/modules/projects/store";
 import { listTasks } from "@/modules/tasks/store";
 
 type Props = { params: Promise<{ id: string }> };
@@ -17,10 +20,12 @@ export default async function ProjectOverviewPage({ params }: Props) {
   const tasks = listTasks(id);
 
   return (
-    <div className="grid gap-6 p-6 lg:grid-cols-2">
+    <PageShell className="grid gap-6 lg:grid-cols-2">
       <section className="space-y-3">
         <h2 className="text-lg font-semibold">Details</h2>
-        <p className="text-muted-foreground text-sm">{project.description || "No description."}</p>
+        <p className="text-muted-foreground text-sm">
+          {project.description || "No description."}
+        </p>
         <dl className="grid gap-2 text-sm">
           <div className="flex justify-between gap-4">
             <dt className="text-muted-foreground">Start</dt>
@@ -41,14 +46,42 @@ export default async function ProjectOverviewPage({ params }: Props) {
       <section className="space-y-3">
         <h2 className="text-lg font-semibold">Snapshot</h2>
         <ul className="text-sm">
-          <li>{tasks.length} tasks from template</li>
+          <li>
+            {tasks.length} task{tasks.length === 1 ? "" : "s"}
+            {isBlankTemplate(project.template_id)
+              ? " (custom / blank)"
+              : " (from template or added)"}
+          </li>
           <li>{members.length} team member(s)</li>
           <li>
-            Done: {tasks.filter((t) => t.status === "done").length} · In progress:{" "}
+            Done: {tasks.filter((t) => t.status === "done").length} · In
+            progress:{" "}
             {tasks.filter((t) => t.status === "in_progress").length}
+          </li>
+          <li>
+            <Link
+              href={`/projects/${id}/dashboard`}
+              className="text-primary underline"
+            >
+              Add tasks on dashboard
+            </Link>
+            {" · "}
+            <Link
+              href={`/projects/${id}/tasks`}
+              className="text-primary underline"
+            >
+              WBS table
+            </Link>
+            {" · "}
+            <Link
+              href={`/projects/${id}/procurement`}
+              className="text-primary underline"
+            >
+              Procurement hub
+            </Link>
           </li>
         </ul>
       </section>
-    </div>
+    </PageShell>
   );
 }

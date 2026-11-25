@@ -2,9 +2,12 @@ import Link from "next/link";
 
 import { Can } from "@/components/can";
 import { FilterBar } from "@/components/filter-bar";
+import { HealthBadge } from "@/components/health-badge";
 import { PageHeader } from "@/components/page-header";
 import { PageShell } from "@/components/page-shell";
+import { kpiHealthToKey } from "@/components/progress-fill";
 import { Card } from "@/components/ui/card";
+import { projectKpis } from "@/lib/dashboard/kpis";
 import { ensureDemoSeed } from "@/lib/demo/seed";
 import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
@@ -14,6 +17,7 @@ import {
 } from "@/modules/projects/actions";
 import { canDeleteProject } from "@/modules/projects/can-delete";
 import { DeleteProjectButton } from "@/modules/projects/delete-project-button";
+import { listTasks } from "@/modules/tasks/store";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -96,11 +100,13 @@ export default async function ProjectsPage({ searchParams }: Props) {
             {projects.length === 0 ? (
               <tr>
                 <td colSpan={6} className={dataTableEmptyClass}>
-                  No projects yet. Create one from a template.
+                  No projects yet. Create one from a template or Custom / blank.
                 </td>
               </tr>
             ) : (
-              projects.map((p) => (
+              projects.map((p) => {
+                const healthKey = kpiHealthToKey(projectKpis(listTasks(p.id)).health);
+                return (
                 <tr key={p.id} className={dataTableRowClass}>
                   <td className={`${dataTableTdClass} font-mono text-xs`}>{p.code}</td>
                   <td className={dataTableTdClass}>
@@ -114,7 +120,9 @@ export default async function ProjectsPage({ searchParams }: Props) {
                   <td className={`${dataTableTdClass} capitalize`}>
                     {p.status.replace("_", " ")}
                   </td>
-                  <td className={`${dataTableTdClass} capitalize`}>{p.health}</td>
+                  <td className={dataTableTdClass}>
+                    <HealthBadge health={healthKey} />
+                  </td>
                   <td className={`${dataTableTdClass} text-xs`}>
                     {p.start_date ?? "—"} → {p.end_date ?? "—"}
                   </td>
@@ -130,7 +138,8 @@ export default async function ProjectsPage({ searchParams }: Props) {
                     ) : null}
                   </td>
                 </tr>
-              ))
+                );
+              })
             )}
           </tbody>
         </table>
