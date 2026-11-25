@@ -62,3 +62,9 @@ export function permissionKey(
 
 /** Demo org UUID used by seed (local only). */
 export const DEMO_ORG_ID = "00000000-0000-4000-8000-000000000001";
+
+export {
+  ROLE_PERMISSION_MATRIX,
+  permissionsForRole,
+  roleHasPermission,
+} from "@/lib/permissions/matrix";

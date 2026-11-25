@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { listAuditLogs, listAuthEvents, verifyAuditChain } from "@/lib/audit/store";
 import { DEMO_ORG_ID } from "@/lib/permissions";
+import { roleHasPermission } from "@/lib/permissions/matrix";
 import { getSession } from "@/modules/auth/actions";
 
 export async function GET(request: Request) {
@@ -9,7 +10,7 @@ export async function GET(request: Request) {
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (session.role_name !== "Admin" && session.role_name !== "PM") {
+  if (!roleHasPermission(session.role_name, "audit.view")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
