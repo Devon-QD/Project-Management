@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -28,7 +27,6 @@ const nativeTextareaClass =
   "border-input bg-background min-h-24 w-full rounded-md border px-3 py-2 text-sm";
 
 export function ProjectWizard({ templates, fieldDefs, clients }: Props) {
-  const router = useRouter();
   const [step, setStep] = useState(1);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -90,8 +88,8 @@ export function ProjectWizard({ templates, fieldDefs, clients }: Props) {
             setError(res.error);
             return;
           }
-          router.refresh();
-          router.push(`/projects/${res.project.id}/dashboard`);
+          // Hard navigation so / and /projects cannot keep a stale RSC/SW shell.
+          window.location.assign(`/projects/${res.project.id}/dashboard`);
         })
       }
     >

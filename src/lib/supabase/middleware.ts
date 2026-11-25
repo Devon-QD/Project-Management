@@ -24,10 +24,29 @@ const PUBLIC_PREFIXES = [
   "/sw.js",
 ];
 
+/** Bust HTML/RSC browser + intermediary caches so soft-nav never mixes builds. */
+const HTML_RSC_CACHE_CONTROL =
+  "private, no-cache, no-store, max-age=0, must-revalidate";
+
 function isPublic(pathname: string) {
   return PUBLIC_PREFIXES.some(
     (p) => pathname === p || pathname.startsWith(`${p}/`)
   );
+}
+
+function applyNoStore(response: NextResponse, opts?: { purgeSiteData?: boolean }) {
+  response.headers.set("Cache-Control", HTML_RSC_CACHE_CONTROL);
+  response.headers.set("Pragma", "no-cache");
+  response.headers.set("Expires", "0");
+  // Drop stale SW Cache Storage on login so portfolio isn't stuck without a private window.
+  if (opts?.purgeSiteData && (process.env.AUTH_MODE ?? "local") === "local") {
+    response.headers.set("Clear-Site-Data", "\"cache\", \"storage\"");
+  }
+  const buildId = process.env.NEXT_PUBLIC_PM_TU_BUILD_ID;
+  if (buildId) {
+    response.headers.set("X-PM-TU-Build", buildId);
+  }
+  return response;
 }
 
 /**
@@ -58,12 +77,12 @@ export async function updateSession(request: NextRequest) {
       const url = request.nextUrl.clone();
       url.pathname = "/login";
       url.searchParams.set("next", pathname);
-      return NextResponse.redirect(url);
+      return applyNoStore(NextResponse.redirect(url), { purgeSiteData: true });
     }
     if (session.mfa_required && !session.mfa_ok && !pathname.startsWith("/login/mfa")) {
       const url = request.nextUrl.clone();
       url.pathname = "/login/mfa";
-      return NextResponse.redirect(url);
+      return applyNoStore(NextResponse.redirect(url));
     }
   } else if (
     session &&
@@ -73,7 +92,7 @@ export async function updateSession(request: NextRequest) {
   ) {
     const url = request.nextUrl.clone();
     url.pathname = "/";
-    return NextResponse.redirect(url);
+    return applyNoStore(NextResponse.redirect(url));
   }
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -81,7 +100,9 @@ export async function updateSession(request: NextRequest) {
 
   if (!url || !anonKey || (process.env.AUTH_MODE ?? "local") === "local") {
     supabaseResponse.headers.set(REQUEST_ID_HEADER, requestId);
-    return supabaseResponse;
+    const purgeLogin =
+      pathname === "/login" || pathname === "/login/mfa";
+    return applyNoStore(supabaseResponse, { purgeSiteData: purgeLogin });
   }
 
   const forward = supabaseForwardHeaders({
@@ -115,5 +136,5 @@ export async function updateSession(request: NextRequest) {
   await supabase.auth.getUser();
 
   supabaseResponse.headers.set(REQUEST_ID_HEADER, requestId);
-  return supabaseResponse;
+  return applyNoStore(supabaseResponse);
 }

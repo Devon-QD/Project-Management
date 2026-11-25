@@ -2,25 +2,48 @@
 
 import { useEffect } from "react";
 
-/** Registers the Phase 5 service worker when supported.
- * Skip on localhost so portfolio / project lists always hit the live server
- * (old sw.js cache-first'd `/` and hid newly created projects). */
+const PURGE_KEY = "pm-tu-sw-purged-v3";
+
+async function purgeServiceWorkersAndCaches() {
+  if (!("serviceWorker" in navigator)) return { hadController: false };
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  const regs = await navigator.serviceWorker.getRegistrations();
+  await Promise.all(regs.map((r) => r.unregister()));
+  if ("caches" in window) {
+    const keys = await caches.keys();
+    await Promise.all(keys.map((k) => caches.delete(k)));
+  }
+  return { hadController: hadController || regs.length > 0 };
+}
+
+/**
+ * Local/demo: never keep a service worker. Aggressively unregister + clear
+ * Cache Storage so portfolio `/` cannot stay stuck on a stale shell
+ * (private window must not be required).
+ */
 export function PwaRegister() {
   useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
-    const host = window.location.hostname;
-    const local =
-      host === "localhost" || host === "127.0.0.1" || host === "[::1]";
-    if (local) {
-      void navigator.serviceWorker
-        .getRegistrations()
-        .then((regs) => Promise.all(regs.map((r) => r.unregister())))
-        .catch(() => {});
-      return;
-    }
-    void navigator.serviceWorker.register("/sw.js").catch(() => {
-      /* local stub — ignore SW failures */
-    });
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { hadController } = await purgeServiceWorkersAndCaches();
+        if (cancelled) return;
+        // One controlled reload so the tab drops the old SW client claim.
+        if (hadController && !sessionStorage.getItem(PURGE_KEY)) {
+          sessionStorage.setItem(PURGE_KEY, "1");
+          window.location.reload();
+        }
+      } catch {
+        /* ignore */
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
   return null;
 }
