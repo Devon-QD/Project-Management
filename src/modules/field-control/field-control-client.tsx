@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   addPinAction,
+  advancePunchAction,
   answerRfiAction,
   createAutomationAction,
   createChangeOrderAction,
@@ -19,7 +20,6 @@ import {
   restoreTrashAction,
   softDeleteAction,
   toggleAutomationAction,
-  updatePunchAction,
 } from "@/modules/field-control/actions";
 
 type Bundle = Awaited<
@@ -371,14 +371,14 @@ export function FieldControlClient({
                 <span>
                   {p.title} · {p.location} · {p.status}
                 </span>
-                {canEdit && p.status !== "done" ? (
+                {canEdit && p.status !== "closed" ? (
                   <Button
                     type="button"
                     size="sm"
                     disabled={pending}
                     onClick={() =>
                       start(async () => {
-                        const res = await updatePunchAction(p.id, "done");
+                        const res = await advancePunchAction(p.id);
                         if (res.ok)
                           refresh({
                             punch: data.punch.map((x) =>
@@ -388,7 +388,7 @@ export function FieldControlClient({
                       })
                     }
                   >
-                    Close
+                    Advance
                   </Button>
                 ) : null}
               </li>

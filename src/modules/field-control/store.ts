@@ -52,7 +52,7 @@ export type PunchItem = {
   project_id: string;
   title: string;
   location: string;
-  status: "open" | "in_progress" | "done";
+  status: "open" | "in_progress" | "ready_for_inspection" | "closed";
   deleted_at: string | null;
 };
 
@@ -247,6 +247,19 @@ export function updatePunchStatus(id: string, status: PunchItem["status"]) {
   const p = punch.find((x) => x.id === id);
   if (!p) return null;
   p.status = status;
+  return p;
+}
+
+export function advancePunchStatus(id: string) {
+  const p = punch.find((x) => x.id === id);
+  if (!p) return null;
+  const next: Record<PunchItem["status"], PunchItem["status"]> = {
+    open: "in_progress",
+    in_progress: "ready_for_inspection",
+    ready_for_inspection: "closed",
+    closed: "closed",
+  };
+  p.status = next[p.status];
   return p;
 }
 

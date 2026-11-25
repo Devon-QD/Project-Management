@@ -32,6 +32,7 @@ import {
   restoreTrash,
   softDelete,
   toggleAutomation,
+  advancePunchStatus,
   updatePunchStatus,
 } from "@/modules/field-control/store";
 import { applyApprovedChangeOrder } from "@/modules/budget/store";
@@ -224,17 +225,63 @@ export async function createPunchAction(formData: FormData) {
     title,
     location: location || "Site",
   });
+  await emitEvent({
+    session,
+    org_id: session.org_id,
+    event_key: "punch.assigned",
+    entity_type: "punch",
+    entity_id: row.id,
+    project_id: row.project_id,
+  });
   return { ok: true as const, row };
 }
 
 export async function updatePunchAction(
   id: string,
-  status: "open" | "in_progress" | "done"
+  status: "open" | "in_progress" | "ready_for_inspection" | "closed"
 ) {
   const session = await requireSession();
   await requirePermission(session, "punch.edit");
   const row = updatePunchStatus(id, status);
   if (!row) return { ok: false as const, error: "not_found" };
+  const key =
+    status === "ready_for_inspection"
+      ? "punch.ready_for_inspection"
+      : status === "closed"
+        ? "punch.closed"
+        : "punch.assigned";
+  await emitEvent({
+    session,
+    org_id: session.org_id,
+    event_key: key,
+    entity_type: "punch",
+    entity_id: row.id,
+    project_id: row.project_id,
+    payload: { status },
+  });
+  return { ok: true as const, row };
+}
+
+export async function advancePunchAction(id: string) {
+  const session = await requireSession();
+  await requirePermission(session, "punch.edit");
+  const row = advancePunchStatus(id);
+  if (!row) return { ok: false as const, error: "not_found" };
+  const key =
+    row.status === "ready_for_inspection"
+      ? "punch.ready_for_inspection"
+      : row.status === "closed"
+        ? "punch.closed"
+        : "punch.assigned";
+  await emitEvent({
+    session,
+    org_id: session.org_id,
+    event_key: key,
+    entity_type: "punch",
+    entity_id: row.id,
+    project_id: row.project_id,
+    payload: { status: row.status },
+  });
   return { ok: true as const, row };
 }
 
