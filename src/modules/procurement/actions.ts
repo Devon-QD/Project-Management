@@ -173,6 +173,14 @@ export async function submitPOAction(poId: string) {
   await requirePermission(session, "procurement.create");
   const result = submitPOForApproval(poId);
   if (!result) return { ok: false as const, error: "not_found" };
+  const { addInRecordAlert } = await import("@/modules/announcements/store");
+  addInRecordAlert({
+    org_id: session.org_id,
+    entity_type: "purchase_order",
+    entity_id: poId,
+    message: `Pending ${result.approval.assignee_role} approval · due ${new Date(result.approval.due_at).toLocaleString("en-TT", { timeZone: "America/Port_of_Spain" })}`,
+    severity: "warning",
+  });
   await emitEvent({
     session,
     org_id: session.org_id,

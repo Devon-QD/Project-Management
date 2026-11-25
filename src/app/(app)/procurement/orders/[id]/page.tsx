@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/page-header";
 import { formatMoney } from "@/lib/format";
 import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
+import { listAlertsFor } from "@/modules/announcements/store";
 import { getPOPdfAction, listPOsAction } from "@/modules/procurement/actions";
 import { POActions } from "@/modules/procurement/po-actions";
 
@@ -18,6 +19,7 @@ export default async function PODetailPage({ params }: Props) {
   const po = orders.find((p) => p.id === id);
   if (!po) notFound();
   const pdf = await getPOPdfAction(id);
+  const alerts = listAlertsFor("purchase_order", id);
 
   return (
     <div className="flex flex-col gap-6 p-6">
@@ -30,6 +32,18 @@ export default async function PODetailPage({ params }: Props) {
           </Link>
         }
       />
+      {alerts.length > 0 ? (
+        <ul className="space-y-2">
+          {alerts.map((a) => (
+            <li
+              key={a.id}
+              className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm"
+            >
+              {a.message}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="rounded-lg border p-3 text-sm">
           <div className="text-muted-foreground text-xs">Amount</div>
