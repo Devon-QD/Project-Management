@@ -3,11 +3,12 @@ import "server-only";
 import { listLocalUsers } from "@/lib/auth/local-users";
 import type { SessionPayload } from "@/lib/auth/session";
 import { queueEmail } from "@/lib/email/send";
+import { resolveChannels } from "@/modules/notifications/rules";
 import { pushNotification } from "@/modules/notifications/store";
 import type { Task } from "@/modules/tasks/store";
 import { listProjectMembers } from "@/modules/projects/store";
 
-/** Minimal notify path used by task updates; expanded in 1.13. */
+/** Notify project members on task update (rules + prefs). */
 export async function notifyTaskUpdated(input: {
   org_id: string;
   project_id: string;
@@ -22,6 +23,7 @@ export async function notifyTaskUpdated(input: {
 
   for (const user of recipients) {
     if (!user) continue;
+    const channels = resolveChannels("task.updated", user.id);
     pushNotification({
       org_id: input.org_id,
       user_id: user.id,
@@ -31,17 +33,19 @@ export async function notifyTaskUpdated(input: {
       project_id: input.project_id,
       entity_type: "task",
       entity_id: input.task.id,
-      channels: ["in_app", "toast", "email"],
+      channels,
     });
 
-    await queueEmail({
-      org_id: input.org_id,
-      to_email: user.email,
-      to_name: user.full_name,
-      subject: `[PM-TU] Task updated: ${input.task.title}`,
-      html: `<p><strong>${input.actor.full_name}</strong> updated <em>${input.task.title}</em> to <strong>${input.task.status}</strong>.</p>`,
-      template_key: "task_updated",
-      meta: { task_id: input.task.id },
-    });
+    if (channels.includes("email")) {
+      await queueEmail({
+        org_id: input.org_id,
+        to_email: user.email,
+        to_name: user.full_name,
+        subject: `[PM-TU] Task updated: ${input.task.title}`,
+        html: `<p><strong>${input.actor.full_name}</strong> updated <em>${input.task.title}</em> to <strong>${input.task.status}</strong>.</p>`,
+        template_key: "task_updated",
+        meta: { task_id: input.task.id },
+      });
+    }
   }
 }

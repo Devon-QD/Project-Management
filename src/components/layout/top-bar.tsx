@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Bell, LogOut, Menu, Moon, Search, Sun } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -79,6 +80,7 @@ export function TopBar({ onMenuClick, onSearchClick, className }: TopBarProps) {
           variant="ghost"
           size="icon"
           aria-label="Notifications"
+          render={<Link href="/inbox" />}
         >
           <Bell className="size-5" />
         </Button>
