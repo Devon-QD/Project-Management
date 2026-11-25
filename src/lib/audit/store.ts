@@ -92,13 +92,48 @@ export function appendAuditLog(
   return row;
 }
 
-export function listAuthEvents(limit = 100) {
-  return authEvents.slice(-limit).reverse();
+export type AuthEventFilter = "all" | "logins" | "logouts" | "suspicious";
+export type AuditActionFilter = "all" | "changes" | "logouts";
+
+const LOGIN_AUTH_TYPES = new Set([
+  "login_success",
+  "login_failed",
+  "login_mfa_pending",
+  "mfa_success",
+  "mfa_failed",
+]);
+
+function matchesAuthFilter(row: AuthEventRecord, filter: AuthEventFilter) {
+  if (filter === "all") return true;
+  if (filter === "logouts") return row.event_type === "logout";
+  if (filter === "suspicious") return row.suspicious;
+  return LOGIN_AUTH_TYPES.has(row.event_type);
 }
 
-export function listAuditLogs(orgId: string, limit = 100) {
+function matchesAuditFilter(row: AuditLogRecord, filter: AuditActionFilter) {
+  if (filter === "all") return true;
+  if (filter === "logouts") return row.action === "logout";
+  // Changes = mutating activity (everything except session logout)
+  return row.action !== "logout";
+}
+
+export function listAuthEvents(
+  limit = 100,
+  filter: AuthEventFilter = "all"
+) {
+  return authEvents
+    .filter((r) => matchesAuthFilter(r, filter))
+    .slice(-limit)
+    .reverse();
+}
+
+export function listAuditLogs(
+  orgId: string,
+  limit = 100,
+  filter: AuditActionFilter = "all"
+) {
   return auditLogs
-    .filter((r) => r.org_id === orgId)
+    .filter((r) => r.org_id === orgId && matchesAuditFilter(r, filter))
     .slice(-limit)
     .reverse();
 }

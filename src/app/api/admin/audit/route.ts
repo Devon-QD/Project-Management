@@ -17,12 +17,24 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const kind = searchParams.get("kind") ?? "audit";
   const orgId = session.org_id || DEMO_ORG_ID;
+  const authFilter = searchParams.get("auth");
+  const activityFilter = searchParams.get("activity");
 
   if (kind === "auth") {
-    return NextResponse.json({ events: listAuthEvents(50) });
+    const filter =
+      authFilter === "logins" ||
+      authFilter === "logouts" ||
+      authFilter === "suspicious"
+        ? authFilter
+        : "all";
+    return NextResponse.json({ events: listAuthEvents(50, filter) });
   }
   if (kind === "verify") {
     return NextResponse.json(verifyAuditChain(orgId));
   }
-  return NextResponse.json({ logs: listAuditLogs(orgId, 50) });
+  const filter =
+    activityFilter === "changes" || activityFilter === "logouts"
+      ? activityFilter
+      : "all";
+  return NextResponse.json({ logs: listAuditLogs(orgId, 50, filter) });
 }
