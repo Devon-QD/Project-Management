@@ -2,6 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { type NextRequest, NextResponse } from "next/server";
 
 import { SESSION_COOKIE } from "@/lib/auth/constants";
+import { requestOriginUrl } from "@/lib/auth/request-url";
 import { verifySession } from "@/lib/auth/session";
 import {
   CLIENT_IP_HEADER,
@@ -74,14 +75,11 @@ export async function updateSession(request: NextRequest) {
 
   if (!isPublic(pathname)) {
     if (!session) {
-      const url = request.nextUrl.clone();
-      url.pathname = "/login";
-      url.searchParams.set("next", pathname);
+      const url = requestOriginUrl(request, "/login", { next: pathname });
       return applyNoStore(NextResponse.redirect(url), { purgeSiteData: true });
     }
     if (session.mfa_required && !session.mfa_ok && !pathname.startsWith("/login/mfa")) {
-      const url = request.nextUrl.clone();
-      url.pathname = "/login/mfa";
+      const url = requestOriginUrl(request, "/login/mfa");
       return applyNoStore(NextResponse.redirect(url));
     }
   } else if (
@@ -90,8 +88,7 @@ export async function updateSession(request: NextRequest) {
     (!session.mfa_required || session.mfa_ok) &&
     !pathname.startsWith("/login/mfa")
   ) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/";
+    const url = requestOriginUrl(request, "/");
     return applyNoStore(NextResponse.redirect(url));
   }
 

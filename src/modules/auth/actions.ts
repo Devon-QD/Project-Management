@@ -30,12 +30,21 @@ export type AuthResult =
   | { ok: true; mfaRequired?: boolean }
   | { ok: false; error: string };
 
+function sessionCookieSecure() {
+  // next start sets NODE_ENV=production; local AUTH_MODE still serves plain HTTP
+  // (127.0.0.1 / localhost). Secure cookies there are fragile across hosts.
+  if ((process.env.AUTH_MODE ?? "local") === "local") return false;
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "";
+  if (appUrl.startsWith("https://")) return true;
+  return process.env.NODE_ENV === "production";
+}
+
 async function setSessionCookie(payload: SessionPayload) {
   const jar = await cookies();
   jar.set(SESSION_COOKIE, await signSession(payload), {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: sessionCookieSecure(),
     path: "/",
     expires: new Date(payload.exp * 1000),
   });
