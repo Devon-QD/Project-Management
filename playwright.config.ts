@@ -16,10 +16,9 @@ export default defineConfig({
   webServer: process.env.PLAYWRIGHT_BASE_URL
     ? undefined
     : {
-        command: process.env.CI
-          ? `npm run start -- --port ${port}`
-          : `npm run dev -- --port ${port}`,
-        url: baseURL,
+        // Prefer production server — turbopack next/font can fail in this env.
+        command: `npm run start -- --port ${port}`,
+        url: `${baseURL}/api/health`,
         reuseExistingServer: !process.env.CI,
         timeout: 120_000,
       },

@@ -1,5 +1,5 @@
 import { PageHeader } from "@/components/page-header";
-import { requirePermission } from "@/lib/permissions/check";
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import {
   getEmailSettingsAction,
   listEmailMessagesAction,
@@ -9,7 +9,7 @@ import { requireSession } from "@/modules/auth/actions";
 
 export default async function EmailSettingsPage() {
   const session = await requireSession();
-  await requirePermission(session, "email_settings.manage");
+  await requirePermissionOrRedirect(session, "email_settings.manage");
   const [settings, messages] = await Promise.all([
     getEmailSettingsAction(),
     listEmailMessagesAction(),
