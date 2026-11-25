@@ -1,0 +1,54 @@
+import { notFound } from "next/navigation";
+
+import { requirePermission } from "@/lib/permissions/check";
+import { requireSession } from "@/modules/auth/actions";
+import { getProjectWorkspaceAction } from "@/modules/projects/actions";
+import { listTasks } from "@/modules/tasks/store";
+
+type Props = { params: Promise<{ id: string }> };
+
+export default async function ProjectOverviewPage({ params }: Props) {
+  const session = await requireSession();
+  await requirePermission(session, "projects.view");
+  const { id } = await params;
+  const data = await getProjectWorkspaceAction(id);
+  if (!data) notFound();
+  const { project, members, fieldDefs } = data;
+  const tasks = listTasks(id);
+
+  return (
+    <div className="grid gap-6 p-6 lg:grid-cols-2">
+      <section className="space-y-3">
+        <h2 className="text-lg font-semibold">Details</h2>
+        <p className="text-muted-foreground text-sm">{project.description || "No description."}</p>
+        <dl className="grid gap-2 text-sm">
+          <div className="flex justify-between gap-4">
+            <dt className="text-muted-foreground">Start</dt>
+            <dd>{project.start_date ?? "—"}</dd>
+          </div>
+          <div className="flex justify-between gap-4">
+            <dt className="text-muted-foreground">End</dt>
+            <dd>{project.end_date ?? "—"}</dd>
+          </div>
+          {fieldDefs.map((f) => (
+            <div key={f.id} className="flex justify-between gap-4">
+              <dt className="text-muted-foreground">{f.label}</dt>
+              <dd>{project.custom_fields[f.key] || "—"}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+      <section className="space-y-3">
+        <h2 className="text-lg font-semibold">Snapshot</h2>
+        <ul className="text-sm">
+          <li>{tasks.length} tasks from template</li>
+          <li>{members.length} team member(s)</li>
+          <li>
+            Done: {tasks.filter((t) => t.status === "done").length} · In progress:{" "}
+            {tasks.filter((t) => t.status === "in_progress").length}
+          </li>
+        </ul>
+      </section>
+    </div>
+  );
+}
