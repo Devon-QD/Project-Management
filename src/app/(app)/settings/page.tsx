@@ -1,0 +1,177 @@
+import Link from "next/link";
+import {
+  Blocks,
+  Hash,
+  Mail,
+  Scaling,
+  ScrollText,
+  Shield,
+  UserCog,
+  Users,
+  type LucideIcon,
+} from "lucide-react";
+
+import { PageHeader } from "@/components/page-header";
+import { PageShell } from "@/components/page-shell";
+import {
+  densePadClass,
+  floatHoverClass,
+  floatSurfaceClass,
+} from "@/components/ui/card";
+import { hasPermission } from "@/lib/permissions/check";
+import { cn } from "@/lib/utils";
+import { requireSession } from "@/modules/auth/actions";
+
+type HubTile = {
+  href: string;
+  label: string;
+  description: string;
+  icon: LucideIcon;
+  permission?: string;
+  group: "access" | "workspace";
+};
+
+const TILES: HubTile[] = [
+  {
+    href: "/admin/users",
+    label: "Users",
+    description: "Invite people, assign roles, lock or unlock accounts.",
+    icon: UserCog,
+    permission: "users.view",
+    group: "access",
+  },
+  {
+    href: "/admin/roles",
+    label: "Roles",
+    description: "System role matrix — who can do what.",
+    icon: Users,
+    permission: "roles.view",
+    group: "access",
+  },
+  {
+    href: "/admin/audit",
+    label: "Audit",
+    description: "Logins, activity, and hash-chain integrity.",
+    icon: ScrollText,
+    permission: "audit.view",
+    group: "access",
+  },
+  {
+    href: "/settings/email",
+    label: "Email",
+    description: "SMTP or Resend. Secrets stay server-side.",
+    icon: Mail,
+    permission: "email_settings.manage",
+    group: "workspace",
+  },
+  {
+    href: "/settings/scale",
+    label: "Scale",
+    description: "PWA, imports, calendar, accounting, API & webhooks.",
+    icon: Scaling,
+    permission: "projects.view",
+    group: "workspace",
+  },
+  {
+    href: "/settings/extend",
+    label: "Extend",
+    description: "Portals, messaging stubs, BI, AI summaries.",
+    icon: Blocks,
+    permission: "projects.view",
+    group: "workspace",
+  },
+  {
+    href: "/settings/cost-codes",
+    label: "Cost codes",
+    description: "Organisation catalogue for budgets and POs.",
+    icon: Hash,
+    permission: "budget.view",
+    group: "workspace",
+  },
+];
+
+/** Settings hub tile — same float radius / elevation / dense pad / soft hover as KPI + board. */
+const tileClass = cn(
+  "group flex h-full flex-col gap-3 outline-none",
+  floatSurfaceClass,
+  densePadClass,
+  floatHoverClass,
+  "focus-visible:ring-ring focus-visible:ring-2"
+);
+
+function TileGrid({ tiles }: { tiles: HubTile[] }) {
+  return (
+    <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      {tiles.map((tile) => {
+        const Icon = tile.icon;
+        return (
+          <li key={tile.href}>
+            <Link href={tile.href} prefetch className={tileClass}>
+              <span className="bg-muted text-foreground/80 inline-flex size-10 items-center justify-center rounded-lg">
+                <Icon className="size-5" aria-hidden />
+              </span>
+              <span>
+                <span className="font-heading text-foreground block text-sm font-semibold">
+                  {tile.label}
+                </span>
+                <span className="text-muted-foreground mt-1 block text-xs leading-snug">
+                  {tile.description}
+                </span>
+              </span>
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+export default async function SettingsHubPage() {
+  const session = await requireSession();
+  const visible = TILES.filter(
+    (t) => !t.permission || hasPermission(session, t.permission)
+  );
+  const access = visible.filter((t) => t.group === "access");
+  const workspace = visible.filter((t) => t.group === "workspace");
+
+  return (
+    <PageShell rhythm="loose">
+      <PageHeader
+        title="Settings"
+        description="Administration and workspace controls in one place. Open a card for the full screen."
+        breadcrumbs={
+          <span className="text-muted-foreground inline-flex items-center gap-1.5 text-xs font-medium tracking-wide uppercase">
+            <Shield className="size-3.5" aria-hidden />
+            Hub
+          </span>
+        }
+      />
+
+      {access.length > 0 ? (
+        <section className="space-y-3" aria-labelledby="hub-access">
+          <h2
+            id="hub-access"
+            className={cn(
+              "text-muted-foreground text-xs font-semibold tracking-wide uppercase"
+            )}
+          >
+            Access &amp; audit
+          </h2>
+          <TileGrid tiles={access} />
+        </section>
+      ) : null}
+
+      {workspace.length > 0 ? (
+        <section className="space-y-3" aria-labelledby="hub-workspace">
+          <h2
+            id="hub-workspace"
+            className="text-muted-foreground text-xs font-semibold tracking-wide uppercase"
+          >
+            Workspace
+          </h2>
+          <TileGrid tiles={workspace} />
+        </section>
+      ) : null}
+    </PageShell>
+  );
+}

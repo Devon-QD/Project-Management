@@ -102,7 +102,7 @@ export function ProjectProcurementClient({
               name="title"
               required
               placeholder="e.g. Electrical materials package"
-              className="border-input bg-background h-8 rounded-md border px-2 text-sm"
+              className="border-input bg-background h-8 rounded-none border px-2 text-sm"
             />
           </label>
           <label className="flex flex-col gap-1 text-xs">
@@ -110,7 +110,7 @@ export function ProjectProcurementClient({
             <select
               name="method"
               defaultValue="RFQ"
-              className="border-input bg-background h-8 rounded-md border px-2 text-sm"
+              className="border-input bg-background h-8 rounded-none border px-2 text-sm"
             >
               <option value="ITT">ITT</option>
               <option value="RFP">RFP</option>
@@ -126,7 +126,7 @@ export function ProjectProcurementClient({
             <select
               name="task_id"
               defaultValue=""
-              className="border-input bg-background h-8 rounded-md border px-2 text-sm"
+              className="border-input bg-background h-8 rounded-none border px-2 text-sm"
             >
               <option value="">—</option>
               {meta.tasks.map((t) => (
@@ -143,7 +143,7 @@ export function ProjectProcurementClient({
             <select
               name="cost_code_id"
               defaultValue=""
-              className="border-input bg-background h-8 rounded-md border px-2 text-sm"
+              className="border-input bg-background h-8 rounded-none border px-2 text-sm"
             >
               <option value="">—</option>
               {meta.costCodes.map((c) => (
@@ -178,7 +178,7 @@ export function ProjectProcurementClient({
                 type="button"
                 onClick={() => setSelectedId(p.id)}
                 className={cn(
-                  "hover:bg-muted/60 w-full rounded-md px-2 py-2 text-left text-sm",
+                  "hover:bg-muted/60 w-full rounded-none px-2 py-2 text-left text-sm",
                   selected?.id === p.id && "bg-muted"
                 )}
               >
@@ -215,7 +215,7 @@ export function ProjectProcurementClient({
                   return (
                     <div
                       key={phase.id}
-                      className="border-border rounded-md border p-2"
+                      className="border-border rounded-none border p-2"
                       title={phase.summary}
                     >
                       <div className="flex items-center justify-between gap-1">
@@ -311,7 +311,7 @@ export function ProjectProcurementClient({
                               <select
                                 name="status"
                                 defaultValue={step.status}
-                                className="border-input bg-background h-8 rounded-md border px-2 text-xs"
+                                className="border-input bg-background h-8 rounded-none border px-2 text-xs"
                               >
                                 {(
                                   Object.keys(STEP_STATUS_LABEL) as StepStatus[]

@@ -1,0 +1,86 @@
+/* Soft Win11 / Monday-style top-bar motion — mirrors sidebar soft hover */
+
+.pm-topbar {
+  transition: background-color 180ms ease-out, border-color 180ms ease-out;
+}
+
+.pm-topbar-control {
+  transition:
+    transform 180ms ease-out,
+    opacity 180ms ease-out,
+    background-color 180ms ease-out,
+    color 180ms ease-out,
+    border-color 180ms ease-out;
+  opacity: 0.88;
+}
+
+.pm-topbar-control:hover {
+  opacity: 1;
+  transform: translateY(-1px);
+}
+
+.pm-topbar-control:active {
+  opacity: 0.92;
+  transform: translateY(0) scale(0.985);
+}
+
+.pm-topbar-control__icon {
+  transition: opacity 180ms ease-out, transform 180ms ease-out;
+  opacity: 0.78;
+}
+
+.pm-topbar-control:hover .pm-topbar-control__icon,
+.pm-topbar-control[data-active="true"] .pm-topbar-control__icon,
+.pm-topbar-control[aria-expanded="true"] .pm-topbar-control__icon {
+  opacity: 1;
+}
+
+.pm-topbar-control[data-active="true"] .pm-topbar-control__icon,
+.pm-topbar-control[aria-expanded="true"] .pm-topbar-control__icon {
+  transform: scale(1.02);
+}
+
+.pm-topbar-search {
+  transition:
+    background-color 180ms ease-out,
+    border-color 180ms ease-out,
+    color 180ms ease-out,
+    box-shadow 180ms ease-out,
+    opacity 180ms ease-out;
+  opacity: 0.92;
+}
+
+.pm-topbar-search:hover {
+  opacity: 1;
+}
+
+.pm-topbar-search:focus-visible {
+  opacity: 1;
+}
+
+.pm-topbar-search__icon {
+  transition: opacity 180ms ease-out;
+  opacity: 0.72;
+}
+
+.pm-topbar-search:hover .pm-topbar-search__icon,
+.pm-topbar-search:focus-visible .pm-topbar-search__icon {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pm-topbar,
+  .pm-topbar-control,
+  .pm-topbar-control__icon,
+  .pm-topbar-search,
+  .pm-topbar-search__icon {
+    transition: none;
+  }
+
+  .pm-topbar-control:hover,
+  .pm-topbar-control:active,
+  .pm-topbar-control[data-active="true"] .pm-topbar-control__icon,
+  .pm-topbar-control[aria-expanded="true"] .pm-topbar-control__icon {
+    transform: none;
+  }
+}
