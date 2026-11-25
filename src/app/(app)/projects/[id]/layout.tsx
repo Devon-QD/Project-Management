@@ -30,6 +30,7 @@ export default async function ProjectWorkspaceLayout({ children, params }: Props
     { href: `/projects/${id}/field`, label: "Field" },
     { href: `/projects/${id}/control`, label: "Control" },
     { href: `/projects/${id}/reports`, label: "Reports" },
+    { href: `/settings/scale`, label: "Scale" },
   ];
 
   return (

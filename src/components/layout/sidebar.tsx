@@ -21,6 +21,7 @@ const NAV = [
   { href: "/my-work", label: "My work", icon: ClipboardList },
   { href: "/procurement", label: "Procurement", icon: Package },
   { href: "/directory", label: "Directory", icon: Users },
+  { href: "/settings/scale", label: "Scale", icon: Settings },
   { href: "/settings", label: "Settings", icon: Settings },
 ] as const;
 
@@ -86,7 +87,7 @@ export function Sidebar({ collapsed = false, className }: SidebarProps) {
           collapsed && "text-center"
         )}
       >
-        {collapsed ? "0.4" : "Phase 0.4 foundation"}
+        {collapsed ? "5" : "Phase 5 scale"}
       </p>
     </aside>
   );
