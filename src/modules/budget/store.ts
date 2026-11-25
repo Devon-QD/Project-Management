@@ -188,3 +188,13 @@ export function projectBudgetTotals(projectId: string) {
 export function getCostCode(id: string) {
   return costCodes.find((c) => c.id === id) ?? null;
 }
+
+/** Apply approved change-order amount across revised budget (local stub). */
+export function applyApprovedChangeOrder(projectId: string, amountBase: number) {
+  const lines = budgetLines.filter((b) => b.project_id === projectId);
+  if (lines.length === 0) return null;
+  const line = lines[0]!;
+  line.revised_amount_base += amountBase;
+  line.forecast_base += amountBase;
+  return line;
+}

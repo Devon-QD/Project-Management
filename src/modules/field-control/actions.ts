@@ -34,6 +34,7 @@ import {
   toggleAutomation,
   updatePunchStatus,
 } from "@/modules/field-control/store";
+import { applyApprovedChangeOrder } from "@/modules/budget/store";
 import {
   listDeletedDocuments,
   restoreDocument,
@@ -155,16 +156,31 @@ export async function createChangeOrderAction(formData: FormData) {
     .object({
       title: z.string().min(1),
       amount_base: z.coerce.number().nonnegative(),
+      schedule_impact_days: z.coerce.number().int().nonnegative().default(0),
+      linked_rfi_id: z.string().optional(),
     })
     .safeParse({
       title: String(formData.get("title") ?? ""),
       amount_base: formData.get("amount_base"),
+      schedule_impact_days: formData.get("schedule_impact_days") || 0,
+      linked_rfi_id: String(formData.get("linked_rfi_id") ?? "") || undefined,
     });
   if (!parsed.success) return { ok: false as const, error: "Invalid" };
   const row = createChangeOrder({
     org_id: session.org_id,
     project_id: DEMO_PROJECT_ID,
-    ...parsed.data,
+    title: parsed.data.title,
+    amount_base: parsed.data.amount_base,
+    schedule_impact_days: parsed.data.schedule_impact_days,
+    linked_rfi_id: parsed.data.linked_rfi_id ?? null,
+  });
+  await emitEvent({
+    session,
+    org_id: session.org_id,
+    event_key: "change_order.submitted",
+    entity_type: "change_order",
+    entity_id: row.id,
+    project_id: row.project_id,
   });
   return { ok: true as const, row };
 }
@@ -177,6 +193,21 @@ export async function decideChangeOrderAction(
   await requirePermission(session, "change_orders.approve");
   const row = decideChangeOrder(id, status);
   if (!row) return { ok: false as const, error: "not_found" };
+  if (status === "approved") {
+    applyApprovedChangeOrder(row.project_id, row.amount_base);
+    decideChangeOrder(id, "executed");
+    row.status = "executed";
+  }
+  await emitEvent({
+    session,
+    org_id: session.org_id,
+    event_key:
+      status === "approved" ? "change_order.approved" : "change_order.rejected",
+    entity_type: "change_order",
+    entity_id: row.id,
+    project_id: row.project_id,
+    payload: { amount_base: row.amount_base, status: row.status },
+  });
   return { ok: true as const, row };
 }
 

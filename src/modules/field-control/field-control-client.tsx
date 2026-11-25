@@ -253,7 +253,7 @@ export function FieldControlClient({
         <Section title="Change orders">
           {canEdit ? (
             <form
-              className="mb-4 flex max-w-lg flex-wrap gap-2"
+              className="mb-4 grid max-w-lg gap-2"
               action={(fd) =>
                 start(async () => {
                   const res = await createChangeOrderAction(fd);
@@ -264,8 +264,23 @@ export function FieldControlClient({
                 })
               }
             >
-              <Input name="title" placeholder="Title" required className="min-w-40 flex-1" />
-              <Input name="amount_base" type="number" placeholder="TT$" required className="w-28" />
+              <Input name="title" placeholder="Title" required />
+              <div className="flex flex-wrap gap-2">
+                <Input
+                  name="amount_base"
+                  type="number"
+                  placeholder="TT$"
+                  required
+                  className="w-28"
+                />
+                <Input
+                  name="schedule_impact_days"
+                  type="number"
+                  placeholder="Days"
+                  defaultValue={0}
+                  className="w-24"
+                />
+              </div>
               <Button type="submit" disabled={pending}>
                 Create CO
               </Button>
@@ -275,27 +290,55 @@ export function FieldControlClient({
             {data.changeOrders.map((c) => (
               <li key={c.id} className="flex flex-wrap items-center gap-2 border-b py-2">
                 <span>
-                  {c.number} · {c.title} · {c.amount_base} · {c.status}
+                  {c.number} · {c.title} · {c.amount_base} TT$ · +
+                  {c.schedule_impact_days}d · {c.status}
                 </span>
                 {canEdit && c.status === "pending" ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={pending}
-                    onClick={() =>
-                      start(async () => {
-                        const res = await decideChangeOrderAction(c.id, "approved");
-                        if (res.ok)
-                          refresh({
-                            changeOrders: data.changeOrders.map((x) =>
-                              x.id === c.id ? res.row : x
-                            ),
-                          });
-                      })
-                    }
-                  >
-                    Approve
-                  </Button>
+                  <>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={pending}
+                      onClick={() =>
+                        start(async () => {
+                          const res = await decideChangeOrderAction(
+                            c.id,
+                            "approved"
+                          );
+                          if (res.ok)
+                            refresh({
+                              changeOrders: data.changeOrders.map((x) =>
+                                x.id === c.id ? res.row : x
+                              ),
+                            });
+                        })
+                      }
+                    >
+                      Approve → budget
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={pending}
+                      onClick={() =>
+                        start(async () => {
+                          const res = await decideChangeOrderAction(
+                            c.id,
+                            "rejected"
+                          );
+                          if (res.ok)
+                            refresh({
+                              changeOrders: data.changeOrders.map((x) =>
+                                x.id === c.id ? res.row : x
+                              ),
+                            });
+                        })
+                      }
+                    >
+                      Reject
+                    </Button>
+                  </>
                 ) : null}
               </li>
             ))}

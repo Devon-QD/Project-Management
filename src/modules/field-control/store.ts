@@ -40,7 +40,9 @@ export type ChangeOrder = {
   number: string;
   title: string;
   amount_base: number;
-  status: "draft" | "pending" | "approved" | "rejected";
+  schedule_impact_days: number;
+  linked_rfi_id: string | null;
+  status: "draft" | "pending" | "approved" | "rejected" | "executed";
   deleted_at: string | null;
 };
 
@@ -195,18 +197,28 @@ export function createChangeOrder(input: {
   project_id: string;
   title: string;
   amount_base: number;
+  schedule_impact_days?: number;
+  linked_rfi_id?: string | null;
 }) {
   const row: ChangeOrder = {
     id: randomUUID(),
     number: `CO-${String(coN++).padStart(3, "0")}`,
     status: "pending",
+    schedule_impact_days: input.schedule_impact_days ?? 0,
+    linked_rfi_id: input.linked_rfi_id ?? null,
     deleted_at: null,
-    ...input,
+    org_id: input.org_id,
+    project_id: input.project_id,
+    title: input.title,
+    amount_base: input.amount_base,
   };
   changes.push(row);
   return row;
 }
-export function decideChangeOrder(id: string, status: "approved" | "rejected") {
+export function decideChangeOrder(
+  id: string,
+  status: "approved" | "rejected" | "executed"
+) {
   const c = changes.find((x) => x.id === id);
   if (!c) return null;
   c.status = status;
@@ -369,6 +381,17 @@ export function ensureFieldControlSeed() {
       project_id: DEMO_PROJECT_ID,
       title: "Rebar shop drawings — pier caps",
       spec_section: "03 20 00",
+    });
+  }
+  if (changes.length === 0) {
+    const rfi = rfis[0];
+    createChangeOrder({
+      org_id: DEMO_ORG_ID,
+      project_id: DEMO_PROJECT_ID,
+      title: "Extra pile embedment",
+      amount_base: 85_000,
+      schedule_impact_days: 5,
+      linked_rfi_id: rfi?.id ?? null,
     });
   }
   if (punch.length === 0) {
