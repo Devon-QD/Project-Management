@@ -248,6 +248,28 @@ export function listComments(taskId: string) {
   return tasksMemory().comments.filter((c) => c.task_id === taskId);
 }
 
+/** Keep denormalized assignee/author labels in sync when an admin renames a user. */
+export function renameUserDisplayNamesInTasks(
+  userId: string,
+  full_name: string
+) {
+  let updated = 0;
+  const mem = tasksMemory();
+  for (const task of mem.tasks) {
+    if (task.assignee_id === userId && task.assignee_name !== full_name) {
+      task.assignee_name = full_name;
+      updated += 1;
+    }
+  }
+  for (const comment of mem.comments) {
+    if (comment.author_id === userId && comment.author_name !== full_name) {
+      comment.author_name = full_name;
+      updated += 1;
+    }
+  }
+  return updated;
+}
+
 export function _seedTasks(rows: Task[]) {
   tasksMemory().tasks.push(...rows);
 }

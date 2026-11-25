@@ -200,6 +200,21 @@ export function listProjectMembers(projectId: string) {
   return projectsMemory().members.filter((m) => m.project_id === projectId);
 }
 
+/** Keep denormalized member labels in sync when an admin renames a user. */
+export function renameProjectMemberDisplayNames(
+  userId: string,
+  full_name: string
+) {
+  let updated = 0;
+  for (const member of projectsMemory().members) {
+    if (member.user_id === userId && member.user_name !== full_name) {
+      member.user_name = full_name;
+      updated += 1;
+    }
+  }
+  return updated;
+}
+
 export function createProjectFromWizard(input: {
   org_id: string;
   name: string;

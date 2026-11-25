@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
@@ -55,6 +56,7 @@ export function UsersAdminClient({
   canEdit,
   canManage,
 }: Props) {
+  const router = useRouter();
   const [users, setUsers] = useState(initialUsers);
   const [message, setMessage] = useState<string | null>(null);
   const [csv, setCsv] = useState("email,full_name,role_name\n");
@@ -111,7 +113,13 @@ export function UsersAdminClient({
         )
       );
       setEditingId(null);
-      setMessage("Name updated.");
+      setMessage(
+        res.sessionSynced
+          ? "Name updated — profile badge refreshed."
+          : "Name updated."
+      );
+      // Refresh AppShell layout so profile initials / top bar pick up session.
+      router.refresh();
     });
   }
 

@@ -1,6 +1,7 @@
 "use server";
 
 import { z } from "zod";
+import { revalidatePath } from "next/cache";
 
 import { DEFAULT_AUTH_POLICY } from "@/lib/auth/constants";
 import { logAudit } from "@/lib/audit/log";
@@ -8,7 +9,12 @@ import { emitEvent } from "@/lib/events/emit";
 import { queueEmail } from "@/lib/email/send";
 import { renderInviteEmail } from "@/lib/email/templates";
 import { requirePermission } from "@/lib/permissions/check";
-import { requireSession } from "@/modules/auth/actions";
+import {
+  requireSession,
+  syncSessionFullName,
+} from "@/modules/auth/actions";
+import { renameProjectMemberDisplayNames } from "@/modules/projects/store";
+import { renameUserDisplayNamesInTasks } from "@/modules/tasks/store";
 import {
   bulkInvite,
   DEFAULT_LOCAL_PASSWORD,
@@ -141,6 +147,12 @@ export async function updateUserNameAction(userId: string, full_name: string) {
   await requirePermission(session, "users.edit");
   const result = updateUserFullName(userId, full_name);
   if ("error" in result) return { ok: false as const, error: result.error };
+
+  const name = result.user.full_name;
+  renameProjectMemberDisplayNames(userId, name);
+  renameUserDisplayNamesInTasks(userId, name);
+  const sessionSynced = await syncSessionFullName(userId, name);
+
   await logAudit({
     session,
     org_id: session.org_id,
@@ -148,11 +160,19 @@ export async function updateUserNameAction(userId: string, full_name: string) {
     entity_type: "user",
     entity_id: userId,
     entity_label: result.user.email,
-    after_data: { full_name: result.user.full_name },
+    after_data: { full_name: name, session_synced: sessionSynced },
   });
+
+  // Invalidate AppShell / profile badge (layout) and common surfaces that show names.
+  revalidatePath("/", "layout");
+  revalidatePath("/admin/users");
+  revalidatePath("/directory");
+  revalidatePath("/projects");
+
   return {
     ok: true as const,
-    full_name: result.user.full_name,
+    full_name: name,
+    sessionSynced,
   };
 }
 
