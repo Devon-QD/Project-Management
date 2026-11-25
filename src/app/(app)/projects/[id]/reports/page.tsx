@@ -2,6 +2,7 @@ import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { notFound } from "next/navigation";
 
 import { PageHeader } from "@/components/page-header";
+import { PageShell } from "@/components/page-shell";
 import { ensureDemoSeed } from "@/lib/demo/seed";
 import { hasPermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
@@ -20,7 +21,7 @@ export default async function ProjectReportsPage({ params }: Props) {
   const meta = await listReportsMetaAction(id);
 
   return (
-    <div className="flex flex-col gap-6 p-6">
+    <PageShell>
       <PageHeader
         title="Reports"
         description="Core reports + Monday 07:00 weekly progress email."
@@ -31,6 +32,6 @@ export default async function ProjectReportsPage({ params }: Props) {
         initialRuns={meta.runs}
         canManage={hasPermission(session, "reports.manage")}
       />
-    </div>
+    </PageShell>
   );
 }
