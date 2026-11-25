@@ -2,6 +2,13 @@ import { projectBudgetTotals } from "@/modules/budget/store";
 import { projectKpis, sCurvePoints } from "@/lib/dashboard/kpis";
 import { listDailyLogs } from "@/modules/field/daily-logs";
 import { listPhotos } from "@/modules/field/photos";
+import {
+  ensureFieldControlSeed,
+  listChangeOrders,
+  listPunch,
+  listRfis,
+  listSubmittals,
+} from "@/modules/field-control/store";
 import { getProject } from "@/modules/projects/store";
 import { listTasks } from "@/modules/tasks/store";
 import { formatMoney } from "@/lib/format";
@@ -9,7 +16,8 @@ import { formatMoney } from "@/lib/format";
 export type ReportKind =
   | "weekly_progress"
   | "procurement_status"
-  | "budget_summary";
+  | "budget_summary"
+  | "field_control_register";
 
 export function renderReportHtml(
   kind: ReportKind,
@@ -42,6 +50,26 @@ export function renderReportHtml(
       title: `Procurement status — ${name}`,
       html: `<h1>Procurement status</h1><p>${name}</p>
       <p>See /procurement/dashboard for live KPIs. Committed ${formatMoney(budget.committed)}.</p>`,
+    };
+  }
+
+  if (kind === "field_control_register") {
+    ensureFieldControlSeed();
+    const rfis = listRfis(projectId);
+    const subs = listSubmittals(projectId);
+    const cos = listChangeOrders(projectId);
+    const punch = listPunch(projectId);
+    return {
+      title: `RFI / Submittal / CO / Punch register — ${name}`,
+      html: `<h1>Field control register</h1><p>${name}</p>
+      <h2>RFIs (${rfis.length})</h2>
+      <ul>${rfis.map((r) => `<li>${r.number} ${r.subject} — ${r.status}</li>`).join("") || "<li>None</li>"}</ul>
+      <h2>Submittals (${subs.length})</h2>
+      <ul>${subs.map((s) => `<li>${s.number} ${s.title} — ${s.status}</li>`).join("") || "<li>None</li>"}</ul>
+      <h2>Change orders (${cos.length})</h2>
+      <ul>${cos.map((c) => `<li>${c.number} ${c.title} — ${formatMoney(c.amount_base)} — ${c.status}</li>`).join("") || "<li>None</li>"}</ul>
+      <h2>Punch (${punch.length})</h2>
+      <ul>${punch.map((p) => `<li>${p.title} @ ${p.location} — ${p.status}</li>`).join("") || "<li>None</li>"}</ul>`,
     };
   }
 

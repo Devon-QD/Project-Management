@@ -17,6 +17,7 @@ import {
   createSubmittalAction,
   decideChangeOrderAction,
   decideSubmittalAction,
+  fieldControlBundleAction,
   installRecipeAction,
   restoreTrashAction,
   runAutomationAction,
@@ -41,6 +42,7 @@ const TABS = [
 ] as const;
 
 export function FieldControlClient({
+  projectId,
   initial,
   initialTab,
   role,
@@ -61,6 +63,13 @@ export function FieldControlClient({
 
   function refresh(next: Partial<Bundle>) {
     setData((d) => ({ ...d, ...next }));
+  }
+
+  function reloadAll() {
+    start(async () => {
+      const next = await fieldControlBundleAction(projectId);
+      setData(next);
+    });
   }
 
   return (
@@ -632,6 +641,10 @@ export function FieldControlClient({
 
       {tab === "trash" ? (
         <Section title="Trash / restore">
+          <p className="text-muted-foreground text-xs">
+            Soft-deleted RFIs, submittals, COs, punch, inspections, meetings,
+            pins, and documents. Restore clears deleted_at.
+          </p>
           <ul className="space-y-2 text-sm">
             {data.trash.length === 0 ? (
               <li className="text-muted-foreground">Trash empty.</li>
@@ -643,6 +656,9 @@ export function FieldControlClient({
                 >
                   <span>
                     {t.kind} · {t.label}
+                    <span className="text-muted-foreground ml-2 text-xs">
+                      {t.deleted_at}
+                    </span>
                   </span>
                   {canEdit ? (
                     <Button
@@ -652,11 +668,7 @@ export function FieldControlClient({
                       onClick={() =>
                         start(async () => {
                           await restoreTrashAction(t.kind, t.id);
-                          refresh({
-                            trash: data.trash.filter(
-                              (x) => !(x.id === t.id && x.kind === t.kind)
-                            ),
-                          });
+                          reloadAll();
                         })
                       }
                     >

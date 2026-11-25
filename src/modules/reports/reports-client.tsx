@@ -51,6 +51,25 @@ export function ReportsClient({
           disabled={pending}
           onClick={() =>
             start(async () => {
+              const res = await generateReportAction(
+                "field_control_register",
+                projectId
+              );
+              if (res.ok) {
+                setRuns((r) => [res.run, ...r]);
+                setPreview(res.run.html);
+              }
+            })
+          }
+        >
+          Field control register
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={pending}
+          onClick={() =>
+            start(async () => {
               const res = await generateReportAction("budget_summary", projectId);
               if (res.ok) {
                 setRuns((r) => [res.run, ...r]);
