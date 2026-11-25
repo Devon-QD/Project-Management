@@ -12,6 +12,7 @@ export default async function ProcurementHomePage() {
     { href: "/procurement/suppliers", label: "Suppliers & scorecards" },
     { href: "/procurement/requests", label: "Purchase requests" },
     { href: "/procurement/orders", label: "Purchase orders" },
+    { href: "/procurement/approvals", label: "Approvals" },
     { href: "/procurement/deliveries", label: "Deliveries" },
     { href: "/procurement/dashboard", label: "Procurement dashboard" },
   ];
