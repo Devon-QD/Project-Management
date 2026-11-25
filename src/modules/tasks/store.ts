@@ -49,6 +49,37 @@ function addDays(isoDate: string | null, days: number) {
   return base.toISOString().slice(0, 10);
 }
 
+export function createTask(input: {
+  org_id: string;
+  project_id: string;
+  title: string;
+  description?: string;
+  priority?: TaskPriority;
+}) {
+  const row: Task = {
+    id: randomUUID(),
+    org_id: input.org_id,
+    project_id: input.project_id,
+    title: input.title,
+    description: input.description ?? "",
+    status: "todo",
+    priority: input.priority ?? "medium",
+    assignee_id: null,
+    assignee_name: null,
+    start_date: new Date().toISOString().slice(0, 10),
+    end_date: addDays(null, 7),
+    progress: 0,
+    parent_id: null,
+    depends_on: [],
+    checklist: [],
+    version: 1,
+    deleted_at: null,
+    updated_at: new Date().toISOString(),
+  };
+  tasks.push(row);
+  return row;
+}
+
 export function createTasksFromTemplate(input: {
   org_id: string;
   project_id: string;

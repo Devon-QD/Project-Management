@@ -471,9 +471,10 @@ export function FieldControlClient({
             >
               <Input name="title" placeholder="Title" required />
               <Input name="meeting_at" type="datetime-local" />
-              <Input name="notes" placeholder="Notes" />
+              <Input name="notes" placeholder="Minutes / notes" />
+              <Input name="action_item" placeholder="Action item → task" />
               <Button type="submit" disabled={pending}>
-                Schedule
+                Schedule & publish
               </Button>
             </form>
           ) : null}
@@ -482,6 +483,14 @@ export function FieldControlClient({
               <li key={m.id} className="border-b py-2">
                 {m.title} · {m.meeting_at}
                 <div className="text-muted-foreground text-xs">{m.notes}</div>
+                {m.action_item ? (
+                  <div className="text-xs">
+                    Action → task: {m.action_item}
+                    {m.action_task_id
+                      ? ` (${m.action_task_id.slice(0, 8)})`
+                      : ""}
+                  </div>
+                ) : null}
               </li>
             ))}
           </ul>

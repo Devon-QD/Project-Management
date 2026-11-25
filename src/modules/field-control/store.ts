@@ -94,6 +94,8 @@ export type Meeting = {
   title: string;
   meeting_at: string;
   notes: string;
+  action_item: string | null;
+  action_task_id: string | null;
   deleted_at: string | null;
 };
 
@@ -327,11 +329,19 @@ export function createMeeting(input: {
   title: string;
   meeting_at: string;
   notes: string;
+  action_item?: string | null;
+  action_task_id?: string | null;
 }) {
   const row: Meeting = {
     id: randomUUID(),
     deleted_at: null,
-    ...input,
+    action_item: input.action_item ?? null,
+    action_task_id: input.action_task_id ?? null,
+    org_id: input.org_id,
+    project_id: input.project_id,
+    title: input.title,
+    meeting_at: input.meeting_at,
+    notes: input.notes,
   };
   meetings.push(row);
   return row;

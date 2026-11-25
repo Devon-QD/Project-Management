@@ -42,6 +42,7 @@ import {
   restoreDocument,
   softDeleteDocument,
 } from "@/modules/documents/store";
+import { createTask } from "@/modules/tasks/store";
 
 function boot() {
   ensureDemoSeed();
@@ -332,13 +333,44 @@ export async function createMeetingAction(formData: FormData) {
   const title = String(formData.get("title") ?? "").trim();
   const meeting_at = String(formData.get("meeting_at") ?? new Date().toISOString());
   const notes = String(formData.get("notes") ?? "");
+  const action_item = String(formData.get("action_item") ?? "").trim();
   if (!title) return { ok: false as const, error: "Invalid" };
+  let action_task_id: string | null = null;
+  if (action_item) {
+    const task = createTask({
+      org_id: session.org_id,
+      project_id: DEMO_PROJECT_ID,
+      title: action_item,
+      description: `From meeting: ${title}`,
+      priority: "high",
+    });
+    action_task_id = task.id;
+    await emitEvent({
+      session,
+      org_id: session.org_id,
+      event_key: "meeting.action_assigned",
+      entity_type: "meeting",
+      entity_id: task.id,
+      project_id: DEMO_PROJECT_ID,
+      payload: { action_item },
+    });
+  }
   const row = createMeeting({
     org_id: session.org_id,
     project_id: DEMO_PROJECT_ID,
     title,
     meeting_at,
     notes,
+    action_item: action_item || null,
+    action_task_id,
+  });
+  await emitEvent({
+    session,
+    org_id: session.org_id,
+    event_key: "meeting.minutes_published",
+    entity_type: "meeting",
+    entity_id: row.id,
+    project_id: row.project_id,
   });
   return { ok: true as const, row };
 }
