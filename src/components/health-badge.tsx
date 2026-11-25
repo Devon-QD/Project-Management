@@ -21,15 +21,12 @@ export function HealthBadge({ health, className }: HealthBadgeProps) {
   return (
     <span
       className={cn(
-        "dark:bg-card inline-flex items-center gap-1.5 rounded-full border border-transparent bg-white/90 px-2.5 py-0.5 text-xs font-semibold",
+        "bg-card text-foreground inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold",
         className
       )}
-      style={{
-        color: meta.color,
-        boxShadow: `inset 0 0 0 1px ${meta.color}33`,
-      }}
+      style={{ borderColor: meta.color }}
     >
-      <Icon className="size-3.5" aria-hidden />
+      <Icon className="size-3.5" style={{ color: meta.color }} aria-hidden />
       <span>{meta.label}</span>
     </span>
   );

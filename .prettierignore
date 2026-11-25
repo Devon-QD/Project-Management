@@ -8,3 +8,9 @@ public
 .env.*
 !.env.example
 supabase/.temp
+supabase/config.jsonc
+docs/SPEC.md
+.lighthouseci
+playwright-report
+test-results
+coverage

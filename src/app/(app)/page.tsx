@@ -14,7 +14,7 @@ export default function PortfolioPage() {
     <div className="space-y-8 p-6">
       <PageHeader
         title="Portfolio"
-        description={`${APP_NAME} foundation shell — design system Phase 0.3. Base ${BASE_CURRENCY} · ${TIMEZONE}.`}
+        description={`${APP_NAME} foundation shell — foundation Phase 0.4. Base ${BASE_CURRENCY} · ${TIMEZONE}.`}
         actions={
           <Button type="button" disabled>
             Create project

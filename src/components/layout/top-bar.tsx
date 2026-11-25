@@ -3,7 +3,6 @@
 import { Bell, Menu, Moon, Search, Sun } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { useThemeToggle } from "@/hooks/use-theme-toggle";
 import { cn } from "@/lib/utils";
 
@@ -37,19 +36,11 @@ export function TopBar({ onMenuClick, onSearchClick, className }: TopBarProps) {
       <button
         type="button"
         onClick={onSearchClick}
-        className="relative hidden min-w-0 flex-1 md:block md:max-w-md"
+        className="border-input bg-canvas text-muted-foreground relative hidden h-8 min-w-0 flex-1 items-center rounded-lg border px-3 text-left text-sm md:flex md:max-w-md"
         aria-label="Open command palette"
       >
-        <Search
-          className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2"
-          aria-hidden
-        />
-        <Input
-          readOnly
-          tabIndex={-1}
-          placeholder="Search or jump… (Ctrl+K)"
-          className="bg-canvas cursor-pointer pl-9"
-        />
+        <Search className="mr-2 size-4 shrink-0" aria-hidden />
+        <span className="truncate">Search or jump… (Ctrl+K)</span>
       </button>
 
       <div className="ml-auto flex items-center gap-1">
