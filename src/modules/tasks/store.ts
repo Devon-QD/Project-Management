@@ -111,7 +111,10 @@ export function updateTask(
   if (expectedVersion != null && task.version !== expectedVersion) {
     return { ok: false, error: "conflict", task };
   }
-  Object.assign(task, patch, {
+  const cleaned = Object.fromEntries(
+    Object.entries(patch).filter(([, v]) => v !== undefined)
+  ) as Partial<Task>;
+  Object.assign(task, cleaned, {
     version: task.version + 1,
     updated_at: new Date().toISOString(),
   });
