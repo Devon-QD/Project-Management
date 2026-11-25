@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -37,12 +38,13 @@ type ProfileMenuProps = {
 
 export function ProfileMenu({ user, controlClass }: ProfileMenuProps) {
   const { mounted, theme, toggle } = useThemeToggle();
+  const [menuOpen, setMenuOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const isDark = mounted && theme === "dark";
 
   return (
     <>
-      <DropdownMenu>
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger
           render={
             <Button
@@ -51,26 +53,35 @@ export function ProfileMenu({ user, controlClass }: ProfileMenuProps) {
               size="icon"
               className={cn(controlClass, "rounded-full")}
               aria-label="Account menu"
-            >
-              <Avatar size="sm" className="size-8">
-                <AvatarFallback className="bg-secondary text-secondary-foreground text-xs font-medium">
-                  {initials(user.fullName)}
-                </AvatarFallback>
-              </Avatar>
-            </Button>
+            />
           }
-        />
+        >
+          <Avatar size="sm" className="size-8">
+            <AvatarFallback className="bg-secondary text-secondary-foreground text-xs font-medium">
+              {initials(user.fullName)}
+            </AvatarFallback>
+          </Avatar>
+        </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-56">
-          <DropdownMenuLabel className="font-normal">
-            <div className="flex flex-col gap-0.5">
-              <span className="text-foreground text-sm font-medium">
-                {user.fullName}
-              </span>
-              <span className="text-muted-foreground text-xs">{user.email}</span>
-            </div>
-          </DropdownMenuLabel>
+          {/* GroupLabel requires Menu.Group — Base UI error #31 without it */}
+          <DropdownMenuGroup>
+            <DropdownMenuLabel className="font-normal">
+              <div className="flex flex-col gap-0.5">
+                <span className="text-foreground text-sm font-medium">
+                  {user.fullName}
+                </span>
+                <span className="text-muted-foreground text-xs">
+                  {user.email}
+                </span>
+              </div>
+            </DropdownMenuLabel>
+          </DropdownMenuGroup>
           <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={toggle}>
+          <DropdownMenuItem
+            onClick={() => {
+              toggle();
+            }}
+          >
             {isDark ? (
               <Sun className="size-4" aria-hidden />
             ) : (
@@ -81,7 +92,12 @@ export function ProfileMenu({ user, controlClass }: ProfileMenuProps) {
               {isDark ? "Dark" : "Light"}
             </span>
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => setPasswordOpen(true)}>
+          <DropdownMenuItem
+            onClick={() => {
+              setMenuOpen(false);
+              setPasswordOpen(true);
+            }}
+          >
             <KeyRound className="size-4" aria-hidden />
             Change password
           </DropdownMenuItem>
