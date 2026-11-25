@@ -56,7 +56,7 @@ export function ProjectWizard({ templates, fieldDefs, clients }: Props) {
             setError(res.error);
             return;
           }
-          router.push(`/projects/${res.project.id}`);
+          router.push(`/projects/${res.project.id}/dashboard`);
         })
       }
     >
