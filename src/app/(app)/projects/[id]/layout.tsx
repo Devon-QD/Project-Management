@@ -25,6 +25,7 @@ export default async function ProjectWorkspaceLayout({ children, params }: Props
     { href: `/projects/${id}/schedule`, label: "Schedule" },
     { href: `/projects/${id}/team`, label: "Team" },
     { href: `/projects/${id}/budget`, label: "Budget" },
+    { href: `/projects/${id}/cost`, label: "Cost" },
   ];
 
   return (
