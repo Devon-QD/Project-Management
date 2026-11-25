@@ -120,6 +120,8 @@ export function UsersAdminClient({
       );
       // Refresh AppShell layout so profile initials / top bar pick up session.
       router.refresh();
+      // Soft navigation can leave client shell props sticky — force a second tick.
+      queueMicrotask(() => router.refresh());
     });
   }
 

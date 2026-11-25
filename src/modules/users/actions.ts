@@ -151,7 +151,7 @@ export async function updateUserNameAction(userId: string, full_name: string) {
   const name = result.user.full_name;
   renameProjectMemberDisplayNames(userId, name);
   renameUserDisplayNamesInTasks(userId, name);
-  const sessionSynced = await syncSessionFullName(userId, name);
+  const sessionSynced = await syncSessionFullName(userId, name, session);
 
   await logAudit({
     session,

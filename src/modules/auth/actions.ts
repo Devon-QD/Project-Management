@@ -49,18 +49,20 @@ export const getSession = cache(async (): Promise<SessionPayload | null> => {
 /**
  * When an admin renames the signed-in user, refresh the session cookie so the
  * AppShell profile badge initials/name update without a re-login.
- * Returns whether the current session was rewritten.
+ * Prefer passing the already-loaded action session to avoid React cache() staleness.
  */
 export async function syncSessionFullName(
   userId: string,
-  full_name: string
+  full_name: string,
+  session?: SessionPayload | null
 ): Promise<boolean> {
-  // Read cookie directly — avoid React cache() returning a stale pre-rename session.
-  const jar = await cookies();
-  const session = await verifySession(jar.get(SESSION_COOKIE)?.value);
-  if (!session || session.sub !== userId) return false;
-  if (session.full_name === full_name) return true;
-  await setSessionCookie({ ...session, full_name });
+  const active =
+    session ??
+    // Read cookie directly — avoid React cache() returning a stale pre-rename session.
+    (await verifySession((await cookies()).get(SESSION_COOKIE)?.value));
+  if (!active || active.sub !== userId) return false;
+  if (active.full_name === full_name) return true;
+  await setSessionCookie({ ...active, full_name });
   return true;
 }
 
