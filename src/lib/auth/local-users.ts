@@ -103,11 +103,38 @@ export const LOCAL_USERS: LocalUser[] = [
 const runtimeUsers = new Map(LOCAL_USERS.map((u) => [u.email.toLowerCase(), { ...u }]));
 
 export function getLocalUser(email: string) {
-  return runtimeUsers.get(email.toLowerCase()) ?? null;
+  const user = runtimeUsers.get(email.toLowerCase()) ?? null;
+  if (user?.locked_until && user.locked_until <= Date.now()) {
+    user.locked_until = null;
+    user.failed_login_count = 0;
+    if (user.status === "locked") user.status = "active";
+    runtimeUsers.set(user.email.toLowerCase(), user);
+  }
+  return user;
 }
 
 export function saveLocalUser(user: LocalUser) {
   runtimeUsers.set(user.email.toLowerCase(), user);
+}
+
+export function unlockLocalUser(email: string) {
+  const user = runtimeUsers.get(email.trim().toLowerCase());
+  if (!user) return null;
+  user.failed_login_count = 0;
+  user.locked_until = null;
+  if (user.status === "locked") user.status = "active";
+  runtimeUsers.set(user.email.toLowerCase(), user);
+  return user;
+}
+
+/** Clear lockouts for all seeded/demo users (local recovery). */
+export function unlockAllLocalUsers() {
+  for (const user of runtimeUsers.values()) {
+    user.failed_login_count = 0;
+    user.locked_until = null;
+    if (user.status === "locked") user.status = "active";
+  }
+  return listLocalUsers().length;
 }
 
 export function listLocalUsers() {

@@ -14,6 +14,7 @@ import {
   listRolesWithPermissions,
   listUsers,
   setUserStatus,
+  unlockUserByEmail,
   updateUserRole,
 } from "@/modules/users/store";
 
@@ -148,6 +149,23 @@ export async function setStatusAction(
     after_data: { status },
   });
   return { ok: true as const };
+}
+
+export async function unlockUserAction(email: string) {
+  const session = await requireSession();
+  await requirePermission(session, "users.manage");
+  const result = unlockUserByEmail(email);
+  if ("error" in result) return { ok: false as const, error: result.error };
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "status_changed",
+    entity_type: "user",
+    entity_id: result.user.id,
+    entity_label: result.user.email,
+    after_data: { status: "active", unlocked: true },
+  });
+  return { ok: true as const, email: result.user.email };
 }
 
 export async function listRolesAction() {

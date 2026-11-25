@@ -19,6 +19,7 @@ const PUBLIC_PREFIXES = [
   "/api/inngest",
   "/api/v1/health",
   "/api/v1/openapi",
+  "/api/dev/unlock",
   "/manifest.webmanifest",
   "/sw.js",
 ];

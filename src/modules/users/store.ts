@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 
 import { hashPassword } from "@/lib/auth/password";
-import { listLocalUsers, saveLocalUser, type LocalUser } from "@/lib/auth/local-users";
+import {
+  listLocalUsers,
+  saveLocalUser,
+  unlockLocalUser,
+  type LocalUser,
+} from "@/lib/auth/local-users";
 import { DEMO_ORG_ID, SYSTEM_ROLES } from "@/lib/permissions";
 import { ROLE_PERMISSION_MATRIX } from "@/lib/permissions/matrix";
 
@@ -88,6 +93,12 @@ export function setUserStatus(
   }
   saveLocalUser(user);
   return { ok: true, user };
+}
+
+export function unlockUserByEmail(email: string) {
+  const user = unlockLocalUser(email);
+  if (!user) return { error: "Not found" as const };
+  return { ok: true as const, user };
 }
 
 export function listRolesWithPermissions() {
