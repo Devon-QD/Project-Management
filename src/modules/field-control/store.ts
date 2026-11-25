@@ -1,0 +1,359 @@
+import { randomUUID } from "node:crypto";
+
+import { DEMO_ORG_ID } from "@/lib/permissions";
+import { DEMO_PROJECT_ID } from "@/lib/demo/seed";
+
+export type Rfi = {
+  id: string;
+  org_id: string;
+  project_id: string;
+  number: string;
+  subject: string;
+  question: string;
+  status: "open" | "answered" | "closed";
+  answer: string | null;
+  deleted_at: string | null;
+};
+
+export type Submittal = {
+  id: string;
+  org_id: string;
+  project_id: string;
+  number: string;
+  title: string;
+  status: "draft" | "submitted" | "approved" | "rejected";
+  deleted_at: string | null;
+};
+
+export type ChangeOrder = {
+  id: string;
+  org_id: string;
+  project_id: string;
+  number: string;
+  title: string;
+  amount_base: number;
+  status: "draft" | "pending" | "approved" | "rejected";
+  deleted_at: string | null;
+};
+
+export type PunchItem = {
+  id: string;
+  org_id: string;
+  project_id: string;
+  title: string;
+  location: string;
+  status: "open" | "in_progress" | "done";
+  deleted_at: string | null;
+};
+
+export type Inspection = {
+  id: string;
+  org_id: string;
+  project_id: string;
+  title: string;
+  result: "pass" | "fail" | "pending";
+  inspected_at: string;
+  deleted_at: string | null;
+};
+
+export type Meeting = {
+  id: string;
+  org_id: string;
+  project_id: string;
+  title: string;
+  meeting_at: string;
+  notes: string;
+  deleted_at: string | null;
+};
+
+export type Automation = {
+  id: string;
+  org_id: string;
+  name: string;
+  trigger: string;
+  action: string;
+  enabled: boolean;
+  recipe: string;
+};
+
+export type DrawingPin = {
+  id: string;
+  org_id: string;
+  project_id: string;
+  document_id: string | null;
+  x: number;
+  y: number;
+  note: string;
+  deleted_at: string | null;
+};
+
+const rfis: Rfi[] = [];
+const submittals: Submittal[] = [];
+const changes: ChangeOrder[] = [];
+const punch: PunchItem[] = [];
+const inspections: Inspection[] = [];
+const meetings: Meeting[] = [];
+const automations: Automation[] = [
+  {
+    id: randomUUID(),
+    org_id: DEMO_ORG_ID,
+    name: "Late delivery → notify PM",
+    trigger: "delivery.late",
+    action: "notify.project_managers",
+    enabled: true,
+    recipe: "late_delivery_alert",
+  },
+  {
+    id: randomUUID(),
+    org_id: DEMO_ORG_ID,
+    name: "RFI unanswered 5 days → escalate",
+    trigger: "rfi.open_aging",
+    action: "notify.admins",
+    enabled: true,
+    recipe: "rfi_aging",
+  },
+];
+const pins: DrawingPin[] = [];
+
+let rfiN = 1;
+let subN = 1;
+let coN = 1;
+
+export function listRfis(projectId: string) {
+  return rfis.filter((r) => r.project_id === projectId && !r.deleted_at);
+}
+export function createRfi(input: {
+  org_id: string;
+  project_id: string;
+  subject: string;
+  question: string;
+}) {
+  const row: Rfi = {
+    id: randomUUID(),
+    number: `RFI-${String(rfiN++).padStart(3, "0")}`,
+    status: "open",
+    answer: null,
+    deleted_at: null,
+    ...input,
+  };
+  rfis.push(row);
+  return row;
+}
+export function answerRfi(id: string, answer: string) {
+  const r = rfis.find((x) => x.id === id);
+  if (!r) return null;
+  r.answer = answer;
+  r.status = "answered";
+  return r;
+}
+
+export function listSubmittals(projectId: string) {
+  return submittals.filter((s) => s.project_id === projectId && !s.deleted_at);
+}
+export function createSubmittal(input: {
+  org_id: string;
+  project_id: string;
+  title: string;
+}) {
+  const row: Submittal = {
+    id: randomUUID(),
+    number: `SUB-${String(subN++).padStart(3, "0")}`,
+    status: "submitted",
+    deleted_at: null,
+    ...input,
+  };
+  submittals.push(row);
+  return row;
+}
+export function decideSubmittal(id: string, status: "approved" | "rejected") {
+  const s = submittals.find((x) => x.id === id);
+  if (!s) return null;
+  s.status = status;
+  return s;
+}
+
+export function listChangeOrders(projectId: string) {
+  return changes.filter((c) => c.project_id === projectId && !c.deleted_at);
+}
+export function createChangeOrder(input: {
+  org_id: string;
+  project_id: string;
+  title: string;
+  amount_base: number;
+}) {
+  const row: ChangeOrder = {
+    id: randomUUID(),
+    number: `CO-${String(coN++).padStart(3, "0")}`,
+    status: "pending",
+    deleted_at: null,
+    ...input,
+  };
+  changes.push(row);
+  return row;
+}
+export function decideChangeOrder(id: string, status: "approved" | "rejected") {
+  const c = changes.find((x) => x.id === id);
+  if (!c) return null;
+  c.status = status;
+  return c;
+}
+
+export function listPunch(projectId: string) {
+  return punch.filter((p) => p.project_id === projectId && !p.deleted_at);
+}
+export function createPunch(input: {
+  org_id: string;
+  project_id: string;
+  title: string;
+  location: string;
+}) {
+  const row: PunchItem = {
+    id: randomUUID(),
+    status: "open",
+    deleted_at: null,
+    ...input,
+  };
+  punch.push(row);
+  return row;
+}
+export function updatePunchStatus(id: string, status: PunchItem["status"]) {
+  const p = punch.find((x) => x.id === id);
+  if (!p) return null;
+  p.status = status;
+  return p;
+}
+
+export function listInspections(projectId: string) {
+  return inspections.filter((i) => i.project_id === projectId && !i.deleted_at);
+}
+export function createInspection(input: {
+  org_id: string;
+  project_id: string;
+  title: string;
+  result: Inspection["result"];
+}) {
+  const row: Inspection = {
+    id: randomUUID(),
+    inspected_at: new Date().toISOString(),
+    deleted_at: null,
+    ...input,
+  };
+  inspections.push(row);
+  return row;
+}
+
+export function listMeetings(projectId: string) {
+  return meetings.filter((m) => m.project_id === projectId && !m.deleted_at);
+}
+export function createMeeting(input: {
+  org_id: string;
+  project_id: string;
+  title: string;
+  meeting_at: string;
+  notes: string;
+}) {
+  const row: Meeting = {
+    id: randomUUID(),
+    deleted_at: null,
+    ...input,
+  };
+  meetings.push(row);
+  return row;
+}
+
+export function listAutomations() {
+  return automations;
+}
+export function toggleAutomation(id: string) {
+  const a = automations.find((x) => x.id === id);
+  if (!a) return null;
+  a.enabled = !a.enabled;
+  return a;
+}
+export function createAutomation(input: Omit<Automation, "id">) {
+  const row: Automation = { ...input, id: randomUUID() };
+  automations.push(row);
+  return row;
+}
+
+export function listPins(projectId: string) {
+  return pins.filter((p) => p.project_id === projectId && !p.deleted_at);
+}
+export function addPin(input: Omit<DrawingPin, "id" | "deleted_at">) {
+  const row: DrawingPin = { ...input, id: randomUUID(), deleted_at: null };
+  pins.push(row);
+  return row;
+}
+
+type TrashKind =
+  | "rfi"
+  | "submittal"
+  | "change_order"
+  | "punch"
+  | "inspection"
+  | "meeting"
+  | "document"
+  | "pin";
+
+export function softDelete(kind: TrashKind, id: string) {
+  const collections: Record<string, { id: string; deleted_at: string | null }[]> = {
+    rfi: rfis,
+    submittal: submittals,
+    change_order: changes,
+    punch,
+    inspection: inspections,
+    meeting: meetings,
+    pin: pins,
+  };
+  const row = collections[kind]?.find((x) => x.id === id);
+  if (!row) return null;
+  row.deleted_at = new Date().toISOString();
+  return row;
+}
+
+export function listTrash(projectId: string) {
+  return [
+    ...rfis.filter((r) => r.project_id === projectId && r.deleted_at).map((r) => ({ kind: "rfi" as const, id: r.id, label: r.number, deleted_at: r.deleted_at! })),
+    ...submittals.filter((r) => r.project_id === projectId && r.deleted_at).map((r) => ({ kind: "submittal" as const, id: r.id, label: r.number, deleted_at: r.deleted_at! })),
+    ...changes.filter((r) => r.project_id === projectId && r.deleted_at).map((r) => ({ kind: "change_order" as const, id: r.id, label: r.number, deleted_at: r.deleted_at! })),
+    ...punch.filter((r) => r.project_id === projectId && r.deleted_at).map((r) => ({ kind: "punch" as const, id: r.id, label: r.title, deleted_at: r.deleted_at! })),
+    ...inspections.filter((r) => r.project_id === projectId && r.deleted_at).map((r) => ({ kind: "inspection" as const, id: r.id, label: r.title, deleted_at: r.deleted_at! })),
+    ...meetings.filter((r) => r.project_id === projectId && r.deleted_at).map((r) => ({ kind: "meeting" as const, id: r.id, label: r.title, deleted_at: r.deleted_at! })),
+    ...pins.filter((r) => r.project_id === projectId && r.deleted_at).map((r) => ({ kind: "pin" as const, id: r.id, label: r.note, deleted_at: r.deleted_at! })),
+  ];
+}
+
+export function restoreTrash(kind: TrashKind, id: string) {
+  const collections: Record<string, { id: string; deleted_at: string | null }[]> = {
+    rfi: rfis,
+    submittal: submittals,
+    change_order: changes,
+    punch,
+    inspection: inspections,
+    meeting: meetings,
+    pin: pins,
+  };
+  const row = collections[kind]?.find((x) => x.id === id);
+  if (!row) return null;
+  row.deleted_at = null;
+  return row;
+}
+
+export function ensureFieldControlSeed() {
+  if (rfis.length === 0) {
+    createRfi({
+      org_id: DEMO_ORG_ID,
+      project_id: DEMO_PROJECT_ID,
+      subject: "Pile length clarification",
+      question: "Confirm embedment for piles P12–P18.",
+    });
+  }
+  if (punch.length === 0) {
+    createPunch({
+      org_id: DEMO_ORG_ID,
+      project_id: DEMO_PROJECT_ID,
+      title: "Touch-up paint on rail",
+      location: "West berth",
+    });
+  }
+}

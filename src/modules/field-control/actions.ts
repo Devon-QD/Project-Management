@@ -1,0 +1,329 @@
+"use server";
+
+import { z } from "zod";
+
+import { DEMO_PROJECT_ID, ensureDemoSeed } from "@/lib/demo/seed";
+import { logAudit } from "@/lib/audit/log";
+import { emitEvent } from "@/lib/events/emit";
+import { requirePermission } from "@/lib/permissions/check";
+import { requireSession } from "@/modules/auth/actions";
+import {
+  addPin,
+  answerRfi,
+  createAutomation,
+  createChangeOrder,
+  createInspection,
+  createMeeting,
+  createPunch,
+  createRfi,
+  createSubmittal,
+  decideChangeOrder,
+  decideSubmittal,
+  ensureFieldControlSeed,
+  listAutomations,
+  listChangeOrders,
+  listInspections,
+  listMeetings,
+  listPins,
+  listPunch,
+  listRfis,
+  listSubmittals,
+  listTrash,
+  restoreTrash,
+  softDelete,
+  toggleAutomation,
+  updatePunchStatus,
+} from "@/modules/field-control/store";
+import {
+  listDeletedDocuments,
+  restoreDocument,
+  softDeleteDocument,
+} from "@/modules/documents/store";
+
+function boot() {
+  ensureDemoSeed();
+  ensureFieldControlSeed();
+}
+
+export async function fieldControlBundleAction(projectId?: string) {
+  const session = await requireSession();
+  boot();
+  const pid = projectId ?? DEMO_PROJECT_ID;
+  await requirePermission(session, "projects.view");
+  return {
+    rfis: listRfis(pid),
+    submittals: listSubmittals(pid),
+    changeOrders: listChangeOrders(pid),
+    punch: listPunch(pid),
+    inspections: listInspections(pid),
+    meetings: listMeetings(pid),
+    automations: listAutomations(),
+    pins: listPins(pid),
+    trash: [
+      ...listTrash(pid),
+      ...listDeletedDocuments(pid).map((d) => ({
+        kind: "document" as const,
+        id: d.id,
+        label: d.title,
+        deleted_at: d.deleted_at!,
+      })),
+    ],
+  };
+}
+
+export async function createRfiAction(formData: FormData) {
+  const session = await requireSession();
+  await requirePermission(session, "rfis.create");
+  boot();
+  const subject = String(formData.get("subject") ?? "").trim();
+  const question = String(formData.get("question") ?? "").trim();
+  if (!subject || !question) return { ok: false as const, error: "Invalid" };
+  const rfi = createRfi({
+    org_id: session.org_id,
+    project_id: DEMO_PROJECT_ID,
+    subject,
+    question,
+  });
+  await emitEvent({
+    session,
+    org_id: session.org_id,
+    event_key: "rfi.created",
+    entity_type: "rfi",
+    entity_id: rfi.id,
+    project_id: rfi.project_id,
+  });
+  return { ok: true as const, rfi };
+}
+
+export async function answerRfiAction(id: string, answer: string) {
+  const session = await requireSession();
+  await requirePermission(session, "rfis.edit");
+  const rfi = answerRfi(id, answer);
+  if (!rfi) return { ok: false as const, error: "not_found" };
+  return { ok: true as const, rfi };
+}
+
+export async function createSubmittalAction(formData: FormData) {
+  const session = await requireSession();
+  await requirePermission(session, "submittals.create");
+  boot();
+  const title = String(formData.get("title") ?? "").trim();
+  if (!title) return { ok: false as const, error: "Invalid" };
+  const row = createSubmittal({
+    org_id: session.org_id,
+    project_id: DEMO_PROJECT_ID,
+    title,
+  });
+  return { ok: true as const, row };
+}
+
+export async function decideSubmittalAction(
+  id: string,
+  status: "approved" | "rejected"
+) {
+  const session = await requireSession();
+  await requirePermission(session, "submittals.approve");
+  const row = decideSubmittal(id, status);
+  if (!row) return { ok: false as const, error: "not_found" };
+  return { ok: true as const, row };
+}
+
+export async function createChangeOrderAction(formData: FormData) {
+  const session = await requireSession();
+  await requirePermission(session, "change_orders.create");
+  boot();
+  const parsed = z
+    .object({
+      title: z.string().min(1),
+      amount_base: z.coerce.number().nonnegative(),
+    })
+    .safeParse({
+      title: String(formData.get("title") ?? ""),
+      amount_base: formData.get("amount_base"),
+    });
+  if (!parsed.success) return { ok: false as const, error: "Invalid" };
+  const row = createChangeOrder({
+    org_id: session.org_id,
+    project_id: DEMO_PROJECT_ID,
+    ...parsed.data,
+  });
+  return { ok: true as const, row };
+}
+
+export async function decideChangeOrderAction(
+  id: string,
+  status: "approved" | "rejected"
+) {
+  const session = await requireSession();
+  await requirePermission(session, "change_orders.approve");
+  const row = decideChangeOrder(id, status);
+  if (!row) return { ok: false as const, error: "not_found" };
+  return { ok: true as const, row };
+}
+
+export async function createPunchAction(formData: FormData) {
+  const session = await requireSession();
+  await requirePermission(session, "punch.create");
+  boot();
+  const title = String(formData.get("title") ?? "").trim();
+  const location = String(formData.get("location") ?? "").trim();
+  if (!title) return { ok: false as const, error: "Invalid" };
+  const row = createPunch({
+    org_id: session.org_id,
+    project_id: DEMO_PROJECT_ID,
+    title,
+    location: location || "Site",
+  });
+  return { ok: true as const, row };
+}
+
+export async function updatePunchAction(
+  id: string,
+  status: "open" | "in_progress" | "done"
+) {
+  const session = await requireSession();
+  await requirePermission(session, "punch.edit");
+  const row = updatePunchStatus(id, status);
+  if (!row) return { ok: false as const, error: "not_found" };
+  return { ok: true as const, row };
+}
+
+export async function createInspectionAction(formData: FormData) {
+  const session = await requireSession();
+  await requirePermission(session, "field.create");
+  boot();
+  const title = String(formData.get("title") ?? "").trim();
+  const result = String(formData.get("result") ?? "pending") as
+    | "pass"
+    | "fail"
+    | "pending";
+  if (!title) return { ok: false as const, error: "Invalid" };
+  const row = createInspection({
+    org_id: session.org_id,
+    project_id: DEMO_PROJECT_ID,
+    title,
+    result,
+  });
+  return { ok: true as const, row };
+}
+
+export async function createMeetingAction(formData: FormData) {
+  const session = await requireSession();
+  await requirePermission(session, "meetings.create");
+  boot();
+  const title = String(formData.get("title") ?? "").trim();
+  const meeting_at = String(formData.get("meeting_at") ?? new Date().toISOString());
+  const notes = String(formData.get("notes") ?? "");
+  if (!title) return { ok: false as const, error: "Invalid" };
+  const row = createMeeting({
+    org_id: session.org_id,
+    project_id: DEMO_PROJECT_ID,
+    title,
+    meeting_at,
+    notes,
+  });
+  return { ok: true as const, row };
+}
+
+export async function toggleAutomationAction(id: string) {
+  const session = await requireSession();
+  await requirePermission(session, "automations.edit");
+  const row = toggleAutomation(id);
+  if (!row) return { ok: false as const, error: "not_found" };
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "update",
+    entity_type: "automation",
+    entity_id: row.id,
+    entity_label: row.name,
+    after_data: { enabled: row.enabled },
+  });
+  return { ok: true as const, row };
+}
+
+export async function createAutomationAction(formData: FormData) {
+  const session = await requireSession();
+  await requirePermission(session, "automations.create");
+  const name = String(formData.get("name") ?? "").trim();
+  const trigger = String(formData.get("trigger") ?? "").trim();
+  const action = String(formData.get("action") ?? "").trim();
+  if (!name || !trigger || !action) return { ok: false as const, error: "Invalid" };
+  const row = createAutomation({
+    org_id: session.org_id,
+    name,
+    trigger,
+    action,
+    enabled: true,
+    recipe: "custom",
+  });
+  return { ok: true as const, row };
+}
+
+export async function addPinAction(formData: FormData) {
+  const session = await requireSession();
+  await requirePermission(session, "documents.edit");
+  boot();
+  const note = String(formData.get("note") ?? "").trim();
+  const x = Number(formData.get("x") ?? 50);
+  const y = Number(formData.get("y") ?? 50);
+  if (!note) return { ok: false as const, error: "Invalid" };
+  const row = addPin({
+    org_id: session.org_id,
+    project_id: DEMO_PROJECT_ID,
+    document_id: null,
+    x,
+    y,
+    note,
+  });
+  return { ok: true as const, row };
+}
+
+export async function softDeleteAction(
+  kind:
+    | "rfi"
+    | "submittal"
+    | "change_order"
+    | "punch"
+    | "inspection"
+    | "meeting"
+    | "document"
+    | "pin",
+  id: string
+) {
+  const session = await requireSession();
+  await requirePermission(session, "projects.edit");
+  if (kind === "document") {
+    softDeleteDocument(id);
+  } else {
+    softDelete(kind, id);
+  }
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "delete",
+    entity_type: kind,
+    entity_id: id,
+    project_id: DEMO_PROJECT_ID,
+  });
+  return { ok: true as const };
+}
+
+export async function restoreTrashAction(
+  kind:
+    | "rfi"
+    | "submittal"
+    | "change_order"
+    | "punch"
+    | "inspection"
+    | "meeting"
+    | "document"
+    | "pin",
+  id: string
+) {
+  const session = await requireSession();
+  await requirePermission(session, "projects.edit");
+  if (kind === "document") restoreDocument(id);
+  else restoreTrash(kind, id);
+  return { ok: true as const };
+}
