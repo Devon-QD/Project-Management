@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 
+import { DEFAULT_AUTH_POLICY } from "@/lib/auth/constants";
 import { logAudit } from "@/lib/audit/log";
 import { emitEvent } from "@/lib/events/emit";
 import { queueEmail } from "@/lib/email/send";
@@ -10,11 +11,15 @@ import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import {
   bulkInvite,
+  DEFAULT_LOCAL_PASSWORD,
   inviteUser,
   listRolesWithPermissions,
   listUsers,
+  resetUserPasswordToDefault,
+  setUserPassword,
   setUserStatus,
   unlockUserByEmail,
+  updateUserFullName,
   updateUserRole,
 } from "@/modules/users/store";
 
@@ -129,6 +134,85 @@ export async function changeRoleAction(userId: string, role_name: string) {
     after_data: { role: role_name },
   });
   return { ok: true as const };
+}
+
+export async function updateUserNameAction(userId: string, full_name: string) {
+  const session = await requireSession();
+  await requirePermission(session, "users.edit");
+  const result = updateUserFullName(userId, full_name);
+  if ("error" in result) return { ok: false as const, error: result.error };
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "name_changed",
+    entity_type: "user",
+    entity_id: userId,
+    entity_label: result.user.email,
+    after_data: { full_name: result.user.full_name },
+  });
+  return {
+    ok: true as const,
+    full_name: result.user.full_name,
+  };
+}
+
+export async function setUserPasswordAction(
+  userId: string,
+  newPassword: string,
+  confirmPassword: string
+) {
+  const session = await requireSession();
+  await requirePermission(session, "users.manage");
+
+  const minLen = DEFAULT_AUTH_POLICY.password_min_length;
+  if (newPassword.length < minLen) {
+    return {
+      ok: false as const,
+      error: `Password must be at least ${minLen} characters.`,
+    };
+  }
+  if (newPassword !== confirmPassword) {
+    return {
+      ok: false as const,
+      error: "New password and confirmation do not match.",
+    };
+  }
+
+  const result = setUserPassword(userId, newPassword);
+  if ("error" in result) return { ok: false as const, error: result.error };
+
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "password_set",
+    entity_type: "user",
+    entity_id: userId,
+    entity_label: result.user.email,
+    after_data: { by_admin: true },
+  });
+  return { ok: true as const, email: result.user.email };
+}
+
+export async function resetUserPasswordAction(userId: string) {
+  const session = await requireSession();
+  await requirePermission(session, "users.manage");
+  const result = resetUserPasswordToDefault(userId);
+  if ("error" in result) return { ok: false as const, error: result.error };
+
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "password_reset",
+    entity_type: "user",
+    entity_id: userId,
+    entity_label: result.user.email,
+    after_data: { to_default: true },
+  });
+  return {
+    ok: true as const,
+    email: result.user.email,
+    defaultPassword: DEFAULT_LOCAL_PASSWORD,
+  };
 }
 
 export async function setStatusAction(

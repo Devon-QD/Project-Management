@@ -1,26 +1,35 @@
 import { PageHeader } from "@/components/page-header";
+import { PageShell } from "@/components/page-shell";
+import { hasPermission } from "@/lib/permissions/check";
 import { SYSTEM_ROLES } from "@/lib/permissions";
-import { requirePermission } from "@/lib/permissions/check";
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { requireSession } from "@/modules/auth/actions";
 import { listUsersAction } from "@/modules/users/actions";
 import { UsersAdminClient } from "@/modules/users/users-admin-client";
 
 export default async function AdminUsersPage() {
   const session = await requireSession();
-  await requirePermission(session, "users.view");
+  await requirePermissionOrRedirect(session, "users.view", "/settings");
   const users = await listUsersAction();
 
   return (
-    <div className="flex flex-col gap-6 p-6">
+    <PageShell>
       <PageHeader
         title="Users"
-        description="Invite, manage roles, and unlock accounts."
+        description="Invite, edit names, manage roles, and set or reset passwords."
+        backHref="/settings"
+        crumbs={[
+          { label: "Settings", href: "/settings" },
+          { label: "Users" },
+        ]}
       />
       <UsersAdminClient
         initialUsers={users}
         roles={[...SYSTEM_ROLES]}
-        canManage={session.role_name === "Admin"}
+        canInvite={hasPermission(session, "users.create")}
+        canEdit={hasPermission(session, "users.edit")}
+        canManage={hasPermission(session, "users.manage")}
       />
-    </div>
+    </PageShell>
   );
 }

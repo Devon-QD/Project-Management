@@ -71,18 +71,21 @@
   --spacing-6: 1.5rem;
   --spacing-8: 2rem;
   --spacing-12: 3rem;
+  /* SPEC §6.6 motion — Tailwind duration-motion / ease-motion */
+  --duration-motion: var(--motion-duration);
+  --ease-motion: var(--motion-ease);
 }
 
 :root {
-  /* Brand — Hi-Vis Orange · Steel Navy · Caution Yellow · Blueprint Blue · Concrete */
+  /* Brand — professional teal-green accent (not neon) · Concrete canvas · Caution Yellow */
   --background: #f3f4f6;
   --foreground: #1b2635;
   --card: #ffffff;
   --card-foreground: #1b2635;
   --popover: #ffffff;
   --popover-foreground: #1b2635;
-  --primary: #c2410c;
-  --brand: #f26b1d;
+  --primary: #0f766e;
+  --brand: #0d9488;
   --primary-foreground: #ffffff;
   --secondary: #1b2635;
   --secondary-foreground: #ffffff;
@@ -93,23 +96,24 @@
   --destructive: #dc2626;
   --border: #d1d5db;
   --input: #d1d5db;
-  --ring: #f26b1d;
+  --ring: #0f766e;
   --canvas: #f3f4f6;
   --info: #2563eb;
-  --chart-1: #f26b1d;
+  --chart-1: #0d9488;
   --chart-2: #2563eb;
   --chart-3: #16a34a;
   --chart-4: #ffc21a;
   --chart-5: #7c3aed;
   --radius: 0.625rem;
-  --sidebar: #1b2635;
-  --sidebar-foreground: #f3f4f6;
-  --sidebar-primary: #f26b1d;
+  /* Frosted float sidebar — tip feel: solid white fallback; transparency via .pm-sidebar */
+  --sidebar: #ffffff;
+  --sidebar-foreground: #1b2635;
+  --sidebar-primary: #0f766e;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #243447;
-  --sidebar-accent-foreground: #f3f4f6;
-  --sidebar-border: #2d3d52;
-  --sidebar-ring: #f26b1d;
+  --sidebar-accent: #f0fdfa;
+  --sidebar-accent-foreground: #134e4a;
+  --sidebar-border: #d1d5db;
+  --sidebar-ring: #0f766e;
 
   /* Status (§6.2) — identical everywhere */
   --status-not-started: #94a3b8;
@@ -125,38 +129,55 @@
   --health-on-track: #16a34a;
   --health-at-risk: #f26b1d;
   --health-delayed: #dc2626;
+
+  /* Motion (§6.6) — 150–200ms ease-out for hover / drawer / menu */
+  --motion-duration: 180ms;
+  --motion-ease: ease-out;
+
+  /* Soft grey elevation — no colored glow (zinc/neutral) */
+  --elevation-float: 0 1px 2px rgba(24, 24, 27, 0.06),
+    0 8px 24px rgba(24, 24, 27, 0.08);
+  --elevation-float-hover: 0 2px 4px rgba(24, 24, 27, 0.1),
+    0 14px 32px rgba(24, 24, 27, 0.14);
 }
 
 .dark {
-  --background: #0f1419;
-  --foreground: #f3f4f6;
-  --card: #1b2635;
-  --card-foreground: #f3f4f6;
-  --popover: #1b2635;
-  --popover-foreground: #f3f4f6;
+  /* Neutral zinc surfaces — no steel-navy / blue cast */
+  --background: #09090b;
+  --foreground: #fafafa;
+  --card: #18181b;
+  --card-foreground: #fafafa;
+  --popover: #18181b;
+  --popover-foreground: #fafafa;
   --primary: #c2410c;
   --brand: #f26b1d;
   --primary-foreground: #ffffff;
-  --secondary: #243447;
-  --secondary-foreground: #f3f4f6;
-  --muted: #243447;
-  --muted-foreground: #94a3b8;
+  --secondary: #27272a;
+  --secondary-foreground: #fafafa;
+  --muted: #27272a;
+  --muted-foreground: #a1a1aa;
   --accent: #ffc21a;
-  --accent-foreground: #1b2635;
+  --accent-foreground: #18181b;
   --destructive: #ef4444;
-  --border: #2d3d52;
-  --input: #2d3d52;
+  --border: #3f3f46;
+  --input: #3f3f46;
   --ring: #f26b1d;
-  --canvas: #0f1419;
+  --canvas: #09090b;
   --info: #3b82f6;
-  --sidebar: #0a0e14;
-  --sidebar-foreground: #f3f4f6;
-  --sidebar-primary: #f26b1d;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #1b2635;
-  --sidebar-accent-foreground: #f3f4f6;
-  --sidebar-border: #1b2635;
-  --sidebar-ring: #f26b1d;
+  /* Dark sidebar stays neutral grey (no green / orange cast) */
+  --sidebar: #18181b;
+  --sidebar-foreground: #fafafa;
+  --sidebar-primary: #71717a;
+  --sidebar-primary-foreground: #fafafa;
+  --sidebar-accent: #27272a;
+  --sidebar-accent-foreground: #fafafa;
+  --sidebar-border: #3f3f46;
+  --sidebar-ring: #71717a;
+
+  --elevation-float: 0 1px 2px rgba(0, 0, 0, 0.35),
+    0 10px 28px rgba(0, 0, 0, 0.45);
+  --elevation-float-hover: 0 2px 6px rgba(0, 0, 0, 0.4),
+    0 16px 36px rgba(0, 0, 0, 0.55);
 }
 
 @layer base {
@@ -198,10 +219,28 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* Sidebar / nav / palette — color + surface soft hover */
   .motion-safe {
     transition-property:
       color, background-color, border-color, opacity, transform, box-shadow;
-    transition-duration: 180ms;
-    transition-timing-function: ease-out;
+    transition-duration: var(--motion-duration);
+    transition-timing-function: var(--motion-ease);
+  }
+
+  /* Cards / tiles — lift + soft grey shadow (pair with hover:-translate-y-* etc.) */
+  .soft-hover {
+    transition-property: transform, box-shadow, background-color, border-color;
+    transition-duration: var(--motion-duration);
+    transition-timing-function: var(--motion-ease);
+  }
+
+  /* Float surfaces — theme-aware grey elevation (overrides Tailwind shadow literals) */
+  .panel-float {
+    box-shadow: var(--elevation-float);
+  }
+
+  /* Elevate only float cards (paired with .soft-hover for timing) — grey shadow, no glow */
+  .panel-float-hover:hover {
+    box-shadow: var(--elevation-float-hover);
   }
 }

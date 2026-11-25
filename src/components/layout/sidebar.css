@@ -1,0 +1,92 @@
+/* Frosted floating sidebar + soft Win11 / Monday nav motion
+ * Tip feel (f5f8a6e): subtle translucent frost — not heavy teal wash, not opaque white.
+ */
+
+.pm-sidebar {
+  background: color-mix(in srgb, var(--sidebar) 78%, transparent);
+  backdrop-filter: blur(20px) saturate(1.15);
+  -webkit-backdrop-filter: blur(20px) saturate(1.15);
+  box-shadow: var(--elevation-float);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .pm-sidebar {
+    background: var(--sidebar);
+  }
+}
+
+.dark .pm-sidebar {
+  /* Dark stays neutral grey frost — no green cast (prefs) */
+  background: color-mix(in srgb, var(--sidebar) 78%, transparent);
+  backdrop-filter: blur(20px) saturate(1.15);
+  -webkit-backdrop-filter: blur(20px) saturate(1.15);
+  border-color: var(--sidebar-border);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .dark .pm-sidebar {
+    background: var(--sidebar);
+  }
+}
+
+.pm-sidebar-link {
+  transition:
+    transform 180ms ease-out,
+    opacity 180ms ease-out,
+    background-color 180ms ease-out,
+    color 180ms ease-out;
+  opacity: 0.88;
+}
+
+.pm-sidebar-link:hover {
+  opacity: 1;
+  transform: translateX(2px);
+}
+
+.pm-sidebar-link[data-active="true"] {
+  opacity: 1;
+  transform: none;
+}
+
+.pm-sidebar-link:active {
+  opacity: 0.92;
+  transform: translateX(1px) scale(0.985);
+}
+
+.pm-sidebar-link[data-active="true"]:active {
+  transform: scale(0.985);
+}
+
+.pm-sidebar-link__icon {
+  transition: opacity 180ms ease-out, transform 180ms ease-out;
+  opacity: 0.78;
+}
+
+.pm-sidebar-link:hover .pm-sidebar-link__icon,
+.pm-sidebar-link[data-active="true"] .pm-sidebar-link__icon {
+  opacity: 1;
+}
+
+.pm-sidebar-link[data-active="true"] .pm-sidebar-link__icon {
+  transform: scale(1.02);
+}
+
+.pm-sidebar-section-label {
+  letter-spacing: 0.04em;
+  opacity: 0.55;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pm-sidebar-link,
+  .pm-sidebar-link__icon {
+    transition: none;
+  }
+
+  .pm-sidebar-link:hover,
+  .pm-sidebar-link:active,
+  .pm-sidebar-link[data-active="true"],
+  .pm-sidebar-link[data-active="true"]:active,
+  .pm-sidebar-link[data-active="true"] .pm-sidebar-link__icon {
+    transform: none;
+  }
+}

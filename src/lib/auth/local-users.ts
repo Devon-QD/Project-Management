@@ -23,7 +23,8 @@ export { hashPassword };
  * Default demo password: Password123!
  * d3serv@outlook.com uses Password1 (see that entry).
  */
-const PASS = hashPassword("Password123!");
+export const DEFAULT_LOCAL_PASSWORD = "Password123!";
+const PASS = hashPassword(DEFAULT_LOCAL_PASSWORD);
 const PASS_D3SERV = hashPassword("Password1");
 
 export const LOCAL_USERS: LocalUser[] = [
