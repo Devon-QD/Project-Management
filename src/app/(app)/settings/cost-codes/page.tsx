@@ -1,0 +1,41 @@
+import { PageHeader } from "@/components/page-header";
+import { requirePermission } from "@/lib/permissions/check";
+import { requireSession } from "@/modules/auth/actions";
+import { listCostCodesAction } from "@/modules/budget/actions";
+import { CreateCostCodeForm } from "@/modules/budget/create-cost-code-form";
+
+export default async function CostCodesPage() {
+  const session = await requireSession();
+  await requirePermission(session, "budget.view");
+  const codes = await listCostCodesAction();
+
+  return (
+    <div className="flex flex-col gap-6 p-6">
+      <PageHeader
+        title="Cost codes"
+        description="Organisation cost code catalogue for budgets and POs."
+      />
+      {session.role_name === "Admin" || session.role_name === "Project Manager" ? (
+        <CreateCostCodeForm />
+      ) : null}
+      <table className="w-full text-left text-sm">
+        <thead>
+          <tr className="border-b">
+            <th className="py-2 pr-3">Code</th>
+            <th className="py-2 pr-3">Name</th>
+            <th className="py-2 pr-3">Category</th>
+          </tr>
+        </thead>
+        <tbody>
+          {codes.map((c) => (
+            <tr key={c.id} className="border-b">
+              <td className="py-2 pr-3 font-mono text-xs">{c.code}</td>
+              <td className="py-2 pr-3">{c.name}</td>
+              <td className="py-2 pr-3 capitalize">{c.category}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
