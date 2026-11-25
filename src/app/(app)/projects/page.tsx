@@ -1,17 +1,34 @@
 import Link from "next/link";
 
 import { Can } from "@/components/can";
+import { FilterBar } from "@/components/filter-bar";
 import { PageHeader } from "@/components/page-header";
+import { Card } from "@/components/ui/card";
+import { ensureDemoSeed } from "@/lib/demo/seed";
 import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import {
   listProjectsAction,
   listViewsAction,
 } from "@/modules/projects/actions";
+import { PageShell } from "@/components/page-shell";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
+import {
+  dataTableCompactClass,
+  dataTableEmptyClass,
+  dataTableHeadClass,
+  dataTableRowClass,
+  dataTableTdClass,
+  dataTableThClass,
+} from "@/components/data-table-styles";
 
 type Props = { searchParams: Promise<{ status?: string }> };
 
 export default async function ProjectsPage({ searchParams }: Props) {
+  ensureDemoSeed();
   const session = await requireSession();
   await requirePermission(session, "projects.view");
   const { status } = await searchParams;
@@ -21,7 +38,7 @@ export default async function ProjectsPage({ searchParams }: Props) {
   ]);
 
   return (
-    <div className="flex flex-col gap-6 p-6">
+    <PageShell>
       <PageHeader
         title="Projects"
         description="Portfolio list with saved views and templates."
@@ -29,7 +46,7 @@ export default async function ProjectsPage({ searchParams }: Props) {
           <Can permission="projects.create" role={session.role_name}>
             <Link
               href="/projects/new"
-              className="bg-primary text-primary-foreground inline-flex h-8 items-center rounded-lg px-2.5 text-sm font-medium"
+              className="bg-primary text-primary-foreground inline-flex h-8 items-center rounded-md px-2.5 text-sm font-medium"
             >
               New project
             </Link>
@@ -37,7 +54,7 @@ export default async function ProjectsPage({ searchParams }: Props) {
         }
       />
 
-      <div className="flex flex-wrap gap-2 text-sm">
+      <FilterBar>
         <Link
           href="/projects"
           className={!status ? "font-semibold underline" : "text-muted-foreground"}
@@ -57,31 +74,31 @@ export default async function ProjectsPage({ searchParams }: Props) {
             {v.name}
           </Link>
         ))}
-      </div>
+      </FilterBar>
 
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <thead>
-            <tr className="border-b">
-              <th className="py-2 pr-3">Code</th>
-              <th className="py-2 pr-3">Name</th>
-              <th className="py-2 pr-3">Status</th>
-              <th className="py-2 pr-3">Health</th>
-              <th className="py-2 pr-3">Dates</th>
+      <Card dense className="overflow-x-auto">
+        <table className={dataTableCompactClass}>
+          <thead className={dataTableHeadClass}>
+            <tr>
+              <th className={dataTableThClass}>Code</th>
+              <th className={dataTableThClass}>Name</th>
+              <th className={dataTableThClass}>Status</th>
+              <th className={dataTableThClass}>Health</th>
+              <th className={dataTableThClass}>Dates</th>
             </tr>
           </thead>
           <tbody>
             {projects.length === 0 ? (
               <tr>
-                <td colSpan={5} className="text-muted-foreground py-6">
+                <td colSpan={5} className={dataTableEmptyClass}>
                   No projects yet. Create one from a template.
                 </td>
               </tr>
             ) : (
               projects.map((p) => (
-                <tr key={p.id} className="border-b">
-                  <td className="py-2 pr-3 font-mono text-xs">{p.code}</td>
-                  <td className="py-2 pr-3">
+                <tr key={p.id} className={dataTableRowClass}>
+                  <td className={`${dataTableTdClass} font-mono text-xs`}>{p.code}</td>
+                  <td className={dataTableTdClass}>
                     <Link
                       href={`/projects/${p.id}`}
                       className="underline-offset-2 hover:underline"
@@ -89,9 +106,11 @@ export default async function ProjectsPage({ searchParams }: Props) {
                       {p.name}
                     </Link>
                   </td>
-                  <td className="py-2 pr-3 capitalize">{p.status.replace("_", " ")}</td>
-                  <td className="py-2 pr-3 capitalize">{p.health}</td>
-                  <td className="py-2 pr-3 text-xs">
+                  <td className={`${dataTableTdClass} capitalize`}>
+                    {p.status.replace("_", " ")}
+                  </td>
+                  <td className={`${dataTableTdClass} capitalize`}>{p.health}</td>
+                  <td className={`${dataTableTdClass} text-xs`}>
                     {p.start_date ?? "—"} → {p.end_date ?? "—"}
                   </td>
                 </tr>
@@ -99,7 +118,7 @@ export default async function ProjectsPage({ searchParams }: Props) {
             )}
           </tbody>
         </table>
-      </div>
-    </div>
+      </Card>
+    </PageShell>
   );
 }

@@ -1,16 +1,17 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
-import { formFieldClass } from "@/lib/control-styles";
 import { createProjectAction } from "@/modules/projects/actions";
-import type { CustomFieldDef, ProjectTemplate } from "@/modules/projects/store";
+import { BLANK_TEMPLATE_ID } from "@/modules/projects/template-ids";
+import type {
+  CustomFieldDef,
+  ProjectTemplate,
+} from "@/modules/projects/store";
 
 type Client = { id: string; name: string };
 
@@ -20,18 +21,37 @@ type Props = {
   clients: Client[];
 };
 
+const fieldClass = "grid gap-2";
+const nativeControlClass =
+  "border-input bg-background h-9 w-full rounded-md border px-3 text-sm";
+const nativeTextareaClass =
+  "border-input bg-background min-h-24 w-full rounded-md border px-3 py-2 text-sm";
+
 export function ProjectWizard({ templates, fieldDefs, clients }: Props) {
   const router = useRouter();
   const [step, setStep] = useState(1);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  const [templateId, setTemplateId] = useState("");
+  const [starterTasks, setStarterTasks] = useState<string[]>([""]);
+
+  const selectedTemplate = useMemo(
+    () => templates.find((t) => t.id === templateId) ?? null,
+    [templates, templateId]
+  );
+  const isBlank = templateId === BLANK_TEMPLATE_ID;
 
   function goToStep2(form: HTMLFormElement) {
     setError(null);
     const fd = new FormData(form);
-    if (!String(fd.get("template_id") ?? "")) {
+    const id = String(fd.get("template_id") ?? "");
+    if (!id) {
       setError("Pick a template to continue.");
       return;
+    }
+    setTemplateId(id);
+    if (id === BLANK_TEMPLATE_ID && starterTasks.length === 0) {
+      setStarterTasks([""]);
     }
     setStep(2);
   }
@@ -46,6 +66,20 @@ export function ProjectWizard({ templates, fieldDefs, clients }: Props) {
     setStep(3);
   }
 
+  function updateStarterTask(index: number, value: string) {
+    setStarterTasks((rows) => rows.map((t, i) => (i === index ? value : t)));
+  }
+
+  function addStarterTask() {
+    setStarterTasks((rows) => [...rows, ""]);
+  }
+
+  function removeStarterTask(index: number) {
+    setStarterTasks((rows) =>
+      rows.length <= 1 ? [""] : rows.filter((_, i) => i !== index)
+    );
+  }
+
   return (
     <form
       className="flex w-full flex-col gap-6"
@@ -56,6 +90,7 @@ export function ProjectWizard({ templates, fieldDefs, clients }: Props) {
             setError(res.error);
             return;
           }
+          router.refresh();
           router.push(`/projects/${res.project.id}/dashboard`);
         })
       }
@@ -79,11 +114,16 @@ export function ProjectWizard({ templates, fieldDefs, clients }: Props) {
                 name="template_id"
                 value={t.id}
                 required={step === 1}
+                checked={templateId === t.id}
+                onChange={() => setTemplateId(t.id)}
               />
               <span>
                 <span className="block font-medium">{t.name}</span>
                 <span className="text-muted-foreground text-xs">
-                  {t.description} · {t.default_tasks.length} tasks
+                  {t.description}
+                  {t.default_tasks.length
+                    ? ` · ${t.default_tasks.length} tasks`
+                    : " · start empty"}
                 </span>
               </span>
             </label>
@@ -99,31 +139,35 @@ export function ProjectWizard({ templates, fieldDefs, clients }: Props) {
 
       <div className={step === 2 ? "grid gap-4" : "hidden"}>
         <h2 className="text-lg font-semibold">Basics</h2>
-        <div className={formFieldClass}>
+        <div className={fieldClass}>
           <Label htmlFor="name">Project name</Label>
           <Input id="name" name="name" required={step === 2} />
         </div>
-        <div className={formFieldClass}>
+        <div className={fieldClass}>
           <Label htmlFor="code">Code (optional)</Label>
           <Input id="code" name="code" placeholder="PRJ-001" />
         </div>
-        <div className={formFieldClass}>
+        <div className={fieldClass}>
           <Label htmlFor="client_company_id">Client</Label>
-          <Select id="client_company_id" name="client_company_id">
+          <select
+            id="client_company_id"
+            name="client_company_id"
+            className={nativeControlClass}
+          >
             <option value="">—</option>
             {clients.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
               </option>
             ))}
-          </Select>
+          </select>
         </div>
         <div className="grid gap-2 sm:grid-cols-2">
-          <div className={formFieldClass}>
+          <div className={fieldClass}>
             <Label htmlFor="start_date">Start</Label>
             <Input id="start_date" name="start_date" type="date" />
           </div>
-          <div className={formFieldClass}>
+          <div className={fieldClass}>
             <Label htmlFor="end_date">End</Label>
             <Input id="end_date" name="end_date" type="date" />
           </div>
@@ -144,19 +188,61 @@ export function ProjectWizard({ templates, fieldDefs, clients }: Props) {
       <div className={step === 3 ? "grid gap-4" : "hidden"}>
         <h2 className="text-lg font-semibold">Custom fields</h2>
         {fieldDefs.map((f) => (
-          <div key={f.id} className={formFieldClass}>
+          <div key={f.id} className={fieldClass}>
             <Label htmlFor={f.key}>{f.label}</Label>
             <Input id={f.key} name={f.key} />
           </div>
         ))}
-        <div className={formFieldClass}>
+        <div className={fieldClass}>
           <Label htmlFor="description">Description</Label>
-          <Textarea
+          <textarea
             id="description"
             name="description"
-            className="min-h-24"
+            className={nativeTextareaClass}
           />
         </div>
+
+        {isBlank ? (
+          <div className="grid gap-3 rounded-md border p-3">
+            <div>
+              <h3 className="font-medium">Starter tasks</h3>
+              <p className="text-muted-foreground text-xs">
+                Optional. Add as many as you need now — you can add more after
+                create.
+              </p>
+            </div>
+            <div className="grid gap-2">
+              {starterTasks.map((title, index) => (
+                <div key={index} className="flex gap-2">
+                  <Input
+                    name="starter_task"
+                    value={title}
+                    onChange={(e) => updateStarterTask(index, e.target.value)}
+                    placeholder={`Task ${index + 1}`}
+                    aria-label={`Starter task ${index + 1}`}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => removeStarterTask(index)}
+                    disabled={starterTasks.length <= 1 && !title}
+                  >
+                    Remove
+                  </Button>
+                </div>
+              ))}
+            </div>
+            <Button type="button" variant="secondary" onClick={addStarterTask}>
+              Add another task
+            </Button>
+          </div>
+        ) : selectedTemplate ? (
+          <p className="text-muted-foreground text-sm">
+            This template seeds {selectedTemplate.default_tasks.length} tasks.
+            You can add more from the project Tasks page after create.
+          </p>
+        ) : null}
+
         {error ? <p className="text-destructive text-sm">{error}</p> : null}
         <div className="flex gap-2">
           <Button type="button" variant="outline" onClick={() => setStep(2)}>

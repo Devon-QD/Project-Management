@@ -1,0 +1,45 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  _seedProject,
+  createProjectFromWizard,
+  getProject,
+  type Project,
+} from "@/modules/projects/store";
+
+describe("projects store globalThis singleton", () => {
+  it("create and get share the same memory", () => {
+    const { project } = createProjectFromWizard({
+      org_id: "00000000-0000-4000-8000-000000000001",
+      name: "Singleton Probe",
+      creator: { id: "u1", name: "Tester" },
+    });
+    expect(getProject(project.id)?.name).toBe("Singleton Probe");
+  });
+
+  it("seeded id is readable after seed", () => {
+    const id = "00000000-0000-4000-8000-000000000777";
+    if (!getProject(id)) {
+      _seedProject(
+        {
+          id,
+          org_id: "00000000-0000-4000-8000-000000000001",
+          code: "SING-01",
+          name: "Seeded singleton",
+          description: "",
+          status: "active",
+          client_company_id: null,
+          template_id: null,
+          start_date: null,
+          end_date: null,
+          health: "green",
+          custom_fields: {},
+          version: 1,
+          deleted_at: null,
+        } satisfies Project,
+        []
+      );
+    }
+    expect(getProject(id)?.code).toBe("SING-01");
+  });
+});

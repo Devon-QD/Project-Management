@@ -1,8 +1,10 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { logAudit } from "@/lib/audit/log";
+import { ensureDemoSeed } from "@/lib/demo/seed";
 import { emitEvent } from "@/lib/events/emit";
 import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
@@ -11,6 +13,7 @@ import {
   addProjectMember,
   createProjectFromWizard,
   getProject,
+  getTemplate,
   listCustomFieldDefs,
   listProjectMembers,
   listProjects,
@@ -20,6 +23,7 @@ import {
 import { createTasksFromTemplate } from "@/modules/tasks/store";
 
 export async function listProjectsAction(status?: string) {
+  ensureDemoSeed();
   const session = await requireSession();
   await requirePermission(session, "projects.view");
   return listProjects(
@@ -30,6 +34,7 @@ export async function listProjectsAction(status?: string) {
 }
 
 export async function getProjectWorkspaceAction(id: string) {
+  ensureDemoSeed();
   const session = await requireSession();
   await requirePermission(session, "projects.view");
   const project = getProject(id);
@@ -56,6 +61,7 @@ export async function wizardMetaAction() {
 }
 
 export async function createProjectAction(formData: FormData) {
+  ensureDemoSeed();
   const session = await requireSession();
   await requirePermission(session, "projects.create");
 
@@ -87,12 +93,24 @@ export async function createProjectAction(formData: FormData) {
     return { ok: false as const, error: parsed.error.issues[0]?.message ?? "Invalid" };
   }
 
+  const templateId = parsed.data.template_id || null;
+  if (templateId && !getTemplate(templateId)) {
+    return { ok: false as const, error: "Unknown project template." };
+  }
+
+  // Blank / custom wizard sends starter_task fields; keep them after flow absorb.
+  const starterTasks = formData
+    .getAll("starter_task")
+    .map((v) => String(v).trim())
+    .filter(Boolean)
+    .slice(0, 100);
+
   const { project, templateTasks } = createProjectFromWizard({
     org_id: session.org_id,
     name: parsed.data.name,
     code: parsed.data.code || undefined,
     description: parsed.data.description,
-    template_id: parsed.data.template_id || null,
+    template_id: templateId,
     client_company_id: parsed.data.client_company_id || null,
     start_date: parsed.data.start_date || null,
     end_date: parsed.data.end_date || null,
@@ -103,11 +121,15 @@ export async function createProjectAction(formData: FormData) {
     creator: { id: session.sub, name: session.full_name },
   });
 
-  if (templateTasks.length) {
+  const seededTasks = templateTasks.length
+    ? templateTasks
+    : starterTasks.map((title) => ({ title, duration_days: 7 }));
+
+  if (seededTasks.length) {
     createTasksFromTemplate({
       org_id: session.org_id,
       project_id: project.id,
-      tasks: templateTasks,
+      tasks: seededTasks,
       start_date: project.start_date,
     });
   }
@@ -131,6 +153,10 @@ export async function createProjectAction(formData: FormData) {
     project_id: project.id,
     payload: { name: project.name, code: project.code },
   });
+
+  // Portfolio (/) and /projects must re-read the shared in-memory store.
+  revalidatePath("/");
+  revalidatePath("/projects");
 
   return { ok: true as const, project };
 }

@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-
 export type TaskStatus =
   | "todo"
   | "in_progress"
@@ -40,8 +38,35 @@ export type TaskComment = {
   created_at: string;
 };
 
-const tasks: Task[] = [];
-const comments: TaskComment[] = [];
+/**
+ * Share task memory across RSC + server-action bundles (see projects store).
+ */
+type TasksMemory = {
+  tasks: Task[];
+  comments: TaskComment[];
+};
+
+const TASKS_KEY = "__pmTuTasks";
+const TASKS_SYMBOL = Symbol.for("pm-tu.tasks");
+
+type TasksGlobal = typeof globalThis & {
+  [TASKS_KEY]?: TasksMemory;
+  [TASKS_SYMBOL]?: TasksMemory;
+};
+
+function tasksMemory(): TasksMemory {
+  const g = globalThis as TasksGlobal;
+  const existing = g[TASKS_SYMBOL] ?? g[TASKS_KEY];
+  if (existing) {
+    g[TASKS_SYMBOL] = existing;
+    g[TASKS_KEY] = existing;
+    return existing;
+  }
+  const mem: TasksMemory = { tasks: [], comments: [] };
+  g[TASKS_SYMBOL] = mem;
+  g[TASKS_KEY] = mem;
+  return mem;
+}
 
 function addDays(isoDate: string | null, days: number) {
   const base = isoDate ? new Date(isoDate) : new Date();
@@ -55,29 +80,69 @@ export function createTask(input: {
   title: string;
   description?: string;
   priority?: TaskPriority;
+  parent_id?: string | null;
+  start_date?: string | null;
+  end_date?: string | null;
 }) {
+  const parentId = input.parent_id ?? null;
+  if (parentId) {
+    const parent = getTask(parentId);
+    if (!parent || parent.project_id !== input.project_id) {
+      throw new Error("invalid_parent");
+    }
+  }
+  const start =
+    input.start_date ?? new Date().toISOString().slice(0, 10);
+  const end = input.end_date ?? addDays(start, 7);
   const row: Task = {
-    id: randomUUID(),
+    id: crypto.randomUUID(),
     org_id: input.org_id,
     project_id: input.project_id,
-    title: input.title,
+    title: input.title.trim(),
     description: input.description ?? "",
     status: "todo",
     priority: input.priority ?? "medium",
     assignee_id: null,
     assignee_name: null,
-    start_date: new Date().toISOString().slice(0, 10),
-    end_date: addDays(null, 7),
+    start_date: start,
+    end_date: end,
     progress: 0,
-    parent_id: null,
+    parent_id: parentId,
     depends_on: [],
     checklist: [],
     version: 1,
     deleted_at: null,
     updated_at: new Date().toISOString(),
   };
-  tasks.push(row);
+  tasksMemory().tasks.push(row);
   return row;
+}
+
+/** Depth-first WBS order for nested tasks. Orphans (missing parent) stay at root. */
+export function orderTasksTree(
+  rows: Task[]
+): { task: Task; depth: number }[] {
+  const byParent = new Map<string | null, Task[]>();
+  for (const t of rows) {
+    const key = t.parent_id;
+    const list = byParent.get(key) ?? [];
+    list.push(t);
+    byParent.set(key, list);
+  }
+  const out: { task: Task; depth: number }[] = [];
+  const seen = new Set<string>();
+  function walk(parentId: string | null, depth: number) {
+    for (const t of byParent.get(parentId) ?? []) {
+      out.push({ task: t, depth });
+      seen.add(t.id);
+      walk(t.id, depth + 1);
+    }
+  }
+  walk(null, 0);
+  for (const t of rows) {
+    if (!seen.has(t.id)) out.push({ task: t, depth: 0 });
+  }
+  return out;
 }
 
 export function createTasksFromTemplate(input: {
@@ -92,7 +157,7 @@ export function createTasksFromTemplate(input: {
     const start = addDays(input.start_date, cursor);
     const end = addDays(start, t.duration_days);
     const row: Task = {
-      id: randomUUID(),
+      id: crypto.randomUUID(),
       org_id: input.org_id,
       project_id: input.project_id,
       title: t.title,
@@ -113,7 +178,7 @@ export function createTasksFromTemplate(input: {
       deleted_at: null,
       updated_at: new Date().toISOString(),
     };
-    tasks.push(row);
+    tasksMemory().tasks.push(row);
     created.push(row);
     cursor += t.duration_days;
   }
@@ -121,15 +186,19 @@ export function createTasksFromTemplate(input: {
 }
 
 export function listTasks(projectId: string) {
-  return tasks.filter((t) => t.project_id === projectId && !t.deleted_at);
+  return tasksMemory().tasks.filter(
+    (t) => t.project_id === projectId && !t.deleted_at
+  );
 }
 
 export function listAllTasks() {
-  return tasks.filter((t) => !t.deleted_at);
+  return tasksMemory().tasks.filter((t) => !t.deleted_at);
 }
 
 export function getTask(id: string) {
-  return tasks.find((t) => t.id === id && !t.deleted_at) ?? null;
+  return (
+    tasksMemory().tasks.find((t) => t.id === id && !t.deleted_at) ?? null
+  );
 }
 
 export function updateTask(
@@ -163,7 +232,7 @@ export function addComment(input: {
     (m) => m[1]!
   );
   const row: TaskComment = {
-    id: randomUUID(),
+    id: crypto.randomUUID(),
     task_id: input.task_id,
     author_id: input.author_id,
     author_name: input.author_name,
@@ -171,14 +240,14 @@ export function addComment(input: {
     mentions,
     created_at: new Date().toISOString(),
   };
-  comments.push(row);
+  tasksMemory().comments.push(row);
   return row;
 }
 
 export function listComments(taskId: string) {
-  return comments.filter((c) => c.task_id === taskId);
+  return tasksMemory().comments.filter((c) => c.task_id === taskId);
 }
 
 export function _seedTasks(rows: Task[]) {
-  tasks.push(...rows);
+  tasksMemory().tasks.push(...rows);
 }

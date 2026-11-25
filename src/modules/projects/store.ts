@@ -1,4 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { BLANK_TEMPLATE_ID } from "@/modules/projects/template-ids";
+
+export { BLANK_TEMPLATE_ID } from "@/modules/projects/template-ids";
+
 
 import { DEMO_ORG_ID } from "@/lib/permissions";
 
@@ -82,7 +85,23 @@ const TEMPLATES: ProjectTemplate[] = [
       { title: "Paving", duration_days: 14 },
     ],
   },
+  {
+    id: BLANK_TEMPLATE_ID,
+    org_id: DEMO_ORG_ID,
+    name: "Custom / blank",
+    description: "No preset WBS — add your own tasks",
+    default_tasks: [],
+  },
 ];
+
+export function getTemplate(id: string | null | undefined) {
+  if (!id) return null;
+  return TEMPLATES.find((t) => t.id === id) ?? null;
+}
+
+export function isBlankTemplate(id: string | null | undefined) {
+  return id === BLANK_TEMPLATE_ID;
+}
 
 const FIELD_DEFS: CustomFieldDef[] = [
   {
@@ -99,14 +118,49 @@ const FIELD_DEFS: CustomFieldDef[] = [
   },
 ];
 
-const projects: Project[] = [];
-const members: ProjectMember[] = [];
+/**
+ * In-memory demo state must live on globalThis (string + Symbol.for).
+ * Next.js can load this module once for RSC and again for each
+ * "use server" action entry — module-level arrays would fork and
+ * create would land in one bag while portfolio /projects still read
+ * an empty one.
+ */
+type ProjectsMemory = {
+  projects: Project[];
+  members: ProjectMember[];
+  codeSeq: number;
+};
+
+const PROJECTS_KEY = "__pmTuProjects";
+const PROJECTS_SYMBOL = Symbol.for("pm-tu.projects");
+
+type ProjectsGlobal = typeof globalThis & {
+  [PROJECTS_KEY]?: ProjectsMemory;
+  [PROJECTS_SYMBOL]?: ProjectsMemory;
+};
+
+function projectsMemory(): ProjectsMemory {
+  const g = globalThis as ProjectsGlobal;
+  const existing = g[PROJECTS_SYMBOL] ?? g[PROJECTS_KEY];
+  if (existing) {
+    g[PROJECTS_SYMBOL] = existing;
+    g[PROJECTS_KEY] = existing;
+    return existing;
+  }
+  const mem: ProjectsMemory = {
+    projects: [],
+    members: [],
+    codeSeq: 1,
+  };
+  g[PROJECTS_SYMBOL] = mem;
+  g[PROJECTS_KEY] = mem;
+  return mem;
+}
+
 const savedViews: SavedView[] = [
   { id: "sv1", name: "Active", filters: { status: "active" } },
   { id: "sv2", name: "Drafts", filters: { status: "draft" } },
 ];
-
-let codeSeq = 1;
 
 export function listTemplates() {
   return TEMPLATES;
@@ -121,6 +175,7 @@ export function listSavedViews() {
 }
 
 export function listProjects(filters?: { status?: ProjectStatus; q?: string }) {
+  const { projects } = projectsMemory();
   let rows = projects.filter((p) => !p.deleted_at);
   if (filters?.status) rows = rows.filter((p) => p.status === filters.status);
   if (filters?.q) {
@@ -134,11 +189,13 @@ export function listProjects(filters?: { status?: ProjectStatus; q?: string }) {
 }
 
 export function getProject(id: string) {
-  return projects.find((p) => p.id === id && !p.deleted_at) ?? null;
+  return (
+    projectsMemory().projects.find((p) => p.id === id && !p.deleted_at) ?? null
+  );
 }
 
 export function listProjectMembers(projectId: string) {
-  return members.filter((m) => m.project_id === projectId);
+  return projectsMemory().members.filter((m) => m.project_id === projectId);
 }
 
 export function createProjectFromWizard(input: {
@@ -153,12 +210,13 @@ export function createProjectFromWizard(input: {
   custom_fields?: Record<string, string>;
   creator: { id: string; name: string };
 }) {
+  const mem = projectsMemory();
   const template = TEMPLATES.find((t) => t.id === input.template_id) ?? null;
   const code =
     input.code?.trim() ||
-    `PRJ-${String(codeSeq++).padStart(3, "0")}`;
+    `PRJ-${String(mem.codeSeq++).padStart(3, "0")}`;
   const project: Project = {
-    id: randomUUID(),
+    id: crypto.randomUUID(),
     org_id: input.org_id,
     code,
     name: input.name.trim(),
@@ -173,9 +231,9 @@ export function createProjectFromWizard(input: {
     version: 1,
     deleted_at: null,
   };
-  projects.push(project);
-  members.push({
-    id: randomUUID(),
+  mem.projects.push(project);
+  mem.members.push({
+    id: crypto.randomUUID(),
     project_id: project.id,
     user_id: input.creator.id,
     user_name: input.creator.name,
@@ -190,20 +248,22 @@ export function addProjectMember(input: {
   user_name: string;
   project_role: string;
 }) {
-  const existing = members.find(
+  const mem = projectsMemory();
+  const existing = mem.members.find(
     (m) => m.project_id === input.project_id && m.user_id === input.user_id
   );
   if (existing) return existing;
   const row: ProjectMember = {
-    id: randomUUID(),
+    id: crypto.randomUUID(),
     ...input,
   };
-  members.push(row);
+  mem.members.push(row);
   return row;
 }
 
 /** Seed helper used by Phase 1.16 */
 export function _seedProject(project: Project, memberList: ProjectMember[]) {
-  projects.push(project);
-  members.push(...memberList);
+  const mem = projectsMemory();
+  mem.projects.push(project);
+  mem.members.push(...memberList);
 }
