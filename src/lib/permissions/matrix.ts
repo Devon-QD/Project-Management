@@ -177,6 +177,7 @@ export const ROLE_PERMISSION_MATRIX: Record<SystemRoleName, RolePermission[]> = 
     "meetings.manage",
     "reports.view",
     "reports.export",
+    "reports.manage",
   ].map((key) => ({
     key,
     scope: "project" as const,

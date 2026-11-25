@@ -8,9 +8,11 @@ import { createDailyLogAction } from "@/modules/field/actions";
 import type { DailyLog } from "@/modules/field/daily-logs";
 
 export function DailyLogsClient({
+  projectId,
   initial,
   canEdit,
 }: {
+  projectId: string;
   initial: DailyLog[];
   canEdit: boolean;
 }) {
@@ -29,6 +31,7 @@ export function DailyLogsClient({
             })
           }
         >
+          <input type="hidden" name="project_id" value={projectId} />
           <Input
             name="log_date"
             type="date"

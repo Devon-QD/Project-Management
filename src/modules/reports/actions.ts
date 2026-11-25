@@ -3,7 +3,10 @@
 import { queueEmail } from "@/lib/email/send";
 import { DEMO_PROJECT_ID, ensureDemoSeed } from "@/lib/demo/seed";
 import { listLocalUsers } from "@/lib/auth/local-users";
-import { requirePermission } from "@/lib/permissions/check";
+import {
+  PermissionDeniedError,
+  requirePermission,
+} from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { renderReportHtml, type ReportKind } from "@/modules/reports/engine";
 import {
@@ -36,7 +39,14 @@ export async function generateReportAction(
 
 export async function scheduleWeeklyProgressAction(projectId?: string) {
   const session = await requireSession();
-  await requirePermission(session, "reports.manage");
+  try {
+    await requirePermission(session, "reports.manage");
+  } catch (e) {
+    if (e instanceof PermissionDeniedError) {
+      return { ok: false as const, error: "Missing reports.manage" };
+    }
+    throw e;
+  }
   ensureDemoSeed();
   const pid = projectId ?? DEMO_PROJECT_ID;
   const recipients = listLocalUsers()
@@ -62,12 +72,20 @@ export async function scheduleWeeklyProgressAction(projectId?: string) {
 
 export async function runScheduledWeeklyNowAction(projectId?: string) {
   const session = await requireSession();
-  await requirePermission(session, "reports.manage");
+  try {
+    await requirePermission(session, "reports.manage");
+  } catch (e) {
+    if (e instanceof PermissionDeniedError) {
+      return { ok: false as const, error: "Missing reports.manage" };
+    }
+    throw e;
+  }
   ensureDemoSeed();
   const pid = projectId ?? DEMO_PROJECT_ID;
   let schedule = listSchedules(pid).find((s) => s.kind === "weekly_progress");
   if (!schedule) {
     const created = await scheduleWeeklyProgressAction(pid);
+    if (!created.ok) return created;
     schedule = created.schedule;
   }
   const { title, html } = renderReportHtml("weekly_progress", pid);

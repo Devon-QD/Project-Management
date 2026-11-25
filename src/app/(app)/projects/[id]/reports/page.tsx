@@ -1,8 +1,9 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { notFound } from "next/navigation";
 
 import { PageHeader } from "@/components/page-header";
 import { ensureDemoSeed } from "@/lib/demo/seed";
-import { requirePermission } from "@/lib/permissions/check";
+import { hasPermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { listReportsMetaAction } from "@/modules/reports/actions";
 import { ReportsClient } from "@/modules/reports/reports-client";
@@ -13,7 +14,7 @@ type Props = { params: Promise<{ id: string }> };
 export default async function ProjectReportsPage({ params }: Props) {
   ensureDemoSeed();
   const session = await requireSession();
-  await requirePermission(session, "reports.view");
+  await requirePermissionOrRedirect(session, "reports.view");
   const { id } = await params;
   if (!getProject(id)) notFound();
   const meta = await listReportsMetaAction(id);
@@ -28,7 +29,7 @@ export default async function ProjectReportsPage({ params }: Props) {
         projectId={id}
         initialSchedules={meta.schedules}
         initialRuns={meta.runs}
-        canManage={session.role_name === "Admin" || session.role_name === "Project Manager"}
+        canManage={hasPermission(session, "reports.manage")}
       />
     </div>
   );

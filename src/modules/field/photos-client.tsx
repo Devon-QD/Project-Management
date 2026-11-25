@@ -8,10 +8,12 @@ import { addPhotoAction } from "@/modules/field/actions";
 import type { SitePhoto } from "@/modules/field/photos";
 
 export function PhotosClient({
+  projectId,
   initial,
   canEdit,
   siteMode,
 }: {
+  projectId: string;
   initial: SitePhoto[];
   canEdit: boolean;
   siteMode?: boolean;
@@ -36,6 +38,7 @@ export function PhotosClient({
             })
           }
         >
+          <input type="hidden" name="project_id" value={projectId} />
           <Input
             name="caption"
             placeholder="Caption"

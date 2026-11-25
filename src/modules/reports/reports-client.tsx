@@ -95,6 +95,8 @@ export function ReportsClient({
                       return [...rest, res.schedule];
                     });
                     setMsg("Scheduled Monday 07:00 AST (cron 11:00 UTC).");
+                  } else {
+                    setMsg(res.error ?? "Could not schedule weekly email.");
                   }
                 })
               }
@@ -111,6 +113,8 @@ export function ReportsClient({
                     setRuns((r) => [res.run, ...r]);
                     setPreview(res.run.html);
                     setMsg(`Emailed ${res.emailed.length} recipient(s) via stub queue.`);
+                  } else {
+                    setMsg(res.error ?? "Could not run weekly report.");
                   }
                 })
               }

@@ -23,6 +23,7 @@ export async function createDailyLogAction(formData: FormData) {
   const session = await requireSession();
   await requirePermission(session, "field.create");
   ensureDemoSeed();
+  const projectId = String(formData.get("project_id") ?? "").trim() || DEMO_PROJECT_ID;
   const copy = formData.get("copy_yesterday") === "on";
   const today = String(formData.get("log_date") ?? new Date().toISOString().slice(0, 10));
   if (copy) {
@@ -30,7 +31,7 @@ export async function createDailyLogAction(formData: FormData) {
       ok: true as const,
       log: copyFromYesterday({
         org_id: session.org_id,
-        project_id: DEMO_PROJECT_ID,
+        project_id: projectId,
         today,
         created_by: session.full_name,
         weather: String(formData.get("weather") ?? "") || undefined,
@@ -53,7 +54,7 @@ export async function createDailyLogAction(formData: FormData) {
   if (!parsed.success) return { ok: false as const, error: "Invalid" };
   const log = createDailyLog({
     org_id: session.org_id,
-    project_id: DEMO_PROJECT_ID,
+    project_id: projectId,
     temperature_c: 30,
     created_by: session.full_name,
     ...parsed.data,
@@ -72,10 +73,11 @@ export async function addPhotoAction(formData: FormData) {
   const session = await requireSession();
   await requirePermission(session, "field.create");
   ensureDemoSeed();
+  const projectId = String(formData.get("project_id") ?? "").trim() || DEMO_PROJECT_ID;
   const caption = String(formData.get("caption") ?? "Site photo");
   const photo = addPhoto({
     org_id: session.org_id,
-    project_id: DEMO_PROJECT_ID,
+    project_id: projectId,
     caption,
     taken_at: new Date().toISOString(),
     taken_by: session.full_name,

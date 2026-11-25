@@ -1,8 +1,8 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { notFound } from "next/navigation";
 
 import { PageHeader } from "@/components/page-header";
 import { ensureDemoSeed } from "@/lib/demo/seed";
-import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { listDailyLogsAction } from "@/modules/field/actions";
 import { DailyLogsClient } from "@/modules/field/daily-logs-client";
@@ -13,7 +13,7 @@ type Props = { params: Promise<{ id: string }> };
 export default async function DailyLogsPage({ params }: Props) {
   ensureDemoSeed();
   const session = await requireSession();
-  await requirePermission(session, "field.view");
+  await requirePermissionOrRedirect(session, "field.view");
   const { id } = await params;
   if (!getProject(id)) notFound();
   const logs = await listDailyLogsAction(id);
@@ -25,6 +25,7 @@ export default async function DailyLogsPage({ params }: Props) {
         description="Copy from yesterday · weather · workforce."
       />
       <DailyLogsClient
+        projectId={id}
         initial={logs}
         canEdit={session.role_name !== "Viewer"}
       />
