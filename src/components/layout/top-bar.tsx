@@ -1,26 +1,37 @@
 "use client";
 
 import Link from "next/link";
-import { Bell, LogOut, Menu, Moon, Search, Sun } from "lucide-react";
+import { Bell, Menu, Search } from "lucide-react";
 
+import {
+  ProfileMenu,
+  type ProfileMenuUser,
+} from "@/components/layout/profile-menu";
 import { Button } from "@/components/ui/button";
-import { logoutAction } from "@/modules/auth/actions";
-import { useThemeToggle } from "@/hooks/use-theme-toggle";
 import { cn } from "@/lib/utils";
 
+import "./top-bar.css";
+
 type TopBarProps = {
+  user: ProfileMenuUser;
   onMenuClick?: () => void;
   onSearchClick?: () => void;
   className?: string;
 };
 
-export function TopBar({ onMenuClick, onSearchClick, className }: TopBarProps) {
-  const { mounted, theme, toggle } = useThemeToggle();
+const controlClass =
+  "pm-topbar-control text-muted-foreground hover:bg-muted/70 hover:text-foreground rounded-lg";
 
+export function TopBar({
+  user,
+  onMenuClick,
+  onSearchClick,
+  className,
+}: TopBarProps) {
   return (
     <header
       className={cn(
-        "border-border bg-card flex h-14 items-center gap-3 border-b px-4",
+        "pm-topbar border-border bg-card/70 flex h-16 shrink-0 items-center gap-3 border-b px-5 backdrop-blur-xl",
         className
       )}
     >
@@ -28,68 +39,50 @@ export function TopBar({ onMenuClick, onSearchClick, className }: TopBarProps) {
         type="button"
         variant="ghost"
         size="icon"
-        className="md:hidden"
+        className={cn(controlClass, "md:hidden")}
         onClick={onMenuClick}
         aria-label="Open navigation"
       >
-        <Menu className="size-5" />
+        <Menu className="pm-topbar-control__icon size-5" />
       </Button>
 
       <button
         type="button"
         onClick={onSearchClick}
-        className="border-input bg-canvas text-muted-foreground relative hidden h-8 min-w-0 flex-1 items-center rounded-lg border px-3 text-left text-sm md:flex md:max-w-md"
+        className="pm-topbar-search border-input bg-canvas/80 text-muted-foreground hover:border-border hover:bg-muted/50 hover:text-foreground focus-visible:border-ring focus-visible:ring-ring/40 relative hidden h-10 min-w-0 flex-1 items-center rounded-lg border px-3.5 text-left text-sm focus-visible:ring-3 focus-visible:outline-none md:flex md:max-w-md"
         aria-label="Open command palette"
       >
-        <Search className="mr-2 size-4 shrink-0" aria-hidden />
+        <Search
+          className="pm-topbar-search__icon mr-2.5 size-4 shrink-0"
+          aria-hidden
+        />
         <span className="truncate">Search or jump… (Ctrl+K)</span>
       </button>
 
-      <div className="ml-auto flex items-center gap-1">
+      <div className="ml-auto flex items-center gap-1.5">
         <Button
           type="button"
           variant="ghost"
           size="icon"
-          className="md:hidden"
+          className={cn(controlClass, "md:hidden")}
           onClick={onSearchClick}
           aria-label="Search"
         >
-          <Search className="size-5" />
+          <Search className="pm-topbar-control__icon size-5" />
         </Button>
 
         <Button
-          type="button"
           variant="ghost"
           size="icon"
-          onClick={toggle}
-          aria-label={
-            mounted && theme === "dark"
-              ? "Switch to light mode"
-              : "Switch to dark mode"
-          }
-        >
-          {mounted && theme === "dark" ? (
-            <Sun className="size-5" />
-          ) : (
-            <Moon className="size-5" />
-          )}
-        </Button>
-
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
+          className={controlClass}
           aria-label="Notifications"
-          render={<Link href="/inbox" />}
+          nativeButton={false}
+          render={<Link href="/inbox" prefetch />}
         >
-          <Bell className="size-5" />
+          <Bell className="pm-topbar-control__icon size-5" />
         </Button>
 
-        <form action={logoutAction}>
-          <Button type="submit" variant="ghost" size="icon" aria-label="Sign out">
-            <LogOut className="size-5" />
-          </Button>
-        </form>
+        <ProfileMenu user={user} controlClass={controlClass} />
       </div>
     </header>
   );

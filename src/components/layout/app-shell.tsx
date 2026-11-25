@@ -1,8 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import dynamic from "next/dynamic";
+import { Suspense, useState } from "react";
 
-import { CommandPalette } from "@/components/command-palette";
+import { NavProgress } from "@/components/layout/nav-progress";
+import type { ProfileMenuUser } from "@/components/layout/profile-menu";
 import { Sidebar } from "@/components/layout/sidebar";
 import { TopBar } from "@/components/layout/top-bar";
 import {
@@ -13,17 +15,28 @@ import {
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 
+const CommandPalette = dynamic(
+  () =>
+    import("@/components/command-palette").then((m) => m.CommandPalette),
+  { ssr: false }
+);
+
 type AppShellProps = {
   children: React.ReactNode;
+  user: ProfileMenuUser;
   className?: string;
 };
 
-export function AppShell({ children, className }: AppShellProps) {
+export function AppShell({ children, user, className }: AppShellProps) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
 
   return (
     <div className="bg-canvas flex h-dvh overflow-hidden">
+      <Suspense fallback={null}>
+        <NavProgress />
+      </Suspense>
+
       <div className="hidden md:block">
         <Sidebar />
       </div>
@@ -42,6 +55,7 @@ export function AppShell({ children, className }: AppShellProps) {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar
+          user={user}
           onMenuClick={() => setMobileNavOpen(true)}
           onSearchClick={() => setPaletteOpen(true)}
         />

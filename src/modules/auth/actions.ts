@@ -2,6 +2,7 @@
 
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { cache } from "react";
 
 import { logAuthEvent, logAudit } from "@/lib/audit/log";
 import {
@@ -40,10 +41,10 @@ async function setSessionCookie(payload: SessionPayload) {
   });
 }
 
-export async function getSession(): Promise<SessionPayload | null> {
+export const getSession = cache(async (): Promise<SessionPayload | null> => {
   const jar = await cookies();
   return verifySession(jar.get(SESSION_COOKIE)?.value);
-}
+});
 
 export async function requireSession(): Promise<SessionPayload> {
   const session = await getSession();
@@ -257,6 +258,97 @@ export async function logoutAction() {
   const jar = await cookies();
   jar.delete(SESSION_COOKIE);
   redirect("/login");
+}
+
+export type ChangePasswordFormState = {
+  status: "idle" | "error" | "success";
+  message: string;
+  fieldErrors?: Record<string, string>;
+};
+
+export async function changePasswordAction(
+  _previous: ChangePasswordFormState,
+  formData: FormData
+): Promise<ChangePasswordFormState> {
+  const session = await getSession();
+  if (!session) {
+    return { status: "error", message: "Session expired. Sign in again." };
+  }
+
+  if (!isLocalAuthMode()) {
+    return {
+      status: "error",
+      message:
+        "Password changes require local auth in this environment. Set AUTH_MODE=local.",
+    };
+  }
+
+  const currentPassword = String(formData.get("currentPassword") ?? "");
+  const newPassword = String(formData.get("newPassword") ?? "");
+  const confirmPassword = String(formData.get("confirmPassword") ?? "");
+  const minLen = DEFAULT_AUTH_POLICY.password_min_length;
+  const fieldErrors: Record<string, string> = {};
+
+  if (!currentPassword) {
+    fieldErrors.currentPassword = "Enter your current password.";
+  }
+  if (newPassword.length < minLen) {
+    fieldErrors.newPassword = `New password must be at least ${minLen} characters.`;
+  }
+  if (newPassword !== confirmPassword) {
+    fieldErrors.confirmPassword = "New password and confirmation do not match.";
+  }
+  if (
+    newPassword.length >= minLen &&
+    currentPassword &&
+    newPassword === currentPassword
+  ) {
+    fieldErrors.newPassword =
+      "Choose a password that is different from your current one.";
+  }
+  if (Object.keys(fieldErrors).length > 0) {
+    return {
+      status: "error",
+      message: "Review the highlighted password fields.",
+      fieldErrors,
+    };
+  }
+
+  const user = getLocalUser(session.email);
+  if (!user || user.id !== session.sub) {
+    return { status: "error", message: "Account not found." };
+  }
+
+  if (user.password_hash !== hashPassword(currentPassword)) {
+    return {
+      status: "error",
+      message: "Current password is incorrect.",
+      fieldErrors: { currentPassword: "Current password is incorrect." },
+    };
+  }
+
+  user.password_hash = hashPassword(newPassword);
+  saveLocalUser(user);
+
+  const headerMap = await headers();
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "password_change",
+    entity_type: "user",
+    entity_id: user.id,
+    entity_label: user.email,
+  });
+  await logAuthEvent({
+    org_id: session.org_id,
+    event_type: "password_change",
+    user_id: user.id,
+    email_attempted: user.email,
+    ip: extractClientIp(headerMap),
+    user_agent: extractUserAgent(headerMap),
+  });
+
+  return { status: "success", message: "Your password has been updated." };
 }
 
 export async function touchSessionAction(): Promise<{ ok: boolean }> {
