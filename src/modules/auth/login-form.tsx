@@ -50,7 +50,6 @@ export function LoginForm() {
           type="password"
           autoComplete="current-password"
           required
-          minLength={12}
         />
       </div>
       <label className="flex items-center gap-2 text-sm text-muted-foreground">

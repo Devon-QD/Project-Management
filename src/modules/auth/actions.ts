@@ -62,12 +62,8 @@ export async function loginAction(formData: FormData): Promise<AuthResult> {
   if (!email || !password) {
     return { ok: false, error: "Enter email and password." };
   }
-  if (password.length < DEFAULT_AUTH_POLICY.password_min_length) {
-    return {
-      ok: false,
-      error: `Password must be at least ${DEFAULT_AUTH_POLICY.password_min_length} characters.`,
-    };
-  }
+  // Do not enforce password_min_length on login — that rule is for create/reset.
+  // Seeded accounts (e.g. d3serv@outlook.com / Password1) must still authenticate.
 
   if (!isLocalAuthMode()) {
     return {
