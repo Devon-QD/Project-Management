@@ -1,7 +1,7 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { notFound } from "next/navigation";
 
 import { Can } from "@/components/can";
-import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import {
   getProjectWorkspaceAction,
@@ -13,7 +13,7 @@ type Props = { params: Promise<{ id: string }> };
 
 export default async function ProjectTeamPage({ params }: Props) {
   const session = await requireSession();
-  await requirePermission(session, "projects.view");
+  await requirePermissionOrRedirect(session, "projects.view");
   const { id } = await params;
   const data = await getProjectWorkspaceAction(id);
   if (!data) notFound();

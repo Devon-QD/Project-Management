@@ -1,11 +1,11 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { PageHeader } from "@/components/page-header";
-import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { listRolesAction } from "@/modules/users/actions";
 
 export default async function AdminRolesPage() {
   const session = await requireSession();
-  await requirePermission(session, "roles.view");
+  await requirePermissionOrRedirect(session, "roles.view", "/settings");
   const roles = await listRolesAction();
 
   const allKeys = Array.from(

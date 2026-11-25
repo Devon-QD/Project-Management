@@ -9,7 +9,7 @@ import { kpiHealthToKey } from "@/components/progress-fill";
 import { Card } from "@/components/ui/card";
 import { projectKpis } from "@/lib/dashboard/kpis";
 import { ensureDemoSeed } from "@/lib/demo/seed";
-import { requirePermission } from "@/lib/permissions/check";
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { requireSession } from "@/modules/auth/actions";
 import {
   listProjectsAction,
@@ -36,7 +36,7 @@ type Props = { searchParams: Promise<{ status?: string }> };
 export default async function ProjectsPage({ searchParams }: Props) {
   ensureDemoSeed();
   const session = await requireSession();
-  await requirePermission(session, "projects.view");
+  await requirePermissionOrRedirect(session, "projects.view");
   const { status } = await searchParams;
   const [projects, views] = await Promise.all([
     listProjectsAction(status),

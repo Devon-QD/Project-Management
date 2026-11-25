@@ -1,13 +1,13 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { PageHeader } from "@/components/page-header";
 import { formatMoney } from "@/lib/format";
-import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { listApprovalsAction } from "@/modules/procurement/actions";
 import { ApprovalActions } from "@/modules/procurement/approval-actions";
 
 export default async function ApprovalsPage() {
   const session = await requireSession();
-  await requirePermission(session, "procurement.approve");
+  await requirePermissionOrRedirect(session, "procurement.approve", "/procurement");
   const data = await listApprovalsAction();
 
   return (

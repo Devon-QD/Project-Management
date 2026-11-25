@@ -1,8 +1,8 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { notFound } from "next/navigation";
 
 import { PageHeader } from "@/components/page-header";
 import { ensureDemoSeed } from "@/lib/demo/seed";
-import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { lookAhead, projectCalendar } from "@/modules/field/calendar";
 import { getProject } from "@/modules/projects/store";
@@ -12,7 +12,7 @@ type Props = { params: Promise<{ id: string }> };
 export default async function FieldCalendarPage({ params }: Props) {
   ensureDemoSeed();
   const session = await requireSession();
-  await requirePermission(session, "schedule.view");
+  await requirePermissionOrRedirect(session, "schedule.view");
   const { id } = await params;
   if (!getProject(id)) notFound();
   const events = projectCalendar(id);

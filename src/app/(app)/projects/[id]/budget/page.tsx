@@ -1,8 +1,8 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { notFound } from "next/navigation";
 
 import { PageHeader } from "@/components/page-header";
 import { formatMoney } from "@/lib/format";
-import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { getProjectBudgetAction } from "@/modules/budget/actions";
 import { getProject } from "@/modules/projects/store";
@@ -13,7 +13,7 @@ type Props = { params: Promise<{ id: string }> };
 export default async function ProjectBudgetPage({ params }: Props) {
   ensureDemoSeed();
   const session = await requireSession();
-  await requirePermission(session, "budget.view");
+  await requirePermissionOrRedirect(session, "budget.view");
   const { id } = await params;
   if (!getProject(id)) notFound();
   const data = await getProjectBudgetAction(id);

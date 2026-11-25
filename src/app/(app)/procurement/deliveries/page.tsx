@@ -1,12 +1,12 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { PageHeader } from "@/components/page-header";
-import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { listDeliveriesAction } from "@/modules/procurement/actions";
 import { DeliveryActions } from "@/modules/procurement/delivery-actions";
 
 export default async function DeliveriesPage() {
   const session = await requireSession();
-  await requirePermission(session, "procurement.view");
+  await requirePermissionOrRedirect(session, "procurement.view");
   const deliveries = await listDeliveriesAction();
 
   return (

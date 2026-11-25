@@ -1,6 +1,6 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { notFound } from "next/navigation";
 
-import { requirePermission } from "@/lib/permissions/check";
 import { roleHasPermission } from "@/lib/permissions/matrix";
 import { requireSession } from "@/modules/auth/actions";
 import { getProject } from "@/modules/projects/store";
@@ -11,7 +11,7 @@ type Props = { params: Promise<{ id: string }> };
 
 export default async function ProjectSchedulePage({ params }: Props) {
   const session = await requireSession();
-  await requirePermission(session, "schedule.view");
+  await requirePermissionOrRedirect(session, "schedule.view");
   const { id } = await params;
   if (!getProject(id)) notFound();
   const data = await getGanttAction(id);

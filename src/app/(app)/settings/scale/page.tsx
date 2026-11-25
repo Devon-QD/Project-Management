@@ -1,12 +1,12 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { PageHeader } from "@/components/page-header";
-import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { scaleBundleAction } from "@/modules/scale/actions";
 import { ScaleClient } from "@/modules/scale/scale-client";
 
 export default async function ScaleSettingsPage() {
   const session = await requireSession();
-  await requirePermission(session, "projects.view");
+  await requirePermissionOrRedirect(session, "projects.view", "/settings");
   const data = await scaleBundleAction();
 
   return (

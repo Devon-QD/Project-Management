@@ -1,8 +1,8 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { notFound } from "next/navigation";
 
 import { PageHeader } from "@/components/page-header";
 import { ensureDemoSeed } from "@/lib/demo/seed";
-import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { listDocumentsAction } from "@/modules/documents/actions";
 import { DocumentsClient } from "@/modules/documents/documents-client";
@@ -13,7 +13,7 @@ type Props = { params: Promise<{ id: string }> };
 export default async function ProjectDocumentsPage({ params }: Props) {
   ensureDemoSeed();
   const session = await requireSession();
-  await requirePermission(session, "documents.view");
+  await requirePermissionOrRedirect(session, "documents.view");
   const { id } = await params;
   if (!getProject(id)) notFound();
   const docs = await listDocumentsAction(id);

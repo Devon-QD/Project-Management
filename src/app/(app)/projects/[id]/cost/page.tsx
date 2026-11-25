@@ -1,3 +1,4 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { notFound } from "next/navigation";
 
 import { PageHeader } from "@/components/page-header";
@@ -5,7 +6,6 @@ import { formatMoney } from "@/lib/format";
 import { computeEvm, estimateEv, estimatePv } from "@/lib/evm";
 import { projectKpis } from "@/lib/dashboard/kpis";
 import { ensureDemoSeed } from "@/lib/demo/seed";
-import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { projectBudgetTotals } from "@/modules/budget/store";
 import { listCostEntries } from "@/modules/budget/cost-entries";
@@ -18,7 +18,7 @@ type Props = { params: Promise<{ id: string }> };
 export default async function ProjectCostPage({ params }: Props) {
   ensureDemoSeed();
   const session = await requireSession();
-  await requirePermission(session, "budget.view");
+  await requirePermissionOrRedirect(session, "budget.view");
   const { id } = await params;
   if (!getProject(id)) notFound();
 

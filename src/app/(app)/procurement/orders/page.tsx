@@ -1,8 +1,8 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import Link from "next/link";
 
 import { PageHeader } from "@/components/page-header";
 import { formatMoney } from "@/lib/format";
-import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import {
   listPOsAction,
@@ -12,7 +12,7 @@ import { CreatePOForm } from "@/modules/procurement/create-po-form";
 
 export default async function PurchaseOrdersPage() {
   const session = await requireSession();
-  await requirePermission(session, "procurement.view");
+  await requirePermissionOrRedirect(session, "procurement.view");
   const [orders, meta] = await Promise.all([
     listPOsAction(),
     procurementMetaAction(),

@@ -1,9 +1,9 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { notFound } from "next/navigation";
 
 import { Can } from "@/components/can";
 import { PageHeader } from "@/components/page-header";
 import { formatMoney } from "@/lib/format";
-import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { getSupplierAction } from "@/modules/procurement/suppliers/actions";
 import { RateSupplierForm } from "@/modules/procurement/suppliers/rate-supplier-form";
@@ -13,7 +13,7 @@ type Props = { params: Promise<{ id: string }> };
 
 export default async function SupplierDetailPage({ params }: Props) {
   const session = await requireSession();
-  await requirePermission(session, "directory.view");
+  await requirePermissionOrRedirect(session, "directory.view");
   const { id } = await params;
   const data = await getSupplierAction(id);
   if (!data) notFound();

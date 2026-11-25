@@ -1,3 +1,4 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import Link from "next/link";
 
 import { HealthBadge } from "@/components/health-badge";
@@ -12,7 +13,6 @@ import {
 import { Card } from "@/components/ui/card";
 import { portfolioSummary } from "@/lib/dashboard/kpis";
 import { ensureDemoSeed } from "@/lib/demo/seed";
-import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { listProjects } from "@/modules/projects/store";
 import { listTasks } from "@/modules/tasks/store";
@@ -32,7 +32,7 @@ import {
 export default async function PortfolioPage() {
   ensureDemoSeed();
   const session = await requireSession();
-  await requirePermission(session, "projects.view");
+  await requirePermissionOrRedirect(session, "projects.view");
   const projects = listProjects();
   const tasksByProject = new Map(
     projects.map((p) => [p.id, listTasks(p.id)] as const)

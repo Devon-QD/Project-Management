@@ -1,13 +1,13 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { PageHeader } from "@/components/page-header";
 import { formatMoney } from "@/lib/format";
-import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { listPRsAction } from "@/modules/procurement/actions";
 import { CreatePRForm } from "@/modules/procurement/create-pr-form";
 
 export default async function PurchaseRequestsPage() {
   const session = await requireSession();
-  await requirePermission(session, "procurement.view");
+  await requirePermissionOrRedirect(session, "procurement.view");
   const prs = await listPRsAction();
 
   return (

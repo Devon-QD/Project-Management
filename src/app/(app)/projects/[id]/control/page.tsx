@@ -1,8 +1,8 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { notFound } from "next/navigation";
 
 import { PageHeader } from "@/components/page-header";
 import { ensureDemoSeed } from "@/lib/demo/seed";
-import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { fieldControlBundleAction } from "@/modules/field-control/actions";
 import { FieldControlClient } from "@/modules/field-control/field-control-client";
@@ -16,7 +16,7 @@ type Props = {
 export default async function FieldControlPage({ params, searchParams }: Props) {
   ensureDemoSeed();
   const session = await requireSession();
-  await requirePermission(session, "projects.view");
+  await requirePermissionOrRedirect(session, "projects.view");
   const { id } = await params;
   const { tab } = await searchParams;
   if (!getProject(id)) notFound();

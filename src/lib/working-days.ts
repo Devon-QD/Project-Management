@@ -1,0 +1,62 @@
+/**
+ * Trinidad & Tobago–oriented working-day calendar (Mon–Fri).
+ * Fixed public holidays for planning estimates (not a full statutory calendar).
+ */
+
+const FIXED_HOLIDAYS = new Set([
+  "01-01", // New Year
+  "03-30", // Spiritual Baptist (approx placeholder)
+  "05-30", // Indian Arrival
+  "06-19", // Labour Day
+  "08-01", // Emancipation
+  "08-31", // Independence
+  "09-24", // Republic
+  "12-25", // Christmas
+  "12-26", // Boxing Day
+]);
+
+function ymd(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+function md(d: Date): string {
+  return ymd(d).slice(5);
+}
+
+export function isWorkingDay(date: Date | string): boolean {
+  const d = typeof date === "string" ? new Date(`${date}T12:00:00Z`) : date;
+  const day = d.getUTCDay();
+  if (day === 0 || day === 6) return false;
+  if (FIXED_HOLIDAYS.has(md(d))) return false;
+  return true;
+}
+
+/** Add N working days (Mon–Fri, skipping TT fixed holidays). N=0 returns start. */
+export function addWorkingDays(start: Date | string, workingDays: number): string {
+  const d =
+    typeof start === "string"
+      ? new Date(`${start}T12:00:00Z`)
+      : new Date(start.getTime());
+  if (workingDays <= 0) {
+    while (!isWorkingDay(d)) d.setUTCDate(d.getUTCDate() + 1);
+    return ymd(d);
+  }
+  let left = workingDays;
+  while (left > 0) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    if (isWorkingDay(d)) left -= 1;
+  }
+  return ymd(d);
+}
+
+export function countWorkingDays(from: string, to: string): number {
+  if (to < from) return 0;
+  let n = 0;
+  const d = new Date(`${from}T12:00:00Z`);
+  const end = new Date(`${to}T12:00:00Z`);
+  while (d <= end) {
+    if (isWorkingDay(d)) n += 1;
+    d.setUTCDate(d.getUTCDate() + 1);
+  }
+  return n;
+}

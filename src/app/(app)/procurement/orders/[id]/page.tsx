@@ -1,9 +1,9 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { PageHeader } from "@/components/page-header";
 import { formatMoney } from "@/lib/format";
-import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { listAlertsFor } from "@/modules/announcements/store";
 import { getPOPdfAction, listPOsAction } from "@/modules/procurement/actions";
@@ -13,7 +13,7 @@ type Props = { params: Promise<{ id: string }> };
 
 export default async function PODetailPage({ params }: Props) {
   const session = await requireSession();
-  await requirePermission(session, "procurement.view");
+  await requirePermissionOrRedirect(session, "procurement.view");
   const { id } = await params;
   const orders = await listPOsAction();
   const po = orders.find((p) => p.id === id);

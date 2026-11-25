@@ -1,8 +1,8 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { notFound } from "next/navigation";
 
 import { projectKpis, sCurvePoints } from "@/lib/dashboard/kpis";
 import { ensureDemoSeed } from "@/lib/demo/seed";
-import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { listDailyLogs } from "@/modules/field/daily-logs";
 import { listPhotos } from "@/modules/field/photos";
@@ -14,7 +14,7 @@ type Props = { params: Promise<{ id: string }> };
 export default async function ProjectDashboardPage({ params }: Props) {
   ensureDemoSeed();
   const session = await requireSession();
-  await requirePermission(session, "projects.view");
+  await requirePermissionOrRedirect(session, "projects.view");
   const { id } = await params;
   const project = getProject(id);
   if (!project) notFound();

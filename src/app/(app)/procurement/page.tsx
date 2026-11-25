@@ -1,12 +1,12 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import Link from "next/link";
 
 import { PageHeader } from "@/components/page-header";
-import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 
 export default async function ProcurementHomePage() {
   const session = await requireSession();
-  await requirePermission(session, "procurement.view");
+  await requirePermissionOrRedirect(session, "procurement.view");
 
   const links = [
     { href: "/procurement/suppliers", label: "Suppliers & scorecards" },

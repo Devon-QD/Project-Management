@@ -1,5 +1,5 @@
 import { PageHeader } from "@/components/page-header";
-import { requirePermission } from "@/lib/permissions/check";
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { requireSession } from "@/modules/auth/actions";
 import { listCompaniesAction } from "@/modules/directory/actions";
 import { wizardMetaAction } from "@/modules/projects/actions";
@@ -8,7 +8,7 @@ import { PageShell } from "@/components/page-shell";
 
 export default async function NewProjectPage() {
   const session = await requireSession();
-  await requirePermission(session, "projects.create");
+  await requirePermissionOrRedirect(session, "projects.create");
   const [meta, companies] = await Promise.all([
     wizardMetaAction(),
     listCompaniesAction("client"),

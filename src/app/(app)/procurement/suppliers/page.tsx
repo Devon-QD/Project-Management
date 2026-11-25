@@ -1,16 +1,16 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import Link from "next/link";
 
 import { Can } from "@/components/can";
 import { PageHeader } from "@/components/page-header";
 import { formatMoney } from "@/lib/format";
-import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { listSuppliersAction } from "@/modules/procurement/suppliers/actions";
 import { CreateSupplierForm } from "@/modules/procurement/suppliers/create-supplier-form";
 
 export default async function SuppliersPage() {
   const session = await requireSession();
-  await requirePermission(session, "directory.view");
+  await requirePermissionOrRedirect(session, "directory.view");
   const suppliers = await listSuppliersAction();
 
   return (

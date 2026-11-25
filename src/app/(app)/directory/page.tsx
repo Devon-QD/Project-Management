@@ -1,15 +1,15 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import Link from "next/link";
 
 import { Can } from "@/components/can";
 import { PageHeader } from "@/components/page-header";
-import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { listCompaniesAction } from "@/modules/directory/actions";
 import { CreateCompanyForm } from "@/modules/directory/create-company-form";
 
 export default async function DirectoryPage() {
   const session = await requireSession();
-  await requirePermission(session, "directory.view");
+  await requirePermissionOrRedirect(session, "directory.view");
   const companies = await listCompaniesAction();
 
   return (

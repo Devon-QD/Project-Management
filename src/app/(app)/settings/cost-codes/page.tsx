@@ -1,12 +1,12 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { PageHeader } from "@/components/page-header";
-import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { listCostCodesAction } from "@/modules/budget/actions";
 import { CreateCostCodeForm } from "@/modules/budget/create-cost-code-form";
 
 export default async function CostCodesPage() {
   const session = await requireSession();
-  await requirePermission(session, "budget.view");
+  await requirePermissionOrRedirect(session, "budget.view", "/settings");
   const codes = await listCostCodesAction();
 
   return (

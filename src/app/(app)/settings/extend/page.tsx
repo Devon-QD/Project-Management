@@ -1,12 +1,12 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { PageHeader } from "@/components/page-header";
-import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { extendBundleAction } from "@/modules/extend/actions";
 import { ExtendClient } from "@/modules/extend/extend-client";
 
 export default async function ExtendSettingsPage() {
   const session = await requireSession();
-  await requirePermission(session, "projects.view");
+  await requirePermissionOrRedirect(session, "projects.view", "/settings");
   const data = await extendBundleAction();
 
   return (

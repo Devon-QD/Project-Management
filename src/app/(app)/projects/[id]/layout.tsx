@@ -1,3 +1,4 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { notFound } from "next/navigation";
 
 import {
@@ -6,7 +7,6 @@ import {
 } from "@/components/layout/project-sub-nav";
 import { PageBreadcrumbs } from "@/components/page-breadcrumbs";
 import { pageShellHeaderPadClass } from "@/components/page-shell";
-import { requirePermission } from "@/lib/permissions/check";
 import { cn } from "@/lib/utils";
 import { requireSession } from "@/modules/auth/actions";
 import { getProjectWorkspaceAction } from "@/modules/projects/actions";
@@ -23,7 +23,7 @@ export default async function ProjectWorkspaceLayout({
   params,
 }: Props) {
   const [{ id }, session] = await Promise.all([params, requireSession()]);
-  await requirePermission(session, "projects.view");
+  await requirePermissionOrRedirect(session, "projects.view");
   const data = await getProjectWorkspaceAction(id);
   if (!data) notFound();
   const { project } = data;

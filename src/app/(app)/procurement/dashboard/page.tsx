@@ -1,7 +1,7 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { PageHeader } from "@/components/page-header";
 import { formatMoney } from "@/lib/format";
 import { ensureDemoSeed } from "@/lib/demo/seed";
-import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { ensureProcurementDemoSeed } from "@/modules/procurement/store";
 import { procurementKpis } from "@/modules/procurement/kpis";
@@ -12,7 +12,7 @@ export default async function ProcurementDashboardPage() {
   ensureDemoSeed();
   ensureProcurementDemoSeed();
   const session = await requireSession();
-  await requirePermission(session, "procurement.view");
+  await requirePermissionOrRedirect(session, "procurement.view");
   const kpis = procurementKpis();
   const budget = projectBudgetTotals(DEMO_PROJECT_ID);
   const overBudget = budget.forecast > budget.revised;

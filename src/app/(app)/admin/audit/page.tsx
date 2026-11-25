@@ -1,11 +1,11 @@
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { PageHeader } from "@/components/page-header";
 import { listAuditLogs, listAuthEvents, verifyAuditChain } from "@/lib/audit/store";
-import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 
 export default async function AdminAuditPage() {
   const session = await requireSession();
-  await requirePermission(session, "audit.view");
+  await requirePermissionOrRedirect(session, "audit.view", "/settings");
 
   const logs = listAuditLogs(session.org_id, 100);
   const events = listAuthEvents(100);

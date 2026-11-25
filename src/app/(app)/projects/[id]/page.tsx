@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { PageShell } from "@/components/page-shell";
-import { requirePermission } from "@/lib/permissions/check";
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { requireSession } from "@/modules/auth/actions";
 import { getProjectWorkspaceAction } from "@/modules/projects/actions";
 import { isBlankTemplate } from "@/modules/projects/store";
@@ -12,7 +12,7 @@ type Props = { params: Promise<{ id: string }> };
 
 export default async function ProjectOverviewPage({ params }: Props) {
   const session = await requireSession();
-  await requirePermission(session, "projects.view");
+  await requirePermissionOrRedirect(session, "projects.view");
   const { id } = await params;
   const data = await getProjectWorkspaceAction(id);
   if (!data) notFound();
