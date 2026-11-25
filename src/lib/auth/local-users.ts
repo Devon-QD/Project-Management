@@ -151,3 +151,8 @@ export function listLocalUsers() {
 export function isLocalAuthMode() {
   return (process.env.AUTH_MODE ?? "local") === "local";
 }
+
+/** Force-clear every lock field — call on every local login attempt. */
+export function clearAllLocalLockouts() {
+  return unlockAllLocalUsers();
+}

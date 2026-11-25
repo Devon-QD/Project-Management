@@ -7,12 +7,15 @@ import { logAuthEvent, logAudit } from "@/lib/audit/log";
 import {
   DEFAULT_AUTH_POLICY,
   SESSION_COOKIE,
+  isLockoutEnabled,
 } from "@/lib/auth/constants";
 import {
+  clearAllLocalLockouts,
   getLocalUser,
   hashPassword,
   isLocalAuthMode,
   saveLocalUser,
+  unlockLocalUser,
 } from "@/lib/auth/local-users";
 import {
   newSessionId,
@@ -73,6 +76,9 @@ export async function loginAction(formData: FormData): Promise<AuthResult> {
     };
   }
 
+  // Local demo: wipe every lockout before auth so no leftover state can block.
+  clearAllLocalLockouts();
+
   const user = getLocalUser(email);
   if (!user) {
     await logAuthEvent({
@@ -84,6 +90,9 @@ export async function loginAction(formData: FormData): Promise<AuthResult> {
     });
     return { ok: false, error: "Invalid email or password." };
   }
+
+  // Never treat "locked" status as a hard block in local mode.
+  unlockLocalUser(user.email);
 
   if (user.status === "deactivated") {
     await logAuthEvent({
@@ -98,8 +107,9 @@ export async function loginAction(formData: FormData): Promise<AuthResult> {
     return { ok: false, error: "This account is deactivated." };
   }
 
+  // Hard-disabled in local mode via isLockoutEnabled() (runtime AUTH_MODE).
   if (
-    DEFAULT_AUTH_POLICY.lockout_enabled &&
+    isLockoutEnabled() &&
     user.locked_until &&
     user.locked_until > Date.now()
   ) {
@@ -120,7 +130,7 @@ export async function loginAction(formData: FormData): Promise<AuthResult> {
   }
 
   if (user.password_hash !== hashPassword(password)) {
-    if (DEFAULT_AUTH_POLICY.lockout_enabled) {
+    if (isLockoutEnabled()) {
       user.failed_login_count += 1;
       if (user.failed_login_count >= DEFAULT_AUTH_POLICY.lockout_attempts) {
         user.status = "locked";
@@ -156,10 +166,7 @@ export async function loginAction(formData: FormData): Promise<AuthResult> {
     return { ok: false, error: "Invalid email or password." };
   }
 
-  // Always clear any leftover demo lockout state on successful password.
-  user.failed_login_count = 0;
-  user.locked_until = null;
-  if (user.status === "locked") user.status = "active";
+  unlockLocalUser(user.email);
   saveLocalUser(user);
 
   const now = Math.floor(Date.now() / 1000);

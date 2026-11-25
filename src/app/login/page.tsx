@@ -30,7 +30,9 @@ export default async function LoginPage() {
         </div>
         <LoginForm />
         <p className="mt-6 text-xs text-muted-foreground">
-          Local demo: <code>pm@pm-tu.local</code> / <code>Password123!</code>
+          Local demo: <code>d3serv@outlook.com</code> / <code>Password1</code>{" "}
+          then MFA <code>123456</code>. Account lockout is disabled in local
+          mode.
         </p>
       </div>
     </main>

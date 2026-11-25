@@ -23,7 +23,15 @@ export function LoginForm() {
         startTransition(async () => {
           const result = await loginAction(formData);
           if (!result.ok) {
-            setError(result.error);
+            // Local lockout is disabled — never surface stale lock messages.
+            const msg = result.error;
+            const looksLikeLock =
+              /account locked|too many failed|locked for/i.test(msg);
+            setError(
+              looksLikeLock
+                ? "Sign-in failed. Check email/password and try again (local lockout is off)."
+                : msg
+            );
             return;
           }
           router.push(result.mfaRequired ? "/login/mfa" : "/");
