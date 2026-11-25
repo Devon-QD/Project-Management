@@ -52,7 +52,7 @@ export function ProfileMenu({ user, controlClass }: ProfileMenuProps) {
               variant="ghost"
               size="icon"
               className={cn(controlClass, "rounded-full")}
-              aria-label="Account menu"
+              aria-label={`Account menu, ${user.fullName}`}
             />
           }
         >
