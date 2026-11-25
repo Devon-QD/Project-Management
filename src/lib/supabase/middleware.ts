@@ -12,7 +12,16 @@ import {
   supabaseForwardHeaders,
 } from "@/lib/request-context";
 
-const PUBLIC_PREFIXES = ["/login", "/api/health", "/api/inngest"];
+const PUBLIC_PREFIXES = [
+  "/login",
+  "/portal",
+  "/api/health",
+  "/api/inngest",
+  "/api/v1/health",
+  "/api/v1/openapi",
+  "/manifest.webmanifest",
+  "/sw.js",
+];
 
 function isPublic(pathname: string) {
   return PUBLIC_PREFIXES.some(
