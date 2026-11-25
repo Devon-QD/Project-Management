@@ -3,6 +3,7 @@
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 
+import { logAuthEvent, logAudit } from "@/lib/audit/log";
 import {
   DEFAULT_AUTH_POLICY,
   SESSION_COOKIE,
@@ -54,6 +55,9 @@ export async function loginAction(formData: FormData): Promise<AuthResult> {
     .toLowerCase();
   const password = String(formData.get("password") ?? "");
   const remember = formData.get("remember") === "on";
+  const headerMap = await headers();
+  const ip = extractClientIp(headerMap);
+  const ua = extractUserAgent(headerMap);
 
   if (!email || !password) {
     return { ok: false, error: "Enter email and password." };
@@ -66,7 +70,6 @@ export async function loginAction(formData: FormData): Promise<AuthResult> {
   }
 
   if (!isLocalAuthMode()) {
-    // Supabase path — reserved for when local/cloud Supabase is available.
     return {
       ok: false,
       error:
@@ -76,15 +79,40 @@ export async function loginAction(formData: FormData): Promise<AuthResult> {
 
   const user = getLocalUser(email);
   if (!user) {
+    await logAuthEvent({
+      event_type: "login_failed",
+      email_attempted: email,
+      ip,
+      user_agent: ua,
+      failure_reason: "unknown_user",
+    });
     return { ok: false, error: "Invalid email or password." };
   }
 
   if (user.status === "deactivated") {
+    await logAuthEvent({
+      org_id: user.org_id,
+      event_type: "login_failed",
+      user_id: user.id,
+      email_attempted: email,
+      ip,
+      user_agent: ua,
+      failure_reason: "deactivated",
+    });
     return { ok: false, error: "This account is deactivated." };
   }
 
   if (user.locked_until && user.locked_until > Date.now()) {
     const mins = Math.ceil((user.locked_until - Date.now()) / 60_000);
+    await logAuthEvent({
+      org_id: user.org_id,
+      event_type: "login_failed",
+      user_id: user.id,
+      email_attempted: email,
+      ip,
+      user_agent: ua,
+      failure_reason: "locked",
+    });
     return {
       ok: false,
       error: `Account locked. Try again in ${mins} minute(s).`,
@@ -99,12 +127,30 @@ export async function loginAction(formData: FormData): Promise<AuthResult> {
         Date.now() + DEFAULT_AUTH_POLICY.lockout_minutes * 60_000;
       user.failed_login_count = 0;
       saveLocalUser(user);
+      await logAuthEvent({
+        org_id: user.org_id,
+        event_type: "login_failed",
+        user_id: user.id,
+        email_attempted: email,
+        ip,
+        user_agent: ua,
+        failure_reason: "bad_password_lockout",
+      });
       return {
         ok: false,
         error: `Too many failed attempts. Locked for ${DEFAULT_AUTH_POLICY.lockout_minutes} minutes.`,
       };
     }
     saveLocalUser(user);
+    await logAuthEvent({
+      org_id: user.org_id,
+      event_type: "login_failed",
+      user_id: user.id,
+      email_attempted: email,
+      ip,
+      user_agent: ua,
+      failure_reason: "bad_password",
+    });
     return { ok: false, error: "Invalid email or password." };
   }
 
@@ -112,12 +158,6 @@ export async function loginAction(formData: FormData): Promise<AuthResult> {
   user.locked_until = null;
   if (user.status === "locked") user.status = "active";
   saveLocalUser(user);
-
-  const headerMap = await headers();
-  const ip = extractClientIp(headerMap);
-  const ua = extractUserAgent(headerMap);
-  void ip;
-  void ua;
 
   const now = Math.floor(Date.now() / 1000);
   const ttlHours = remember ? 24 * 30 : 12;
@@ -137,6 +177,14 @@ export async function loginAction(formData: FormData): Promise<AuthResult> {
   };
 
   await setSessionCookie(payload);
+  await logAuthEvent({
+    org_id: user.org_id,
+    event_type: user.mfa_required ? "login_mfa_pending" : "login_success",
+    user_id: user.id,
+    email_attempted: email,
+    ip,
+    user_agent: ua,
+  });
 
   if (user.mfa_required) {
     return { ok: true, mfaRequired: true };
@@ -149,16 +197,53 @@ export async function completeMfaAction(formData: FormData): Promise<AuthResult>
   const session = await getSession();
   if (!session) return { ok: false, error: "Session expired. Sign in again." };
 
-  // Local stub: accept 123456 until real TOTP (Supabase MFA) is wired.
+  const headerMap = await headers();
   if (code !== "123456") {
+    await logAuthEvent({
+      org_id: session.org_id,
+      event_type: "mfa_failed",
+      user_id: session.sub,
+      email_attempted: session.email,
+      ip: extractClientIp(headerMap),
+      user_agent: extractUserAgent(headerMap),
+      failure_reason: "bad_code",
+    });
     return { ok: false, error: "Invalid code. Use 123456 in local mode." };
   }
 
   await setSessionCookie({ ...session, mfa_ok: true });
+  await logAuthEvent({
+    org_id: session.org_id,
+    event_type: "mfa_success",
+    user_id: session.sub,
+    email_attempted: session.email,
+    ip: extractClientIp(headerMap),
+    user_agent: extractUserAgent(headerMap),
+  });
   return { ok: true };
 }
 
 export async function logoutAction() {
+  const session = await getSession();
+  const headerMap = await headers();
+  if (session) {
+    await logAuthEvent({
+      org_id: session.org_id,
+      event_type: "logout",
+      user_id: session.sub,
+      email_attempted: session.email,
+      ip: extractClientIp(headerMap),
+      user_agent: extractUserAgent(headerMap),
+    });
+    await logAudit({
+      session,
+      org_id: session.org_id,
+      action: "logout",
+      entity_type: "session",
+      entity_id: session.sid,
+      entity_label: session.email,
+    });
+  }
   const jar = await cookies();
   jar.delete(SESSION_COOKIE);
   redirect("/login");
@@ -170,8 +255,10 @@ export async function touchSessionAction(): Promise<{ ok: boolean }> {
   const now = Math.floor(Date.now() / 1000);
   const remaining = session.exp - now;
   if (remaining <= 0) return { ok: false };
-  // Sliding expiry on activity (cap at original idle window)
   const idle = DEFAULT_AUTH_POLICY.idle_timeout_minutes * 60;
-  await setSessionCookie({ ...session, exp: now + Math.min(idle * 2, remaining + idle) });
+  await setSessionCookie({
+    ...session,
+    exp: now + Math.min(idle * 2, remaining + idle),
+  });
   return { ok: true };
 }
