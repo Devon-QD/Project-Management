@@ -8,6 +8,7 @@ import { emitEvent } from "@/lib/events/emit";
 import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import {
+  INSPECTION_TEMPLATES,
   addPin,
   answerRfi,
   createAutomation,
@@ -61,6 +62,7 @@ export async function fieldControlBundleAction(projectId?: string) {
     meetings: listMeetings(pid),
     automations: listAutomations(),
     pins: listPins(pid),
+    templates: INSPECTION_TEMPLATES,
     trash: [
       ...listTrash(pid),
       ...listDeletedDocuments(pid).map((d) => ({
@@ -294,14 +296,33 @@ export async function createInspectionAction(formData: FormData) {
     | "pass"
     | "fail"
     | "pending";
+  const template_id = String(formData.get("template_id") ?? "") || null;
   if (!title) return { ok: false as const, error: "Invalid" };
   const row = createInspection({
     org_id: session.org_id,
     project_id: DEMO_PROJECT_ID,
     title,
     result,
+    template_id,
   });
-  return { ok: true as const, row };
+  if (row.result === "fail") {
+    await emitEvent({
+      session,
+      org_id: session.org_id,
+      event_key: "inspection.failed",
+      entity_type: "inspection",
+      entity_id: row.id,
+      project_id: row.project_id,
+      payload: { punch_id: row.punch_id },
+    });
+  }
+  return {
+    ok: true as const,
+    row,
+    punch: row.punch_id
+      ? listPunch(DEMO_PROJECT_ID).find((p) => p.id === row.punch_id) ?? null
+      : null,
+  };
 }
 
 export async function createMeetingAction(formData: FormData) {

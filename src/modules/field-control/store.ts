@@ -56,15 +56,36 @@ export type PunchItem = {
   deleted_at: string | null;
 };
 
+export type InspectionTemplate = {
+  id: string;
+  name: string;
+  items: string[];
+};
+
 export type Inspection = {
   id: string;
   org_id: string;
   project_id: string;
   title: string;
+  template_id: string | null;
   result: "pass" | "fail" | "pending";
   inspected_at: string;
+  punch_id: string | null;
   deleted_at: string | null;
 };
+
+export const INSPECTION_TEMPLATES: InspectionTemplate[] = [
+  {
+    id: "tmpl-pour",
+    name: "Concrete pour checklist",
+    items: ["Formwork secure", "Rebar clearances", "Weather OK"],
+  },
+  {
+    id: "tmpl-handover",
+    name: "Handover QA",
+    items: ["Finishes complete", "Punch cleared", "Docs issued"],
+  },
+];
 
 export type Meeting = {
   id: string;
@@ -271,13 +292,28 @@ export function createInspection(input: {
   project_id: string;
   title: string;
   result: Inspection["result"];
+  template_id?: string | null;
 }) {
   const row: Inspection = {
     id: randomUUID(),
     inspected_at: new Date().toISOString(),
     deleted_at: null,
-    ...input,
+    template_id: input.template_id ?? null,
+    punch_id: null,
+    org_id: input.org_id,
+    project_id: input.project_id,
+    title: input.title,
+    result: input.result,
   };
+  if (row.result === "fail") {
+    const punchItem = createPunch({
+      org_id: row.org_id,
+      project_id: row.project_id,
+      title: `QA fail: ${row.title}`,
+      location: "Inspection",
+    });
+    row.punch_id = punchItem.id;
+  }
   inspections.push(row);
   return row;
 }

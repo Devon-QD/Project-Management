@@ -399,20 +399,38 @@ export function FieldControlClient({
 
       {tab === "inspections" ? (
         <Section title="Inspections / QA">
+          <p className="text-muted-foreground text-xs">
+            Templates: {data.templates.map((t) => t.name).join(" · ")}
+          </p>
           {canEdit ? (
             <form
-              className="mb-4 flex max-w-lg flex-wrap gap-2"
+              className="mb-4 grid max-w-lg gap-2"
               action={(fd) =>
                 start(async () => {
                   const res = await createInspectionAction(fd);
                   if (res.ok)
                     refresh({
                       inspections: [res.row, ...data.inspections],
+                      punch: res.punch
+                        ? [res.punch, ...data.punch]
+                        : data.punch,
                     });
                 })
               }
             >
-              <Input name="title" placeholder="Inspection" required className="flex-1" />
+              <Input name="title" placeholder="Inspection" required />
+              <select
+                name="template_id"
+                className="border-input bg-background h-9 rounded-md border px-2 text-sm"
+                defaultValue=""
+              >
+                <option value="">No template</option>
+                {data.templates.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
               <select
                 name="result"
                 className="border-input bg-background h-9 rounded-md border px-2 text-sm"
@@ -420,7 +438,7 @@ export function FieldControlClient({
               >
                 <option value="pending">Pending</option>
                 <option value="pass">Pass</option>
-                <option value="fail">Fail</option>
+                <option value="fail">Fail → punch</option>
               </select>
               <Button type="submit" disabled={pending}>
                 Log
@@ -431,6 +449,7 @@ export function FieldControlClient({
             {data.inspections.map((i) => (
               <li key={i.id} className="border-b py-2">
                 {i.title} · {i.result}
+                {i.punch_id ? ` · punch ${i.punch_id.slice(0, 8)}` : ""}
               </li>
             ))}
           </ul>
