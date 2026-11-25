@@ -108,23 +108,42 @@ export async function createSubmittalAction(formData: FormData) {
   await requirePermission(session, "submittals.create");
   boot();
   const title = String(formData.get("title") ?? "").trim();
+  const spec_section = String(formData.get("spec_section") ?? "").trim();
   if (!title) return { ok: false as const, error: "Invalid" };
   const row = createSubmittal({
     org_id: session.org_id,
     project_id: DEMO_PROJECT_ID,
     title,
+    spec_section: spec_section || undefined,
+  });
+  await emitEvent({
+    session,
+    org_id: session.org_id,
+    event_key: "submittal.review_requested",
+    entity_type: "submittal",
+    entity_id: row.id,
+    project_id: row.project_id,
   });
   return { ok: true as const, row };
 }
 
 export async function decideSubmittalAction(
   id: string,
-  status: "approved" | "rejected"
+  status: "approved" | "approved_as_noted" | "revise_resubmit" | "rejected"
 ) {
   const session = await requireSession();
   await requirePermission(session, "submittals.approve");
   const row = decideSubmittal(id, status);
   if (!row) return { ok: false as const, error: "not_found" };
+  await emitEvent({
+    session,
+    org_id: session.org_id,
+    event_key: "submittal.returned",
+    entity_type: "submittal",
+    entity_id: row.id,
+    project_id: row.project_id,
+    payload: { status },
+  });
   return { ok: true as const, row };
 }
 

@@ -1,10 +1,27 @@
 import { searchDirectory } from "@/modules/directory/store";
+import {
+  listChangeOrders,
+  listPunch,
+  listRfis,
+  listSubmittals,
+} from "@/modules/field-control/store";
 import { listProjects } from "@/modules/projects/store";
 import { listAllTasks } from "@/modules/tasks/store";
 import { listLocalUsers } from "@/lib/auth/local-users";
+import { DEMO_PROJECT_ID } from "@/lib/demo/seed";
 
 export type SearchHit = {
-  type: "project" | "company" | "contact" | "task" | "user" | "action";
+  type:
+    | "project"
+    | "company"
+    | "contact"
+    | "task"
+    | "user"
+    | "action"
+    | "rfi"
+    | "submittal"
+    | "change_order"
+    | "punch";
   id: string;
   label: string;
   href: string;
@@ -73,6 +90,66 @@ export function globalSearch(q: string, limit = 20): SearchHit[] {
         label: u.full_name,
         subtitle: u.email,
         href: "/admin/users",
+      });
+    }
+  }
+
+  const controlHref = `/projects/${DEMO_PROJECT_ID}/control`;
+  for (const r of listRfis(DEMO_PROJECT_ID)) {
+    if (
+      r.number.toLowerCase().includes(query) ||
+      r.subject.toLowerCase().includes(query) ||
+      r.question.toLowerCase().includes(query)
+    ) {
+      hits.push({
+        type: "rfi",
+        id: r.id,
+        label: `${r.number} ${r.subject}`,
+        subtitle: r.status,
+        href: `${controlHref}?tab=rfis`,
+      });
+    }
+  }
+  for (const s of listSubmittals(DEMO_PROJECT_ID)) {
+    if (
+      s.number.toLowerCase().includes(query) ||
+      s.title.toLowerCase().includes(query) ||
+      s.spec_section.toLowerCase().includes(query)
+    ) {
+      hits.push({
+        type: "submittal",
+        id: s.id,
+        label: `${s.number} ${s.title}`,
+        subtitle: s.status,
+        href: `${controlHref}?tab=submittals`,
+      });
+    }
+  }
+  for (const c of listChangeOrders(DEMO_PROJECT_ID)) {
+    if (
+      c.number.toLowerCase().includes(query) ||
+      c.title.toLowerCase().includes(query)
+    ) {
+      hits.push({
+        type: "change_order",
+        id: c.id,
+        label: `${c.number} ${c.title}`,
+        subtitle: c.status,
+        href: `${controlHref}?tab=changes`,
+      });
+    }
+  }
+  for (const p of listPunch(DEMO_PROJECT_ID)) {
+    if (
+      p.title.toLowerCase().includes(query) ||
+      p.location.toLowerCase().includes(query)
+    ) {
+      hits.push({
+        type: "punch",
+        id: p.id,
+        label: p.title,
+        subtitle: p.location,
+        href: `${controlHref}?tab=punch`,
       });
     }
   }

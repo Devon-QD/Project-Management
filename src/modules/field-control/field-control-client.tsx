@@ -157,7 +157,7 @@ export function FieldControlClient({
         <Section title="Submittals">
           {canEdit ? (
             <form
-              className="mb-4 flex max-w-lg gap-2"
+              className="mb-4 grid max-w-lg gap-2"
               action={(fd) =>
                 start(async () => {
                   const res = await createSubmittalAction(fd);
@@ -166,9 +166,10 @@ export function FieldControlClient({
                 })
               }
             >
-              <Input name="title" placeholder="Title" required className="flex-1" />
+              <Input name="title" placeholder="Title" required />
+              <Input name="spec_section" placeholder="Spec section (e.g. 03 20 00)" />
               <Button type="submit" disabled={pending}>
-                Submit
+                Submit for review
               </Button>
             </form>
           ) : null}
@@ -176,9 +177,10 @@ export function FieldControlClient({
             {data.submittals.map((s) => (
               <li key={s.id} className="flex flex-wrap items-center gap-2 border-b py-2">
                 <span>
-                  {s.number} · {s.title} · {s.status}
+                  {s.number} · {s.title} · §{s.spec_section} · {s.status}
                 </span>
-                {canEdit && s.status === "submitted" ? (
+                {canEdit &&
+                (s.status === "submitted" || s.status === "under_review") ? (
                   <>
                     <Button
                       type="button"
@@ -205,7 +207,35 @@ export function FieldControlClient({
                       disabled={pending}
                       onClick={() =>
                         start(async () => {
-                          await decideSubmittalAction(s.id, "rejected");
+                          const res = await decideSubmittalAction(
+                            s.id,
+                            "revise_resubmit"
+                          );
+                          if (res.ok)
+                            refresh({
+                              submittals: data.submittals.map((x) =>
+                                x.id === s.id ? res.row : x
+                              ),
+                            });
+                        })
+                      }
+                    >
+                      Revise
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={pending}
+                      onClick={() =>
+                        start(async () => {
+                          const res = await decideSubmittalAction(s.id, "rejected");
+                          if (res.ok)
+                            refresh({
+                              submittals: data.submittals.map((x) =>
+                                x.id === s.id ? res.row : x
+                              ),
+                            });
                         })
                       }
                     >

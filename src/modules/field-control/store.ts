@@ -21,7 +21,15 @@ export type Submittal = {
   project_id: string;
   number: string;
   title: string;
-  status: "draft" | "submitted" | "approved" | "rejected";
+  spec_section: string;
+  status:
+    | "draft"
+    | "submitted"
+    | "under_review"
+    | "approved"
+    | "approved_as_noted"
+    | "revise_resubmit"
+    | "rejected";
   deleted_at: string | null;
 };
 
@@ -154,18 +162,25 @@ export function createSubmittal(input: {
   org_id: string;
   project_id: string;
   title: string;
+  spec_section?: string;
 }) {
   const row: Submittal = {
     id: randomUUID(),
     number: `SUB-${String(subN++).padStart(3, "0")}`,
     status: "submitted",
+    spec_section: input.spec_section ?? "03 30 00",
     deleted_at: null,
-    ...input,
+    org_id: input.org_id,
+    project_id: input.project_id,
+    title: input.title,
   };
   submittals.push(row);
   return row;
 }
-export function decideSubmittal(id: string, status: "approved" | "rejected") {
+export function decideSubmittal(
+  id: string,
+  status: Submittal["status"]
+) {
   const s = submittals.find((x) => x.id === id);
   if (!s) return null;
   s.status = status;
@@ -346,6 +361,14 @@ export function ensureFieldControlSeed() {
       project_id: DEMO_PROJECT_ID,
       subject: "Pile length clarification",
       question: "Confirm embedment for piles P12–P18.",
+    });
+  }
+  if (submittals.length === 0) {
+    createSubmittal({
+      org_id: DEMO_ORG_ID,
+      project_id: DEMO_PROJECT_ID,
+      title: "Rebar shop drawings — pier caps",
+      spec_section: "03 20 00",
     });
   }
   if (punch.length === 0) {
