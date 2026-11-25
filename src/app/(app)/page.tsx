@@ -1,73 +1,82 @@
-import { Briefcase } from "lucide-react";
+import Link from "next/link";
 
-import { EmptyState } from "@/components/empty-state";
-import { HealthBadge } from "@/components/health-badge";
-import { KpiTile } from "@/components/kpi-tile";
-import { MoneyText } from "@/components/money-text";
 import { PageHeader } from "@/components/page-header";
-import { StatusPill } from "@/components/status-pill";
-import { Button } from "@/components/ui/button";
-import { APP_NAME, BASE_CURRENCY, TIMEZONE } from "@/lib/constants";
+import { portfolioSummary } from "@/lib/dashboard/kpis";
+import { requirePermission } from "@/lib/permissions/check";
+import { requireSession } from "@/modules/auth/actions";
+import { listProjects } from "@/modules/projects/store";
+import { listTasks } from "@/modules/tasks/store";
 
-export default function PortfolioPage() {
+export default async function PortfolioPage() {
+  const session = await requireSession();
+  await requirePermission(session, "projects.view");
+  const projects = listProjects();
+  const tasksByProject = new Map(
+    projects.map((p) => [p.id, listTasks(p.id)] as const)
+  );
+  const rows = portfolioSummary(projects, tasksByProject);
+
   return (
-    <div className="space-y-8 p-6">
+    <div className="flex flex-col gap-6 p-6">
       <PageHeader
         title="Portfolio"
-        description={`${APP_NAME} foundation shell — foundation Phase 0.4. Base ${BASE_CURRENCY} · ${TIMEZONE}.`}
-        actions={
-          <Button type="button" disabled>
-            Create project
-          </Button>
-        }
+        description="Schedule health across projects."
       />
-
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiTile
-          label="On track"
-          value="0"
-          comparison="No active projects yet"
-          health="on_track"
-        />
-        <KpiTile
-          label="At risk"
-          value="0"
-          health="at_risk"
-          comparison="Waiting for Phase 1 data"
-        />
-        <KpiTile
-          label="Contract value"
-          value={<MoneyText amount={0} />}
-          health="on_track"
-        />
-        <KpiTile
-          label="Overdue tasks"
-          value="0"
-          health="on_track"
-          trend="flat"
-        />
+      <div className="grid gap-4 sm:grid-cols-3">
+        <div className="rounded-lg border p-4">
+          <div className="text-muted-foreground text-xs">Projects</div>
+          <div className="font-heading text-3xl font-bold">{rows.length}</div>
+        </div>
+        <div className="rounded-lg border p-4">
+          <div className="text-muted-foreground text-xs">On track</div>
+          <div className="font-heading text-3xl font-bold">
+            {rows.filter((r) => r.health === "green").length}
+          </div>
+        </div>
+        <div className="rounded-lg border p-4">
+          <div className="text-muted-foreground text-xs">At risk</div>
+          <div className="font-heading text-3xl font-bold">
+            {rows.filter((r) => r.health !== "green").length}
+          </div>
+        </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <StatusPill status="not_started" />
-        <StatusPill status="in_progress" />
-        <StatusPill status="at_risk" />
-        <StatusPill status="complete" />
-        <HealthBadge health="on_track" />
-        <HealthBadge health="at_risk" />
-        <HealthBadge health="delayed" />
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-sm">
+          <thead>
+            <tr className="border-b">
+              <th className="py-2 pr-3">Project</th>
+              <th className="py-2 pr-3">% Complete</th>
+              <th className="py-2 pr-3">Health</th>
+              <th className="py-2 pr-3">Tasks</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.length === 0 ? (
+              <tr>
+                <td colSpan={4} className="text-muted-foreground py-6">
+                  No projects yet — create one from a template.
+                </td>
+              </tr>
+            ) : (
+              rows.map((r) => (
+                <tr key={r.id} className="border-b">
+                  <td className="py-2 pr-3">
+                    <Link href={`/projects/${r.id}`} className="hover:underline">
+                      {r.code} · {r.name}
+                    </Link>
+                  </td>
+                  <td className="py-2 pr-3">{r.pctComplete}%</td>
+                  <td className="py-2 pr-3 capitalize">{r.health}</td>
+                  <td className="py-2 pr-3">
+                    {r.doneCount}/{r.taskCount}
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
       </div>
-
-      <EmptyState
-        title="No projects yet"
-        description="Projects land in Phase 1. This empty state is part of the design system."
-        icon={<Briefcase className="size-6" aria-hidden />}
-        action={
-          <Button type="button" disabled>
-            Create project
-          </Button>
-        }
-      />
     </div>
   );
 }

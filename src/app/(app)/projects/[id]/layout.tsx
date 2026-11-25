@@ -20,6 +20,7 @@ export default async function ProjectWorkspaceLayout({ children, params }: Props
 
   const tabs = [
     { href: `/projects/${id}`, label: "Overview" },
+    { href: `/projects/${id}/dashboard`, label: "Dashboard" },
     { href: `/projects/${id}/tasks`, label: "Tasks" },
     { href: `/projects/${id}/schedule`, label: "Schedule" },
     { href: `/projects/${id}/team`, label: "Team" },
