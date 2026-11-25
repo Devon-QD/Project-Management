@@ -46,11 +46,19 @@ import {
   restoreDocument,
   softDeleteDocument,
 } from "@/modules/documents/store";
+import { getProject } from "@/modules/projects/store";
 import { createTask } from "@/modules/tasks/store";
 
 function boot() {
   ensureDemoSeed();
   ensureFieldControlSeed();
+}
+
+/** Prefer form project_id; fall back to demo only when missing/invalid. */
+function resolveProjectId(formData: FormData): string | null {
+  const raw = String(formData.get("project_id") ?? "").trim();
+  const candidate = raw || DEMO_PROJECT_ID;
+  return getProject(candidate) ? candidate : null;
 }
 
 export async function fieldControlBundleAction(projectId?: string) {
@@ -86,12 +94,14 @@ export async function createRfiAction(formData: FormData) {
   const session = await requireSession();
   await requirePermission(session, "rfis.create");
   boot();
+  const project_id = resolveProjectId(formData);
   const subject = String(formData.get("subject") ?? "").trim();
   const question = String(formData.get("question") ?? "").trim();
-  if (!subject || !question) return { ok: false as const, error: "Invalid" };
+  if (!project_id || !subject || !question)
+    return { ok: false as const, error: "Invalid" };
   const rfi = createRfi({
     org_id: session.org_id,
-    project_id: DEMO_PROJECT_ID,
+    project_id,
     subject,
     question,
   });
@@ -111,6 +121,15 @@ export async function answerRfiAction(id: string, answer: string) {
   await requirePermission(session, "rfis.edit");
   const rfi = answerRfi(id, answer);
   if (!rfi) return { ok: false as const, error: "not_found" };
+  await emitEvent({
+    session,
+    org_id: session.org_id,
+    event_key: "rfi.answered",
+    entity_type: "rfi",
+    entity_id: rfi.id,
+    project_id: rfi.project_id,
+    payload: { status: rfi.status },
+  });
   return { ok: true as const, rfi };
 }
 
@@ -118,12 +137,13 @@ export async function createSubmittalAction(formData: FormData) {
   const session = await requireSession();
   await requirePermission(session, "submittals.create");
   boot();
+  const project_id = resolveProjectId(formData);
   const title = String(formData.get("title") ?? "").trim();
   const spec_section = String(formData.get("spec_section") ?? "").trim();
-  if (!title) return { ok: false as const, error: "Invalid" };
+  if (!project_id || !title) return { ok: false as const, error: "Invalid" };
   const row = createSubmittal({
     org_id: session.org_id,
-    project_id: DEMO_PROJECT_ID,
+    project_id,
     title,
     spec_section: spec_section || undefined,
   });
@@ -162,6 +182,8 @@ export async function createChangeOrderAction(formData: FormData) {
   const session = await requireSession();
   await requirePermission(session, "change_orders.create");
   boot();
+  const project_id = resolveProjectId(formData);
+  if (!project_id) return { ok: false as const, error: "Invalid" };
   const parsed = z
     .object({
       title: z.string().min(1),
@@ -178,7 +200,7 @@ export async function createChangeOrderAction(formData: FormData) {
   if (!parsed.success) return { ok: false as const, error: "Invalid" };
   const row = createChangeOrder({
     org_id: session.org_id,
-    project_id: DEMO_PROJECT_ID,
+    project_id,
     title: parsed.data.title,
     amount_base: parsed.data.amount_base,
     schedule_impact_days: parsed.data.schedule_impact_days,
@@ -225,12 +247,13 @@ export async function createPunchAction(formData: FormData) {
   const session = await requireSession();
   await requirePermission(session, "punch.create");
   boot();
+  const project_id = resolveProjectId(formData);
   const title = String(formData.get("title") ?? "").trim();
   const location = String(formData.get("location") ?? "").trim();
-  if (!title) return { ok: false as const, error: "Invalid" };
+  if (!project_id || !title) return { ok: false as const, error: "Invalid" };
   const row = createPunch({
     org_id: session.org_id,
-    project_id: DEMO_PROJECT_ID,
+    project_id,
     title,
     location: location || "Site",
   });
@@ -298,16 +321,17 @@ export async function createInspectionAction(formData: FormData) {
   const session = await requireSession();
   await requirePermission(session, "field.create");
   boot();
+  const project_id = resolveProjectId(formData);
   const title = String(formData.get("title") ?? "").trim();
   const result = String(formData.get("result") ?? "pending") as
     | "pass"
     | "fail"
     | "pending";
   const template_id = String(formData.get("template_id") ?? "") || null;
-  if (!title) return { ok: false as const, error: "Invalid" };
+  if (!project_id || !title) return { ok: false as const, error: "Invalid" };
   const row = createInspection({
     org_id: session.org_id,
-    project_id: DEMO_PROJECT_ID,
+    project_id,
     title,
     result,
     template_id,
@@ -327,7 +351,7 @@ export async function createInspectionAction(formData: FormData) {
     ok: true as const,
     row,
     punch: row.punch_id
-      ? listPunch(DEMO_PROJECT_ID).find((p) => p.id === row.punch_id) ?? null
+      ? listPunch(project_id).find((p) => p.id === row.punch_id) ?? null
       : null,
   };
 }
@@ -336,16 +360,17 @@ export async function createMeetingAction(formData: FormData) {
   const session = await requireSession();
   await requirePermission(session, "meetings.create");
   boot();
+  const project_id = resolveProjectId(formData);
   const title = String(formData.get("title") ?? "").trim();
   const meeting_at = String(formData.get("meeting_at") ?? new Date().toISOString());
   const notes = String(formData.get("notes") ?? "");
   const action_item = String(formData.get("action_item") ?? "").trim();
-  if (!title) return { ok: false as const, error: "Invalid" };
+  if (!project_id || !title) return { ok: false as const, error: "Invalid" };
   let action_task_id: string | null = null;
   if (action_item) {
     const task = createTask({
       org_id: session.org_id,
-      project_id: DEMO_PROJECT_ID,
+      project_id,
       title: action_item,
       description: `From meeting: ${title}`,
       priority: "high",
@@ -357,13 +382,13 @@ export async function createMeetingAction(formData: FormData) {
       event_key: "meeting.action_assigned",
       entity_type: "meeting",
       entity_id: task.id,
-      project_id: DEMO_PROJECT_ID,
+      project_id,
       payload: { action_item },
     });
   }
   const row = createMeeting({
     org_id: session.org_id,
-    project_id: DEMO_PROJECT_ID,
+    project_id,
     title,
     meeting_at,
     notes,
@@ -453,13 +478,14 @@ export async function addPinAction(formData: FormData) {
   const session = await requireSession();
   await requirePermission(session, "documents.edit");
   boot();
+  const project_id = resolveProjectId(formData);
   const note = String(formData.get("note") ?? "").trim();
   const x = Number(formData.get("x") ?? 50);
   const y = Number(formData.get("y") ?? 50);
-  if (!note) return { ok: false as const, error: "Invalid" };
+  if (!project_id || !note) return { ok: false as const, error: "Invalid" };
   const row = addPin({
     org_id: session.org_id,
-    project_id: DEMO_PROJECT_ID,
+    project_id,
     document_id: null,
     x,
     y,
@@ -478,7 +504,8 @@ export async function softDeleteAction(
     | "meeting"
     | "document"
     | "pin",
-  id: string
+  id: string,
+  projectId?: string
 ) {
   const session = await requireSession();
   await requirePermission(session, "projects.edit");
@@ -493,7 +520,7 @@ export async function softDeleteAction(
     action: "delete",
     entity_type: kind,
     entity_id: id,
-    project_id: DEMO_PROJECT_ID,
+    project_id: projectId ?? DEMO_PROJECT_ID,
   });
   return { ok: true as const };
 }

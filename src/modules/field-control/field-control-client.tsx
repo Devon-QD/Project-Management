@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import {
   addPinAction,
   advancePunchAction,
@@ -103,6 +104,7 @@ export function FieldControlClient({
                 })
               }
             >
+              <input type="hidden" name="project_id" value={projectId} />
               <Input name="subject" placeholder="Subject" required />
               <Input name="question" placeholder="Question" required />
               <Button type="submit" disabled={pending}>
@@ -145,13 +147,13 @@ export function FieldControlClient({
                   <Button
                     type="button"
                     size="sm"
-                    variant="outline"
+                    variant="destructive"
                     className="mt-2"
                     disabled={pending}
                     onClick={() =>
                       start(async () => {
-                        await softDeleteAction("rfi", r.id);
-                        refresh({ rfis: data.rfis.filter((x) => x.id !== r.id) });
+                        await softDeleteAction("rfi", r.id, projectId);
+                        reloadAll();
                       })
                     }
                   >
@@ -177,6 +179,7 @@ export function FieldControlClient({
                 })
               }
             >
+              <input type="hidden" name="project_id" value={projectId} />
               <Input name="title" placeholder="Title" required />
               <Input name="spec_section" placeholder="Spec section (e.g. 03 20 00)" />
               <Button type="submit" disabled={pending}>
@@ -275,6 +278,7 @@ export function FieldControlClient({
                 })
               }
             >
+              <input type="hidden" name="project_id" value={projectId} />
               <Input name="title" placeholder="Title" required />
               <div className="flex flex-wrap gap-2">
                 <Input
@@ -292,6 +296,14 @@ export function FieldControlClient({
                   className="w-24"
                 />
               </div>
+              <Select name="linked_rfi_id" defaultValue="">
+                <option value="">No linked RFI</option>
+                {data.rfis.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.number} · {r.subject}
+                  </option>
+                ))}
+              </Select>
               <Button type="submit" disabled={pending}>
                 Create CO
               </Button>
@@ -303,6 +315,9 @@ export function FieldControlClient({
                 <span>
                   {c.number} · {c.title} · {c.amount_base} TT$ · +
                   {c.schedule_impact_days}d · {c.status}
+                  {c.linked_rfi_id
+                    ? ` · RFI ${data.rfis.find((r) => r.id === c.linked_rfi_id)?.number ?? c.linked_rfi_id.slice(0, 8)}`
+                    : ""}
                 </span>
                 {canEdit && c.status === "pending" ? (
                   <>
@@ -369,6 +384,7 @@ export function FieldControlClient({
                 })
               }
             >
+              <input type="hidden" name="project_id" value={projectId} />
               <Input name="title" placeholder="Item" required className="flex-1" />
               <Input name="location" placeholder="Location" className="w-32" />
               <Button type="submit" disabled={pending}>
@@ -429,10 +445,10 @@ export function FieldControlClient({
                 })
               }
             >
+              <input type="hidden" name="project_id" value={projectId} />
               <Input name="title" placeholder="Inspection" required />
-              <select
+              <Select
                 name="template_id"
-                className="border-input bg-background h-9 rounded-md border px-2 text-sm"
                 defaultValue=""
               >
                 <option value="">No template</option>
@@ -441,16 +457,15 @@ export function FieldControlClient({
                     {t.name}
                   </option>
                 ))}
-              </select>
-              <select
+              </Select>
+              <Select
                 name="result"
-                className="border-input bg-background h-9 rounded-md border px-2 text-sm"
                 defaultValue="pending"
               >
                 <option value="pending">Pending</option>
                 <option value="pass">Pass</option>
                 <option value="fail">Fail → punch</option>
-              </select>
+              </Select>
               <Button type="submit" disabled={pending}>
                 Log
               </Button>
@@ -480,6 +495,7 @@ export function FieldControlClient({
                 })
               }
             >
+              <input type="hidden" name="project_id" value={projectId} />
               <Input name="title" placeholder="Title" required />
               <Input name="meeting_at" type="datetime-local" />
               <Input name="notes" placeholder="Minutes / notes" />
@@ -628,12 +644,16 @@ export function FieldControlClient({
 
       {tab === "markups" ? (
         <MarkupsPanel
+          projectId={projectId}
           pins={data.pins}
           canEdit={canEdit}
           pending={pending}
           onAdd={(row) => refresh({ pins: [row, ...data.pins] })}
-          onDelete={(id) =>
-            refresh({ pins: data.pins.filter((p) => p.id !== id) })
+          onTrash={(id) =>
+            start(async () => {
+              await softDeleteAction("pin", id, projectId);
+              reloadAll();
+            })
           }
           start={start}
         />
@@ -701,18 +721,20 @@ function Section({
 }
 
 function MarkupsPanel({
+  projectId,
   pins,
   canEdit,
   pending,
   onAdd,
-  onDelete,
+  onTrash,
   start,
 }: {
+  projectId: string;
   pins: Bundle["pins"];
   canEdit: boolean;
   pending: boolean;
   onAdd: (row: Bundle["pins"][number]) => void;
-  onDelete: (id: string) => void;
+  onTrash: (id: string) => void;
   start: (fn: () => Promise<void>) => void;
 }) {
   const [note, setNote] = useState("Markup note");
@@ -761,6 +783,7 @@ function MarkupsPanel({
             start(async () => {
               fd.set("x", String(pendingXY.x));
               fd.set("y", String(pendingXY.y));
+              fd.set("project_id", projectId);
               const res = await addPinAction(fd);
               if (res.ok) {
                 onAdd(res.row);
@@ -769,6 +792,7 @@ function MarkupsPanel({
             })
           }
         >
+          <input type="hidden" name="project_id" value={projectId} />
           <Input
             name="note"
             value={note}
@@ -793,14 +817,9 @@ function MarkupsPanel({
               <Button
                 type="button"
                 size="sm"
-                variant="ghost"
+                variant="destructive"
                 disabled={pending}
-                onClick={() =>
-                  start(async () => {
-                    await softDeleteAction("pin", p.id);
-                    onDelete(p.id);
-                  })
-                }
+                onClick={() => onTrash(p.id)}
               >
                 Remove
               </Button>
