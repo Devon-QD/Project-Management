@@ -20,8 +20,6 @@ export function touchPresence(input: {
 
 export function listPresence(projectId: string, entityId?: string) {
   const cutoff = Date.now() - 60_000;
-  const rows = [...presence.values()].filter((p) => p.last_seen >= cutoff);
-  // Filter by project via key scan
   return [...presence.entries()]
     .filter(([k, v]) => k.startsWith(`${projectId}:`) && v.last_seen >= cutoff)
     .filter(([, v]) => (entityId ? v.entity_id === entityId : true))
