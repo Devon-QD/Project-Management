@@ -91,7 +91,7 @@ const budgetLines: BudgetLine[] = [
 ];
 
 export function listCostCodes() {
-  return costCodes.filter((c) => true);
+  return costCodes.slice();
 }
 
 export function createCostCode(input: {

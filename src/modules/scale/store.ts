@@ -265,7 +265,10 @@ export function refreshRates() {
 }
 
 export function listApiKeys() {
-  return apiKeys.map(({ hash: _h, ...rest }) => rest);
+  return apiKeys.map(({ hash, ...rest }) => {
+    void hash;
+    return rest;
+  });
 }
 export function createApiKey(input: { org_id: string; name: string; scopes: string[] }) {
   const secret = `pmtu_${randomUUID().replace(/-/g, "")}`;
