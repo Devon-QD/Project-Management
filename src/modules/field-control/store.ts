@@ -532,4 +532,14 @@ export function ensureFieldControlSeed() {
       location: "West berth",
     });
   }
+  if (pins.length === 0) {
+    addPin({
+      org_id: DEMO_ORG_ID,
+      project_id: DEMO_PROJECT_ID,
+      document_id: null,
+      x: 35,
+      y: 42,
+      note: "Punch: touch-up paint",
+    });
+  }
 }

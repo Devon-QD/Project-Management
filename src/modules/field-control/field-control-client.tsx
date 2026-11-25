@@ -618,48 +618,16 @@ export function FieldControlClient({
       ) : null}
 
       {tab === "markups" ? (
-        <Section title="Drawing markups & pins">
-          <div className="bg-muted/30 relative mb-4 h-48 rounded-md border">
-            {data.pins.map((p) => (
-              <div
-                key={p.id}
-                className="bg-primary text-primary-foreground absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full"
-                style={{ left: `${p.x}%`, top: `${p.y}%` }}
-                title={p.note}
-              />
-            ))}
-            <p className="text-muted-foreground absolute inset-0 flex items-center justify-center text-xs">
-              Drawing plane (pins %)
-            </p>
-          </div>
-          {canEdit ? (
-            <form
-              className="grid max-w-lg gap-2"
-              action={(fd) =>
-                start(async () => {
-                  const res = await addPinAction(fd);
-                  if (res.ok) refresh({ pins: [res.row, ...data.pins] });
-                })
-              }
-            >
-              <Input name="note" placeholder="Pin note" required />
-              <div className="flex gap-2">
-                <Input name="x" type="number" defaultValue={40} className="w-24" />
-                <Input name="y" type="number" defaultValue={40} className="w-24" />
-              </div>
-              <Button type="submit" disabled={pending}>
-                Drop pin
-              </Button>
-            </form>
-          ) : null}
-          <ul className="mt-4 space-y-1 text-sm">
-            {data.pins.map((p) => (
-              <li key={p.id}>
-                ({p.x},{p.y}) {p.note}
-              </li>
-            ))}
-          </ul>
-        </Section>
+        <MarkupsPanel
+          pins={data.pins}
+          canEdit={canEdit}
+          pending={pending}
+          onAdd={(row) => refresh({ pins: [row, ...data.pins] })}
+          onDelete={(id) =>
+            refresh({ pins: data.pins.filter((p) => p.id !== id) })
+          }
+          start={start}
+        />
       ) : null}
 
       {tab === "trash" ? (
@@ -717,5 +685,117 @@ function Section({
       <h2 className="text-lg font-semibold">{title}</h2>
       {children}
     </section>
+  );
+}
+
+function MarkupsPanel({
+  pins,
+  canEdit,
+  pending,
+  onAdd,
+  onDelete,
+  start,
+}: {
+  pins: Bundle["pins"];
+  canEdit: boolean;
+  pending: boolean;
+  onAdd: (row: Bundle["pins"][number]) => void;
+  onDelete: (id: string) => void;
+  start: (fn: () => Promise<void>) => void;
+}) {
+  const [note, setNote] = useState("Markup note");
+  const [pendingXY, setPendingXY] = useState<{ x: number; y: number } | null>(
+    null
+  );
+
+  return (
+    <Section title="Drawing markups & pins">
+      <p className="text-muted-foreground text-xs">
+        Click the drawing plane to place a pin (links RFIs/punch in local mode).
+      </p>
+      <div
+        className="bg-muted/30 relative mb-4 h-56 cursor-crosshair overflow-hidden rounded-md border bg-[linear-gradient(45deg,transparent_48%,#ccc_49%,#ccc_51%,transparent_52%),linear-gradient(-45deg,transparent_48%,#ccc_49%,#ccc_51%,transparent_52%)] bg-[length:24px_24px]"
+        role="img"
+        aria-label="Drawing plane"
+        onClick={(e) => {
+          if (!canEdit) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const x = Math.round(((e.clientX - rect.left) / rect.width) * 1000) / 10;
+          const y = Math.round(((e.clientY - rect.top) / rect.height) * 1000) / 10;
+          setPendingXY({ x, y });
+        }}
+      >
+        {pins.map((p) => (
+          <div
+            key={p.id}
+            className="bg-primary text-primary-foreground absolute z-10 flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full text-[10px]"
+            style={{ left: `${p.x}%`, top: `${p.y}%` }}
+            title={p.note}
+          >
+            ●
+          </div>
+        ))}
+        {pendingXY ? (
+          <div
+            className="border-primary absolute z-20 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-dashed"
+            style={{ left: `${pendingXY.x}%`, top: `${pendingXY.y}%` }}
+          />
+        ) : null}
+      </div>
+      {canEdit && pendingXY ? (
+        <form
+          className="mb-4 flex max-w-lg flex-wrap gap-2"
+          action={(fd) =>
+            start(async () => {
+              fd.set("x", String(pendingXY.x));
+              fd.set("y", String(pendingXY.y));
+              const res = await addPinAction(fd);
+              if (res.ok) {
+                onAdd(res.row);
+                setPendingXY(null);
+              }
+            })
+          }
+        >
+          <Input
+            name="note"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            required
+            className="flex-1"
+          />
+          <input type="hidden" name="x" value={pendingXY.x} />
+          <input type="hidden" name="y" value={pendingXY.y} />
+          <Button type="submit" disabled={pending}>
+            Drop at {pendingXY.x}%, {pendingXY.y}%
+          </Button>
+        </form>
+      ) : null}
+      <ul className="mt-2 space-y-1 text-sm">
+        {pins.map((p) => (
+          <li key={p.id} className="flex items-center gap-2">
+            <span>
+              ({p.x},{p.y}) {p.note}
+            </span>
+            {canEdit ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={pending}
+                onClick={() =>
+                  start(async () => {
+                    await softDeleteAction("pin", p.id);
+                    onDelete(p.id);
+                  })
+                }
+              >
+                Remove
+              </Button>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </Section>
   );
 }
