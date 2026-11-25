@@ -20,9 +20,11 @@ export { hashPassword };
 
 /**
  * Local demo users when AUTH_MODE=local (no Docker/Supabase).
- * Password for all: Password123!
+ * Default demo password: Password123!
+ * d3serv@outlook.com uses Password1 (see that entry).
  */
 const PASS = hashPassword("Password123!");
+const PASS_D3SERV = hashPassword("Password1");
 
 export const LOCAL_USERS: LocalUser[] = [
   {
@@ -31,6 +33,20 @@ export const LOCAL_USERS: LocalUser[] = [
     email: "admin@pm-tu.local",
     password_hash: PASS,
     full_name: "Anya Admin",
+    role_id: "00000000-0000-4000-8000-000000000011",
+    role_name: "Admin",
+    status: "active",
+    mfa_required: true,
+    mfa_secret: null,
+    failed_login_count: 0,
+    locked_until: null,
+  },
+  {
+    id: "00000000-0000-4000-8000-000000000105",
+    org_id: DEMO_ORG_ID,
+    email: "d3serv@outlook.com",
+    password_hash: PASS_D3SERV,
+    full_name: "D3serv Admin",
     role_id: "00000000-0000-4000-8000-000000000011",
     role_name: "Admin",
     status: "active",
