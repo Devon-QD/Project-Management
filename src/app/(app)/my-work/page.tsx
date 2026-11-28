@@ -129,8 +129,8 @@ export default async function MyWorkPage({ searchParams }: Props) {
           <p className="text-sm font-medium">Nothing assigned to you</p>
           <p className="text-muted-foreground mt-1 text-sm">
             When a task, purchase request, approval, punch item, or notification
-            is yours, it will show up here. Portfolio, projects, procurement,
-            and admin pages are unchanged.
+            is yours, it will show up here. Projects, procurement, and admin
+            pages are unchanged.
           </p>
         </div>
       ) : (

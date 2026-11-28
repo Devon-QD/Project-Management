@@ -11,7 +11,7 @@ export const pageShellPadClass = "px-4 py-5 sm:px-6 sm:py-6";
 export const pageShellHeaderPadClass = "px-4 pt-4 sm:px-6 sm:pt-5";
 
 const WIDTH: Record<"default" | "narrow" | "wide" | "full", string> = {
-  /** Portfolio, lists, dashboards, settings hub */
+  /** Project lists, dashboards, settings hub */
   default: "max-w-7xl",
   /** Forms, email settings, portals */
   narrow: "max-w-3xl",

@@ -14,13 +14,21 @@ import {
   dataTableThClass,
 } from "@/components/data-table-styles";
 import { HealthBadge } from "@/components/health-badge";
+import { KpiTile } from "@/components/kpi-tile";
 import { ProgressFill, healthTone } from "@/components/progress-fill";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import {
+  matchesPortfolioFilter,
+  togglePortfolioFilter,
+  type PortfolioFilter,
+} from "@/lib/dashboard/kpis";
 import type { HealthKey } from "@/lib/design-tokens";
 import { cn } from "@/lib/utils";
 import { deleteProjectsAction } from "@/modules/projects/actions";
 import { ProjectsRowMenu } from "@/modules/projects/projects-row-menu";
+import type { DueCounts } from "@/modules/tasks/overdue";
+import { OverdueTile } from "@/modules/tasks/overdue-tile";
 
 export type ProjectsListRow = {
   id: string;
@@ -28,6 +36,7 @@ export type ProjectsListRow = {
   name: string;
   status: string;
   health: HealthKey;
+  overdueCount: number;
   pctComplete: number;
   pctCompleteExact: number;
   start_date: string | null;
@@ -35,16 +44,51 @@ export type ProjectsListRow = {
   canDelete: boolean;
 };
 
+const FILTER_STATUS: Record<PortfolioFilter, string> = {
+  all: "all projects",
+  on_track: "on-track projects",
+  at_risk: "at-risk projects",
+  overdue: "projects with overdue tasks",
+};
+
+function healthRag(health: HealthKey) {
+  if (health === "on_track") return "green" as const;
+  if (health === "at_risk") return "amber" as const;
+  if (health === "no_data") return "na" as const;
+  return "red" as const;
+}
+
 const checkboxClass =
   "border-input size-4 shrink-0 rounded-none border accent-primary";
 
-export function ProjectsList({ rows }: { rows: ProjectsListRow[] }) {
+export function ProjectsList({
+  rows,
+  due,
+}: {
+  rows: ProjectsListRow[];
+  due: DueCounts;
+}) {
   const router = useRouter();
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const selectAllRef = useRef<HTMLInputElement>(null);
+  const [filter, setFilter] = useState<PortfolioFilter | null>(null);
+
+  const onTrack = rows.filter((r) => r.health === "on_track").length;
+  const atRisk = rows.filter(
+    (r) => r.health === "at_risk" || r.health === "delayed"
+  ).length;
+  const visible = rows.filter((r) =>
+    matchesPortfolioFilter(
+      { health: healthRag(r.health), overdueCount: r.overdueCount },
+      filter
+    )
+  );
+  const toggle = (key: PortfolioFilter) => {
+    setFilter((cur) => togglePortfolioFilter(cur, key));
+  };
 
   const deletableIds = useMemo(
     () => rows.filter((r) => r.canDelete).map((r) => r.id),
@@ -115,6 +159,54 @@ export function ProjectsList({ rows }: { rows: ProjectsListRow[] }) {
 
   return (
     <>
+      <div
+        className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-4"
+        data-testid="portfolio-kpis"
+      >
+        <KpiTile
+          label="Projects"
+          value={rows.length}
+          testId="portfolio-filter-all"
+          pressed={filter === "all"}
+          onClick={() => toggle("all")}
+          ariaLabel={`Projects: ${rows.length}. ${filter === "all" ? "Clear filter" : "Show all projects"}`}
+        />
+        <KpiTile
+          label="On track"
+          value={onTrack}
+          health="on_track"
+          testId="portfolio-filter-on-track"
+          pressed={filter === "on_track"}
+          onClick={() => toggle("on_track")}
+          ariaLabel={`On track: ${onTrack}. ${filter === "on_track" ? "Clear filter" : "Filter on-track projects"}`}
+        />
+        <KpiTile
+          label="At risk"
+          value={atRisk}
+          health={atRisk > 0 ? "at_risk" : "on_track"}
+          testId="portfolio-filter-at-risk"
+          pressed={filter === "at_risk"}
+          onClick={() => toggle("at_risk")}
+          ariaLabel={`At risk: ${atRisk}. ${filter === "at_risk" ? "Clear filter" : "Filter at-risk projects"}`}
+        />
+        <OverdueTile
+          counts={due}
+          testId="portfolio-filter-overdue"
+          pressed={filter === "overdue"}
+          onClick={() => toggle("overdue")}
+        />
+      </div>
+
+      {filter ? (
+        <p
+          className="text-muted-foreground text-xs"
+          data-testid="portfolio-filter-status"
+        >
+          Showing {FILTER_STATUS[filter]} · {visible.length} of {rows.length}.
+          Click the card again to clear.
+        </p>
+      ) : null}
+
       <Card dense interactive className="overflow-x-auto">
         {someSelected ? (
           <div
@@ -167,15 +259,16 @@ export function ProjectsList({ rows }: { rows: ProjectsListRow[] }) {
             </tr>
           </thead>
           <tbody>
-            {rows.length === 0 ? (
+            {visible.length === 0 ? (
               <tr>
                 <td colSpan={8} className={dataTableEmptyClass}>
-                  No projects yet. Use New project to start from a template or
-                  Custom / blank.
+                  {rows.length === 0
+                    ? "No projects yet. Use New project to start from a template or Custom / blank."
+                    : "No projects match this filter."}
                 </td>
               </tr>
             ) : (
-              rows.map((p) => (
+              visible.map((p) => (
                 <tr
                   key={p.id}
                   data-testid="projects-list-row"
@@ -276,7 +369,7 @@ export function ProjectsList({ rows }: { rows: ProjectsListRow[] }) {
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
         title={confirmTitle}
-        description="Selected projects will be removed from the portfolio and project list. This cannot be undone from the UI."
+        description="Selected projects will be removed from the project list. This cannot be undone from the UI."
         confirmLabel={confirmLabel}
         destructive
         loading={pending}

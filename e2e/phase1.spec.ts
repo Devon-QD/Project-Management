@@ -9,7 +9,7 @@ async function login(
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Portfolio" })).toBeVisible({
+  await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible({
     timeout: 10_000,
   });
 }
@@ -36,7 +36,7 @@ test.describe("Phase 1 Done when (local)", () => {
     await login(page, "viewer@pm-tu.local");
     await page.goto("/settings/email");
     await expect(page).not.toHaveURL(/\/settings\/email/);
-    await expect(page.getByRole("heading", { name: "Portfolio" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
   });
 
   test("Site Staff can open task board", async ({ page }) => {

@@ -18,7 +18,7 @@ async function loginD3serv(page: import("@playwright/test").Page) {
   } catch {
     /* MFA off */
   }
-  await expect(page.getByRole("heading", { name: "Portfolio" })).toBeVisible({
+  await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible({
     timeout: 20_000,
   });
 }

@@ -20,9 +20,9 @@ async function loginD3serv(page: import("@playwright/test").Page) {
     await mfa.fill("123456");
     await page.getByRole("button", { name: "Verify" }).click();
   } catch {
-    /* already on portfolio */
+    /* already signed in */
   }
-  await expect(page.getByRole("heading", { name: "Portfolio" })).toBeVisible({
+  await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible({
     timeout: 20_000,
   });
 }

@@ -7,7 +7,6 @@ import {
   Building2,
   ClipboardList,
   GanttChart,
-  LayoutDashboard,
   Package,
   Search,
   Settings,
@@ -28,16 +27,10 @@ import type { SearchHit } from "@/lib/search/index";
 
 const ACTIONS = [
   {
-    href: "/",
-    label: "Go to portfolio",
-    icon: LayoutDashboard,
-    keywords: "home dashboard",
-  },
-  {
     href: "/projects",
     label: "Go to projects",
     icon: Briefcase,
-    keywords: "project",
+    keywords: "project portfolio home dashboard",
   },
   {
     href: "/masters",

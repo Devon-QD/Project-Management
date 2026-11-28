@@ -6,7 +6,7 @@ async function loginAsPm(page: import("@playwright/test").Page) {
   await page.getByLabel("Email").fill("pm@pm-tu.local");
   await page.getByLabel("Password").fill("Password123!");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Portfolio" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
 }
 
 test.describe("Phase 0/1 smoke", () => {
@@ -19,7 +19,7 @@ test.describe("Phase 0/1 smoke", () => {
 
   test("home shows branded shell after login", async ({ page }) => {
     await loginAsPm(page);
-    await expect(page.getByRole("heading", { name: "Portfolio" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
   });
 
   test("health endpoint is ok", async ({ request }) => {

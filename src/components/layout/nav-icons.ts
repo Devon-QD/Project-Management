@@ -3,7 +3,6 @@ import {
   Briefcase,
   ClipboardList,
   GanttChart,
-  LayoutDashboard,
   Megaphone,
   Package,
   Settings,
@@ -17,7 +16,6 @@ import {
  * Do not restyle the sidebar from here — header reuse only.
  */
 export const LEFT_NAV_ICONS = [
-  { href: "/", icon: LayoutDashboard },
   { href: "/projects", icon: Briefcase },
   { href: "/masters", icon: GanttChart },
   { href: "/my-work", icon: ClipboardList },

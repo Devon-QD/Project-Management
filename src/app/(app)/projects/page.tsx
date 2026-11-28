@@ -7,17 +7,16 @@ import { PageShell } from "@/components/page-shell";
 import { buttonVariants } from "@/components/ui/button";
 import { kpiHealthToKey } from "@/components/progress-fill";
 import { projectKpis } from "@/lib/dashboard/kpis";
-import { projectRowDates } from "@/lib/schedule/progress";
 import { ensureDemoSeed } from "@/lib/demo/seed";
 import { reloadLiveSessionLists } from "@/lib/live/session-lists";
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
+import { projectRowDates, tzDateIso } from "@/lib/schedule/progress";
+import { cn } from "@/lib/utils";
 import { requireSession } from "@/modules/auth/actions";
-import {
-  listProjectsAction,
-  listViewsAction,
-} from "@/modules/projects/actions";
+import { listProjectsAction } from "@/modules/projects/actions";
 import { canDeleteProject } from "@/modules/projects/can-delete";
 import { ProjectsList } from "@/modules/projects/projects-list";
+import { dueCounts } from "@/modules/tasks/overdue";
 import { groupTasksByProject, listAllTasks } from "@/modules/tasks/store";
 
 export const dynamic = "force-dynamic";
@@ -26,22 +25,35 @@ export const fetchCache = "force-no-store";
 
 type Props = { searchParams: Promise<{ status?: string }> };
 
+const STATUS_TABS = [
+  { href: "/projects", status: undefined, label: "All" },
+  { href: "/projects?status=active", status: "active", label: "Active" },
+  { href: "/projects?status=draft", status: "draft", label: "Drafts" },
+  {
+    href: "/projects?status=completed",
+    status: "completed",
+    label: "Completed",
+  },
+] as const;
+
 export default async function ProjectsPage({ searchParams }: Props) {
   ensureDemoSeed();
   const session = await requireSession();
   await requirePermissionOrRedirect(session, "projects.view");
   await reloadLiveSessionLists();
-  const { status } = await searchParams;
-  const [projects, views] = await Promise.all([
-    listProjectsAction(status),
-    listViewsAction(),
-  ]);
+  const { status: statusRaw } = await searchParams;
+  const status = statusRaw?.trim() || undefined;
+  const projects = await listProjectsAction(status);
+  const liveIds = new Set(projects.map((p) => p.id));
+  const tasks = listAllTasks().filter((t) => liveIds.has(t.project_id));
+  const byProject = groupTasksByProject(tasks);
+  const due = dueCounts(tasks, tzDateIso());
 
   return (
     <PageShell>
       <PageHeader
         title="Projects"
-        description="Portfolio list with saved views and templates."
+        description="Your projects. Health cards filter the list."
         actions={
           <Can permission="projects.create" role={session.role_name}>
             <Link href="/projects/new" className={buttonVariants()}>
@@ -52,53 +64,47 @@ export default async function ProjectsPage({ searchParams }: Props) {
       />
 
       <FilterBar>
-        <Link
-          href="/projects"
-          className={
-            !status ? "font-semibold underline" : "text-muted-foreground"
-          }
-        >
-          All
-        </Link>
-        {views.map((v) => (
-          <Link
-            key={v.id}
-            href={`/projects?status=${v.filters.status ?? ""}`}
-            className={
-              status === v.filters.status
-                ? "font-semibold underline"
-                : "text-muted-foreground"
-            }
-          >
-            {v.name}
-          </Link>
-        ))}
+        {STATUS_TABS.map((tab) => {
+          const active = (status ?? undefined) === tab.status;
+          return (
+            <Link
+              key={tab.label}
+              href={tab.href}
+              data-testid={`projects-status-${tab.label.toLowerCase()}`}
+              data-active={active ? "true" : undefined}
+              className={cn(
+                "rounded-none px-2 py-1 text-sm",
+                active
+                  ? "bg-muted font-semibold text-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {tab.label}
+            </Link>
+          );
+        })}
       </FilterBar>
 
       <ProjectsList
-        rows={(() => {
-          const liveIds = new Set(projects.map((p) => p.id));
-          const byProject = groupTasksByProject(
-            listAllTasks().filter((t) => liveIds.has(t.project_id))
-          );
-          return projects.map((p) => {
-            const tasks = byProject.get(p.id) ?? [];
-            const kpis = projectKpis(tasks);
-            const dates = projectRowDates(p, tasks);
-            return {
-              id: p.id,
-              code: p.code,
-              name: p.name,
-              status: p.status,
-              health: kpiHealthToKey(kpis.health),
-              pctComplete: kpis.pctComplete,
-              pctCompleteExact: kpis.pctCompleteExact,
-              start_date: dates.start_date,
-              end_date: dates.end_date,
-              canDelete: canDeleteProject(session, p),
-            };
-          });
-        })()}
+        due={due}
+        rows={projects.map((p) => {
+          const projectTasks = byProject.get(p.id) ?? [];
+          const kpis = projectKpis(projectTasks);
+          const dates = projectRowDates(p, projectTasks);
+          return {
+            id: p.id,
+            code: p.code,
+            name: p.name,
+            status: p.status,
+            health: kpiHealthToKey(kpis.health),
+            overdueCount: kpis.overdueCount,
+            pctComplete: kpis.pctComplete,
+            pctCompleteExact: kpis.pctCompleteExact,
+            start_date: dates.start_date,
+            end_date: dates.end_date,
+            canDelete: canDeleteProject(session, p),
+          };
+        })}
       />
     </PageShell>
   );

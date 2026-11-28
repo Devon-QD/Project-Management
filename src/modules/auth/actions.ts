@@ -169,7 +169,7 @@ export async function completeMfaAction(formData: FormData): Promise<AuthResult>
     user_agent: extractUserAgent(headerMap),
     session_id: session.sid,
   });
-  return { ok: true, next: portalHomeForEmail(session.email) ?? "/" };
+  return { ok: true, next: portalHomeForEmail(session.email) ?? "/projects" };
 }
 
 export async function logoutAction() {

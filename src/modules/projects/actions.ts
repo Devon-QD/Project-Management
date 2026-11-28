@@ -286,7 +286,7 @@ export async function createProjectAction(formData: FormData) {
     payload: { name: project.name, code: project.code },
   });
 
-  // Portfolio (/) and /projects must re-read the shared in-memory store.
+  // /projects is the home list (Portfolio merged here).
   revalidatePath("/");
   revalidatePath("/projects");
   await flushPersistence(null);

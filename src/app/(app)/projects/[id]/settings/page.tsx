@@ -65,8 +65,8 @@ export default async function ProjectSettingsPage({ params }: Props) {
         >
           <h3 className="text-sm font-semibold">Mark project complete</h3>
           <p className="text-muted-foreground text-xs">
-            Sets status to completed and drops this project from active
-            Portfolio and My Work. It stays openable. FIDIC time-bar dates
+            Sets status to completed and drops this project from Active
+            projects and My Work. It stays openable. FIDIC time-bar dates
             lock. Open purchase orders stay as close-out. Photos and documents
             are not deleted. Masters keep this project greyed.             All live tasks
             must already be complete — this does not mark them done. On a FIDIC

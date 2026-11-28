@@ -128,7 +128,7 @@ export function CompleteProjectButton({
         open={open}
         onOpenChange={setOpen}
         title="Mark project complete?"
-        description={`“${projectCode} · ${projectName}” will leave active Portfolio and My Work. The project stays openable. Photos and documents are kept. Open purchase orders remain as close-out.`}
+        description={`“${projectCode} · ${projectName}” will leave Active projects and My Work. The project stays openable. Photos and documents are kept. Open purchase orders remain as close-out.`}
         confirmLabel={pending ? "Completing…" : "Mark complete"}
         loading={pending}
         onConfirm={onConfirm}

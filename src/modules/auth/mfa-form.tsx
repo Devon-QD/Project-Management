@@ -26,7 +26,7 @@ export function MfaForm() {
             setError(result.error);
             return;
           }
-          router.replace(result.next ?? "/");
+          router.replace(result.next ?? "/projects");
         });
       }}
     >

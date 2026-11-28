@@ -29,7 +29,7 @@ export const PERMISSION_CATALOGUE: CatalogueModule[] = [
   {
     id: "projects",
     label: "Projects",
-    description: "Portfolio, create, settings, archive.",
+    description: "List, create, settings, archive.",
     keys: keys("projects", [
       ["view", "View"],
       ["create", "Create"],

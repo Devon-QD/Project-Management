@@ -13,12 +13,11 @@ describe("navIconForPath", () => {
     }
   });
 
-  it("uses Portfolio only on the exact home path", () => {
-    const portfolio = LEFT_NAV_ICONS.find((i) => i.href === "/")!.icon;
+  it("uses Projects for home redirect and workspace subpages", () => {
     const projects = LEFT_NAV_ICONS.find((i) => i.href === "/projects")!.icon;
-    expect(navIconForPath("/")).toBe(portfolio);
     expect(navIconForPath("/projects")).toBe(projects);
     expect(navIconForPath("/projects/abc")).toBe(projects);
+    expect(navIconForPath("/")).toBe(null);
   });
 
   it("treats admin as Settings, matching the sidebar", () => {
@@ -60,8 +59,8 @@ describe("navIconForPath", () => {
 
 describe("isNavHrefActive", () => {
   it("matches sidebar home and prefix rules", () => {
-    expect(isNavHrefActive("/", "/")).toBe(true);
-    expect(isNavHrefActive("/projects", "/")).toBe(false);
+    expect(isNavHrefActive("/projects", "/projects")).toBe(true);
+    expect(isNavHrefActive("/projects/abc", "/projects")).toBe(true);
     expect(isNavHrefActive("/admin/roles", "/settings")).toBe(true);
     expect(isNavHrefActive("/my-work", "/my-work")).toBe(true);
   });

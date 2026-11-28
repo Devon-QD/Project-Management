@@ -46,12 +46,14 @@ describe("originFromRequest", () => {
 describe("safeNextPath", () => {
   it("allows a same-origin path", () => {
     expect(safeNextPath("/projects")).toBe("/projects");
+    expect(safeNextPath("/inbox")).toBe("/inbox");
   });
 
   it("rejects open redirects", () => {
-    expect(safeNextPath("https://evil.example/")).toBe("/");
-    expect(safeNextPath("//evil.example")).toBe("/");
-    expect(safeNextPath("\\evil")).toBe("/");
-    expect(safeNextPath("")).toBe("/");
+    expect(safeNextPath("https://evil.example/")).toBe("/projects");
+    expect(safeNextPath("//evil.example")).toBe("/projects");
+    expect(safeNextPath("\\evil")).toBe("/projects");
+    expect(safeNextPath("")).toBe("/projects");
+    expect(safeNextPath("/")).toBe("/projects");
   });
 });
