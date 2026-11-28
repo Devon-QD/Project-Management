@@ -25,6 +25,7 @@ function actionOrigins(): string[] {
     .filter(Boolean);
   return [
     "10.1.5.37",
+    "10.1.1.40",
     "127.0.0.1",
     "localhost",
     "Mac.local",

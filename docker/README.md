@@ -1,5 +1,7 @@
 # PM-TU on Ubuntu 26.04 (Docker)
 
+**Production** on the dedicated host (`10.1.1.40`, Portainer CE, host **:3001**) is documented in [`PORTAINER_DEPLOYMENT.md`](../PORTAINER_DEPLOYMENT.md) and uses `docker-compose.production.yml`. This file is the **local / Cursor** compose path (host :3000).
+
 Build and run on the Linux host. **Do not copy `.next` or `node_modules` from a Mac.** Those are Darwin/arm artifacts; the image builds them on Linux.
 
 The Mac is a client only. During testing, HTTPS/Caddy stays off (`PM_TU_TLS=0`) so other devices can log in over HTTP without a CA.

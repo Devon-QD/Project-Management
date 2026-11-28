@@ -16,10 +16,14 @@ export type SessionPayload = {
 };
 
 function secret() {
+  const fromEnv = process.env.AUTH_SECRET?.trim();
+  if (fromEnv) return fromEnv;
+  // Production / Docker Postgres refuse the in-source HMAC fallback.
+  if (process.env.PM_TU_REQUIRE_PG === "1") {
+    throw new Error("AUTH_SECRET is required (set it in Portainer stack env)");
+  }
   return (
-    process.env.AUTH_SECRET ??
-    process.env.SUPABASE_SERVICE_ROLE_KEY ??
-    "pm-tu-dev-secret-change-me"
+    process.env.SUPABASE_SERVICE_ROLE_KEY ?? "pm-tu-dev-secret-change-me"
   );
 }
 

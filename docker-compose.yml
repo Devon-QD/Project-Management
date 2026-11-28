@@ -1,13 +1,14 @@
-# PM-TU on a headless Ubuntu host: Next cluster + Postgres 16.
-# App publishes :3000. Postgres stays on the Docker network (optional
-# 127.0.0.1 bind only — never 0.0.0.0). Caddy/TLS is the `tls` profile,
-# off until production launch.
+# Local / Cursor compose (Mac or a manual Ubuntu clone). App :3000.
+# Production Portainer stack is docker-compose.production.yml (host :3001).
+# Postgres stays on the Docker network (optional 127.0.0.1 bind only —
+# never 0.0.0.0). Caddy/TLS is the `tls` profile, off until production.
 #
 #   cp .env.example .env   # then set secrets + NEXT_PUBLIC_APP_URL
 #   docker compose up -d --build
 #
 # Data volume: pm-tu-pgdata. Do not copy Mac .next or node_modules.
 # Mac `npm run db:up` still starts only postgres (see package.json).
+# Do not `docker compose up` this file against the live Mac app.
 
 services:
   postgres:

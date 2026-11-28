@@ -92,7 +92,7 @@ export function mppRefuseMessage() {
   const javaBit = s.javaOk ? "JRE is present" : `no JRE (${s.javaDetail})`;
   const jarBit = s.jarOk ? `jar at ${s.jarPath}` : `no ${MPXJ_JAR_REL}`;
   return (
-    `Native Microsoft Project .mpp is not supported on this Mac. ` +
+    `Native Microsoft Project .mpp is not available on this host. ` +
     `A Java MPXJ sidecar (java -jar mpxj-convert.jar --in plan.mpp --out plan.xml) is required; ` +
     `${javaBit}; ${jarBit}. ` +
     `In MS Project use File → Save As → XML (MSPDI), then import that file.`

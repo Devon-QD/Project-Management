@@ -1,0 +1,100 @@
+# PM-TU production — Portainer CE Git stack (Ubuntu 10.1.1.40).
+# Two services only: app + postgres:16. No Caddy, no Supabase, no Inngest,
+# no MPXJ container (JRE is inside the app image).
+#
+# Portainer: stack name `pm-tu`, compose path `docker-compose.production.yml`,
+# GitOps poll 5m, Load variables → stack.env. Do not set DATABASE_URL or
+# COMPOSE_PROFILES. Never Remove the stack with volumes. Never `down -v`.
+#
+# Git build: `build.context` is the Portainer clone root.
+# Prebuilt: set PM_TU_APP_IMAGE to a linux/amd64 tag.
+#
+# If leftover CLI containers are named pm-tu-app / pm-tu-postgres, remove
+# those containers without `-v` before the first Git deploy.
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: pm-tu-postgres
+    restart: unless-stopped
+    shm_size: 256mb
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pmtu}
+      POSTGRES_PASSWORD: ${PM_TU_PG_PASSWORD:?set PM_TU_PG_PASSWORD in Portainer stack env}
+      POSTGRES_DB: ${POSTGRES_DB:-pmtu}
+    command: postgres -c max_connections=${PM_TU_PG_MAX_CONNECTIONS:-200}
+    # Docker network only — no host/LAN port. Optional loopback (never 0.0.0.0):
+    # ports:
+    #   - "127.0.0.1:5433:5432"
+    volumes:
+      - pm-tu-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pmtu} -d ${POSTGRES_DB:-pmtu}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  app:
+    image: ${PM_TU_APP_IMAGE:-pm-tu-app:production}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://10.1.1.40:3001}
+    container_name: pm-tu-app
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    ports:
+      - "3001:3000"
+    env_file:
+      - stack.env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-pmtu}:${PM_TU_PG_PASSWORD}@postgres:5432/${POSTGRES_DB:-pmtu}
+      DATA_BACKEND: postgres
+      PM_TU_REQUIRE_PG: "1"
+      AUTH_MODE: ${AUTH_MODE:-local}
+      AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET in Portainer stack env}
+      PM_TU_SECRETS_KEY: ${PM_TU_SECRETS_KEY:-}
+      PM_TU_TLS: ${PM_TU_TLS:-0}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://10.1.1.40:3001}
+      PM_TU_ACTION_ORIGINS: ${PM_TU_ACTION_ORIGINS:-10.1.1.40}
+      NEXT_MANUAL_SIG_HANDLE: "true"
+      PM_TU_HOST: 0.0.0.0
+      PM_TU_PORT: "3000"
+      PORT: "3000"
+      PM_TU_DATA_DIR: /app/.data
+      PM_TU_BACKUP_DIR: /app/.data/backups
+      JAVA_HOME: /usr/lib/jvm/default-java
+      # 16 GiB host: live idle RSS ~620–974 MiB/worker. Cap 8, not 16.
+      # Pool×workers + LISTEN(one/client) + 20 reserved < max_connections.
+      # 8×20 + 8 + 20 = 188 < 200.
+      PM_TU_WORKERS: ${PM_TU_WORKERS:-8}
+      PM_TU_PG_MAX_CONNECTIONS: ${PM_TU_PG_MAX_CONNECTIONS:-200}
+      PM_TU_PG_POOL_MAX: ${PM_TU_PG_POOL_MAX:-20}
+    volumes:
+      - pm-tu-data:/app/.data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/ready').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 10
+      start_period: 120s
+
+volumes:
+  pm-tu-pgdata:
+    name: pm-tu-pgdata
+    external: false
+  pm-tu-data:
+    name: pm-tu-data
+    external: false
