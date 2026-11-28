@@ -1,15 +1,13 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { MentionText } from "@/components/mentions/mention-text";
 import { RoleAvatar } from "@/components/role-avatar";
 import { Button } from "@/components/ui/button";
-import {
-  markAllNotificationsReadAction,
-  markNotificationReadAction,
-} from "@/modules/notifications/actions";
+import { cn } from "@/lib/utils";
+import { markAllNotificationsReadAction } from "@/modules/notifications/actions";
 import type { FeedItem } from "@/modules/notifications/feed";
 import { openNotification } from "@/modules/notifications/open-notification";
 
@@ -20,6 +18,7 @@ type Props = {
 
 export function InboxClient({ initial, initialUnread }: Props) {
   const router = useRouter();
+  const pathname = usePathname();
   const [items, setItems] = useState(initial);
   const [unread, setUnread] = useState(initialUnread);
   const [pending, start] = useTransition();
@@ -48,6 +47,7 @@ export function InboxClient({ initial, initialUnread }: Props) {
       entity_id: n.entity_id,
       parent_id: n.parent_id,
       readAt: n.read_at,
+      pathname,
       router,
     });
   }
@@ -62,6 +62,7 @@ export function InboxClient({ initial, initialUnread }: Props) {
           type="button"
           size="sm"
           variant="outline"
+          data-testid="inbox-mark-all-read"
           disabled={pending || unread === 0}
           onClick={() =>
             start(async () => {
@@ -88,15 +89,15 @@ export function InboxClient({ initial, initialUnread }: Props) {
               key={n.id}
               data-testid="inbox-item"
               data-read={n.read_at ? "1" : "0"}
-              className={
-                n.read_at
-                  ? "flex items-start justify-between gap-3 p-4"
-                  : "bg-primary/[0.05] flex items-start justify-between gap-3 p-4"
-              }
             >
               <button
                 type="button"
-                className="flex min-w-0 flex-1 gap-3 text-left"
+                data-testid="inbox-open"
+                aria-label={n.title}
+                className={cn(
+                  "hover:bg-muted/60 focus-visible:bg-muted/60 flex w-full cursor-pointer items-start gap-3 p-4 text-left outline-none",
+                  !n.read_at && "bg-primary/[0.05]"
+                )}
                 onClick={() => openAndRead(n)}
               >
                 {n.actor ? (
@@ -106,7 +107,7 @@ export function InboxClient({ initial, initialUnread }: Props) {
                     size="sm"
                   />
                 ) : null}
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="font-medium">{n.title}</div>
                   <div className="text-muted-foreground text-sm">
                     <MentionText text={n.body} />
@@ -119,36 +120,6 @@ export function InboxClient({ initial, initialUnread }: Props) {
                   </div>
                 </div>
               </button>
-              <div className="flex shrink-0 gap-1">
-                {n.href ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    data-testid="inbox-open"
-                    onClick={() => openAndRead(n)}
-                  >
-                    Open
-                  </Button>
-                ) : null}
-                {!n.read_at ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    disabled={pending}
-                    onClick={() =>
-                      start(async () => {
-                        const res = await markNotificationReadAction(n.id);
-                        markLocal(n.id);
-                        setUnread(res.unread);
-                      })
-                    }
-                  >
-                    Mark read
-                  </Button>
-                ) : null}
-              </div>
             </li>
           ))
         )}

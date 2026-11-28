@@ -1,5 +1,5 @@
 /**
- * Where toast click / bell / inbox Open navigates.
+ * Where toast click / bell / inbox row click navigates.
  *
  * Switch on `event_key` so new routes can land here without rewriting callers.
  * `member.added` / `member.removed` → project Overview (sibling Team route

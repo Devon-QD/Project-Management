@@ -1,6 +1,6 @@
 {
   "name": "pm-tu",
-  "version": "1.0.193",
+  "version": "1.0.195",
   "private": true,
   "scripts": {
     "dev": "PM_TU_DIST_DIR=.next-dev PM_TU_DATA_DIR=.data-dev next dev --turbopack -H 127.0.0.1 -p 3001",
