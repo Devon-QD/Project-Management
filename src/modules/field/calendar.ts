@@ -1,5 +1,11 @@
-import { listTasks } from "@/modules/tasks/store";
+import { tzDateIso } from "@/lib/schedule/progress";
 import { listDailyLogs } from "@/modules/field/daily-logs";
+import {
+  lookaheadDisplayDate,
+  lookaheadLeaves,
+  lookaheadWindow,
+} from "@/modules/schedule/lookahead";
+import { listTasks } from "@/modules/tasks/store";
 
 export type CalendarEvent = {
   id: string;
@@ -39,25 +45,20 @@ export function projectCalendar(projectId: string): CalendarEvent[] {
   return events.sort((a, b) => a.date.localeCompare(b.date));
 }
 
-/** Next 21 days of unfinished task finishes = look-ahead. */
-export function lookAhead(projectId: string, fromDate = new Date()) {
-  const end = new Date(fromDate);
-  end.setUTCDate(end.getUTCDate() + 21);
-  const from = fromDate.toISOString().slice(0, 10);
-  const to = end.toISOString().slice(0, 10);
-  return listTasks(projectId)
-    .filter(
-      (t) =>
-        t.status !== "done" &&
-        t.end_date &&
-        t.end_date >= from &&
-        t.end_date <= to
-    )
+/** Same 21-day unfinished-leaf query as the Gantt filter and weekly report. */
+export function lookAhead(projectId: string, asOf: string | Date = tzDateIso()) {
+  const iso = typeof asOf === "string" ? asOf.slice(0, 10) : tzDateIso(asOf);
+  const window = lookaheadWindow(iso);
+  return lookaheadLeaves(listTasks(projectId), iso)
     .map((t) => ({
       id: t.id,
-      date: t.end_date!,
+      date: lookaheadDisplayDate(t, window),
       title: t.title,
       kind: "look_ahead" as const,
       status: t.status,
-    }));
+      at_risk: t.at_risk === true,
+    }))
+    .sort(
+      (a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title)
+    );
 }

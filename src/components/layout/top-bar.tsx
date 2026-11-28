@@ -1,8 +1,9 @@
 "use client";
 
-import Link from "next/link";
-import { Bell, Menu, Search } from "lucide-react";
+import { Menu } from "lucide-react";
 
+import { HeaderSearch } from "@/components/header-search";
+import { NotificationBell } from "@/components/layout/notification-bell";
 import {
   ProfileMenu,
   type ProfileMenuUser,
@@ -10,24 +11,24 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
+import "./top-bar.css";
+
 type TopBarProps = {
   user: ProfileMenuUser;
   onMenuClick?: () => void;
-  onSearchClick?: () => void;
   className?: string;
 };
 
 const controlClass =
-  "text-muted-foreground hover:bg-muted/70 hover:text-foreground rounded-lg";
+  "text-muted-foreground hover:bg-muted/70 hover:text-foreground rounded-none";
 
-export function TopBar({
-  user,
-  onMenuClick,
-  onSearchClick,
-  className,
-}: TopBarProps) {
+const profileBadgeClass =
+  "pm-profile-badge rounded-none border border-border bg-card/90 p-0 text-foreground hover:bg-card";
+
+export function TopBar({ user, onMenuClick, className }: TopBarProps) {
   return (
     <header
+      data-slot="top-bar"
       className={cn(
         "border-border bg-card/70 flex h-16 shrink-0 items-center gap-3 border-b px-5 backdrop-blur-xl",
         className
@@ -44,44 +45,19 @@ export function TopBar({
         <Menu className="size-5" />
       </Button>
 
-      <button
-        type="button"
-        onClick={onSearchClick}
-        className="border-input bg-canvas/80 text-muted-foreground hover:border-border hover:bg-muted/50 hover:text-foreground focus-visible:border-ring focus-visible:ring-ring/40 relative hidden h-10 min-w-0 flex-1 items-center rounded-lg border px-3.5 text-left text-sm focus-visible:ring-3 focus-visible:outline-none md:flex md:max-w-md"
-        aria-label="Open command palette"
-      >
-        <Search className="mr-2.5 size-4 shrink-0" aria-hidden />
-        <span className="truncate">Search or jump… (Ctrl+K)</span>
-      </button>
-
-      <div className="ml-auto flex items-center gap-1.5">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className={cn(controlClass, "md:hidden")}
-          onClick={onSearchClick}
-          aria-label="Search"
+      <div className="ml-auto flex items-center">
+        <HeaderSearch />
+        <div
+          data-slot="top-bar-account"
+          className="ml-3 flex items-center gap-1.5 sm:ml-4"
         >
-          <Search className="size-5" />
-        </Button>
-
-        <Button
-          variant="ghost"
-          size="icon"
-          className={controlClass}
-          aria-label="Notifications"
-          nativeButton={false}
-          render={<Link href="/inbox" prefetch />}
-        >
-          <Bell className="size-5" />
-        </Button>
-
-        <ProfileMenu
-          key={`${user.email}:${user.fullName}`}
-          user={user}
-          controlClass={controlClass}
-        />
+          <NotificationBell controlClass={controlClass} />
+          <ProfileMenu
+            key={`${user.email}:${user.fullName}`}
+            user={user}
+            controlClass={profileBadgeClass}
+          />
+        </div>
       </div>
     </header>
   );

@@ -1,13 +1,30 @@
-import { listDeliveries, listPOs, listApprovals } from "@/modules/procurement/store";
+import {
+  getPO,
+  listDeliveries,
+  listPOs,
+  listApprovals,
+} from "@/modules/procurement/store";
 import { listSuppliers } from "@/modules/procurement/suppliers/store";
 
-export function procurementKpis() {
-  const orders = listPOs();
-  const deliveries = listDeliveries();
-  const pending = listApprovals("pending").length + listApprovals("escalated").length;
+export function procurementKpis(allowedProjectIds?: Set<string> | null) {
+  const visible = (id: string) =>
+    allowedProjectIds == null || allowedProjectIds.has(id);
+  const orders = listPOs().filter((p) => visible(p.project_id));
+  const deliveries = listDeliveries().filter((d) => visible(d.project_id));
+  const pending =
+    listApprovals("pending").filter((a) => {
+      const po = getPO(a.entity_id);
+      return po != null && visible(po.project_id);
+    }).length +
+    listApprovals("escalated").filter((a) => {
+      const po = getPO(a.entity_id);
+      return po != null && visible(po.project_id);
+    }).length;
   const late = deliveries.filter((d) => d.status === "late").length;
   const openPos = orders.filter((p) =>
-    ["approved", "sent", "partially_received", "pending_approval"].includes(p.status)
+    ["approved", "sent", "partially_received", "pending_approval"].includes(
+      p.status
+    )
   );
   const spendMonth = orders
     .filter((p) => p.status !== "cancelled" && p.status !== "rejected")
@@ -15,9 +32,7 @@ export function procurementKpis() {
   const onTime =
     deliveries.length === 0
       ? 100
-      : Math.round(
-          ((deliveries.length - late) / deliveries.length) * 100
-        );
+      : Math.round(((deliveries.length - late) / deliveries.length) * 100);
 
   return {
     openPoCount: openPos.length,

@@ -1,0 +1,212 @@
+import type { DependencyType, Task, TaskDependency } from "@/modules/tasks/store";
+
+export const DEPENDENCY_TYPES: DependencyType[] = ["FS", "SS", "FF", "SF"];
+
+export const DEPENDENCY_LABEL: Record<DependencyType, string> = {
+  FS: "Finish → Start",
+  SS: "Start → Start",
+  FF: "Finish → Finish",
+  SF: "Start → Finish",
+};
+
+const DAY_MS = 86_400_000;
+const dayNum = (iso: string) =>
+  Math.floor(Date.parse(`${iso.slice(0, 10)}T00:00:00Z`) / DAY_MS);
+const dayIso = (n: number) => new Date(n * DAY_MS).toISOString().slice(0, 10);
+
+/** Always an array — persistence extra / import rows can leave a non-iterable. */
+export function dependencyList(
+  task: Pick<Task, "dependencies"> | null | undefined
+): TaskDependency[] {
+  const deps = task?.dependencies;
+  return Array.isArray(deps) ? deps : [];
+}
+
+export function linkType(d: Pick<TaskDependency, "type">): DependencyType {
+  return d.type && DEPENDENCY_TYPES.includes(d.type) ? d.type : "FS";
+}
+
+export function linkLag(d: Pick<TaskDependency, "lag_days">): number {
+  return Number.isFinite(d.lag_days) ? Math.trunc(d.lag_days as number) : 0;
+}
+
+export function formatLink(d: TaskDependency) {
+  const lag = linkLag(d);
+  return `${linkType(d)}${lag > 0 ? `+${lag}d` : lag < 0 ? `${lag}d` : ""}`;
+}
+
+export function isFinished(t: Pick<Task, "status" | "progress">) {
+  return t.status === "done" || t.progress >= 100;
+}
+
+export function isStarted(t: Pick<Task, "status" | "progress">) {
+  return t.status === "in_progress" || isFinished(t) || t.progress > 0;
+}
+
+/**
+ * True when linking `predecessorId` → `successorId` would close a loop
+ * (including a self-link): the successor is already upstream of the predecessor.
+ */
+export function wouldCreateCycle(
+  tasks: Pick<Task, "id" | "dependencies">[],
+  successorId: string,
+  predecessorId: string
+) {
+  if (successorId === predecessorId) return true;
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const seen = new Set<string>();
+  const stack = [predecessorId];
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (id === successorId) return true;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    for (const d of dependencyList(byId.get(id))) stack.push(d.depends_on_task_id);
+  }
+  return false;
+}
+
+export type WaitingOn = {
+  task: Task;
+  type: DependencyType;
+  lag: number;
+  /** Human-readable unmet condition, e.g. "must finish first". */
+  condition: string;
+};
+
+/**
+ * Unmet predecessor conditions for moving `task` to `target`.
+ * Starting needs FS (predecessor finished [+lag]) and SS (predecessor started
+ * [+lag]); finishing additionally needs FF (finished) and SF (started).
+ */
+export function waitingOn(
+  task: Task,
+  byId: Map<string, Task>,
+  today: string,
+  target: "in_progress" | "done"
+): WaitingOn[] {
+  const out: WaitingOn[] = [];
+  const todayN = dayNum(today);
+  for (const d of dependencyList(task)) {
+    const pred = byId.get(d.depends_on_task_id);
+    if (
+      !pred ||
+      pred.deleted_at ||
+      pred.status === "cancelled" ||
+      pred.status === "na"
+    )
+      continue;
+    const type = linkType(d);
+    const lag = linkLag(d);
+    const needsFinish = type === "FS" || (target === "done" && type === "FF");
+    const needsStart = type === "SS" || (target === "done" && type === "SF");
+    if (needsFinish) {
+      if (!isFinished(pred)) {
+        out.push({ task: pred, type, lag, condition: "must finish first" });
+      } else if (lag > 0 && pred.end_date && todayN < dayNum(pred.end_date) + lag) {
+        out.push({ task: pred, type, lag, condition: `lag until ${dayIso(dayNum(pred.end_date) + lag)}` });
+      }
+    } else if (needsStart) {
+      if (!isStarted(pred)) {
+        out.push({ task: pred, type, lag, condition: "must start first" });
+      } else if (lag > 0 && pred.start_date && todayN < dayNum(pred.start_date) + lag) {
+        out.push({ task: pred, type, lag, condition: `lag until ${dayIso(dayNum(pred.start_date) + lag)}` });
+      }
+    }
+  }
+  return out;
+}
+
+export function waitingOnText(list: WaitingOn[]) {
+  return list.map((w) => `${w.task.title} (${w.type}, ${w.condition})`).join("; ");
+}
+
+/**
+ * Not started, scheduled start reached, but predecessors still hold it — or
+ * explicitly status "blocked". Counted as "blocked" on tiles and digests.
+ */
+export function isBlocked(task: Task, byId: Map<string, Task>, today: string) {
+  if (task.status === "blocked") return true;
+  if (task.status !== "todo" || isStarted(task)) return false;
+  if (!task.start_date || task.start_date > today) return false;
+  return waitingOn(task, byId, today, "in_progress").length > 0;
+}
+
+export type SuccessorShift = {
+  task: Task;
+  from: { start: string | null; end: string | null };
+  to: { start: string; end: string };
+  /** Predecessor whose link forced the move. */
+  via: Task;
+  locked: boolean;
+};
+
+/**
+ * Successor moves needed after `changedId`'s dates moved later: each
+ * successor shifts forward (duration kept) just enough to satisfy its links,
+ * transitively. Never pulls tasks earlier. Locked or undated successors are
+ * reported (locked) but not moved, and nothing propagates past them.
+ */
+export function planSuccessorShifts(tasks: Task[], changedId: string): SuccessorShift[] {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const successors = new Map<string, Task[]>();
+  for (const t of tasks) {
+    for (const d of dependencyList(t)) {
+      const list = successors.get(d.depends_on_task_id) ?? [];
+      list.push(t);
+      successors.set(d.depends_on_task_id, list);
+    }
+  }
+  const dates = new Map<string, { s: number; e: number }>();
+  const datesOf = (t: Task) => {
+    const cur = dates.get(t.id);
+    if (cur) return cur;
+    if (!t.start_date && !t.end_date) return null;
+    const s = dayNum(t.start_date ?? t.end_date!);
+    const e = dayNum(t.end_date ?? t.start_date!);
+    return { s, e: Math.max(s, e) };
+  };
+
+  const shifts = new Map<string, SuccessorShift>();
+  const queue = [changedId];
+  let guard = 0;
+  while (queue.length && guard++ < tasks.length * tasks.length + 10) {
+    const predId = queue.shift()!;
+    const pred = byId.get(predId);
+    const p = pred ? datesOf(pred) : null;
+    if (!pred || !p) continue;
+    for (const succ of successors.get(predId) ?? []) {
+      if (succ.id === changedId || succ.status === "cancelled" || isFinished(succ)) continue;
+      const sd = datesOf(succ);
+      if (!sd) continue;
+      const dur = sd.e - sd.s;
+      let minStart = -Infinity;
+      for (const d of dependencyList(succ)) {
+        if (d.depends_on_task_id !== predId) continue;
+        const lag = linkLag(d);
+        const type = linkType(d);
+        const req =
+          type === "FS" ? p.e + 1 + lag
+          : type === "SS" ? p.s + lag
+          : type === "FF" ? p.e + lag - dur
+          : p.s + lag - dur;
+        minStart = Math.max(minStart, req);
+      }
+      if (minStart <= sd.s) continue;
+      const locked = Boolean(succ.date_locked);
+      const prev = shifts.get(succ.id);
+      const fromDates = prev?.from ?? { start: succ.start_date, end: succ.end_date };
+      shifts.set(succ.id, {
+        task: succ,
+        from: fromDates,
+        to: { start: dayIso(minStart), end: dayIso(minStart + dur) },
+        via: pred,
+        locked,
+      });
+      if (locked) continue;
+      dates.set(succ.id, { s: minStart, e: minStart + dur });
+      queue.push(succ.id);
+    }
+  }
+  return [...shifts.values()];
+}

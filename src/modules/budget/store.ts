@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { dismissLinkedNotices } from "@/modules/notifications/dismiss";
 
 import { DEMO_ORG_ID } from "@/lib/permissions";
 import { DEMO_PROJECT_ID } from "@/lib/demo/seed";
+import { persistentArray, touch } from "@/lib/persistence/state";
 
 export type CostCode = {
   id: string;
@@ -21,9 +23,10 @@ export type BudgetLine = {
   committed_base: number;
   actual_base: number;
   forecast_base: number;
+  updated_at?: string | null;
 };
 
-const costCodes: CostCode[] = [
+const costCodes: CostCode[] = persistentArray<CostCode>("cost_codes", () => [
   {
     id: "00000000-0000-4000-8000-000000000601",
     org_id: DEMO_ORG_ID,
@@ -52,9 +55,14 @@ const costCodes: CostCode[] = [
     name: "Electrical",
     category: "trade",
   },
-];
+]);
 
-const budgetLines: BudgetLine[] = [
+/**
+ * Demo committed/actual figures are opening balances: `ensureBudgetLedger`
+ * (budget/ledger.ts) converts them once into an approved opening PO and an
+ * opening cost entry, after which both columns are caches of the ledger.
+ */
+const budgetLines: BudgetLine[] = persistentArray<BudgetLine>("budget_lines", () => [
   {
     id: randomUUID(),
     org_id: DEMO_ORG_ID,
@@ -65,6 +73,7 @@ const budgetLines: BudgetLine[] = [
     committed_base: 40_000,
     actual_base: 22_000,
     forecast_base: 155_000,
+    updated_at: "2026-01-01T00:00:00.000Z",
   },
   {
     id: randomUUID(),
@@ -76,6 +85,7 @@ const budgetLines: BudgetLine[] = [
     committed_base: 200_000,
     actual_base: 95_000,
     forecast_base: 450_000,
+    updated_at: "2026-01-01T00:00:00.000Z",
   },
   {
     id: randomUUID(),
@@ -87,8 +97,9 @@ const budgetLines: BudgetLine[] = [
     committed_base: 60_000,
     actual_base: 30_000,
     forecast_base: 175_000,
+    updated_at: "2026-01-01T00:00:00.000Z",
   },
-];
+]);
 
 export function listCostCodes() {
   return costCodes.slice();
@@ -111,15 +122,12 @@ export function createCostCode(input: {
   return row;
 }
 
-export function listBudgetLines(projectId: string) {
-  return budgetLines
-    .filter((b) => b.project_id === projectId)
-    .map((b) => ({
-      ...b,
-      cost_code: costCodes.find((c) => c.id === b.cost_code_id)!,
-      variance_base: b.revised_amount_base - b.forecast_base,
-      available_base: b.revised_amount_base - b.committed_base,
-    }));
+export const COST_CODE_REQUIRED = "Cost code is required.";
+
+export function requireCostCode(id: string | null | undefined) {
+  const code = id ? getCostCode(id) : null;
+  if (!code) throw new Error(COST_CODE_REQUIRED);
+  return code;
 }
 
 export function upsertBudgetLine(input: {
@@ -127,16 +135,21 @@ export function upsertBudgetLine(input: {
   project_id: string;
   cost_code_id: string;
   original_amount_base: number;
-  revised_amount_base?: number;
 }) {
+  requireCostCode(input.cost_code_id);
   const existing = budgetLines.find(
     (b) =>
       b.project_id === input.project_id && b.cost_code_id === input.cost_code_id
   );
   if (existing) {
+    // Keep approved change-order revisions when the original is edited.
+    // Committed/actual stay on POs and cost entries — do not touch those caches.
+    // Revised is owned by Control COs; callers cannot pass a new revised here.
+    const coDelta = existing.revised_amount_base - existing.original_amount_base;
     existing.original_amount_base = input.original_amount_base;
-    existing.revised_amount_base =
-      input.revised_amount_base ?? input.original_amount_base;
+    existing.revised_amount_base = input.original_amount_base + coDelta;
+    existing.updated_at = new Date().toISOString();
+    touch("budget_lines");
     return existing;
   }
   const row: BudgetLine = {
@@ -145,13 +158,14 @@ export function upsertBudgetLine(input: {
     project_id: input.project_id,
     cost_code_id: input.cost_code_id,
     original_amount_base: input.original_amount_base,
-    revised_amount_base:
-      input.revised_amount_base ?? input.original_amount_base,
+    revised_amount_base: input.original_amount_base,
     committed_base: 0,
     actual_base: 0,
-    forecast_base: input.revised_amount_base ?? input.original_amount_base,
+    forecast_base: input.original_amount_base,
+    updated_at: new Date().toISOString(),
   };
   budgetLines.push(row);
+  touch("budget_lines");
   return row;
 }
 
@@ -167,34 +181,74 @@ export function adjustActual(projectId: string, costCodeId: string, delta: numbe
   const line = budgetLines.find(
     (b) => b.project_id === projectId && b.cost_code_id === costCodeId
   );
-  if (line) {
-    line.actual_base += delta;
-    line.forecast_base = Math.max(line.forecast_base, line.actual_base);
-  }
+  if (line) line.actual_base += delta;
   return line;
-}
-
-export function projectBudgetTotals(projectId: string) {
-  const lines = listBudgetLines(projectId);
-  return {
-    original: lines.reduce((s, l) => s + l.original_amount_base, 0),
-    revised: lines.reduce((s, l) => s + l.revised_amount_base, 0),
-    committed: lines.reduce((s, l) => s + l.committed_base, 0),
-    actual: lines.reduce((s, l) => s + l.actual_base, 0),
-    forecast: lines.reduce((s, l) => s + l.forecast_base, 0),
-  };
 }
 
 export function getCostCode(id: string) {
   return costCodes.find((c) => c.id === id) ?? null;
 }
 
-/** Apply approved change-order amount across revised budget (local stub). */
-export function applyApprovedChangeOrder(projectId: string, amountBase: number) {
-  const lines = budgetLines.filter((b) => b.project_id === projectId);
-  if (lines.length === 0) return null;
-  const line = lines[0]!;
+/** Stamp the budget-line forecast cache; committed/actual are left alone. */
+export function setBudgetLineForecast(
+  projectId: string,
+  costCodeId: string,
+  forecastBase: number
+) {
+  const line = budgetLines.find(
+    (b) => b.project_id === projectId && b.cost_code_id === costCodeId
+  );
+  if (line) {
+    line.forecast_base = forecastBase;
+    line.updated_at = new Date().toISOString();
+    touch("budget_lines");
+  }
+  return line ?? null;
+}
+
+/**
+ * Revise the budget line for an approved change order's cost code, creating a
+ * zero-original line when the code is new to the project. Returns null when
+ * the CO has no cost code (surfaced as a ledger warning instead).
+ */
+export function applyApprovedChangeOrder(
+  projectId: string,
+  costCodeId: string | null,
+  amountBase: number
+) {
+  if (!costCodeId) return null;
+  let line = budgetLines.find(
+    (b) => b.project_id === projectId && b.cost_code_id === costCodeId
+  );
+  if (!line) {
+    const project = budgetLines.find((b) => b.project_id === projectId);
+    line = upsertBudgetLine({
+      org_id: project?.org_id ?? DEMO_ORG_ID,
+      project_id: projectId,
+      cost_code_id: costCodeId,
+      original_amount_base: 0,
+    });
+  }
   line.revised_amount_base += amountBase;
-  line.forecast_base += amountBase;
   return line;
+}
+
+/** Raw rows (mutable) for the ledger; prefer `projectLedger` for display. */
+export function budgetLineRows(projectId?: string) {
+  return budgetLines.filter((b) => (projectId ? b.project_id === projectId : true));
+}
+
+export function getBudgetLine(id: string) {
+  return budgetLines.find((b) => b.id === id) ?? null;
+}
+
+/** Hard-delete an unattached budget line. Callers must check the block reason. */
+export function deleteBudgetLine(id: string) {
+  const i = budgetLines.findIndex((b) => b.id === id);
+  if (i < 0) return null;
+  const row = budgetLines[i]!;
+  budgetLines.splice(i, 1);
+  touch("budget_lines");
+  dismissLinkedNotices({ entityType: "budget_line", entityId: id });
+  return row;
 }

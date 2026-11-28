@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { persistentArray } from "@/lib/persistence/state";
 
 export type DomainEvent = {
   id: string;
@@ -15,7 +16,7 @@ export type DomainEvent = {
   last_error: string | null;
 };
 
-const events: DomainEvent[] = [];
+const events: DomainEvent[] = persistentArray<DomainEvent>("domain_events", () => []);
 
 export function emitDomainEvent(input: {
   org_id: string;

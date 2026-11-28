@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -7,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import {
   approveAiSummaryAction,
   generateAiSummaryAction,
+  invitePortalUserAction,
   sendTestAlertAction,
   simulatePortalLoginAction,
   toggleAlertChannelAction,
@@ -18,14 +20,24 @@ type Bundle = Awaited<
 
 const TABS = ["portals", "alerts", "bi", "ai", "native"] as const;
 
+type ProjectOption = { id: string; name: string; code: string };
+
 export function ExtendClient({
   initial,
   role,
+  projects,
 }: {
   initial: Bundle;
   role: string;
+  projects: ProjectOption[];
 }) {
-  const [tab, setTab] = useState<(typeof TABS)[number]>("portals");
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const searchParams = useSearchParams();
+  const [tab, setTab] = useState<(typeof TABS)[number]>(() => {
+    const t = searchParams.get("tab");
+    return (TABS as readonly string[]).includes(t ?? "") ? (t as (typeof TABS)[number]) : "portals";
+  });
   const [data, setData] = useState(initial);
   const [alertBody, setAlertBody] = useState("Site alert from PM-TU");
   const [pending, start] = useTransition();
@@ -68,6 +80,38 @@ export function ExtendClient({
               Open sub portal
             </a>
           </p>
+          {canEdit ? (
+            <form
+              className="mt-3 grid max-w-lg gap-2"
+              action={(fd) =>
+                start(async () => {
+                  const res = await invitePortalUserAction(fd);
+                  if (res.ok) {
+                    refresh({ portals: [res.row, ...data.portals.filter((p) => p.id !== res.row.id)] });
+                    setError(null);
+                  } else setError(res.error);
+                })
+              }
+            >
+              <Input name="email" type="email" required placeholder="invitee@client.tt" />
+              <Input name="display_name" required placeholder="Display name" />
+              <select name="portal" className="border-input bg-background h-9 border px-2 text-sm">
+                <option value="client">Client</option>
+                <option value="subcontractor">Subcontractor</option>
+              </select>
+              <select name="project_id" className="border-input bg-background h-9 border px-2 text-sm" required>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.code} · {p.name}
+                  </option>
+                ))}
+              </select>
+              <Input name="password" type="password" required minLength={8} placeholder="Temporary password" />
+              <Button type="submit" size="sm" disabled={pending}>
+                Invite portal user
+              </Button>
+            </form>
+          ) : null}
           <ul className="mt-3 space-y-2 text-sm">
             {data.portals.map((p) => (
               <li
@@ -198,6 +242,23 @@ export function ExtendClient({
 
       {tab === "ai" ? (
         <Section title="AI summaries & assistant">
+          <label className="mb-3 flex max-w-md items-center gap-2 text-sm">
+            <span className="text-muted-foreground shrink-0">Project</span>
+            <select
+              value={data.projectId}
+              onChange={(e) => router.push(`/settings/extend?project=${e.target.value}&tab=${tab}`)}
+              className="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
+              aria-label="Project for AI summaries"
+            >
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.code ? `${p.code} · ` : ""}
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {error ? <p className="text-destructive mb-2 text-sm">{error}</p> : null}
           <p className="text-muted-foreground text-sm">
             Template narratives for weekly / portfolio / risk — PM reviews before
             send (no external LLM in local mode).
@@ -212,7 +273,8 @@ export function ExtendClient({
                   disabled={pending}
                   onClick={() =>
                     start(async () => {
-                      const res = await generateAiSummaryAction(kind);
+                      const res = await generateAiSummaryAction(kind, data.projectId);
+                      setError(res.ok ? null : res.error);
                       if (res.ok)
                         refresh({
                           summaries: [res.row, ...data.summaries],

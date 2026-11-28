@@ -1,12 +1,19 @@
 import Link from "next/link";
 import { HardHat } from "lucide-react";
 
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+export const fetchCache = "force-no-store";
+
 import { Button } from "@/components/ui/button";
 import { APP_NAME } from "@/lib/constants";
 
 export default function NotFound() {
   return (
-    <main className="bg-canvas relative flex min-h-dvh flex-col items-center justify-center overflow-hidden px-6 text-center">
+    <main
+      data-testid="not-found"
+      className="bg-canvas relative flex min-h-dvh flex-col items-center justify-center overflow-hidden px-6 text-center"
+    >
       <div
         aria-hidden
         className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(242,107,29,0.16),_transparent_55%)]"

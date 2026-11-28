@@ -1,8 +1,9 @@
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { KpiTile } from "@/components/kpi-tile";
 import { PageHeader } from "@/components/page-header";
+import { PageShell } from "@/components/page-shell";
 import { formatMoney } from "@/lib/format";
 import { requireSession } from "@/modules/auth/actions";
 import { listAlertsFor } from "@/modules/announcements/store";
@@ -22,15 +23,11 @@ export default async function PODetailPage({ params }: Props) {
   const alerts = listAlertsFor("purchase_order", id);
 
   return (
-    <div className="flex flex-col gap-6 p-6">
+    <PageShell>
       <PageHeader
         title={po.number}
-        description={`${po.supplier?.name ?? "Supplier"} · ${po.status}`}
-        actions={
-          <Link href="/procurement/orders" className="text-sm underline">
-            All POs
-          </Link>
-        }
+        description={`${po.supplier?.name ?? po.supplier_name ?? "Supplier"} · ${po.status}`}
+        backHref="/procurement/orders"
       />
       {alerts.length > 0 ? (
         <ul className="space-y-2">
@@ -44,24 +41,21 @@ export default async function PODetailPage({ params }: Props) {
           ))}
         </ul>
       ) : null}
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className="rounded-lg border p-3 text-sm">
-          <div className="text-muted-foreground text-xs">Amount</div>
-          <div className="font-heading text-xl font-bold">
-            {po.currency} {po.total.toFixed(2)}
-          </div>
-          <div className="text-muted-foreground text-xs">
-            = {formatMoney(po.total_base)} @ FX {po.fx_rate}
-          </div>
-        </div>
-        <div className="rounded-lg border p-3 text-sm">
-          <div className="text-muted-foreground text-xs">Expected delivery</div>
-          <div>{po.expected_delivery ?? "—"}</div>
-        </div>
-        <div className="rounded-lg border p-3 text-sm">
-          <div className="text-muted-foreground text-xs">Linked tasks</div>
-          <div className="font-mono text-xs">{po.task_ids.join(", ") || "—"}</div>
-        </div>
+      <div className="grid min-w-0 gap-3 sm:grid-cols-3">
+        <KpiTile
+          label="Amount"
+          value={`${po.currency} ${po.total.toFixed(2)}`}
+          comparison={`= ${formatMoney(po.total_base)} @ FX ${po.fx_rate}`}
+        />
+        <KpiTile
+          label="Expected delivery"
+          value={po.expected_delivery ?? "—"}
+        />
+        <KpiTile
+          label="Linked tasks"
+          value={po.task_ids.length ? String(po.task_ids.length) : "—"}
+          comparison={po.task_ids.join(", ") || undefined}
+        />
       </div>
 
       <table className="w-full text-left text-sm">
@@ -97,6 +91,6 @@ export default async function PODetailPage({ params }: Props) {
           />
         </section>
       ) : null}
-    </div>
+    </PageShell>
   );
 }

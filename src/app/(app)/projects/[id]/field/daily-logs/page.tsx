@@ -1,40 +1,55 @@
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
-import { notFound } from "next/navigation";
+import { requireProjectOrNotFound } from "@/lib/live/resolve-project";
+import { canWriteProject } from "@/lib/permissions/project-acl";
 
 import { PageHeader } from "@/components/page-header";
 import { PageShell } from "@/components/page-shell";
 import { ensureDemoSeed } from "@/lib/demo/seed";
 import { requireSession } from "@/modules/auth/actions";
-import { listDailyLogsAction } from "@/modules/field/actions";
+import { listDailyLogsAction, listPhotosAction } from "@/modules/field/actions";
 import { DailyLogsClient } from "@/modules/field/daily-logs-client";
-import { getProject } from "@/modules/projects/store";
+import { FieldSiteNav } from "@/modules/field/field-site-nav";
 
-type Props = { params: Promise<{ id: string }> };
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+export const fetchCache = "force-no-store";
 
-export default async function DailyLogsPage({ params }: Props) {
+type Props = {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ date?: string; site?: string }>;
+};
+
+export default async function DailyLogsPage({ params, searchParams }: Props) {
   ensureDemoSeed();
   const session = await requireSession();
   await requirePermissionOrRedirect(session, "field.view");
   const { id } = await params;
-  if (!getProject(id)) notFound();
-  const logs = await listDailyLogsAction(id);
+  const sp = await searchParams;
+  await requireProjectOrNotFound(id);
+  const [logs, photos] = await Promise.all([
+    listDailyLogsAction(id),
+    listPhotosAction(id),
+  ]);
 
   return (
     <PageShell>
       <PageHeader
-        title="Daily logs"
-        description="Copy from yesterday · weather · workforce."
+        title="Site diary"
+        description="Weather from the site pin · photos from Field. One entry per day — not a task list."
         backHref={`/projects/${id}/field`}
         crumbs={[
           { label: "Field", href: `/projects/${id}/field` },
-          { label: "Daily logs" },
+          { label: "Site diary" },
         ]}
       />
       <DailyLogsClient
         projectId={id}
         initial={logs}
-        canEdit={session.role_name !== "Viewer"}
+        photos={photos}
+        canEdit={canWriteProject(session, id) && session.role_name !== "Viewer"}
+        siteMode={sp.site === "1"}
       />
+      <FieldSiteNav projectId={id} active="diary" />
     </PageShell>
   );
 }

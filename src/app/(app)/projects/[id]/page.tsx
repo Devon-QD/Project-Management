@@ -5,8 +5,16 @@ import { PageShell } from "@/components/page-shell";
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { requireSession } from "@/modules/auth/actions";
 import { getProjectWorkspaceAction } from "@/modules/projects/actions";
+import { procurementEnabled } from "@/modules/projects/procurement-module";
 import { isBlankTemplate } from "@/modules/projects/store";
+import { tzDateIso } from "@/lib/schedule/progress";
+import { dueCounts } from "@/modules/tasks/overdue";
+import { OverdueTile } from "@/modules/tasks/overdue-tile";
 import { listTasks } from "@/modules/tasks/store";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+export const fetchCache = "force-no-store";
 
 type Props = { params: Promise<{ id: string }> };
 
@@ -45,6 +53,10 @@ export default async function ProjectOverviewPage({ params }: Props) {
       </section>
       <section className="space-y-3">
         <h2 className="text-lg font-semibold">Snapshot</h2>
+        <OverdueTile
+          counts={dueCounts(tasks, tzDateIso())}
+          href={`/projects/${id}/tasks?due=overdue`}
+        />
         <ul className="text-sm">
           <li>
             {tasks.length} task{tasks.length === 1 ? "" : "s"}
@@ -60,10 +72,10 @@ export default async function ProjectOverviewPage({ params }: Props) {
           </li>
           <li>
             <Link
-              href={`/projects/${id}/dashboard`}
+              href={`/projects/${id}/tasks`}
               className="text-primary underline"
             >
-              Add tasks on dashboard
+              Add tasks
             </Link>
             {" · "}
             <Link
@@ -72,13 +84,17 @@ export default async function ProjectOverviewPage({ params }: Props) {
             >
               WBS table
             </Link>
-            {" · "}
-            <Link
-              href={`/projects/${id}/procurement`}
-              className="text-primary underline"
-            >
-              Procurement hub
-            </Link>
+            {procurementEnabled(project) ? (
+              <>
+                {" · "}
+                <Link
+                  href={`/projects/${id}/procurement`}
+                  className="text-primary underline"
+                >
+                  Procurement hub
+                </Link>
+              </>
+            ) : null}
           </li>
         </ul>
       </section>

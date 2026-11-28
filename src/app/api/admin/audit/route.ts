@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 
-import { listAuditLogs, listAuthEvents, verifyAuditChain } from "@/lib/audit/store";
-import { DEMO_ORG_ID } from "@/lib/permissions";
+import { queryAuditLog, verifyAuditLogChain } from "@/lib/audit/query";
 import { roleHasPermission } from "@/lib/permissions/matrix";
+import { parseAuditParams } from "@/modules/audit/params";
 import { getSession } from "@/modules/auth/actions";
 
 export async function GET(request: Request) {
@@ -15,26 +15,11 @@ export async function GET(request: Request) {
   }
 
   const { searchParams } = new URL(request.url);
-  const kind = searchParams.get("kind") ?? "audit";
-  const orgId = session.org_id || DEMO_ORG_ID;
-  const authFilter = searchParams.get("auth");
-  const activityFilter = searchParams.get("activity");
-
-  if (kind === "auth") {
-    const filter =
-      authFilter === "logins" ||
-      authFilter === "logouts" ||
-      authFilter === "suspicious"
-        ? authFilter
-        : "all";
-    return NextResponse.json({ events: listAuthEvents(50, filter) });
+  if (searchParams.get("kind") === "verify") {
+    return NextResponse.json(await verifyAuditLogChain());
   }
-  if (kind === "verify") {
-    return NextResponse.json(verifyAuditChain(orgId));
-  }
-  const filter =
-    activityFilter === "changes" || activityFilter === "logouts"
-      ? activityFilter
-      : "all";
-  return NextResponse.json({ logs: listAuditLogs(orgId, 50, filter) });
+  const { filters, page } = parseAuditParams(searchParams);
+  if (searchParams.get("kind") === "auth") filters.module = "auth";
+  const { rows, total } = await queryAuditLog(filters, page, 50);
+  return NextResponse.json({ logs: rows, total, page });
 }

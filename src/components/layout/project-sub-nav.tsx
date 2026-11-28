@@ -4,25 +4,19 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import { NavLinkLabel } from "@/components/layout/nav-link-label";
+import {
+  isTabActive,
+  type ProjectSectionItem,
+} from "@/components/layout/project-section";
 import { cn } from "@/lib/utils";
 
-export type ProjectSubNavItem = {
-  href: string;
-  label: string;
-};
+export type ProjectSubNavItem = ProjectSectionItem;
 
 type ProjectSubNavProps = {
   items: ProjectSubNavItem[];
   /** Exact pathname for the Overview tab (e.g. `/projects/:id`). */
   overviewHref: string;
 };
-
-function isTabActive(pathname: string, href: string, overviewHref: string) {
-  if (href === overviewHref) {
-    return pathname === overviewHref;
-  }
-  return pathname === href || pathname.startsWith(`${href}/`);
-}
 
 /** In-page project secondary nav — not a second left rail. */
 export function ProjectSubNav({ items, overviewHref }: ProjectSubNavProps) {
@@ -40,6 +34,7 @@ export function ProjectSubNav({ items, overviewHref }: ProjectSubNavProps) {
             key={t.href}
             href={t.href}
             prefetch
+            data-testid={`project-tab-${t.label.toLowerCase().replace(/\s+/g, "-")}`}
             data-active={active ? "true" : undefined}
             aria-current={active ? "page" : undefined}
             className={cn(

@@ -54,17 +54,22 @@ export const HEALTH = {
   on_track: {
     key: "on_track",
     label: "On track",
-    color: "#16A34A",
+    color: "#166534",
   },
   at_risk: {
     key: "at_risk",
     label: "At risk",
-    color: "#F26B1D",
+    color: "#9A3412",
   },
   delayed: {
     key: "delayed",
     label: "Delayed",
-    color: "#DC2626",
+    color: "#B91C1C",
+  },
+  no_data: {
+    key: "no_data",
+    label: "No data",
+    color: "#71717A",
   },
 } as const;
 

@@ -1,4 +1,5 @@
 import { PageHeader } from "@/components/page-header";
+import { PageShell } from "@/components/page-shell";
 import { requireSession } from "@/modules/auth/actions";
 import { getNotificationPrefsAction } from "@/modules/notifications/actions";
 import { NotificationPrefsForm } from "@/modules/notifications/prefs-form";
@@ -8,12 +9,12 @@ export default async function NotificationPrefsPage() {
   const prefs = await getNotificationPrefsAction();
 
   return (
-    <div className="flex flex-col gap-6 p-6">
+    <PageShell>
       <PageHeader
         title="Notification preferences"
         description="Quiet hours, digest, and email toggles."
       />
       <NotificationPrefsForm initial={prefs} />
-    </div>
+    </PageShell>
   );
 }

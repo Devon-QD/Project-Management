@@ -1,14 +1,16 @@
 "use client";
 
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import type { IntegrationView } from "@/modules/scale/integrations";
 import {
   addComplianceAction,
+  connectIntegrationAction,
+  disconnectIntegrationAction,
   applyImportAction,
-  connectAccountingAction,
-  connectCalendarAction,
   createApiKeyAction,
   createIncidentAction,
   createPayAppAction,
@@ -39,15 +41,30 @@ const TABS = [
   "api",
 ] as const;
 
+type ProjectOption = { id: string; name: string; code: string };
+
 export function ScaleClient({
   initial,
   role,
+  projects,
+  companies,
 }: {
   initial: Bundle;
   role: string;
+  projects: ProjectOption[];
+  companies: { id: string; name: string }[];
 }) {
-  const [tab, setTab] = useState<(typeof TABS)[number]>("pwa");
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const [tab, setTab] = useState<(typeof TABS)[number]>(() => {
+    const t = searchParams.get("tab");
+    return (TABS as readonly string[]).includes(t ?? "") ? (t as (typeof TABS)[number]) : "pwa";
+  });
   const [data, setData] = useState(initial);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const projectId = initial.projectId;
+  const projectField = <input type="hidden" name="project_id" value={projectId} />;
   const [apiSecret, setApiSecret] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const canEdit = role !== "Viewer";
@@ -56,8 +73,30 @@ export function ScaleClient({
     setData((d) => ({ ...d, ...next }));
   }
 
+  function check(res: { ok: boolean; error?: string }) {
+    setError(res.ok ? null : (res.error ?? "Something went wrong"));
+    return res.ok;
+  }
+
   return (
     <div className="space-y-4">
+      <label className="flex max-w-md items-center gap-2 text-sm">
+        <span className="text-muted-foreground shrink-0">Project</span>
+        <select
+          value={projectId}
+          onChange={(e) => router.push(`/settings/scale?project=${e.target.value}&tab=${tab}`)}
+          className="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
+          aria-label="Project for drafts, imports, safety and payment applications"
+        >
+          {projects.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.code ? `${p.code} · ` : ""}
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {error ? <p className="text-destructive text-sm">{error}</p> : null}
       <nav className="flex flex-wrap gap-2 text-sm">
         {TABS.map((t) => (
           <button
@@ -87,12 +126,20 @@ export function ScaleClient({
               action={(fd) =>
                 start(async () => {
                   const res = await saveOfflineDraftAction(fd);
-                  if (res.ok) refresh({ drafts: [res.row, ...data.drafts] });
+                  if (check(res) && res.ok) refresh({ drafts: [res.row, ...data.drafts] });
                 })
               }
             >
-              <Input name="kind" defaultValue="daily_log" className="w-32" />
-              <Input name="body" placeholder="Draft body" required className="flex-1" />
+              {projectField}
+              <select
+                name="kind"
+                defaultValue="daily_log"
+                aria-label="Draft type"
+                className="border-input bg-background h-9 w-32 rounded-md border px-3 text-sm"
+              >
+                <option value="daily_log">Daily log</option>
+              </select>
+              <Input name="body" placeholder="Daily log summary" required maxLength={5000} className="flex-1" />
               <Button type="submit" disabled={pending}>
                 Save draft
               </Button>
@@ -104,20 +151,36 @@ export function ScaleClient({
             disabled={pending || !canEdit}
             onClick={() =>
               start(async () => {
-                await syncOfflineDraftsAction();
-                refresh({
-                  drafts: data.drafts.map((d) => ({ ...d, synced: true })),
-                });
+                const res = await syncOfflineDraftsAction(data.projectId);
+                if (check(res) && res.ok) {
+                  refresh({ drafts: res.drafts });
+                  setNotice(
+                    `${res.created} draft(s) saved as daily logs` +
+                      (res.failed ? `, ${res.failed} could not sync.` : ".")
+                  );
+                }
               })
             }
           >
-            Sync drafts
+            Sync drafts to daily logs
           </Button>
+          {notice ? <p className="text-muted-foreground mt-2 text-sm">{notice}</p> : null}
           <ul className="mt-3 space-y-1 text-sm">
             {data.drafts.map((d) => (
               <li key={d.id}>
-                {d.kind}: {String(d.payload.body)} ·{" "}
-                {d.synced ? "synced" : "pending"}
+                {d.kind === "daily_log" ? "Daily log" : d.kind}: {d.body} ·{" "}
+                {d.synced_entity_id ? (
+                  <a
+                    href={`/projects/${d.project_id}/field/daily-logs`}
+                    className="text-primary underline-offset-2 hover:underline"
+                  >
+                    synced
+                  </a>
+                ) : d.sync_error ? (
+                  <span className="text-destructive">{d.sync_error}</span>
+                ) : (
+                  "pending"
+                )}
               </li>
             ))}
           </ul>
@@ -132,29 +195,47 @@ export function ScaleClient({
               action={(fd) =>
                 start(async () => {
                   const res = await queueImportAction(fd);
-                  if (res.ok) refresh({ imports: [res.row, ...data.imports] });
+                  if (check(res) && res.ok) refresh({ imports: [res.row, ...data.imports] });
                 })
               }
             >
-              <select
-                name="kind"
-                className="border-input bg-background h-9 rounded-md border px-2 text-sm"
-                defaultValue="excel"
-              >
-                <option value="excel">Excel</option>
-                <option value="msp_xml">MS Project XML</option>
-              </select>
-              <Input name="filename" placeholder="schedule.xlsx" required className="flex-1" />
+              {projectField}
+              <Input
+                name="file"
+                type="file"
+                accept=".xlsx,.csv,.xml"
+                required
+                aria-label="Schedule file"
+                className="flex-1"
+              />
               <Button type="submit" disabled={pending}>
-                Queue parse
+                Upload &amp; parse
               </Button>
+              <p className="text-muted-foreground w-full text-xs">
+                Excel / CSV now map WBS, Parent, Predecessors (3FS+2d), %, Resource and
+                Constraint when those columns exist (missing columns stay listed as
+                unsupported). XML is the same engine as Project → Schedule. Native .mpp
+                is on Project → Schedule (Java MPXJ sidecar → XML wizard). P6 XER is on
+                Schedule import. Applying here still creates tasks in the selected project.
+              </p>
             </form>
           ) : null}
           <ul className="space-y-2 text-sm">
             {data.imports.map((j) => (
               <li key={j.id} className="flex flex-wrap items-center gap-2 border-b py-2">
                 <span>
-                  {j.kind} · {j.filename} · {j.status} — {j.summary}
+                  {j.kind} ·{" "}
+                  {j.file_id ? (
+                    <a
+                      href={`/api/files/${j.file_id}?download=1`}
+                      className="text-primary underline-offset-2 hover:underline"
+                    >
+                      {j.filename}
+                    </a>
+                  ) : (
+                    j.filename
+                  )}{" "}
+                  · {j.status} — {j.summary}
                 </span>
                 {canEdit && j.status === "parsed" ? (
                   <Button
@@ -164,7 +245,7 @@ export function ScaleClient({
                     onClick={() =>
                       start(async () => {
                         const res = await applyImportAction(j.id);
-                        if (res.ok)
+                        if (check(res) && res.ok)
                           refresh({
                             imports: data.imports.map((x) =>
                               x.id === j.id ? res.row : x
@@ -184,71 +265,51 @@ export function ScaleClient({
 
       {tab === "calendar" ? (
         <Section title="Calendar sync">
-          <p className="text-sm">
-            {data.calendar.provider} ·{" "}
-            {data.calendar.connected ? "connected" : "disconnected"}
-            {data.calendar.last_sync_at
-              ? ` · last ${data.calendar.last_sync_at}`
-              : ""}
-          </p>
-          {canEdit ? (
-            <div className="mt-3 flex gap-2">
-              <Button
-                type="button"
-                disabled={pending}
-                onClick={() =>
-                  start(async () => {
-                    const res = await connectCalendarAction("outlook");
-                    if (res.ok) refresh({ calendar: res.row });
-                  })
-                }
-              >
-                Connect Outlook
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={pending}
-                onClick={() =>
-                  start(async () => {
-                    const res = await connectCalendarAction("google");
-                    if (res.ok) refresh({ calendar: res.row });
-                  })
-                }
-              >
-                Connect Google
-              </Button>
-            </div>
-          ) : null}
+          <IntegrationPanel
+            kind="calendar"
+            providers={["outlook", "google"]}
+            accountHint="Mailbox or calendar ID"
+            row={data.calendar}
+            canEdit={canEdit}
+            pending={pending}
+            onConnect={(fd) =>
+              start(async () => {
+                const res = await connectIntegrationAction(fd);
+                if (check(res) && res.ok) refresh({ calendar: res.row });
+              })
+            }
+            onDisconnect={() =>
+              start(async () => {
+                const res = await disconnectIntegrationAction("calendar");
+                if (check(res) && res.ok) refresh({ calendar: res.row });
+              })
+            }
+          />
         </Section>
       ) : null}
 
       {tab === "accounting" ? (
         <Section title="Accounting integration">
-          <p className="text-sm">
-            {data.accounting.provider} ·{" "}
-            {data.accounting.connected ? "connected" : "disconnected"}
-          </p>
-          {canEdit ? (
-            <div className="mt-3 flex flex-wrap gap-2">
-              {(["quickbooks", "xero", "sage"] as const).map((p) => (
-                <Button
-                  key={p}
-                  type="button"
-                  variant="outline"
-                  disabled={pending}
-                  onClick={() =>
-                    start(async () => {
-                      const res = await connectAccountingAction(p);
-                      if (res.ok) refresh({ accounting: res.row });
-                    })
-                  }
-                >
-                  Connect {p}
-                </Button>
-              ))}
-            </div>
-          ) : null}
+          <IntegrationPanel
+            kind="accounting"
+            providers={["quickbooks", "xero", "sage"]}
+            accountHint="Company / tenant / realm ID"
+            row={data.accounting}
+            canEdit={canEdit}
+            pending={pending}
+            onConnect={(fd) =>
+              start(async () => {
+                const res = await connectIntegrationAction(fd);
+                if (check(res) && res.ok) refresh({ accounting: res.row });
+              })
+            }
+            onDisconnect={() =>
+              start(async () => {
+                const res = await disconnectIntegrationAction("accounting");
+                if (check(res) && res.ok) refresh({ accounting: res.row });
+              })
+            }
+          />
         </Section>
       ) : null}
 
@@ -303,13 +364,28 @@ export function ScaleClient({
               action={(fd) =>
                 start(async () => {
                   const res = await addComplianceAction(fd);
-                  if (res.ok)
+                  if (check(res) && res.ok)
                     refresh({ compliance: [res.row, ...data.compliance] });
                 })
               }
             >
-              <Input name="company_name" placeholder="Company" required />
-              <Input name="doc_type" placeholder="Doc type" required />
+              <select
+                name="company_id"
+                required
+                defaultValue=""
+                aria-label="Company"
+                className="border-input bg-background h-9 rounded-md border px-3 text-sm"
+              >
+                <option value="" disabled>
+                  Company…
+                </option>
+                {companies.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              <Input name="doc_type" placeholder="Document type" required maxLength={120} />
               <Input name="expiry_date" type="date" required />
               <Button type="submit" disabled={pending}>
                 Add document
@@ -319,7 +395,17 @@ export function ScaleClient({
           <ul className="space-y-1 text-sm">
             {data.compliance.map((c) => (
               <li key={c.id}>
-                {c.company_name} · {c.doc_type} · {c.expiry_date} · {c.status}
+                {c.company_id ? (
+                  <a
+                    href={`/directory/${c.company_id}`}
+                    className="text-primary underline-offset-2 hover:underline"
+                  >
+                    {c.company_name}
+                  </a>
+                ) : (
+                  <span title="Not linked to a directory company">{c.company_name}</span>
+                )}{" "}
+                · {c.doc_type} · {c.expiry_date} · {c.status}
               </li>
             ))}
           </ul>
@@ -334,11 +420,12 @@ export function ScaleClient({
               action={(fd) =>
                 start(async () => {
                   const res = await createIncidentAction(fd);
-                  if (res.ok)
+                  if (check(res) && res.ok)
                     refresh({ incidents: [res.row, ...data.incidents] });
                 })
               }
             >
+              {projectField}
               <Input name="title" placeholder="Incident" required className="flex-1" />
               <select
                 name="severity"
@@ -367,16 +454,20 @@ export function ScaleClient({
 
       {tab === "payments" ? (
         <Section title="Payment applications">
+          <p className="text-muted-foreground mb-3 text-xs">
+            On FIDIC projects, Statements and certificates live under the project Payments tab.
+          </p>
           {canEdit ? (
             <form
               className="mb-4 flex max-w-lg flex-wrap gap-2"
               action={(fd) =>
                 start(async () => {
                   const res = await createPayAppAction(fd);
-                  if (res.ok) refresh({ payApps: [res.row, ...data.payApps] });
+                  if (check(res) && res.ok) refresh({ payApps: [res.row, ...data.payApps] });
                 })
               }
             >
+              {projectField}
               <Input name="period" placeholder="2026-11" required className="w-28" />
               <Input
                 name="amount_base"
@@ -558,5 +649,85 @@ function Section({
       <h2 className="text-lg font-semibold">{title}</h2>
       {children}
     </section>
+  );
+}
+
+function IntegrationPanel({
+  kind,
+  providers,
+  accountHint,
+  row,
+  canEdit,
+  pending,
+  onConnect,
+  onDisconnect,
+}: {
+  kind: "calendar" | "accounting";
+  providers: string[];
+  accountHint: string;
+  row: IntegrationView | null;
+  canEdit: boolean;
+  pending: boolean;
+  onConnect: (fd: FormData) => void;
+  onDisconnect: () => void;
+}) {
+  const status = !row
+    ? "Not connected"
+    : row.status === "connected" && row.has_credentials
+      ? "Connected · credentials stored encrypted"
+      : row.status === "connected"
+        ? "Credentials unreadable — reconnect"
+        : row.status === "needs_credentials"
+          ? "Connected without credentials (legacy) — reconnect"
+          : "Disconnected";
+  return (
+    <div className="space-y-3">
+      <p className="text-sm">
+        {row ? <span className="capitalize">{row.provider}</span> : null}
+        {row ? " · " : null}
+        {status}
+        {row?.account_label ? ` · ${row.account_label}` : ""}
+        {row?.connected_at && row.status === "connected"
+          ? ` · since ${row.connected_at.slice(0, 10)}${row.connected_by ? ` by ${row.connected_by}` : ""}`
+          : ""}
+        {row?.last_sync_at ? ` · last sync ${row.last_sync_at.slice(0, 16).replace("T", " ")}` : ""}
+      </p>
+      {row?.last_error ? <p className="text-destructive text-sm">{row.last_error}</p> : null}
+      {canEdit ? (
+        <form key={row?.updated_at ?? "new"} action={onConnect} className="grid max-w-lg gap-2">
+          <input type="hidden" name="kind" value={kind} />
+          <select
+            name="provider"
+            defaultValue={row?.provider && providers.includes(row.provider) ? row.provider : providers[0]}
+            aria-label="Provider"
+            className="border-input bg-background h-9 rounded-md border px-3 text-sm capitalize"
+          >
+            {providers.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+          <Input name="account_label" placeholder={accountHint} defaultValue={row?.account_label ?? ""} />
+          <Input
+            name="credential"
+            type="password"
+            placeholder={row?.has_credentials ? "Replace API token" : "API token / credential"}
+            autoComplete="new-password"
+            required
+          />
+          <div className="flex gap-2">
+            <Button type="submit" disabled={pending}>
+              {row?.status === "connected" ? "Update connection" : "Connect"}
+            </Button>
+            {row && row.status !== "disconnected" ? (
+              <Button type="button" variant="destructive" disabled={pending} onClick={onDisconnect}>
+                Disconnect
+              </Button>
+            ) : null}
+          </div>
+        </form>
+      ) : null}
+    </div>
   );
 }

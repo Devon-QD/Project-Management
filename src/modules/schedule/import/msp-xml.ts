@@ -1,0 +1,1010 @@
+import {
+  CONSTRAINT_TO_MSP,
+  constraintOf,
+} from "@/modules/schedule/constraints";
+import type { DependencyType, Task, TaskPriority } from "@/modules/tasks/store";
+import {
+  MAX_IMPORT_TASKS,
+  MSP_FIELD_MAP,
+  type CanonicalCalendar,
+  type CanonicalSchedule,
+  type CanonicalTask,
+  type RecomputedField,
+  type UnsupportedField,
+} from "@/modules/schedule/import/types";
+
+const MSP_NS = "http://schemas.microsoft.com/project";
+
+/** MSPDI PredecessorLink/Type: 0 FF, 1 FS, 2 SF, 3 SS (same as MPXJ / Project VBA). */
+const PRED_FROM_MSP: Record<string, DependencyType> = {
+  "0": "FF",
+  "1": "FS",
+  "2": "SF",
+  "3": "SS",
+};
+const PRED_TO_MSP: Record<DependencyType, string> = {
+  FF: "0",
+  FS: "1",
+  SF: "2",
+  SS: "3",
+};
+
+const MAPPED_TASK = new Set([
+  "UID",
+  "ID",
+  "Name",
+  "Type",
+  "IsNull",
+  "WBS",
+  "OutlineNumber",
+  "OutlineLevel",
+  "Priority",
+  "Start",
+  "Finish",
+  "Duration",
+  "DurationFormat",
+  "PercentComplete",
+  "PercentWorkComplete",
+  "Summary",
+  "Milestone",
+  "Notes",
+  "CalendarUID",
+  "ConstraintType",
+  "ConstraintDate",
+  "Cost",
+  "FixedCost",
+  "ExtendedAttribute",
+  "FieldID",
+  "Value",
+  "Alias",
+  "PredecessorLink",
+  "PredecessorUID",
+  "LinkLag",
+  "LagFormat",
+  "Baseline",
+  "BaselineStart",
+  "BaselineFinish",
+  "ActualStart",
+  "ActualFinish",
+  "Number",
+  "CreateDate",
+  "Active",
+  "Manual",
+]);
+
+const MAPPED_RESOURCE = new Set([
+  "UID",
+  "ID",
+  "Name",
+  "Type",
+  "IsNull",
+  "CalendarUID",
+  "MaxUnits",
+  "StandardRate",
+  "Initials",
+]);
+
+const MAPPED_ASSIGNMENT = new Set([
+  "UID",
+  "TaskUID",
+  "ResourceUID",
+  "Units",
+  "Start",
+  "Finish",
+]);
+
+const MAPPED_CALENDAR = new Set([
+  "UID",
+  "Name",
+  "IsBaseCalendar",
+  "BaseCalendarUID",
+  "WeekDays",
+  "WeekDay",
+  "DayType",
+  "DayWorking",
+  "WorkingTimes",
+  "WorkingTime",
+  "FromTime",
+  "ToTime",
+  "Exceptions",
+  "Exception",
+  "TimePeriod",
+  "FromDate",
+  "ToDate",
+  "EnteredByOccurrences",
+  "Occurrences",
+  "Type",
+  "DaysOfWeek",
+  "Period",
+]);
+
+const MAPPED_PROJECT = new Set([
+  "Name",
+  "Title",
+  "CalendarUID",
+  "MinutesPerDay",
+  "MinutesPerWeek",
+  "MinutesPerMonth",
+  "MinutesPerYear",
+  "HoursPerDay",
+  "HoursPerWeek",
+  "DaysPerMonth",
+  "StartDate",
+  "FinishDate",
+  "Calendars",
+  "Calendar",
+  "Tasks",
+  "Task",
+  "Resources",
+  "Resource",
+  "Assignments",
+  "Assignment",
+]);
+
+const RECOMPUTED: RecomputedField[] = [
+  {
+    field: "EarlyStart / EarlyFinish / LateStart / LateFinish",
+    reason: "CPM dates are recalculated on our Gantt.",
+  },
+  {
+    field: "FreeSlack / TotalSlack / Critical",
+    reason: "Float and critical path come from our CPM, not the file.",
+  },
+  {
+    field: "OverAllocated",
+    reason: "Overallocation vs max units is a Gantt heatmap, not imported.",
+  },
+];
+
+const RECOMPUTED_TAGS = new Set([
+  "EarlyStart",
+  "EarlyFinish",
+  "LateStart",
+  "LateFinish",
+  "FreeSlack",
+  "TotalSlack",
+  "StartSlack",
+  "FinishSlack",
+  "Critical",
+  "OverAllocated",
+]);
+
+function decodeXml(s: string) {
+  return s
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, n) =>
+      String.fromCharCode(Number.parseInt(n, 16))
+    )
+    .replace(/&amp;/g, "&");
+}
+
+function esc(s: string) {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function stripXmlNs(xml: string) {
+  return xml.replace(/^\uFEFF/, "").replace(/(<\/?)[\w.-]+:/g, "$1");
+}
+
+const FILENAME_STUB = /\.(xml|mpp|mpx|xer|csv|xlsx|txt)$/i;
+
+/** True when MSP Name/Title is the save-as filename, not a project title. */
+export function isMspFilenameStub(value: string) {
+  const s = value.trim();
+  if (!s) return true;
+  if (FILENAME_STUB.test(s)) return true;
+  if (/[/\\]/.test(s)) return true;
+  return false;
+}
+
+/** True when MSP Title is a placeholder, not the job name. */
+export function isMspGenericTitle(value: string) {
+  const s = value.trim().toLowerCase();
+  if (!s) return true;
+  return /^(preliminary(\s+schedule)?|project(\s+\d+)?(\s+schedule)?|untitled(\s+project)?|new project|schedule)$/i.test(
+    s
+  );
+}
+
+/**
+ * WBS 1 / first outline-level summary name from the file — used when Title is
+ * generic and Name is a filename stub. Never a stub or “Preliminary Schedule”.
+ */
+export function mspOutlineDisplayName(
+  tasks: { wbs: string; outlineLevel: number; name: string }[]
+): string | null {
+  const usable = (t: { wbs: string; outlineLevel: number; name: string }) => {
+    const n = t.name.trim();
+    return n.length > 0 && !isMspFilenameStub(n) && !isMspGenericTitle(n);
+  };
+  const wbs1 = tasks.find((t) => t.wbs === "1" && usable(t));
+  if (wbs1) return wbs1.name.trim().slice(0, 200);
+  const level1 = tasks.find((t) => t.outlineLevel === 1 && usable(t));
+  return level1 ? level1.name.trim().slice(0, 200) : null;
+}
+
+/**
+ * Display name from MSP Project Title, Name, and (when needed) WBS 1.
+ * Prefers a real Title; if Name is also a real title (not a filename stub)
+ * and differs, returns `Name / Title`. When Title is generic (“Preliminary
+ * Schedule”) and Name is a stub, uses the outline/summary name. Returns null
+ * when nothing usable — never invents, never uses a filename.
+ */
+export function mspProjectDisplayName(
+  title: string | null | undefined,
+  name: string | null | undefined,
+  outlineName?: string | null
+): string | null {
+  const t = (title ?? "").trim();
+  const n = (name ?? "").trim();
+  const outline = (outlineName ?? "").trim();
+  const titleOk = t.length > 0 && !isMspFilenameStub(t);
+  const titleGeneric = titleOk && isMspGenericTitle(t);
+  const nameOk = n.length > 0 && !isMspFilenameStub(n);
+  const outlineOk =
+    outline.length > 0 &&
+    !isMspFilenameStub(outline) &&
+    !isMspGenericTitle(outline);
+  if (outlineOk && (titleGeneric || !titleOk) && !nameOk) {
+    return outline.slice(0, 200);
+  }
+  if (titleOk && nameOk && t.toLowerCase() !== n.toLowerCase()) {
+    return `${n} / ${t}`.slice(0, 200);
+  }
+  if (titleOk && !titleGeneric) return t.slice(0, 200);
+  if (nameOk) return n.slice(0, 200);
+  if (outlineOk) return outline.slice(0, 200);
+  if (titleOk) return t.slice(0, 200);
+  return null;
+}
+
+function tag(xml: string, name: string) {
+  const m = xml.match(
+    new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`)
+  );
+  return m ? decodeXml(m[1]!.trim()) : null;
+}
+
+function blocks(xml: string, name: string) {
+  return (
+    xml.match(new RegExp(`<${name}(?:\\s[^>]*)?>[\\s\\S]*?</${name}>`, "g")) ??
+    []
+  );
+}
+
+function childTagNames(block: string) {
+  const names: string[] = [];
+  const re = /<([A-Za-z][\w]*)[\s>]/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(block))) names.push(m[1]!);
+  return names;
+}
+
+function toIsoDate(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const v = raw.trim();
+  if (!v) return null;
+  if (/^\d{4}-\d{2}-\d{2}/.test(v)) return v.slice(0, 10);
+  const d = new Date(v);
+  return Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : null;
+}
+
+function num(raw: string | null, fallback = 0) {
+  if (raw == null || raw === "") return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function priorityFromMsp(raw: string | null): TaskPriority {
+  const n = num(raw, 500);
+  if (n <= 200) return "low";
+  if (n <= 500) return "medium";
+  if (n <= 750) return "high";
+  return "critical";
+}
+
+function priorityToMsp(p: TaskPriority) {
+  return { low: 200, medium: 500, high: 700, critical: 900 }[p];
+}
+
+function lagDays(linkLag: string | null, minutesPerDay: number) {
+  const tenths = num(linkLag, 0);
+  const perDay = Math.max(1, minutesPerDay) * 10;
+  return Math.round(tenths / perDay);
+}
+
+function bump(
+  list: UnsupportedField[],
+  area: UnsupportedField["area"],
+  field: string,
+  sample: string | null
+) {
+  const row = list.find((u) => u.area === area && u.field === field);
+  if (row) {
+    row.count += 1;
+    if (!row.sample && sample) row.sample = sample.slice(0, 80);
+    return;
+  }
+  list.push({
+    area,
+    field,
+    count: 1,
+    sample: sample ? sample.slice(0, 80) : null,
+  });
+}
+
+function collectUnsupported(
+  block: string,
+  mapped: Set<string>,
+  area: UnsupportedField["area"],
+  into: UnsupportedField[],
+  skipRoot: string
+) {
+  const seen = new Set<string>();
+  for (const name of childTagNames(block)) {
+    if (
+      name === skipRoot ||
+      mapped.has(name) ||
+      RECOMPUTED_TAGS.has(name) ||
+      seen.has(name)
+    )
+      continue;
+    seen.add(name);
+    bump(into, area, name, tag(block, name));
+  }
+}
+
+const DEFAULT_WEEKDAYS = [false, true, true, true, true, true, false];
+
+function parseCalendar(block: string, hoursPerDay: number): CanonicalCalendar {
+  const uid = num(tag(block, "UID"));
+  const weekdays = DEFAULT_WEEKDAYS.slice();
+  for (const wd of blocks(block, "WeekDay")) {
+    const dayType = num(tag(wd, "DayType")); // 1=Sun … 7=Sat
+    if (dayType < 1 || dayType > 7) continue;
+    weekdays[dayType - 1] = tag(wd, "DayWorking") !== "0";
+  }
+  const exceptions: CanonicalCalendar["exceptions"] = [];
+  for (const ex of blocks(block, "Exception")) {
+    const working = tag(ex, "DayWorking") === "1";
+    const name = tag(ex, "Name") ?? "Exception";
+    const type = num(tag(ex, "Type"), 1);
+    const daysOfWeek = num(tag(ex, "DaysOfWeek"), 0);
+    // Type 6 = weekly recurrence. DaysOfWeek bit 0=Sun … 6=Sat (64 = Saturday).
+    // Apply to the weekday pattern; do not explode the From–To window.
+    if (type === 6 && daysOfWeek) {
+      for (let i = 0; i < 7; i++) {
+        if (daysOfWeek & (1 << i)) weekdays[i] = working;
+      }
+      continue;
+    }
+    const from = toIsoDate(tag(ex, "FromDate"));
+    const to = toIsoDate(tag(ex, "ToDate")) ?? from;
+    if (!from) continue;
+    const start = new Date(`${from}T12:00:00Z`);
+    const end = new Date(`${to ?? from}T12:00:00Z`);
+    for (let d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
+      exceptions.push({ date: d.toISOString().slice(0, 10), name, working });
+    }
+  }
+  return {
+    uid,
+    name: tag(block, "Name") ?? `Calendar ${uid}`,
+    isBase: tag(block, "IsBaseCalendar") !== "0",
+    hoursPerDay,
+    weekdays,
+    exceptions,
+  };
+}
+
+function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
+  if (tag(block, "IsNull") === "1") return null;
+  const uid = num(tag(block, "UID"));
+  const name = (tag(block, "Name") ?? "").trim();
+  const outlineLevel = num(tag(block, "OutlineLevel"), 1);
+  if (!name) return null;
+  if (uid === 0 && outlineLevel <= 0) return null;
+  const percent = Math.min(
+    100,
+    Math.max(0, Math.round(num(tag(block, "PercentComplete"))))
+  );
+  const predecessors = blocks(block, "PredecessorLink").map((p) => ({
+    uid: num(tag(p, "PredecessorUID")),
+    type: PRED_FROM_MSP[tag(p, "Type") ?? "1"] ?? "FS",
+    lagDays: lagDays(tag(p, "LinkLag"), minutesPerDay),
+  }));
+  const baselineBlock = blocks(block, "Baseline")[0];
+  const costRaw = tag(block, "Cost") ?? tag(block, "FixedCost");
+  const customFields: Record<string, string> = {};
+  for (const ea of blocks(block, "ExtendedAttribute")) {
+    const fieldId = tag(ea, "FieldID") ?? tag(ea, "FieldID");
+    const alias = tag(ea, "Alias");
+    const value = tag(ea, "Value");
+    if (value == null || value === "") continue;
+    const key = (alias || (fieldId ? `Field${fieldId}` : "")).slice(0, 64);
+    if (key) customFields[key] = value.slice(0, 500);
+  }
+  return {
+    uid,
+    id: num(tag(block, "ID"), uid),
+    name: name.slice(0, 200),
+    notes: (tag(block, "Notes") ?? "").slice(0, 4000),
+    wbs: tag(block, "WBS") ?? tag(block, "OutlineNumber") ?? "",
+    outlineLevel,
+    start: toIsoDate(tag(block, "Start")),
+    finish: toIsoDate(tag(block, "Finish")),
+    percent,
+    priority: priorityFromMsp(tag(block, "Priority")),
+    milestone: tag(block, "Milestone") === "1",
+    summary: tag(block, "Summary") === "1",
+    calendarUid: (() => {
+      const v = tag(block, "CalendarUID");
+      if (v == null || v === "" || v === "-1") return null;
+      return num(v);
+    })(),
+    predecessors,
+    baselineStart: toIsoDate(
+      tag(block, "BaselineStart") ??
+        (baselineBlock ? tag(baselineBlock, "Start") : null)
+    ),
+    baselineFinish: toIsoDate(
+      tag(block, "BaselineFinish") ??
+        (baselineBlock ? tag(baselineBlock, "Finish") : null)
+    ),
+    constraintType:
+      tag(block, "ConstraintType") != null
+        ? num(tag(block, "ConstraintType"))
+        : null,
+    constraintDate: toIsoDate(tag(block, "ConstraintDate")),
+    cost: costRaw != null && costRaw !== "" ? num(costRaw) : null,
+    customFields,
+    actualStart: toIsoDate(tag(block, "ActualStart")),
+    actualFinish: toIsoDate(tag(block, "ActualFinish")),
+  };
+}
+
+export function detectMspXml(text: string) {
+  const t = stripXmlNs(text);
+  return /<Project[\s>]/.test(t) && /<Task[\s>]/.test(t);
+}
+
+export function parseMspProject(text: string): CanonicalSchedule {
+  const xml = stripXmlNs(text);
+  const warnings: string[] = [];
+  const unsupported: UnsupportedField[] = [];
+  if (!/<Project[\s>]/.test(xml)) {
+    return {
+      format: "msp_xml",
+      name: "",
+      minutesPerDay: 480,
+      projectCalendarUid: null,
+      tasks: [],
+      calendars: [],
+      resources: [],
+      assignments: [],
+      mapping: MSP_FIELD_MAP,
+      unsupported,
+      recomputed: RECOMPUTED,
+      warnings: ["No <Project> root — is this an MS Project XML (MSPDI) file?"],
+    };
+  }
+
+  const projectHead = xml.replace(
+    /<(Calendars|Tasks|Resources|Assignments)>[\s\S]*$/i,
+    ""
+  );
+  const minutesPerDay = num(tag(projectHead, "MinutesPerDay"), 480) || 480;
+  const hoursPerDay =
+    num(tag(projectHead, "HoursPerDay"), minutesPerDay / 60) || 8;
+  const projectCalendarUid = tag(projectHead, "CalendarUID")
+    ? num(tag(projectHead, "CalendarUID"))
+    : null;
+  collectUnsupported(
+    projectHead,
+    MAPPED_PROJECT,
+    "project",
+    unsupported,
+    "Project"
+  );
+
+  const calendars = blocks(xml, "Calendar").map((b) => {
+    collectUnsupported(b, MAPPED_CALENDAR, "calendar", unsupported, "Calendar");
+    return parseCalendar(b, hoursPerDay);
+  });
+  if (!calendars.length) {
+    calendars.push({
+      uid: 1,
+      name: "Standard",
+      isBase: true,
+      hoursPerDay,
+      weekdays: DEFAULT_WEEKDAYS.slice(),
+      exceptions: [],
+    });
+    warnings.push("No calendars in the file — using Mon–Fri Standard.");
+  }
+
+  const tasks: CanonicalTask[] = [];
+  let truncated = 0;
+  for (const b of blocks(xml, "Task")) {
+    collectUnsupported(b, MAPPED_TASK, "task", unsupported, "Task");
+    const t = parseTask(b, minutesPerDay);
+    if (!t) continue;
+    if (
+      t.constraintType != null &&
+      t.constraintType !== 0 &&
+      !(t.constraintType in { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 1 })
+    ) {
+      bump(
+        unsupported,
+        "task",
+        `ConstraintType ${t.constraintType}`,
+        t.constraintDate
+      );
+    }
+    if (tasks.length >= MAX_IMPORT_TASKS) {
+      truncated += 1;
+      continue;
+    }
+    tasks.push(t);
+  }
+  if (truncated) {
+    warnings.push(`Stopped at ${MAX_IMPORT_TASKS} tasks.`);
+    bump(
+      unsupported,
+      "task",
+      "truncated",
+      `${truncated} tasks beyond the ${MAX_IMPORT_TASKS} cap were not imported`
+    );
+  }
+  if (!tasks.length) warnings.push("No tasks found in the XML.");
+  if (
+    tasks.length &&
+    tasks.every((t) => !t.baselineStart && !t.baselineFinish)
+  ) {
+    warnings.push(
+      "No BaselineStart/Finish in the file — current dates will be stored as the baseline. Slip appears after a date moves."
+    );
+  }
+
+  const resources = blocks(xml, "Resource").flatMap((b) => {
+    collectUnsupported(b, MAPPED_RESOURCE, "resource", unsupported, "Resource");
+    const uid = num(tag(b, "UID"));
+    const rName = (tag(b, "Name") ?? "").trim();
+    if (uid === 0 || !rName) return [];
+    const typeNum = num(tag(b, "Type"), 1);
+    return [
+      {
+        uid,
+        name: rName.slice(0, 120),
+        type: (typeNum === 0
+          ? "material"
+          : typeNum === 2
+            ? "cost"
+            : "work") as CanonicalSchedule["resources"][number]["type"],
+        calendarUid: tag(b, "CalendarUID") ? num(tag(b, "CalendarUID")) : null,
+        maxUnits:
+          tag(b, "MaxUnits") != null ? num(tag(b, "MaxUnits"), 1) : null,
+        standardRate:
+          tag(b, "StandardRate") != null ? num(tag(b, "StandardRate")) : null,
+      },
+    ];
+  });
+
+  const assignments = blocks(xml, "Assignment").flatMap((b) => {
+    collectUnsupported(
+      b,
+      MAPPED_ASSIGNMENT,
+      "assignment",
+      unsupported,
+      "Assignment"
+    );
+    const taskUid = num(tag(b, "TaskUID"));
+    const resourceUid = num(tag(b, "ResourceUID"));
+    if (!taskUid || !resourceUid) return [];
+    return [{ taskUid, resourceUid, units: num(tag(b, "Units"), 1) || 1 }];
+  });
+
+  tasks.sort((a, b) => a.id - b.id || a.uid - b.uid);
+  const name =
+    mspProjectDisplayName(
+      tag(projectHead, "Title"),
+      tag(projectHead, "Name"),
+      mspOutlineDisplayName(tasks)
+    ) ?? "";
+
+  return {
+    format: "msp_xml",
+    name,
+    minutesPerDay,
+    projectCalendarUid,
+    tasks,
+    calendars,
+    resources,
+    assignments,
+    mapping: MSP_FIELD_MAP,
+    unsupported: unsupported.sort(
+      (a, b) => b.count - a.count || a.field.localeCompare(b.field)
+    ),
+    recomputed: RECOMPUTED,
+    warnings,
+  };
+}
+
+function isoDateTime(iso: string | null, hours = "08:00:00") {
+  if (!iso) return "";
+  return `${iso}T${hours}`;
+}
+
+function durationTag(
+  start: string | null,
+  end: string | null,
+  hoursPerDay: number
+) {
+  if (!start || !end) return "PT0H0M0S";
+  const a = Date.parse(`${start}T00:00:00Z`);
+  const b = Date.parse(`${end}T00:00:00Z`);
+  const days = Math.max(0, Math.round((b - a) / 86_400_000) + 1);
+  return `PT${days * hoursPerDay}H0M0S`;
+}
+
+export type ExportInput = {
+  projectName: string;
+  minutesPerDay?: number;
+  tasks: {
+    id: string;
+    title: string;
+    description: string;
+    start_date: string | null;
+    end_date: string | null;
+    progress: number;
+    priority: TaskPriority;
+    parent_id: string | null;
+    wbs?: string;
+    outlineLevel: number;
+    milestone: boolean;
+    summary: boolean;
+    calendarUid?: number;
+    dependencies: {
+      predUid: number;
+      type: DependencyType | null;
+      lag_days: number | null;
+    }[];
+    baseline_start: string | null;
+    baseline_due: string | null;
+    constraint_type?: string | null;
+    constraint_date?: string | null;
+    cost_amount?: number | null;
+    actual_start?: string | null;
+    actual_finish?: string | null;
+    uid: number;
+  }[];
+  calendars: CanonicalCalendar[];
+  resources: {
+    uid: number;
+    name: string;
+    type: "work" | "material" | "cost";
+  }[];
+  assignments: { taskUid: number; resourceUid: number; units: number }[];
+};
+
+export function exportMspXml(input: ExportInput): string {
+  const minutes = input.minutesPerDay ?? 480;
+  const hours = minutes / 60;
+  const calXml = input.calendars
+    .map((c) => {
+      const days = c.weekdays
+        .map(
+          (working, i) => `        <WeekDay>
+          <DayType>${i + 1}</DayType>
+          <DayWorking>${working ? 1 : 0}</DayWorking>
+        </WeekDay>`
+        )
+        .join("\n");
+      const ex = c.exceptions
+        .map(
+          (e) => `        <Exception>
+          <Name>${esc(e.name)}</Name>
+          <TimePeriod>
+            <FromDate>${isoDateTime(e.date)}</FromDate>
+            <ToDate>${isoDateTime(e.date, "17:00:00")}</ToDate>
+          </TimePeriod>
+          <DayWorking>${e.working ? 1 : 0}</DayWorking>
+        </Exception>`
+        )
+        .join("\n");
+      return `      <Calendar>
+        <UID>${c.uid}</UID>
+        <Name>${esc(c.name)}</Name>
+        <IsBaseCalendar>${c.isBase ? 1 : 0}</IsBaseCalendar>
+        <WeekDays>
+${days}
+        </WeekDays>${ex ? `\n        <Exceptions>\n${ex}\n        </Exceptions>` : ""}
+      </Calendar>`;
+    })
+    .join("\n");
+
+  const taskXml = input.tasks
+    .map((t) => {
+      const preds = t.dependencies
+        .map((d) => {
+          const lag = Math.round((d.lag_days ?? 0) * minutes * 10);
+          return `        <PredecessorLink>
+          <PredecessorUID>${d.predUid}</PredecessorUID>
+          <Type>${PRED_TO_MSP[d.type ?? "FS"]}</Type>
+          <LinkLag>${lag}</LinkLag>
+          <LagFormat>7</LagFormat>
+        </PredecessorLink>`;
+        })
+        .join("\n");
+      const notes = t.description
+        ? `\n        <Notes>${esc(t.description)}</Notes>`
+        : "";
+      const cal =
+        t.calendarUid != null
+          ? `\n        <CalendarUID>${t.calendarUid}</CalendarUID>`
+          : "";
+      const constraint = `\n        <ConstraintType>${CONSTRAINT_TO_MSP[constraintOf(t.constraint_type)]}</ConstraintType>${
+        t.constraint_date
+          ? `\n        <ConstraintDate>${isoDateTime(t.constraint_date)}</ConstraintDate>`
+          : ""
+      }`;
+      const cost =
+        t.cost_amount != null && Number.isFinite(t.cost_amount)
+          ? `\n        <Cost>${t.cost_amount}</Cost>`
+          : "";
+      const actual =
+        (t.actual_start
+          ? `\n        <ActualStart>${isoDateTime(t.actual_start)}</ActualStart>`
+          : "") +
+        (t.actual_finish
+          ? `\n        <ActualFinish>${isoDateTime(t.actual_finish, "17:00:00")}</ActualFinish>`
+          : "");
+      const base =
+        t.baseline_start || t.baseline_due
+          ? `\n        <Baseline>
+          <Number>0</Number>
+          <Start>${isoDateTime(t.baseline_start ?? t.baseline_due)}</Start>
+          <Finish>${isoDateTime(t.baseline_due ?? t.baseline_start, "17:00:00")}</Finish>
+        </Baseline>`
+          : "";
+      return `      <Task>
+        <UID>${t.uid}</UID>
+        <ID>${t.uid}</ID>
+        <Name>${esc(t.title)}</Name>
+        <OutlineLevel>${t.outlineLevel}</OutlineLevel>
+        <WBS>${esc(t.wbs ?? String(t.outlineLevel))}</WBS>
+        <Priority>${priorityToMsp(t.priority)}</Priority>
+        <Start>${isoDateTime(t.start_date)}</Start>
+        <Finish>${isoDateTime(t.end_date, "17:00:00")}</Finish>
+        <Duration>${durationTag(t.start_date, t.end_date, hours)}</Duration>
+        <PercentComplete>${Math.round(t.progress)}</PercentComplete>
+        <Summary>${t.summary ? 1 : 0}</Summary>
+        <Milestone>${t.milestone ? 1 : 0}</Milestone>${notes}${cal}${constraint}${cost}${actual}
+${preds}${base}
+      </Task>`;
+    })
+    .join("\n");
+
+  const resXml = input.resources
+    .map((r) => {
+      const type = r.type === "material" ? 0 : r.type === "cost" ? 2 : 1;
+      return `      <Resource>
+        <UID>${r.uid}</UID>
+        <ID>${r.uid}</ID>
+        <Name>${esc(r.name)}</Name>
+        <Type>${type}</Type>
+      </Resource>`;
+    })
+    .join("\n");
+
+  const asgXml = input.assignments
+    .map(
+      (a, i) => `      <Assignment>
+        <UID>${i + 1}</UID>
+        <TaskUID>${a.taskUid}</TaskUID>
+        <ResourceUID>${a.resourceUid}</ResourceUID>
+        <Units>${a.units}</Units>
+      </Assignment>`
+    )
+    .join("\n");
+
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Project xmlns="${MSP_NS}">
+  <Name>${esc(input.projectName)}</Name>
+  <Title>${esc(input.projectName)}</Title>
+  <CalendarUID>1</CalendarUID>
+  <MinutesPerDay>${minutes}</MinutesPerDay>
+  <HoursPerDay>${hours}</HoursPerDay>
+  <Calendars>
+${calXml}
+  </Calendars>
+  <Tasks>
+${taskXml}
+  </Tasks>
+  <Resources>
+${resXml}
+  </Resources>
+  <Assignments>
+${asgXml}
+  </Assignments>
+</Project>
+`;
+}
+
+export function defaultWeekdays() {
+  return DEFAULT_WEEKDAYS.slice();
+}
+
+/** Test/QA fixture covering mapped fields plus a few unsupported ones. */
+export function sampleMspXml(stamp = "QA") {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<Project xmlns="${MSP_NS}">
+  <Name>MSP ${stamp}</Name>
+  <Title>MSP ${stamp}</Title>
+  <CalendarUID>1</CalendarUID>
+  <MinutesPerDay>480</MinutesPerDay>
+  <HoursPerDay>8</HoursPerDay>
+  <CurrencyCode>USD</CurrencyCode>
+  <Calendars>
+    <Calendar>
+      <UID>1</UID>
+      <Name>Standard</Name>
+      <IsBaseCalendar>1</IsBaseCalendar>
+      <WeekDays>
+        <WeekDay><DayType>1</DayType><DayWorking>0</DayWorking></WeekDay>
+        <WeekDay><DayType>2</DayType><DayWorking>1</DayWorking></WeekDay>
+        <WeekDay><DayType>3</DayType><DayWorking>1</DayWorking></WeekDay>
+        <WeekDay><DayType>4</DayType><DayWorking>1</DayWorking></WeekDay>
+        <WeekDay><DayType>5</DayType><DayWorking>1</DayWorking></WeekDay>
+        <WeekDay><DayType>6</DayType><DayWorking>1</DayWorking></WeekDay>
+        <WeekDay><DayType>7</DayType><DayWorking>0</DayWorking></WeekDay>
+      </WeekDays>
+      <Exceptions>
+        <Exception>
+          <Name>Site holiday</Name>
+          <TimePeriod>
+            <FromDate>2026-03-30T00:00:00</FromDate>
+            <ToDate>2026-03-30T23:59:00</ToDate>
+          </TimePeriod>
+          <DayWorking>0</DayWorking>
+        </Exception>
+      </Exceptions>
+    </Calendar>
+  </Calendars>
+  <Tasks>
+    <Task>
+      <UID>0</UID><ID>0</ID><Name>MSP ${stamp}</Name><OutlineLevel>0</OutlineLevel><Summary>1</Summary>
+    </Task>
+    <Task>
+      <UID>1</UID><ID>1</ID>
+      <Name>${stamp} Civil</Name>
+      <OutlineLevel>1</OutlineLevel>
+      <WBS>1</WBS>
+      <Summary>1</Summary>
+      <Start>2026-02-02T08:00:00</Start>
+      <Finish>2026-02-20T17:00:00</Finish>
+      <PercentComplete>40</PercentComplete>
+      <Priority>500</Priority>
+      <Notes>Imported summary</Notes>
+    </Task>
+    <Task>
+      <UID>2</UID><ID>2</ID>
+      <Name>${stamp} Mobilise</Name>
+      <OutlineLevel>2</OutlineLevel>
+      <WBS>1.1</WBS>
+      <Start>2026-02-02T08:00:00</Start>
+      <Finish>2026-02-06T17:00:00</Finish>
+      <PercentComplete>100</PercentComplete>
+      <Priority>700</Priority>
+      <Summary>0</Summary>
+      <Milestone>0</Milestone>
+      <Work>PT40H0M0S</Work>
+      <Cost>12000</Cost>
+      <ActualStart>2026-02-02T08:00:00</ActualStart>
+      <ActualFinish>2026-02-06T17:00:00</ActualFinish>
+      <BaselineStart>2026-02-02T08:00:00</BaselineStart>
+      <BaselineFinish>2026-02-06T17:00:00</BaselineFinish>
+    </Task>
+    <Task>
+      <UID>3</UID><ID>3</ID>
+      <Name>${stamp} Piling</Name>
+      <OutlineLevel>2</OutlineLevel>
+      <WBS>1.2</WBS>
+      <Start>2026-02-09T08:00:00</Start>
+      <Finish>2026-02-20T17:00:00</Finish>
+      <PercentComplete>25</PercentComplete>
+      <Priority>500</Priority>
+      <ConstraintType>4</ConstraintType>
+      <ConstraintDate>2026-02-09T08:00:00</ConstraintDate>
+      <PredecessorLink>
+        <PredecessorUID>2</PredecessorUID>
+        <Type>1</Type>
+        <LinkLag>0</LinkLag>
+      </PredecessorLink>
+      <EarlyStart>2026-02-09T08:00:00</EarlyStart>
+      <Critical>1</Critical>
+    </Task>
+    <Task>
+      <UID>4</UID><ID>4</ID>
+      <Name>${stamp} Handover</Name>
+      <OutlineLevel>1</OutlineLevel>
+      <WBS>2</WBS>
+      <Start>2026-02-23T08:00:00</Start>
+      <Finish>2026-02-23T08:00:00</Finish>
+      <PercentComplete>0</PercentComplete>
+      <Milestone>1</Milestone>
+      <PredecessorLink>
+        <PredecessorUID>3</PredecessorUID>
+        <Type>1</Type>
+        <LinkLag>4800</LinkLag>
+      </PredecessorLink>
+    </Task>
+  </Tasks>
+  <Resources>
+    <Resource><UID>0</UID><Name></Name></Resource>
+    <Resource><UID>1</UID><Name>Site engineer</Name><Type>1</Type></Resource>
+  </Resources>
+  <Assignments>
+    <Assignment><UID>1</UID><TaskUID>2</TaskUID><ResourceUID>1</ResourceUID><Units>1</Units></Assignment>
+    <Assignment><UID>2</UID><TaskUID>3</TaskUID><ResourceUID>1</ResourceUID><Units>1</Units><Cost>8000</Cost></Assignment>
+  </Assignments>
+</Project>`;
+}
+
+/** Build export payload from live tasks (WBS = outline). */
+export function tasksToExportShape(
+  tasks: Task[],
+  idToUid: Map<string, number>
+) {
+  const children = new Set(tasks.map((t) => t.parent_id).filter(Boolean));
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  function depth(t: Task) {
+    let d = 1;
+    let p = t.parent_id ? byId.get(t.parent_id) : null;
+    const seen = new Set<string>();
+    while (p && !seen.has(p.id)) {
+      seen.add(p.id);
+      d += 1;
+      p = p.parent_id ? byId.get(p.parent_id) : null;
+    }
+    return d;
+  }
+  return tasks.map((t) => ({
+    id: t.id,
+    title: t.title,
+    description: t.description,
+    start_date: t.start_date,
+    end_date: t.end_date,
+    progress: t.progress,
+    priority: t.priority,
+    parent_id: t.parent_id,
+    wbs: t.wbs_code ?? "",
+    outlineLevel: depth(t),
+    milestone:
+      Boolean(t.milestone) || (!!t.start_date && t.start_date === t.end_date),
+    summary: children.has(t.id),
+    dependencies: (t.dependencies ?? []).map((d) => ({
+      predUid: idToUid.get(d.depends_on_task_id) ?? 0,
+      type: d.type,
+      lag_days: d.lag_days,
+    })),
+    baseline_start: t.baseline_start ?? null,
+    baseline_due: t.baseline_due ?? null,
+    constraint_type: t.constraint_type ?? null,
+    constraint_date: t.constraint_date ?? null,
+    cost_amount: t.cost_amount ?? null,
+    actual_start: t.actual_start ?? null,
+    actual_finish: t.actual_finish ?? null,
+    uid: idToUid.get(t.id) ?? 0,
+  }));
+}
+
+export { EXPORT_STAYS_IN_PMTU } from "@/modules/schedule/import/types";

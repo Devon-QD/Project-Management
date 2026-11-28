@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { projectKpis, sCurvePoints } from "@/lib/dashboard/kpis";
+import {
+  matchesPortfolioFilter,
+  projectKpis,
+  sCurvePoints,
+  togglePortfolioFilter,
+} from "@/lib/dashboard/kpis";
 import type { Task } from "@/modules/tasks/store";
 
 const base = {
@@ -11,7 +16,7 @@ const base = {
   assignee_id: null,
   assignee_name: null,
   parent_id: null,
-  depends_on: [] as string[],
+  dependencies: [],
   checklist: [],
   version: 1,
   deleted_at: null,
@@ -40,9 +45,16 @@ describe("dashboard kpis", () => {
         end_date: "2026-01-15",
       },
     ];
-    const k = projectKpis(tasks);
-    expect(k.pctComplete).toBe(70);
+    const k = projectKpis(tasks, "2026-01-10");
+    // Duration-weighted: (5 days × 100 + 11 days × 40) / 16 days = 58.75
+    expect(k.pctComplete).toBe(59);
     expect(k.doneCount).toBe(1);
+  });
+
+  it("rates a project with no tasks as n/a, not delayed", () => {
+    const k = projectKpis([]);
+    expect(k.health).toBe("na");
+    expect(k.pctComplete).toBe(0);
   });
 
   it("builds s-curve points", () => {
@@ -66,9 +78,32 @@ describe("dashboard kpis", () => {
         end_date: "2026-01-20",
       },
     ];
-    const pts = sCurvePoints(tasks);
+    const pts = sCurvePoints(tasks, "2026-01-08");
     expect(pts.length).toBeGreaterThan(0);
+    expect(pts[pts.length - 1]!.planned).toBe(100);
     expect(pts[0]).toHaveProperty("planned");
     expect(pts[0]).toHaveProperty("actual");
+  });
+
+  it("filters portfolio rows from KPI cards and toggles clear", () => {
+    const green = { health: "green" as const, overdueCount: 0 };
+    const amber = { health: "amber" as const, overdueCount: 2 };
+    const red = { health: "red" as const, overdueCount: 0 };
+    const na = { health: "na" as const, overdueCount: 1 };
+
+    expect(matchesPortfolioFilter(green, null)).toBe(true);
+    expect(matchesPortfolioFilter(green, "all")).toBe(true);
+    expect(matchesPortfolioFilter(green, "on_track")).toBe(true);
+    expect(matchesPortfolioFilter(amber, "on_track")).toBe(false);
+    expect(matchesPortfolioFilter(amber, "at_risk")).toBe(true);
+    expect(matchesPortfolioFilter(red, "at_risk")).toBe(true);
+    expect(matchesPortfolioFilter(green, "at_risk")).toBe(false);
+    expect(matchesPortfolioFilter(amber, "overdue")).toBe(true);
+    expect(matchesPortfolioFilter(na, "overdue")).toBe(true);
+    expect(matchesPortfolioFilter(red, "overdue")).toBe(false);
+
+    expect(togglePortfolioFilter(null, "at_risk")).toBe("at_risk");
+    expect(togglePortfolioFilter("at_risk", "at_risk")).toBe(null);
+    expect(togglePortfolioFilter("at_risk", "overdue")).toBe("overdue");
   });
 });

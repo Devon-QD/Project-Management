@@ -6,30 +6,82 @@ import type {
   EmailSettings,
   SendEmailInput,
 } from "@/lib/email/types";
+import { persistentArray, persistentMap } from "@/lib/persistence/state";
+import {
+  deleteOrgSecret,
+  getOrgSecret,
+  orgSecretMeta,
+  setOrgSecret,
+} from "@/lib/secrets/store";
 
-const settingsByOrg = new Map<string, EmailSettings>();
-const messages: EmailMessage[] = [];
+const settingsByOrg = persistentMap<EmailSettings>(
+  "email_settings",
+  () => new Map(),
+  (r) => r.org_id
+);
+const messages: EmailMessage[] = persistentArray<EmailMessage>("email_messages", () => []);
 
 function defaultSettings(orgId: string): EmailSettings {
+  const hasSmtp =
+    Boolean(process.env.EMAIL_SMTP_HOST) &&
+    Boolean(process.env.EMAIL_SMTP_PASSWORD || process.env.EMAIL_SMTP_USER);
   return {
     org_id: orgId,
-    provider: "stub",
+    provider: hasSmtp ? "smtp" : "stub",
     from_name: "PM-TU",
     from_email: "noreply@pm-tu.local",
     reply_to: null,
     smtp_host: process.env.EMAIL_SMTP_HOST ?? null,
     smtp_port: Number(process.env.EMAIL_SMTP_PORT ?? 587),
     smtp_username: process.env.EMAIL_SMTP_USER ?? null,
-    has_smtp_password: Boolean(process.env.EMAIL_SMTP_PASSWORD),
-    has_resend_api_key: Boolean(process.env.RESEND_API_KEY),
+    has_smtp_password: false,
+    has_resend_api_key: false,
     fallback_provider: null,
     enabled: true,
   };
 }
 
+export type EmailSecretName = "smtp_password" | "resend_api_key";
+
+const SECRET_ENV: Record<EmailSecretName, string> = {
+  smtp_password: "EMAIL_SMTP_PASSWORD",
+  resend_api_key: "RESEND_API_KEY",
+};
+
+export type EmailSecretSource = "stored" | "env" | "unreadable" | "none";
+
+/** Org secret (encrypted in org_secrets) first, then the server env fallback. */
+export function resolveEmailSecret(
+  orgId: string,
+  name: EmailSecretName
+): string | null {
+  return getOrgSecret(orgId, name) ?? process.env[SECRET_ENV[name]] ?? null;
+}
+
+export function emailSecretSource(
+  orgId: string,
+  name: EmailSecretName
+): EmailSecretSource {
+  const meta = orgSecretMeta(orgId, name);
+  if (meta?.readable) return "stored";
+  if (process.env[SECRET_ENV[name]]) return "env";
+  return meta ? "unreadable" : "none";
+}
+
 export function getEmailSettings(orgId: string = DEMO_ORG_ID): EmailSettings {
   if (!settingsByOrg.has(orgId)) {
     settingsByOrg.set(orgId, defaultSettings(orgId));
+  }
+  const row = settingsByOrg.get(orgId)!;
+  // The flags always reflect whether a usable secret exists right now.
+  const hasSmtp = Boolean(resolveEmailSecret(orgId, "smtp_password"));
+  const hasResend = Boolean(resolveEmailSecret(orgId, "resend_api_key"));
+  if (row.has_smtp_password !== hasSmtp || row.has_resend_api_key !== hasResend) {
+    settingsByOrg.set(orgId, {
+      ...row,
+      has_smtp_password: hasSmtp,
+      has_resend_api_key: hasResend,
+    });
   }
   return { ...settingsByOrg.get(orgId)! };
 }
@@ -39,31 +91,25 @@ export function updateEmailSettings(
   patch: Partial<EmailSettings> & {
     smtp_password?: string;
     resend_api_key?: string;
-  }
+    clear_smtp_password?: boolean;
+    clear_resend_api_key?: boolean;
+  },
+  updatedBy: string | null = null
 ): EmailSettings {
   const current = getEmailSettings(orgId);
-  const next: EmailSettings = {
-    ...current,
-    ...patch,
-    org_id: orgId,
-    has_smtp_password:
-      patch.smtp_password !== undefined
-        ? Boolean(patch.smtp_password)
-        : current.has_smtp_password,
-    has_resend_api_key:
-      patch.resend_api_key !== undefined
-        ? Boolean(patch.resend_api_key)
-        : current.has_resend_api_key,
-  };
-  // Strip secret fields from stored settings object
-  delete (next as EmailSettings & { smtp_password?: string }).smtp_password;
-  delete (next as EmailSettings & { resend_api_key?: string }).resend_api_key;
-  settingsByOrg.set(orgId, next);
-
-  // Persist secrets to process env for local stub (Vault substitute)
-  if (patch.smtp_password) process.env.EMAIL_SMTP_PASSWORD = patch.smtp_password;
-  if (patch.resend_api_key) process.env.RESEND_API_KEY = patch.resend_api_key;
-
+  const {
+    smtp_password,
+    resend_api_key,
+    clear_smtp_password,
+    clear_resend_api_key,
+    ...fields
+  } = patch;
+  if (clear_smtp_password) deleteOrgSecret(orgId, "smtp_password");
+  else if (smtp_password) setOrgSecret(orgId, "smtp_password", smtp_password, updatedBy);
+  if (clear_resend_api_key) deleteOrgSecret(orgId, "resend_api_key");
+  else if (resend_api_key)
+    setOrgSecret(orgId, "resend_api_key", resend_api_key, updatedBy);
+  settingsByOrg.set(orgId, { ...current, ...fields, org_id: orgId });
   return getEmailSettings(orgId);
 }
 

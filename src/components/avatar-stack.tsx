@@ -1,10 +1,12 @@
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { roleColor } from "@/lib/roles/colors";
 import { cn } from "@/lib/utils";
 
 export type AvatarPerson = {
   id: string;
   name: string;
   imageUrl?: string | null;
+  role?: string | null;
 };
 
 type AvatarStackProps = {
@@ -44,7 +46,19 @@ export function AvatarStack({
           {person.imageUrl ? (
             <AvatarImage src={person.imageUrl} alt="" />
           ) : null}
-          <AvatarFallback className="bg-secondary text-secondary-foreground">
+          <AvatarFallback
+            className={
+              person.role ? undefined : "bg-secondary text-secondary-foreground"
+            }
+            style={
+              person.role
+                ? {
+                    backgroundColor: roleColor(person.role).bg,
+                    color: roleColor(person.role).fg,
+                  }
+                : undefined
+            }
+          >
             {initials(person.name)}
           </AvatarFallback>
         </Avatar>

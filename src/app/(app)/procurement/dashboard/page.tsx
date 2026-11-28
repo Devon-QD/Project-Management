@@ -1,46 +1,86 @@
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
+import {
+  filterVisibleProjects,
+  visibleProjectIdSet,
+} from "@/lib/permissions/project-acl";
+import { KpiTile } from "@/components/kpi-tile";
 import { PageHeader } from "@/components/page-header";
+import { PageShell } from "@/components/page-shell";
 import { formatMoney } from "@/lib/format";
 import { ensureDemoSeed } from "@/lib/demo/seed";
 import { requireSession } from "@/modules/auth/actions";
 import { ensureProcurementDemoSeed } from "@/modules/procurement/store";
 import { procurementKpis } from "@/modules/procurement/kpis";
-import { projectBudgetTotals } from "@/modules/budget/store";
-import { DEMO_PROJECT_ID } from "@/lib/demo/seed";
+import { projectLedger } from "@/modules/budget/ledger";
+import { listProjects } from "@/modules/projects/store";
 
 export default async function ProcurementDashboardPage() {
   ensureDemoSeed();
   ensureProcurementDemoSeed();
   const session = await requireSession();
   await requirePermissionOrRedirect(session, "procurement.view");
-  const kpis = procurementKpis();
-  const budget = projectBudgetTotals(DEMO_PROJECT_ID);
-  const overBudget = budget.forecast > budget.revised;
+  const kpis = procurementKpis(visibleProjectIdSet(session));
+  const orgProjects = filterVisibleProjects(
+    session,
+    listProjects().filter((p) => p.org_id === session.org_id)
+  );
+  const budgetAlerts = orgProjects
+    .map((p) => {
+      const totals = projectLedger(p.id).totals;
+      return totals.forecast > totals.revised ? { project: p, totals } : null;
+    })
+    .filter((x): x is NonNullable<typeof x> => x != null);
+
+  const rollup = orgProjects.reduce(
+    (acc, p) => {
+      const t = projectLedger(p.id).totals;
+      return {
+        forecast: acc.forecast + t.forecast,
+        revised: acc.revised + t.revised,
+      };
+    },
+    { forecast: 0, revised: 0 }
+  );
+  const overBudget = budgetAlerts.length > 0;
 
   return (
-    <div className="flex flex-col gap-6 p-6">
+    <PageShell>
       <PageHeader
         title="Procurement dashboard"
         description="Cost/supply KPIs and budget alerts."
       />
-      <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        <Tile label="Open POs" value={String(kpis.openPoCount)} />
-        <Tile label="Open value" value={formatMoney(kpis.openPoValue)} />
-        <Tile label="Pending approvals" value={String(kpis.pendingApprovals)} />
-        <Tile label="Late deliveries" value={String(kpis.lateDeliveries)} />
-        <Tile label="On-time %" value={`${kpis.onTimePct}%`} />
-        <Tile label="Spend" value={formatMoney(kpis.spendMonth)} />
+      <div
+        data-testid="procurement-dashboard-kpis"
+        className="grid min-w-0 grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6"
+      >
+        <KpiTile label="Open POs" value={String(kpis.openPoCount)} />
+        <KpiTile label="Open value" value={formatMoney(kpis.openPoValue)} />
+        <KpiTile
+          label="Pending approvals"
+          value={String(kpis.pendingApprovals)}
+        />
+        <KpiTile label="Late deliveries" value={String(kpis.lateDeliveries)} />
+        <KpiTile label="On-time %" value={`${kpis.onTimePct}%`} />
+        <KpiTile label="Spend" value={formatMoney(kpis.spendMonth)} />
       </div>
 
       {overBudget ? (
-        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
-          🟠 Budget alert: forecast {formatMoney(budget.forecast)} exceeds revised{" "}
-          {formatMoney(budget.revised)} on demo project.
+        <div className="rounded-none border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
+          🟠 Budget alert on {budgetAlerts.length} project
+          {budgetAlerts.length === 1 ? "" : "s"}:
+          <ul className="mt-2 list-inside list-disc">
+            {budgetAlerts.map(({ project, totals }) => (
+              <li key={project.id}>
+                {project.name}: forecast {formatMoney(totals.forecast)} exceeds
+                revised {formatMoney(totals.revised)}
+              </li>
+            ))}
+          </ul>
         </div>
       ) : (
         <div className="text-muted-foreground text-sm">
-          Budget on track — forecast {formatMoney(budget.forecast)} vs revised{" "}
-          {formatMoney(budget.revised)}.
+          Budget on track across org — forecast {formatMoney(rollup.forecast)}{" "}
+          vs revised {formatMoney(rollup.revised)}.
         </div>
       )}
 
@@ -68,15 +108,6 @@ export default async function ProcurementDashboardPage() {
           </ul>
         </section>
       </div>
-    </div>
-  );
-}
-
-function Tile({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg border p-3">
-      <div className="text-muted-foreground text-xs">{label}</div>
-      <div className="font-heading text-lg font-bold">{value}</div>
-    </div>
+    </PageShell>
   );
 }

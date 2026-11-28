@@ -1,0 +1,289 @@
+import { persistGlobal, persistentArray } from "@/lib/persistence/state";
+import type { WorkCalendar } from "@/lib/working-days";
+
+export type ScheduleCalendar = {
+  id: string;
+  org_id?: string | null;
+  project_id: string;
+  msp_uid: number | null;
+  name: string;
+  is_project_calendar: boolean;
+  hours_per_day: number;
+  weekdays: { day: number; working: boolean }[];
+  exceptions: { date: string; name: string; working: boolean }[];
+};
+
+export type ScheduleResource = {
+  id: string;
+  org_id?: string | null;
+  project_id: string;
+  msp_uid: number | null;
+  name: string;
+  type: "work" | "material" | "cost";
+  user_id: string | null;
+  calendar_id: string | null;
+  max_units?: number | null;
+  standard_rate?: number | null;
+};
+
+export type ScheduleAssignment = {
+  id: string;
+  org_id?: string | null;
+  project_id: string;
+  task_id: string;
+  resource_id: string;
+  units: number;
+};
+
+export type ScheduleImportBatch = {
+  id: string;
+  org_id: string;
+  project_id: string;
+  filename: string;
+  format: string;
+  created_at: string;
+  created_by: string;
+  created_by_name: string;
+  undone_at: string | null;
+  task_ids: string[];
+  calendar_ids: string[];
+  resource_ids: string[];
+  assignment_ids: string[];
+  baseline_ids: string[];
+  mode?: "append" | "match" | "replace";
+  backup_file_id?: string | null;
+  replaced_task_ids?: string[];
+  updated_task_ids?: string[];
+  updated_snapshots?: Record<string, Record<string, unknown>>;
+  /** Size-capped JSON of unsupported fields/samples from the source file. */
+  unsupported_stash?: string | null;
+};
+
+const calendars: ScheduleCalendar[] = persistentArray<ScheduleCalendar>(
+  "schedule_calendars",
+  () => []
+);
+const resources: ScheduleResource[] = persistentArray<ScheduleResource>(
+  "schedule_resources",
+  () => []
+);
+const assignments: ScheduleAssignment[] = persistentArray<ScheduleAssignment>(
+  "schedule_assignments",
+  () => []
+);
+const batches: ScheduleImportBatch[] = persistentArray<ScheduleImportBatch>(
+  "schedule_import_batches",
+  () => []
+);
+
+function kick() {
+  persistGlobal().kick?.();
+}
+
+export function listCalendars(projectId: string) {
+  return calendars.filter((c) => c.project_id === projectId);
+}
+
+export function getCalendar(id: string) {
+  return calendars.find((c) => c.id === id) ?? null;
+}
+
+export function addCalendar(row: ScheduleCalendar) {
+  calendars.push(row);
+  kick();
+  return row;
+}
+
+export function updateCalendar(
+  id: string,
+  patch: Partial<
+    Pick<
+      ScheduleCalendar,
+      | "name"
+      | "is_project_calendar"
+      | "hours_per_day"
+      | "weekdays"
+      | "exceptions"
+    >
+  >
+) {
+  const row = getCalendar(id);
+  if (!row) return null;
+  if (patch.is_project_calendar) {
+    for (const c of calendars) {
+      if (c.project_id === row.project_id) c.is_project_calendar = c.id === id;
+    }
+  }
+  Object.assign(row, patch);
+  kick();
+  return row;
+}
+
+export function removeCalendars(ids: string[]) {
+  const set = new Set(ids);
+  for (let i = calendars.length - 1; i >= 0; i--) {
+    if (set.has(calendars[i]!.id)) calendars.splice(i, 1);
+  }
+  kick();
+}
+
+export function workCalendarOf(row: ScheduleCalendar) {
+  const weekdays = [false, false, false, false, false, false, false];
+  for (const d of row.weekdays) {
+    if (d.day >= 0 && d.day <= 6) weekdays[d.day] = d.working;
+  }
+  return {
+    weekdays,
+    exceptions: row.exceptions.map((e) => ({
+      date: e.date,
+      working: e.working,
+    })),
+  };
+}
+
+export function projectWorkCalendar(projectId: string) {
+  const list = listCalendars(projectId);
+  const row = list.find((c) => c.is_project_calendar) ?? list[0] ?? null;
+  if (!row) return null;
+  return workCalendarOf(row);
+}
+
+export function taskWorkCalendar(
+  projectId: string,
+  calendarId: string | null | undefined
+) {
+  if (calendarId) {
+    const row = getCalendar(calendarId);
+    if (row) return workCalendarOf(row);
+  }
+  return projectWorkCalendar(projectId);
+}
+
+/** One project-calendar lookup for a Gantt/KPI pass instead of per task. */
+export function memoTaskWorkCalendar(projectId: string) {
+  const projectCal = projectWorkCalendar(projectId);
+  const byId = new Map<string, WorkCalendar>();
+  return (calendarId: string | null | undefined): WorkCalendar | null => {
+    if (calendarId) {
+      let cal = byId.get(calendarId);
+      if (!cal) {
+        const row = getCalendar(calendarId);
+        if (row) {
+          cal = workCalendarOf(row);
+          byId.set(calendarId, cal);
+        }
+      }
+      if (cal) return cal;
+    }
+    return projectCal;
+  };
+}
+
+export function listResources(projectId: string) {
+  return resources.filter((r) => r.project_id === projectId);
+}
+
+export function listResourcesForProjects(projectIds: string[]) {
+  const set = new Set(projectIds);
+  return resources.filter((r) => set.has(r.project_id));
+}
+
+export function addResource(row: ScheduleResource) {
+  resources.push(row);
+  kick();
+  return row;
+}
+
+export function updateResource(
+  id: string,
+  patch: Partial<
+    Pick<ScheduleResource, "name" | "type" | "user_id" | "calendar_id">
+  >
+) {
+  const row = resources.find((r) => r.id === id);
+  if (!row) return null;
+  Object.assign(row, patch);
+  kick();
+  return row;
+}
+
+export function removeResources(ids: string[]) {
+  const set = new Set(ids);
+  for (let i = resources.length - 1; i >= 0; i--) {
+    if (set.has(resources[i]!.id)) resources.splice(i, 1);
+  }
+  kick();
+}
+
+export function listAssignments(projectId: string, taskId?: string) {
+  return assignments.filter(
+    (a) => a.project_id === projectId && (!taskId || a.task_id === taskId)
+  );
+}
+
+export function listAssignmentsForProjects(projectIds: string[]) {
+  const set = new Set(projectIds);
+  return assignments.filter((a) => set.has(a.project_id));
+}
+
+export function addAssignment(row: ScheduleAssignment) {
+  assignments.push(row);
+  kick();
+  return row;
+}
+
+export function setTaskAssignments(
+  projectId: string,
+  taskId: string,
+  rows: { resource_id: string; units: number }[]
+) {
+  for (let i = assignments.length - 1; i >= 0; i--) {
+    if (assignments[i]!.task_id === taskId) assignments.splice(i, 1);
+  }
+  const created: ScheduleAssignment[] = [];
+  for (const r of rows) {
+    const row: ScheduleAssignment = {
+      id: crypto.randomUUID(),
+      project_id: projectId,
+      task_id: taskId,
+      resource_id: r.resource_id,
+      units: r.units,
+    };
+    assignments.push(row);
+    created.push(row);
+  }
+  kick();
+  return created;
+}
+
+export function removeAssignments(ids: string[]) {
+  const set = new Set(ids);
+  for (let i = assignments.length - 1; i >= 0; i--) {
+    if (set.has(assignments[i]!.id)) assignments.splice(i, 1);
+  }
+  kick();
+}
+
+export function addImportBatch(row: ScheduleImportBatch) {
+  batches.unshift(row);
+  kick();
+  return row;
+}
+
+export function lastImportBatch(projectId: string) {
+  return (
+    batches.find((b) => b.project_id === projectId && !b.undone_at) ?? null
+  );
+}
+
+export function markBatchUndone(id: string) {
+  const row = batches.find((b) => b.id === id);
+  if (!row || row.undone_at) return null;
+  row.undone_at = new Date().toISOString();
+  kick();
+  return row;
+}
+
+export function listImportBatches(projectId: string) {
+  return batches.filter((b) => b.project_id === projectId);
+}

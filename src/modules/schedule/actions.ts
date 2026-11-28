@@ -4,71 +4,99 @@ import { logAudit } from "@/lib/audit/log";
 import {
   addDaysIso,
   computeCpm,
+  cpmDurationDays,
+  cpmLinks,
+  dayDelta,
   durationDays,
 } from "@/lib/schedule/cpm";
+import { resourceOverallocation } from "@/lib/schedule/overallocation";
+import { reloadSqlCollections } from "@/lib/persistence/sync";
 import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { createBaseline, listBaselines } from "@/modules/schedule/baselines";
-import { getTask, listTasks, updateTask } from "@/modules/tasks/store";
+import {
+  listAssignments,
+  listResources,
+  memoTaskWorkCalendar,
+  projectWorkCalendar,
+} from "@/modules/schedule/import/store";
+import { changeTaskDatesAction } from "@/modules/tasks/actions";
+import { getTask, listTasks } from "@/modules/tasks/store";
 
 export async function getGanttAction(projectId: string) {
   const session = await requireSession();
-  await requirePermission(session, "schedule.view");
+  await requirePermission(session, "schedule.view", { projectId });
+  await reloadSqlCollections(
+    new Set(["tasks", "task_dependencies", "task_checklist_items"]),
+    { force: true }
+  );
   const tasks = listTasks(projectId);
+  const origin = tasks
+    .map((t) => t.start_date)
+    .filter((d): d is string => Boolean(d))
+    .sort()[0];
+  const calFor = memoTaskWorkCalendar(projectId);
   const cpm = computeCpm(
     tasks.map((t) => ({
       id: t.id,
-      duration_days: durationDays(t.start_date, t.end_date),
-      depends_on: t.depends_on,
+      duration_days: cpmDurationDays(
+        t.start_date,
+        t.end_date,
+        calFor(t.calendar_id)
+      ),
+      links: cpmLinks(t.dependencies),
+      constraint: {
+        type: t.constraint_type,
+        offset:
+          origin && t.constraint_date
+            ? dayDelta(origin, t.constraint_date)
+            : null,
+      },
     }))
   );
+  const overallocation = resourceOverallocation({
+    tasks,
+    resources: listResources(projectId),
+    assignments: listAssignments(projectId),
+  });
   return {
     tasks,
     cpm,
     baselines: listBaselines(projectId),
+    workCalendar: projectWorkCalendar(projectId),
+    overallocation,
   };
 }
 
+/** Gantt drag: shift start, keep duration. Same audited path as other date edits. */
 export async function rescheduleTaskAction(input: {
   taskId: string;
   start_date: string;
   version: number;
+  reason: string;
 }) {
-  const session = await requireSession();
-  await requirePermission(session, "schedule.edit");
   const task = getTask(input.taskId);
-  if (!task) return { ok: false as const, error: "not_found" };
-  const dur = durationDays(task.start_date, task.end_date);
-  const end = addDaysIso(input.start_date, dur);
-  const result = updateTask(
-    input.taskId,
-    { start_date: input.start_date, end_date: end },
-    input.version
-  );
-  if (!result.ok) {
+  if (!task)
     return {
       ok: false as const,
-      error: result.error,
-      task: result.task,
+      error: "not_found",
+      message: "Task not found.",
     };
-  }
-  await logAudit({
-    session,
-    org_id: session.org_id,
-    action: "reschedule",
-    entity_type: "task",
-    entity_id: task.id,
-    entity_label: task.title,
-    project_id: task.project_id,
-    before_data: { start: task.start_date, end: task.end_date },
-    after_data: { start: result.task.start_date, end: result.task.end_date },
+  const dur = durationDays(task.start_date, task.end_date);
+  const end = addDaysIso(input.start_date, dur);
+  return changeTaskDatesAction({
+    taskId: input.taskId,
+    version: input.version,
+    start_date: input.start_date,
+    end_date: end,
+    reason: input.reason,
+    source: "gantt",
   });
-  return { ok: true as const, task: result.task };
 }
 
 export async function saveBaselineAction(projectId: string, name: string) {
   const session = await requireSession();
-  await requirePermission(session, "schedule.manage");
+  await requirePermission(session, "schedule.manage", { projectId });
   const tasks = listTasks(projectId);
   const baseline = createBaseline(projectId, name || "Baseline", tasks);
   await logAudit({

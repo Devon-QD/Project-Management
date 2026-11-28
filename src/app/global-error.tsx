@@ -3,6 +3,7 @@
 import * as Sentry from "@sentry/nextjs";
 import { useEffect } from "react";
 
+import { Button } from "@/components/ui/button";
 import { APP_NAME } from "@/lib/constants";
 
 import "./globals.css";
@@ -29,13 +30,9 @@ export default function GlobalError({
           <p className="mt-2 text-sm text-[#64748B]">
             A critical error stopped the app. Try reloading this page.
           </p>
-          <button
-            type="button"
-            onClick={reset}
-            className="mt-8 rounded-lg bg-[#F26B1D] px-4 py-2 text-sm font-semibold text-white"
-          >
+          <Button type="button" className="mt-8" onClick={reset}>
             Try again
-          </button>
+          </Button>
         </div>
       </body>
     </html>

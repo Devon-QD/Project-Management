@@ -1,70 +1,35 @@
 import { inngest } from "@/inngest/client";
-import { listLocalUsers } from "@/lib/auth/local-users";
-import { DEMO_PROJECT_ID } from "@/lib/demo/seed";
-import { DEMO_ORG_ID } from "@/lib/permissions";
-import { queueEmail } from "@/lib/email/send";
-import { renderReportHtml } from "@/modules/reports/engine";
-import {
-  listSchedules,
-  recordRun,
-  upsertWeeklyProgressSchedule,
-} from "@/modules/reports/store";
+import { getSchedule } from "@/modules/reports/store";
+import { enabledSchedules, runWeeklySchedule } from "@/modules/reports/runner";
 
 /**
  * Monday 07:00 America/Port_of_Spain ≈ 11:00 UTC (AST UTC-4).
- * Cron uses UTC: 0 11 * * 1
+ * Cron uses UTC: 0 11 * * 1. Runs every enabled project schedule; the
+ * `reports/weekly.run` event runs a single schedule by id.
  */
 export const weeklyProgressReport = inngest.createFunction(
   {
     id: "weekly-progress-report",
-    name: "Weekly progress PDF email",
-    triggers: [
-      { cron: "0 11 * * 1" },
-      { event: "reports/weekly.scheduled" },
-    ],
+    name: "Weekly project report email",
+    triggers: [{ cron: "0 11 * * 1" }, { event: "reports/weekly.run" }],
   },
-  async ({ step }) => {
-    const schedule = await step.run("ensure-schedule", async () => {
-      const existing = listSchedules(DEMO_PROJECT_ID).find(
-        (s) => s.kind === "weekly_progress"
-      );
-      if (existing) return existing;
-      const recipients = listLocalUsers()
-        .filter((u) =>
-          ["Admin", "Project Manager"].includes(u.role_name)
-        )
-        .map((u) => u.email);
-      return upsertWeeklyProgressSchedule({
-        org_id: DEMO_ORG_ID,
-        project_id: DEMO_PROJECT_ID,
-        recipients,
-      });
-    });
-
-    const report = await step.run("render", async () =>
-      renderReportHtml("weekly_progress", schedule.project_id)
+  async ({ event, step }) => {
+    const data = (event?.data ?? {}) as { schedule_id?: unknown };
+    const requested = typeof data.schedule_id === "string" ? data.schedule_id : null;
+    const ids = await step.run("list-schedules", async () =>
+      requested ? [requested] : enabledSchedules().map((s) => s.id)
     );
-
-    await step.run("email", async () => {
-      for (const to of schedule.recipients) {
-        await queueEmail({
-          org_id: schedule.org_id,
-          to_email: to,
-          subject: report.title,
-          html: report.html,
-          template_key: "weekly_progress",
-        });
-      }
-      recordRun({
-        schedule_id: schedule.id,
-        kind: "weekly_progress",
-        project_id: schedule.project_id,
-        title: report.title,
-        html: report.html,
-        emailed_to: schedule.recipients,
+    const results: { schedule_id: string; ok: boolean; emailed: number }[] = [];
+    for (const id of ids) {
+      const res = await step.run(`run-${id}`, async () => {
+        const schedule = getSchedule(id);
+        if (!schedule?.enabled && !requested) return { ok: false, emailed: 0 };
+        if (!schedule) return { ok: false, emailed: 0 };
+        const out = await runWeeklySchedule(schedule);
+        return { ok: out.ok, emailed: out.ok ? out.emailed.length : 0 };
       });
-    });
-
-    return { ok: true, recipients: schedule.recipients.length };
+      results.push({ schedule_id: id, ...res });
+    }
+    return { ok: true, schedules: results.length, results };
   }
 );

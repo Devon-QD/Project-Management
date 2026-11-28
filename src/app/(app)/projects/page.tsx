@@ -2,13 +2,14 @@ import Link from "next/link";
 
 import { Can } from "@/components/can";
 import { FilterBar } from "@/components/filter-bar";
-import { HealthBadge } from "@/components/health-badge";
 import { PageHeader } from "@/components/page-header";
 import { PageShell } from "@/components/page-shell";
+import { buttonVariants } from "@/components/ui/button";
 import { kpiHealthToKey } from "@/components/progress-fill";
-import { Card } from "@/components/ui/card";
 import { projectKpis } from "@/lib/dashboard/kpis";
+import { projectRowDates } from "@/lib/schedule/progress";
 import { ensureDemoSeed } from "@/lib/demo/seed";
+import { reloadLiveSessionLists } from "@/lib/live/session-lists";
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { requireSession } from "@/modules/auth/actions";
 import {
@@ -16,20 +17,12 @@ import {
   listViewsAction,
 } from "@/modules/projects/actions";
 import { canDeleteProject } from "@/modules/projects/can-delete";
-import { DeleteProjectButton } from "@/modules/projects/delete-project-button";
-import { listTasks } from "@/modules/tasks/store";
+import { ProjectsList } from "@/modules/projects/projects-list";
+import { groupTasksByProject, listAllTasks } from "@/modules/tasks/store";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
-
-import {
-  dataTableCompactClass,
-  dataTableEmptyClass,
-  dataTableHeadClass,
-  dataTableRowClass,
-  dataTableTdClass,
-  dataTableThClass,
-} from "@/components/data-table-styles";
+export const fetchCache = "force-no-store";
 
 type Props = { searchParams: Promise<{ status?: string }> };
 
@@ -37,6 +30,7 @@ export default async function ProjectsPage({ searchParams }: Props) {
   ensureDemoSeed();
   const session = await requireSession();
   await requirePermissionOrRedirect(session, "projects.view");
+  await reloadLiveSessionLists();
   const { status } = await searchParams;
   const [projects, views] = await Promise.all([
     listProjectsAction(status),
@@ -50,10 +44,7 @@ export default async function ProjectsPage({ searchParams }: Props) {
         description="Portfolio list with saved views and templates."
         actions={
           <Can permission="projects.create" role={session.role_name}>
-            <Link
-              href="/projects/new"
-              className="bg-primary text-primary-foreground inline-flex h-8 items-center rounded-md px-2.5 text-sm font-medium"
-            >
+            <Link href="/projects/new" className={buttonVariants()}>
               New project
             </Link>
           </Can>
@@ -63,7 +54,9 @@ export default async function ProjectsPage({ searchParams }: Props) {
       <FilterBar>
         <Link
           href="/projects"
-          className={!status ? "font-semibold underline" : "text-muted-foreground"}
+          className={
+            !status ? "font-semibold underline" : "text-muted-foreground"
+          }
         >
           All
         </Link>
@@ -82,68 +75,31 @@ export default async function ProjectsPage({ searchParams }: Props) {
         ))}
       </FilterBar>
 
-      <Card dense className="overflow-x-auto">
-        <table className={dataTableCompactClass}>
-          <thead className={dataTableHeadClass}>
-            <tr>
-              <th className={dataTableThClass}>Code</th>
-              <th className={dataTableThClass}>Name</th>
-              <th className={dataTableThClass}>Status</th>
-              <th className={dataTableThClass}>Health</th>
-              <th className={dataTableThClass}>Dates</th>
-              <th className={dataTableThClass}>
-                <span className="sr-only">Actions</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {projects.length === 0 ? (
-              <tr>
-                <td colSpan={6} className={dataTableEmptyClass}>
-                  No projects yet. Create one from a template or Custom / blank.
-                </td>
-              </tr>
-            ) : (
-              projects.map((p) => {
-                const healthKey = kpiHealthToKey(projectKpis(listTasks(p.id)).health);
-                return (
-                <tr key={p.id} className={dataTableRowClass}>
-                  <td className={`${dataTableTdClass} font-mono text-xs`}>{p.code}</td>
-                  <td className={dataTableTdClass}>
-                    <Link
-                      href={`/projects/${p.id}`}
-                      className="underline-offset-2 hover:underline"
-                    >
-                      {p.name}
-                    </Link>
-                  </td>
-                  <td className={`${dataTableTdClass} capitalize`}>
-                    {p.status.replace("_", " ")}
-                  </td>
-                  <td className={dataTableTdClass}>
-                    <HealthBadge health={healthKey} />
-                  </td>
-                  <td className={`${dataTableTdClass} text-xs`}>
-                    {p.start_date ?? "—"} → {p.end_date ?? "—"}
-                  </td>
-                  <td className={`${dataTableTdClass} text-right`}>
-                    {canDeleteProject(session, p) ? (
-                      <DeleteProjectButton
-                        projectId={p.id}
-                        projectName={p.name}
-                        redirectTo="/projects"
-                        variant="ghost"
-                        size="xs"
-                      />
-                    ) : null}
-                  </td>
-                </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </Card>
+      <ProjectsList
+        rows={(() => {
+          const liveIds = new Set(projects.map((p) => p.id));
+          const byProject = groupTasksByProject(
+            listAllTasks().filter((t) => liveIds.has(t.project_id))
+          );
+          return projects.map((p) => {
+            const tasks = byProject.get(p.id) ?? [];
+            const kpis = projectKpis(tasks);
+            const dates = projectRowDates(p, tasks);
+            return {
+              id: p.id,
+              code: p.code,
+              name: p.name,
+              status: p.status,
+              health: kpiHealthToKey(kpis.health),
+              pctComplete: kpis.pctComplete,
+              pctCompleteExact: kpis.pctCompleteExact,
+              start_date: dates.start_date,
+              end_date: dates.end_date,
+              canDelete: canDeleteProject(session, p),
+            };
+          });
+        })()}
+      />
     </PageShell>
   );
 }

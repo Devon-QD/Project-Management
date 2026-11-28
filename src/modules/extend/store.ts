@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { DEMO_ORG_ID } from "@/lib/permissions";
 import { DEMO_PROJECT_ID } from "@/lib/demo/seed";
+import { persistentArray } from "@/lib/persistence/state";
 
 export type PortalUser = {
   id: string;
@@ -10,6 +11,7 @@ export type PortalUser = {
   display_name: string;
   portal: "client" | "subcontractor";
   project_ids: string[];
+  user_id?: string | null;
   last_login_at: string | null;
 };
 
@@ -49,7 +51,7 @@ export type AiSummary = {
   reviewed_by: string | null;
 };
 
-const portals: PortalUser[] = [
+const portals: PortalUser[] = persistentArray<PortalUser>("portal_users", () => [
   {
     id: randomUUID(),
     org_id: DEMO_ORG_ID,
@@ -68,9 +70,9 @@ const portals: PortalUser[] = [
     project_ids: [DEMO_PROJECT_ID],
     last_login_at: null,
   },
-];
+]);
 
-const channels: AlertChannel[] = [
+const channels: AlertChannel[] = persistentArray<AlertChannel>("alert_channels", () => [
   {
     id: randomUUID(),
     org_id: DEMO_ORG_ID,
@@ -103,11 +105,11 @@ const channels: AlertChannel[] = [
     enabled: false,
     last_sent_at: null,
   },
-];
+]);
 
-const deliveries: AlertDelivery[] = [];
+const deliveries: AlertDelivery[] = persistentArray<AlertDelivery>("alert_deliveries", () => []);
 
-export const BI_VIEWS: BiView[] = [
+export const BI_VIEWS: BiView[] = persistentArray<BiView>("bi_views", () => [
   {
     id: "bi_projects_health",
     name: "v_bi_project_health",
@@ -126,12 +128,46 @@ export const BI_VIEWS: BiView[] = [
     sql_hint: "SELECT po_number, supplier, status, amount_base FROM …",
     description: "PO status feed",
   },
-];
+]);
 
-const summaries: AiSummary[] = [];
+const summaries: AiSummary[] = persistentArray<AiSummary>("ai_summaries", () => []);
 
 export function listPortalUsers() {
   return portals;
+}
+
+export function invitePortalUser(input: {
+  org_id: string;
+  email: string;
+  display_name: string;
+  portal: PortalUser["portal"];
+  project_ids: string[];
+  user_id?: string | null;
+}): PortalUser {
+  const existing = portals.find(
+    (p) =>
+      p.org_id === input.org_id &&
+      p.email.toLowerCase() === input.email.trim().toLowerCase() &&
+      p.portal === input.portal
+  );
+  if (existing) {
+    existing.display_name = input.display_name;
+    existing.project_ids = input.project_ids;
+    if (input.user_id) existing.user_id = input.user_id;
+    return existing;
+  }
+  const row: PortalUser = {
+    id: randomUUID(),
+    org_id: input.org_id,
+    email: input.email.trim().toLowerCase(),
+    display_name: input.display_name,
+    portal: input.portal,
+    project_ids: input.project_ids,
+    user_id: input.user_id ?? null,
+    last_login_at: null,
+  };
+  portals.push(row);
+  return row;
 }
 
 export function touchPortalLogin(id: string) {
@@ -217,7 +253,7 @@ export function approveAiSummary(id: string, reviewer: string) {
 export const NATIVE_APP_NOTE =
   "Native iOS/Android app deferred: PWA + Site Mode covers field use for now. Revisit if offline GPS/camera APIs or store distribution become required.";
 
-export function extendBundle(projectId = DEMO_PROJECT_ID) {
+export function extendBundle(projectId: string) {
   return {
     portals: listPortalUsers(),
     channels: listAlertChannels(),

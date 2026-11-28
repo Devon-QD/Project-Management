@@ -1,4 +1,5 @@
 import { PageHeader } from "@/components/page-header";
+import { PageShell } from "@/components/page-shell";
 import { requireSession } from "@/modules/auth/actions";
 import {
   listAnnouncementsAction,
@@ -11,7 +12,7 @@ export default async function AnnouncementsPage() {
   const items = await listAnnouncementsAction();
 
   return (
-    <div className="flex flex-col gap-6 p-6">
+    <PageShell>
       <PageHeader
         title="Announcements"
         description="Org-wide notices, digests and in-record alerts."
@@ -21,6 +22,6 @@ export default async function AnnouncementsPage() {
         canManage={session.role_name === "Admin"}
         sendDigest={sendProcurementDigestAction}
       />
-    </div>
+    </PageShell>
   );
 }

@@ -7,7 +7,7 @@ export type StepStatus = "not_started" | "in_progress" | "done" | "na";
 export type PhaseStepDef = {
   key: string;
   label: string;
-  /** Planned duration in working days (0 = method / N/A-friendly). */
+  /** Planned duration in inclusive calendar days (0 = method / N/A-friendly same-day gate). */
   defaultWorkingDays: number;
   notes?: string;
 };
@@ -58,7 +58,7 @@ export const PROCUREMENT_PHASES: PhaseDef[] = [
         key: "c_tender",
         label: "Tender period",
         defaultWorkingDays: 15,
-        notes: "Working-day tender calendar (Mon–Fri, TT holidays)",
+        notes: "Calendar-day tender period",
       },
       { key: "c_addenda", label: "Clarifications / addenda", defaultWorkingDays: 5 },
     ],
@@ -93,7 +93,7 @@ export const PROCUREMENT_PHASES: PhaseDef[] = [
         key: "f_standstill",
         label: "Standstill period",
         defaultWorkingDays: 10,
-        notes: "Working days unless method marks N/A",
+        notes: "Calendar days unless method marks N/A",
       },
     ],
   },

@@ -15,12 +15,18 @@ import {
 
 const PUBLIC_PREFIXES = [
   "/login",
-  "/portal",
+  "/api/auth/login",
   "/api/health",
   "/api/inngest",
-  "/api/v1/health",
-  "/api/v1/openapi",
+  "/api/v1",
+  // Loopback + x-backup-token in route; not unauthenticated unlock.
   "/api/dev/unlock",
+  // Token-guarded (data-dir secret file); used by `npm run db:backup`.
+  "/api/internal/db-backup",
+  // Token-guarded the same way; local fallback for the daily digest cron.
+  "/api/internal/overdue-digest",
+  // Same backup token as db-backup; local contract-clock tick (boot.ts).
+  "/api/internal/contract-clock",
   "/manifest.webmanifest",
   "/sw.js",
 ];
@@ -35,13 +41,22 @@ function isPublic(pathname: string) {
   );
 }
 
+function isAppleSafari(ua: string | null) {
+  if (!ua) return false;
+  return /Safari/i.test(ua) && !/Chrome|CriOS|Android|Edg/i.test(ua);
+}
+
 function applyNoStore(response: NextResponse, opts?: { purgeSiteData?: boolean }) {
   response.headers.set("Cache-Control", HTML_RSC_CACHE_CONTROL);
   response.headers.set("Pragma", "no-cache");
   response.headers.set("Expires", "0");
   // Drop stale SW Cache Storage on login so portfolio isn't stuck without a private window.
+  // Only "storage": Chromium blocks the response while wiping the HTTP cache for
+  // "cache" (seconds on a full profile), and HTML/RSC are already no-store.
+  // Safari 26 can fail the /login document or drop the new session cookie when
+  // this header is present — skip it for Apple Safari (Edge/Chrome still wipe).
   if (opts?.purgeSiteData && (process.env.AUTH_MODE ?? "local") === "local") {
-    response.headers.set("Clear-Site-Data", "\"cache\", \"storage\"");
+    response.headers.set("Clear-Site-Data", "\"storage\"");
   }
   const buildId = process.env.NEXT_PUBLIC_PM_TU_BUILD_ID;
   if (buildId) {
@@ -76,7 +91,7 @@ export async function updateSession(request: NextRequest) {
   if (!isPublic(pathname)) {
     if (!session) {
       const url = requestOriginUrl(request, "/login", { next: pathname });
-      return applyNoStore(NextResponse.redirect(url), { purgeSiteData: true });
+      return applyNoStore(NextResponse.redirect(url));
     }
     if (session.mfa_required && !session.mfa_ok && !pathname.startsWith("/login/mfa")) {
       const url = requestOriginUrl(request, "/login/mfa");
@@ -97,8 +112,14 @@ export async function updateSession(request: NextRequest) {
 
   if (!url || !anonKey || (process.env.AUTH_MODE ?? "local") === "local") {
     supabaseResponse.headers.set(REQUEST_ID_HEADER, requestId);
+    // Full document loads of /login only — never RSC fetches or the MFA step.
+    // (Next strips the RSC header before middleware, so key off Sec-Fetch-Dest.)
     const purgeLogin =
-      pathname === "/login" || pathname === "/login/mfa";
+      pathname === "/login" &&
+      request.method === "GET" &&
+      request.headers.get("sec-fetch-dest") === "document" &&
+      !request.nextUrl.searchParams.has("_rsc") &&
+      !isAppleSafari(request.headers.get("user-agent"));
     return applyNoStore(supabaseResponse, { purgeSiteData: purgeLogin });
   }
 

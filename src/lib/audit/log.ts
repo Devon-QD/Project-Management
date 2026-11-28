@@ -19,6 +19,7 @@ export async function logAuthEvent(input: {
   country?: string | null;
   failure_reason?: string | null;
   request_id?: string | null;
+  session_id?: string | null;
   new_device?: boolean;
   new_country?: boolean;
 }) {
@@ -66,6 +67,7 @@ export async function logAuthEvent(input: {
     suspicious_reason,
     failure_reason: input.failure_reason ?? null,
     request_id: input.request_id ?? null,
+    session_id: input.session_id ?? null,
   });
 }
 
@@ -100,6 +102,7 @@ export async function logAudit(input: {
     changed_fields: input.changed_fields ?? [],
     ip: input.ip ?? null,
     user_agent: input.user_agent ?? null,
+    session_id: input.session?.sid ?? null,
     request_id: input.request_id ?? null,
   });
 }

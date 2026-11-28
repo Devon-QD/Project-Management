@@ -2,6 +2,8 @@
 
 import { useState, useTransition } from "react";
 
+import { MentionText } from "@/components/mentions/mention-text";
+import { MentionTextarea } from "@/components/mentions/mention-textarea";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { createAnnouncementAction } from "@/modules/announcements/actions";
@@ -50,7 +52,13 @@ export function AnnouncementsClient({
           }
         >
           <Input name="title" placeholder="Title" required />
-          <Input name="body" placeholder="Body" required />
+          <MentionTextarea
+            name="body"
+            rows={3}
+            aria-label="Body"
+            placeholder="Body — type @ to mention someone"
+            required
+          />
           <select
             name="severity"
             className="border-input bg-background h-9 rounded-md border px-3 text-sm"
@@ -68,12 +76,14 @@ export function AnnouncementsClient({
 
       <ul className="divide-y rounded-md border">
         {items.map((a) => (
-          <li key={a.id} className="p-4 text-sm">
+          <li key={a.id} id={`announcement-${a.id}`} className="p-4 text-sm">
             <div className="font-medium">
               {a.severity !== "info" ? `${a.severity.toUpperCase()} · ` : ""}
               {a.title}
             </div>
-            <p className="text-muted-foreground mt-1">{a.body}</p>
+            <p className="text-muted-foreground mt-1">
+              <MentionText text={a.body} />
+            </p>
           </li>
         ))}
       </ul>

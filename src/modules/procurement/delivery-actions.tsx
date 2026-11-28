@@ -32,8 +32,8 @@ export function DeliveryActions({
     <div className="space-y-4">
       {canEdit ? (
         <p className="text-muted-foreground text-xs">
-          Tip: approve a PO then “Send to supplier” to schedule a delivery. Demo
-          seed PO can be approved from Approvals.
+          Tip: approve a PO then “Send to supplier” to schedule a delivery. Mark
+          late flags linked tasks at-risk without moving dates.
         </p>
       ) : null}
       <table className="w-full text-left text-sm">
@@ -89,6 +89,7 @@ export function DeliveryActions({
                         size="sm"
                         variant="outline"
                         disabled={pending}
+                        data-testid="mark-late"
                         onClick={() =>
                           start(async () => {
                             await markLateAction(d.id);

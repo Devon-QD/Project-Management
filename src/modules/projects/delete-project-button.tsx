@@ -12,18 +12,21 @@ type DeleteProjectButtonProps = {
   projectName: string;
   /** Where to land after a successful delete (detail → list). */
   redirectTo?: string;
+  /** @deprecated Ignored — delete triggers always use `destructive` (red). */
   variant?: "ghost" | "outline" | "destructive";
   size?: "xs" | "sm" | "default";
   className?: string;
+  /** Trigger label. Settings uses “Delete project”; list stays compact. */
+  label?: string;
 };
 
 export function DeleteProjectButton({
   projectId,
   projectName,
   redirectTo = "/projects",
-  variant = "outline",
   size = "sm",
   className,
+  label = "Delete",
 }: DeleteProjectButtonProps) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -51,13 +54,13 @@ export function DeleteProjectButton({
     <>
       <Button
         type="button"
-        variant={variant}
+        variant="destructive"
         size={size}
         className={className}
         onClick={() => setOpen(true)}
         data-testid="delete-project"
       >
-        Delete
+        {label}
       </Button>
       <ConfirmDialog
         open={open}

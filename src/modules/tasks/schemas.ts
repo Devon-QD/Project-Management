@@ -1,0 +1,194 @@
+import { z } from "zod";
+
+import type { Task } from "@/modules/tasks/store";
+
+export const TASK_PRIORITIES = ["low", "medium", "high", "critical"] as const;
+export const TASK_STATUSES = [
+  "todo",
+  "in_progress",
+  "blocked",
+  "done",
+  "cancelled",
+  "na",
+] as const;
+
+const isoDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")
+  .refine((v) => !Number.isNaN(Date.parse(v)), "Invalid date");
+
+const optionalId = z
+  .string()
+  .trim()
+  .transform((v) => v || null)
+  .pipe(z.string().uuid().nullable());
+
+export const createTaskSchema = z
+  .object({
+    project_id: z.string().uuid(),
+    title: z.string().trim().min(1, "Title is required").max(200),
+    description: z.string().trim().max(4000).default(""),
+    priority: z.enum(TASK_PRIORITIES).default("medium"),
+    start_date: z
+      .string()
+      .trim()
+      .transform((v) => v || null)
+      .pipe(isoDate.nullable()),
+    end_date: z
+      .string()
+      .trim()
+      .transform((v) => v || null)
+      .pipe(isoDate.nullable()),
+    parent_id: optionalId,
+  })
+  .refine((d) => !d.start_date || !d.end_date || d.end_date >= d.start_date, {
+    message: "End date must be on or after start date",
+    path: ["end_date"],
+  });
+
+export type CreateTaskInput = z.infer<typeof createTaskSchema>;
+
+export const progressSchema = z
+  .number({ error: "Progress must be a number" })
+  .int("Progress must be a whole number")
+  .min(0, "Progress must be between 0 and 100")
+  .max(100, "Progress must be between 0 and 100");
+
+export const updateTaskSchema = z.object({
+  taskId: z.string().min(1),
+  version: z.number().int().min(1),
+  status: z.enum(TASK_STATUSES).optional(),
+  progress: progressSchema.optional(),
+  qty_planned: z.number().min(0).nullable().optional(),
+  qty_measured: z.number().min(0).nullable().optional(),
+  qty_unit: z.string().trim().max(32).nullable().optional(),
+  title: z.string().trim().min(1).max(200).optional(),
+  description: z.string().max(4000).optional(),
+  priority: z.enum(TASK_PRIORITIES).optional(),
+  wbs_code: z.string().trim().max(64).nullable().optional(),
+  milestone: z.boolean().optional(),
+  calendar_id: z.string().uuid().nullable().optional(),
+  constraint_type: z
+    .enum(["ASAP", "ALAP", "MSO", "MFO", "SNET", "SNLT", "FNET", "FNLT"])
+    .nullable()
+    .optional(),
+  constraint_date: isoDate.nullable().optional(),
+  cost_amount: z.number().min(0).nullable().optional(),
+  actual_start: isoDate.nullable().optional(),
+  actual_finish: isoDate.nullable().optional(),
+  custom_fields: z.record(z.string(), z.string()).optional(),
+  checklist: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        text: z.string().min(1).max(500),
+        done: z.boolean(),
+      })
+    )
+    .optional(),
+});
+
+const optionalIsoDate = z
+  .string()
+  .trim()
+  .nullable()
+  .optional()
+  .transform((v) => v || null)
+  .pipe(isoDate.nullable());
+
+export const DATE_SOURCES = [
+  "drawer",
+  "table",
+  "board",
+  "gantt",
+  "dependency",
+  "what-if",
+] as const;
+
+export const changeTaskDatesSchema = z
+  .object({
+    taskId: z.string().min(1),
+    version: z.number().int().min(1),
+    start_date: optionalIsoDate,
+    end_date: optionalIsoDate,
+    reason: z
+      .string()
+      .trim()
+      .max(500, "Keep the reason under 500 characters")
+      .default(""),
+    source: z.enum(DATE_SOURCES).default("drawer"),
+  })
+  .refine((d) => !d.start_date || !d.end_date || d.end_date >= d.start_date, {
+    message: "Due date must be on or after start date",
+    path: ["end_date"],
+  });
+
+export const setDependenciesSchema = z.object({
+  taskId: z.string().min(1),
+  version: z.number().int().min(1),
+  dependencies: z
+    .array(
+      z.object({
+        depends_on_task_id: z.string().min(1),
+        type: z.enum(["FS", "SS", "FF", "SF"]).default("FS"),
+        lag_days: z
+          .number()
+          .int("Lag must be whole days")
+          .min(-365, "Lag must be within ±365 days")
+          .max(365, "Lag must be within ±365 days")
+          .default(0),
+      })
+    )
+    .max(50),
+});
+
+export const ballInCourtSchema = z.object({
+  taskId: z.string().min(1),
+  version: z.number().int().min(1),
+  userId: z
+    .string()
+    .trim()
+    .nullable()
+    .transform((v) => v || null),
+});
+
+export const setAssigneeSchema = ballInCourtSchema;
+
+export const deleteTaskSchema = z.object({
+  taskId: z.string().min(1),
+  version: z.number().int().min(1).optional(),
+});
+
+export type TaskPatch = Pick<
+  Partial<Task>,
+  | "status"
+  | "progress"
+  | "qty_planned"
+  | "qty_measured"
+  | "qty_unit"
+  | "title"
+  | "description"
+  | "checklist"
+  | "priority"
+  | "wbs_code"
+  | "milestone"
+  | "calendar_id"
+  | "constraint_type"
+  | "constraint_date"
+  | "cost_amount"
+  | "actual_start"
+  | "actual_finish"
+  | "custom_fields"
+>;
+
+/** Fields in `patch` whose values differ from `task`. */
+export function changedTaskFields(
+  task: Task,
+  patch: TaskPatch
+): (keyof TaskPatch)[] {
+  return (Object.keys(patch) as (keyof TaskPatch)[]).filter((key) => {
+    const next = patch[key];
+    if (next === undefined) return false;
+    return JSON.stringify(next) !== JSON.stringify(task[key]);
+  });
+}

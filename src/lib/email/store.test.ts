@@ -5,6 +5,7 @@ import {
   enqueueEmail,
   getEmailSettings,
   listQueuedEmails,
+  resolveEmailSecret,
   saveEmailMessage,
   updateEmailSettings,
 } from "@/lib/email/store";
@@ -36,5 +37,19 @@ describe("email store", () => {
     row.provider = result.provider;
     saveEmailMessage(row);
     expect(row.status).toBe("sent");
+  });
+
+  it("reports secrets from the encrypted store, not a stale flag", () => {
+    const before = getEmailSettings("org-email-secret");
+    expect(before.has_smtp_password).toBe(false);
+    const saved = updateEmailSettings("org-email-secret", {
+      provider: "smtp",
+      smtp_password: "pw-123",
+    });
+    expect(saved.has_smtp_password).toBe(true);
+    expect(JSON.stringify(saved)).not.toContain("pw-123");
+    expect(resolveEmailSecret("org-email-secret", "smtp_password")).toBe("pw-123");
+    const cleared = updateEmailSettings("org-email-secret", { clear_smtp_password: true });
+    expect(cleared.has_smtp_password).toBe(false);
   });
 });

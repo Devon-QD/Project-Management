@@ -6,6 +6,12 @@ import {
   listCompanies,
   type Company,
 } from "@/modules/directory/store";
+import {
+  markSeeded,
+  persistentArray,
+  persistentMap,
+  skipDemoSeed,
+} from "@/lib/persistence/state";
 
 export type SupplierScorecard = {
   id: string;
@@ -30,11 +36,40 @@ export type ComplianceDoc = {
   status: "valid" | "expiring" | "expired" | "missing";
 };
 
-const scorecards = new Map<string, SupplierScorecard>();
-const compliance: ComplianceDoc[] = [];
+const scorecards = persistentMap<SupplierScorecard>(
+  "supplier_scorecards",
+  () => new Map(),
+  (r) => r.company_id
+);
+const compliance: ComplianceDoc[] = persistentArray<ComplianceDoc>("supplier_compliance_docs", () => []);
+
+export function countSupplierComplianceDocs(companyId: string) {
+  return compliance.filter((c) => c.company_id === companyId).length;
+}
+
+function emptyScorecard(company: Company): SupplierScorecard {
+  return {
+    id: company.id,
+    org_id: company.org_id,
+    company_id: company.id,
+    rating: 0,
+    on_time_pct: 0,
+    spend_base: 0,
+    open_pos: 0,
+    late_deliveries: 0,
+    notes: null,
+    computed_at: new Date(0).toISOString(),
+  };
+}
+
+function scorecardFor(company: Company): SupplierScorecard {
+  return scorecards.get(company.id) ?? emptyScorecard(company);
+}
 
 function ensureSupplierSeed() {
-  const suppliers = listCompanies({ type: "supplier" });
+  if (skipDemoSeed("demo.suppliers")) return;
+  // Include soft-deleted suppliers so deleting every supplier doesn't re-seed the demo ones.
+  const suppliers = listCompanies({ type: "supplier", includeDeleted: true });
   if (suppliers.length === 0) {
     createCompany({
       org_id: DEMO_ORG_ID,
@@ -88,13 +123,14 @@ function ensureSupplierSeed() {
       });
     }
   }
+  markSeeded("demo.suppliers");
 }
 
 export function listSuppliers(): (Company & { scorecard: SupplierScorecard })[] {
   ensureSupplierSeed();
   return listCompanies({ type: "supplier" }).map((c) => ({
     ...c,
-    scorecard: scorecards.get(c.id)!,
+    scorecard: scorecardFor(c),
   }));
 }
 
@@ -104,7 +140,7 @@ export function getSupplier(id: string) {
   if (!company) return null;
   return {
     company,
-    scorecard: scorecards.get(id)!,
+    scorecard: scorecardFor(company),
     compliance: compliance.filter((c) => c.company_id === id),
   };
 }

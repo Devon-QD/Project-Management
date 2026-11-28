@@ -1,44 +1,15 @@
-"use client";
-
-import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
-
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { loginAction } from "@/modules/auth/actions";
 
-export function LoginForm() {
-  const router = useRouter();
-  const [error, setError] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
+type Props = { error?: string; nextPath?: string };
 
+export function LoginForm({ error, nextPath }: Props) {
   return (
-    <form
-      className="space-y-4"
-      onSubmit={(e) => {
-        e.preventDefault();
-        const formData = new FormData(e.currentTarget);
-        setError(null);
-        startTransition(async () => {
-          const result = await loginAction(formData);
-          if (!result.ok) {
-            // Local lockout is disabled — never surface stale lock messages.
-            const msg = result.error;
-            const looksLikeLock =
-              /account locked|too many failed|locked for/i.test(msg);
-            setError(
-              looksLikeLock
-                ? "Sign-in failed. Check email/password and try again (local lockout is off)."
-                : msg
-            );
-            return;
-          }
-          router.push(result.mfaRequired ? "/login/mfa" : "/");
-          router.refresh();
-        });
-      }}
-    >
+    <form className="space-y-4" method="post" action="/api/auth/login">
+      {nextPath && nextPath !== "/" ? (
+        <input type="hidden" name="next" value={nextPath} />
+      ) : null}
       <div className="space-y-1.5">
         <Label htmlFor="email">Email</Label>
         <Input
@@ -48,6 +19,7 @@ export function LoginForm() {
           autoComplete="username"
           required
           placeholder="you@company.tt"
+          className="rounded-none"
         />
       </div>
       <div className="space-y-1.5">
@@ -58,10 +30,11 @@ export function LoginForm() {
           type="password"
           autoComplete="current-password"
           required
+          className="rounded-none"
         />
       </div>
       <label className="flex items-center gap-2 text-sm text-muted-foreground">
-        <input type="checkbox" name="remember" className="size-4 rounded border" />
+        <input type="checkbox" name="remember" className="size-4 rounded-none border" />
         Remember this device for 30 days
       </label>
       {error ? (
@@ -69,8 +42,8 @@ export function LoginForm() {
           {error}
         </p>
       ) : null}
-      <Button type="submit" className="w-full" disabled={pending} size="lg">
-        {pending ? "Signing in…" : "Sign in"}
+      <Button type="submit" className="w-full" size="lg">
+        Sign in
       </Button>
     </form>
   );

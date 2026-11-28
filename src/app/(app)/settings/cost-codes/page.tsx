@@ -1,5 +1,6 @@
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { PageHeader } from "@/components/page-header";
+import { PageShell } from "@/components/page-shell";
 import { requireSession } from "@/modules/auth/actions";
 import { listCostCodesAction } from "@/modules/budget/actions";
 import { CreateCostCodeForm } from "@/modules/budget/create-cost-code-form";
@@ -10,7 +11,7 @@ export default async function CostCodesPage() {
   const codes = await listCostCodesAction();
 
   return (
-    <div className="flex flex-col gap-6 p-6">
+    <PageShell>
       <PageHeader
         title="Cost codes"
         description="Organisation cost code catalogue for budgets and POs."
@@ -36,6 +37,6 @@ export default async function CostCodesPage() {
           ))}
         </tbody>
       </table>
-    </div>
+    </PageShell>
   );
 }

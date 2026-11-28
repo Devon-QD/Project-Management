@@ -3,10 +3,73 @@
  */
 
 .pm-sidebar {
-  background: color-mix(in srgb, var(--sidebar) 78%, transparent);
+  background: color-mix(in srgb, var(--sidebar) 68%, transparent);
   backdrop-filter: blur(20px) saturate(1.15);
   -webkit-backdrop-filter: blur(20px) saturate(1.15);
   box-shadow: var(--elevation-float);
+  transition: width 200ms ease-out;
+}
+
+.pm-sidebar--collapsed .pm-sidebar-link:hover {
+  transform: none;
+}
+
+.pm-sidebar-version {
+  color: inherit;
+  opacity: 0.48;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  border-radius: 0;
+  background: none;
+  padding: 0;
+}
+
+html:not(.dark) .pm-sidebar-version {
+  color: rgba(255, 255, 255, 0.62);
+  opacity: 1;
+}
+
+.dark .pm-sidebar-version {
+  color: rgba(250, 250, 250, 0.42);
+  opacity: 1;
+}
+
+.pm-sidebar-collapse {
+  display: inline-flex;
+  size: 1.625rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  opacity: 0.55;
+  cursor: pointer;
+  transition:
+    opacity 160ms ease-out,
+    background-color 160ms ease-out;
+}
+
+.pm-sidebar-collapse:hover {
+  opacity: 0.92;
+  background: color-mix(in srgb, var(--sidebar-accent) 35%, transparent);
+}
+
+.pm-sidebar-collapse:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--sidebar-ring);
+  outline-offset: -2px;
+}
+
+html:not(.dark) .pm-sidebar-collapse:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pm-sidebar-collapse {
+    transition: none;
+  }
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -15,18 +78,111 @@
   }
 }
 
+/* Light: frosted green glass that floats off the canvas. Alphas are tuned so
+ * white nav text stays >= 4.5:1 over the light canvas behind the glass. */
+html:not(.dark) .pm-sidebar-dock,
+.dark .pm-sidebar-dock {
+  padding: 10px 4px 10px 10px;
+}
+
+html:not(.dark) .pm-sidebar {
+  position: relative;
+  z-index: 20;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0) 22%),
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--org-sidebar-gradient-top, #0f766e) 78%, transparent) 0%,
+      color-mix(in srgb, var(--org-sidebar-gradient-bottom, #0c5f59) 80%, transparent) 100%
+    );
+  border-color: rgba(255, 255, 255, 0.18);
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.16),
+    8px 0 22px -4px color-mix(in srgb, var(--org-sidebar-glow, #0f766e) 42%, transparent),
+    18px 12px 42px -8px rgba(24, 24, 27, 0.3),
+    0 28px 52px -10px rgba(24, 24, 27, 0.32);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html:not(.dark) .pm-sidebar {
+    background: var(--sidebar);
+  }
+}
+
+html:not(.dark) .pm-sidebar-logo {
+  background: var(--org-sidebar-logo-bg, #ffffff);
+  color: var(--org-sidebar-logo-fg, #0f766e);
+  box-shadow: 0 1px 2px rgba(4, 47, 46, 0.25);
+}
+
+html:not(.dark) .pm-sidebar-link {
+  opacity: 1;
+}
+
+html:not(.dark) .pm-sidebar-link__icon {
+  opacity: 0.9;
+}
+
+html:not(.dark) .pm-sidebar-link[data-active="true"] {
+  background: rgba(255, 255, 255, 0.95);
+  color: var(--org-sidebar-active-fg, #115e59);
+  box-shadow:
+    0 1px 2px rgba(4, 47, 46, 0.2),
+    0 6px 14px -6px rgba(4, 47, 46, 0.45);
+}
+
+html:not(.dark) .pm-sidebar-link:focus-visible {
+  outline: 2px solid var(--sidebar-ring);
+  outline-offset: -2px;
+}
+
+html:not(.dark) .pm-sidebar-section-label {
+  opacity: 0.8;
+}
+
+html:not(.dark) .pm-sidebar-footer {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.pm-sidebar-footer {
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
 .dark .pm-sidebar {
-  /* Dark stays neutral grey frost — no green cast (prefs) */
-  background: color-mix(in srgb, var(--sidebar) 78%, transparent);
-  backdrop-filter: blur(20px) saturate(1.15);
-  -webkit-backdrop-filter: blur(20px) saturate(1.15);
-  border-color: var(--sidebar-border);
+  position: relative;
+  z-index: 20;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0) 18%),
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, #27272a 76%, transparent) 0%,
+      color-mix(in srgb, #18181b 84%, transparent) 100%
+    );
+  backdrop-filter: blur(20px) saturate(1.12);
+  -webkit-backdrop-filter: blur(20px) saturate(1.12);
+  border-color: #3f3f46;
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.08),
+    8px 0 24px -4px rgba(0, 0, 0, 0.38),
+    18px 12px 46px -8px rgba(0, 0, 0, 0.58);
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .dark .pm-sidebar {
-    background: var(--sidebar);
+    background: #18181b;
   }
+}
+
+.dark .pm-sidebar-logo {
+  background: var(--org-sidebar-logo-bg, #27272a);
+  color: var(--org-sidebar-logo-fg, #fafafa);
+}
+
+.dark .pm-sidebar-link[data-active="true"] {
+  background: var(--org-sidebar-active-bg, var(--sidebar-accent));
+  color: var(--org-sidebar-active-fg, #fafafa);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
 }
 
 .pm-sidebar-link {

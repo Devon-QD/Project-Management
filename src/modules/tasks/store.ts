@@ -1,11 +1,44 @@
+import { isStaleVersion } from "@/lib/live/conflict";
+import { parseMentionIds } from "@/lib/mentions/tokens";
+import { memoryRepo } from "@/lib/persistence/repo";
+import {
+  persistentArray,
+  skipDemoSeed,
+  touch,
+} from "@/lib/persistence/state";
+import { applyQtyProgress } from "@/modules/tasks/qty-progress";
+import {
+  nextSiblingCode,
+  plannedOutlineCodes,
+  trimWbs,
+} from "@/modules/tasks/wbs";
+
 export type TaskStatus =
-  | "todo"
-  | "in_progress"
-  | "blocked"
-  | "done"
-  | "cancelled";
+  "todo" | "in_progress" | "blocked" | "done" | "cancelled" | "na";
 
 export type TaskPriority = "low" | "medium" | "high" | "critical";
+
+/** Finish-to-start (default), start-to-start, finish-to-finish, start-to-finish. */
+export type DependencyType = "FS" | "SS" | "FF" | "SF";
+
+export type TaskDependency = {
+  depends_on_task_id: string;
+  /** NULL on rows written before link types existed = FS. */
+  type: DependencyType | null;
+  lag_days: number | null;
+};
+
+export type TaskDependencyRow = TaskDependency & {
+  id: string;
+  task_id: string;
+};
+
+export type TaskChecklistItem = {
+  id: string;
+  task_id: string;
+  text: string;
+  done: boolean;
+};
 
 export type Task = {
   id: string;
@@ -15,13 +48,65 @@ export type Task = {
   description: string;
   status: TaskStatus;
   priority: TaskPriority;
+  /** Late delivery / procurement risk. Not a status; dates stay stored. */
+  at_risk?: boolean | null;
   assignee_id: string | null;
   assignee_name: string | null;
   start_date: string | null;
+  /** Due date. */
   end_date: string | null;
+  /** First-set dates; never moved by later reschedules. */
+  baseline_start?: string | null;
+  baseline_due?: string | null;
+  /** Who must act now; null = the assignee. */
+  ball_in_court_id?: string | null;
+  ball_in_court_name?: string | null;
+  /** Dates cannot be changed (reserved for contractual time-bar tasks). */
+  date_locked?: boolean | null;
+  task_type?: string | null;
+  contract_id?: string | null;
+  clause_ref_id?: string | null;
+  source_type?: string | null;
+  source_id?: string | null;
+  /** MSP / P6 UID from the last import (match-by-UID). */
+  import_uid?: string | null;
+  contract_deadline_id?: string | null;
+  is_time_bar?: boolean | null;
+  owner_role_key?: string | null;
+  approver_role_key?: string | null;
+  template_id?: string | null;
+  auto_generated?: boolean | null;
+  waived_at?: string | null;
+  waived_reason?: string | null;
+  /** Manual "Mark overdue" flag (reason + who/when); cleared by date change or completion. */
+  overdue_flag_reason?: string | null;
+  overdue_flagged_by?: string | null;
+  overdue_flagged_by_name?: string | null;
+  overdue_flagged_at?: string | null;
   progress: number;
+  /** Installed quantity; when planned > 0, progress % is measured/planned. */
+  qty_planned?: number | null;
+  qty_measured?: number | null;
+  qty_unit?: string | null;
   parent_id: string | null;
-  depends_on: string[];
+  /** Imported / editable WBS code (OutlineNumber). */
+  wbs_code?: string | null;
+  /** Explicit milestone (MS Project Milestone); Gantt also treats start=end as one. */
+  milestone?: boolean | null;
+  /** Working calendar for this task; null = project calendar. */
+  calendar_id?: string | null;
+  /** MSP ConstraintType (ASAP default). */
+  constraint_type?: string | null;
+  constraint_date?: string | null;
+  /** Schedule cost figure (not a budget line). */
+  cost_amount?: number | null;
+  /** Optional MSP ActualStart / ActualFinish (date-only). Not cost actuals. */
+  actual_start?: string | null;
+  actual_finish?: string | null;
+  custom_fields?: Record<string, string>;
+  /** Read-model cache; write via task_dependencies. */
+  dependencies: TaskDependency[];
+  /** Read-model cache; write via task_checklist_items. */
   checklist: { id: string; text: string; done: boolean }[];
   version: number;
   deleted_at: string | null;
@@ -34,38 +119,131 @@ export type TaskComment = {
   author_id: string;
   author_name: string;
   body: string;
+  /** Mentioned user ids (legacy rows may hold bare @handles). */
   mentions: string[];
   created_at: string;
 };
 
-/**
- * Share task memory across RSC + server-action bundles (see projects store).
- */
-type TasksMemory = {
-  tasks: Task[];
-  comments: TaskComment[];
+export type TaskDateChangeSource =
+  | "drawer"
+  | "table"
+  | "board"
+  | "gantt"
+  | "dependency"
+  | "what-if";
+
+export type TaskDateChange = {
+  id: string;
+  org_id: string;
+  project_id: string;
+  task_id: string;
+  old_start: string | null;
+  old_due: string | null;
+  new_start: string | null;
+  new_due: string | null;
+  reason: string;
+  source: TaskDateChangeSource;
+  changed_by: string;
+  changed_by_name: string;
+  changed_at: string;
 };
 
-const TASKS_KEY = "__pmTuTasks";
-const TASKS_SYMBOL = Symbol.for("pm-tu.tasks");
+/** Tasks + comments are DB-backed (see src/lib/persistence). */
+function tasksMemory() {
+  return {
+    tasks: persistentArray<Task>("tasks", () => []),
+    comments: persistentArray<TaskComment>("task_comments", () => []),
+    dateChanges: persistentArray<TaskDateChange>("task_date_changes", () => []),
+    dependencies: persistentArray<TaskDependencyRow>("task_dependencies", () => []),
+    checklist: persistentArray<TaskChecklistItem>("task_checklist_items", () => []),
+  };
+}
 
-type TasksGlobal = typeof globalThis & {
-  [TASKS_KEY]?: TasksMemory;
-  [TASKS_SYMBOL]?: TasksMemory;
-};
+const taskChecklistRepo = memoryRepo(
+  tasksMemory().checklist,
+  "task_checklist_items"
+);
 
-function tasksMemory(): TasksMemory {
-  const g = globalThis as TasksGlobal;
-  const existing = g[TASKS_SYMBOL] ?? g[TASKS_KEY];
-  if (existing) {
-    g[TASKS_SYMBOL] = existing;
-    g[TASKS_KEY] = existing;
-    return existing;
+function replaceForParent<T>(
+  rows: T[],
+  parentKey: keyof T,
+  parentId: string,
+  next: T[]
+) {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (rows[i]![parentKey] === parentId) rows.splice(i, 1);
   }
-  const mem: TasksMemory = { tasks: [], comments: [] };
-  g[TASKS_SYMBOL] = mem;
-  g[TASKS_KEY] = mem;
-  return mem;
+  rows.push(...next);
+}
+
+export function listTaskDependencies(taskId: string): TaskDependency[] {
+  return tasksMemory()
+    .dependencies.filter((d) => d.task_id === taskId)
+    .map(({ depends_on_task_id, type, lag_days }) => ({
+      depends_on_task_id,
+      type,
+      lag_days,
+    }));
+}
+
+export function listTaskChecklist(taskId: string) {
+  return taskChecklistRepo.list((c) => c.task_id === taskId).map((c) => ({
+    id: c.id,
+    text: c.text,
+    done: c.done,
+  }));
+}
+
+export function setTaskDependencies(taskId: string, deps: TaskDependency[]) {
+  const mem = tasksMemory();
+  replaceForParent(
+    mem.dependencies,
+    "task_id",
+    taskId,
+    deps.map((d) => ({
+      id: crypto.randomUUID(),
+      task_id: taskId,
+      depends_on_task_id: d.depends_on_task_id,
+      type: d.type,
+      lag_days: d.lag_days,
+    }))
+  );
+  const task = mem.tasks.find((t) => t.id === taskId);
+  if (task) task.dependencies = listTaskDependencies(taskId);
+  touch("task_dependencies");
+  touch("tasks");
+  return task?.dependencies ?? listTaskDependencies(taskId);
+}
+
+export function setTaskChecklist(
+  taskId: string,
+  items: { id: string; text: string; done: boolean }[]
+) {
+  const mem = tasksMemory();
+  replaceForParent(
+    mem.checklist,
+    "task_id",
+    taskId,
+    items.map((c) => ({
+      id: c.id || crypto.randomUUID(),
+      task_id: taskId,
+      text: c.text,
+      done: c.done,
+    }))
+  );
+  const task = mem.tasks.find((t) => t.id === taskId);
+  if (task) task.checklist = listTaskChecklist(taskId);
+  touch("task_checklist_items");
+  touch("tasks");
+  return task?.checklist ?? listTaskChecklist(taskId);
+}
+
+function withBaseline<T extends Task>(row: T): T {
+  if (row.baseline_start == null && row.baseline_due == null) {
+    row.baseline_start = row.start_date;
+    row.baseline_due = row.end_date;
+  }
+  return row;
 }
 
 function addDays(isoDate: string | null, days: number) {
@@ -83,6 +261,27 @@ export function createTask(input: {
   parent_id?: string | null;
   start_date?: string | null;
   end_date?: string | null;
+  progress?: number;
+  status?: TaskStatus;
+  assignee_id?: string | null;
+  assignee_name?: string | null;
+  dependencies?: TaskDependency[];
+  baseline_start?: string | null;
+  baseline_due?: string | null;
+  wbs_code?: string | null;
+  /** When false, skip auto outline WBS (project setting off). Default on. */
+  auto_wbs?: boolean;
+  milestone?: boolean | null;
+  calendar_id?: string | null;
+  constraint_type?: string | null;
+  constraint_date?: string | null;
+  cost_amount?: number | null;
+  custom_fields?: Record<string, string>;
+  actual_start?: string | null;
+  actual_finish?: string | null;
+  source_type?: string | null;
+  source_id?: string | null;
+  import_uid?: string | null;
 }) {
   const parentId = input.parent_id ?? null;
   if (parentId) {
@@ -91,37 +290,75 @@ export function createTask(input: {
       throw new Error("invalid_parent");
     }
   }
-  const start =
-    input.start_date ?? new Date().toISOString().slice(0, 10);
-  const end = input.end_date ?? addDays(start, 7);
+  const explicitWbs = input.wbs_code !== undefined;
+  const wbsCode = explicitWbs
+    ? input.wbs_code || null
+    : input.auto_wbs === false
+      ? null
+      : nextSiblingCode(
+          listTasks(input.project_id).filter((t) => t.parent_id === parentId),
+          parentId ? (getTask(parentId)?.wbs_code ?? null) : null
+        );
+  const today = new Date().toISOString().slice(0, 10);
+  const start = input.start_date === undefined ? today : input.start_date;
+  const end =
+    input.end_date === undefined ? addDays(start ?? today, 7) : input.end_date;
+  const progress = Math.min(100, Math.max(0, Math.round(input.progress ?? 0)));
+  const status =
+    input.status ??
+    (progress >= 100 ? "done" : progress > 0 ? "in_progress" : "todo");
+  const baselineStart = input.baseline_start ?? start;
+  const baselineDue = input.baseline_due ?? end;
   const row: Task = {
     id: crypto.randomUUID(),
     org_id: input.org_id,
     project_id: input.project_id,
     title: input.title.trim(),
     description: input.description ?? "",
-    status: "todo",
+    status,
     priority: input.priority ?? "medium",
-    assignee_id: null,
-    assignee_name: null,
+    at_risk: false,
+    assignee_id: input.assignee_id ?? null,
+    assignee_name: input.assignee_name ?? null,
     start_date: start,
     end_date: end,
-    progress: 0,
+    baseline_start: baselineStart,
+    baseline_due: baselineDue,
+    ball_in_court_id: null,
+    ball_in_court_name: null,
+    date_locked: false,
+    progress,
+    qty_planned: null,
+    qty_measured: null,
+    qty_unit: null,
     parent_id: parentId,
-    depends_on: [],
+    wbs_code: wbsCode,
+    milestone: input.milestone ?? false,
+    calendar_id: input.calendar_id ?? null,
+    constraint_type: input.constraint_type ?? "ASAP",
+    constraint_date: input.constraint_date ?? null,
+    cost_amount: input.cost_amount ?? null,
+    custom_fields: input.custom_fields ?? {},
+    actual_start: input.actual_start ?? null,
+    actual_finish: input.actual_finish ?? null,
+    source_type: input.source_type ?? null,
+    source_id: input.source_id ?? null,
+    import_uid: input.import_uid ?? null,
+    dependencies: [],
     checklist: [],
     version: 1,
     deleted_at: null,
     updated_at: new Date().toISOString(),
   };
   tasksMemory().tasks.push(row);
+  setTaskDependencies(row.id, input.dependencies ?? []);
+  setTaskChecklist(row.id, []);
+  touch("tasks");
   return row;
 }
 
 /** Depth-first WBS order for nested tasks. Orphans (missing parent) stay at root. */
-export function orderTasksTree(
-  rows: Task[]
-): { task: Task; depth: number }[] {
+export function orderTasksTree(rows: Task[]): { task: Task; depth: number }[] {
   const byParent = new Map<string | null, Task[]>();
   for (const t of rows) {
     const key = t.parent_id;
@@ -168,37 +405,287 @@ export function createTasksFromTemplate(input: {
       assignee_name: null,
       start_date: start,
       end_date: end,
+      baseline_start: start,
+      baseline_due: end,
+      ball_in_court_id: null,
+      ball_in_court_name: null,
+      date_locked: false,
       progress: 0,
       parent_id: null,
-      depends_on: created.length
-        ? [created[created.length - 1]!.id]
-        : [],
+      wbs_code: `${created.length + 1}`,
+      dependencies: [],
       checklist: [],
       version: 1,
       deleted_at: null,
       updated_at: new Date().toISOString(),
     };
     tasksMemory().tasks.push(row);
+    if (created.length) {
+      setTaskDependencies(row.id, [
+        {
+          depends_on_task_id: created[created.length - 1]!.id,
+          type: "FS",
+          lag_days: 0,
+        },
+      ]);
+    }
+    setTaskChecklist(row.id, []);
     created.push(row);
     cursor += t.duration_days;
   }
   return created;
 }
 
+function attachTaskChildren(task: Task) {
+  task.dependencies = listTaskDependencies(task.id);
+  task.checklist = listTaskChecklist(task.id);
+  return task;
+}
+
+function groupByTaskId<T extends { task_id: string }>(rows: T[]) {
+  const map = new Map<string, T[]>();
+  for (const row of rows) {
+    const list = map.get(row.task_id);
+    if (list) list.push(row);
+    else map.set(row.task_id, [row]);
+  }
+  return map;
+}
+
+function attachTaskChildrenBatched(tasks: Task[]): Task[] {
+  if (tasks.length <= 1) return tasks.map(attachTaskChildren);
+  const mem = tasksMemory();
+  const deps = groupByTaskId(mem.dependencies);
+  const checks = groupByTaskId(mem.checklist);
+  for (const task of tasks) {
+    task.dependencies = (deps.get(task.id) ?? []).map(
+      ({ depends_on_task_id, type, lag_days }) => ({
+        depends_on_task_id,
+        type,
+        lag_days,
+      })
+    );
+    task.checklist = (checks.get(task.id) ?? []).map((c) => ({
+      id: c.id,
+      text: c.text,
+      done: c.done,
+    }));
+  }
+  return tasks;
+}
+
 export function listTasks(projectId: string) {
-  return tasksMemory().tasks.filter(
-    (t) => t.project_id === projectId && !t.deleted_at
+  return attachTaskChildrenBatched(
+    tasksMemory().tasks.filter((t) => t.project_id === projectId && !t.deleted_at)
   );
 }
 
 export function listAllTasks() {
-  return tasksMemory().tasks.filter((t) => !t.deleted_at);
+  return attachTaskChildrenBatched(
+    tasksMemory().tasks.filter((t) => !t.deleted_at)
+  );
+}
+
+/** One pass over live tasks, grouped for portfolio KPI rows. */
+export function groupTasksByProject(tasks: Task[]) {
+  const map = new Map<string, Task[]>();
+  for (const task of tasks) {
+    const list = map.get(task.project_id);
+    if (list) list.push(task);
+    else map.set(task.project_id, [task]);
+  }
+  return map;
 }
 
 export function getTask(id: string) {
-  return (
-    tasksMemory().tasks.find((t) => t.id === id && !t.deleted_at) ?? null
+  const task =
+    tasksMemory().tasks.find((t) => t.id === id && !t.deleted_at) ?? null;
+  return task ? attachTaskChildren(task) : null;
+}
+
+export function getTaskIncludingDeleted(id: string) {
+  return tasksMemory().tasks.find((t) => t.id === id) ?? null;
+}
+
+export type DeleteBlockReason =
+  | "not_found"
+  | "already_deleted"
+  | "has_children"
+  | "date_locked"
+  | "time_bar"
+  | "contract";
+
+/** Soft-delete is allowed only for ordinary live tasks with no children. */
+export function deleteBlockReason(taskId: string): DeleteBlockReason | null {
+  const task = getTaskIncludingDeleted(taskId);
+  if (!task) return "not_found";
+  if (task.deleted_at) return "already_deleted";
+  if (task.date_locked) return "date_locked";
+  if (task.is_time_bar) return "time_bar";
+  if (task.contract_id || task.auto_generated) return "contract";
+  const hasChildren = tasksMemory().tasks.some(
+    (t) => t.parent_id === taskId && !t.deleted_at
   );
+  if (hasChildren) return "has_children";
+  return null;
+}
+
+export function canSafelyDeleteTask(taskId: string) {
+  return deleteBlockReason(taskId) === null;
+}
+
+export function deleteTask(
+  id: string,
+  expectedVersion?: number
+): { ok: true; task: Task } | { ok: false; error: string; task?: Task } {
+  const task = getTask(id);
+  if (!task) {
+    const gone = getTaskIncludingDeleted(id);
+    return gone
+      ? { ok: false, error: "already_deleted", task: gone }
+      : { ok: false, error: "not_found" };
+  }
+  if (isStaleVersion(task.version, expectedVersion)) {
+    return { ok: false, error: "conflict", task };
+  }
+  const blocked = deleteBlockReason(id);
+  if (blocked) return { ok: false, error: blocked, task };
+  task.deleted_at = new Date().toISOString();
+  task.version += 1;
+  task.updated_at = new Date().toISOString();
+  touch("tasks");
+  return { ok: true, task };
+}
+
+/** Soft-delete ignoring children (import undo). Contract / time-bar still blocked. */
+export function forceSoftDeleteImportedTask(id: string) {
+  const task = getTaskIncludingDeleted(id);
+  if (!task) return { ok: false as const, error: "not_found" as const };
+  if (task.deleted_at) return { ok: true as const, task };
+  if (task.date_locked)
+    return { ok: false as const, error: "date_locked" as const, task };
+  if (task.is_time_bar)
+    return { ok: false as const, error: "time_bar" as const, task };
+  if (task.contract_id || task.auto_generated) {
+    return { ok: false as const, error: "contract" as const, task };
+  }
+  task.deleted_at = new Date().toISOString();
+  task.version += 1;
+  task.updated_at = new Date().toISOString();
+  touch("tasks");
+  return { ok: true as const, task };
+}
+
+export function wouldNestUnderDescendant(
+  taskId: string,
+  newParentId: string | null
+): boolean {
+  if (!newParentId) return false;
+  if (newParentId === taskId) return true;
+  const mem = tasksMemory().tasks;
+  const byId = new Map(mem.map((t) => [t.id, t]));
+  let cur = byId.get(newParentId);
+  const seen = new Set<string>();
+  while (cur) {
+    if (cur.id === taskId) return true;
+    if (seen.has(cur.id)) break;
+    seen.add(cur.id);
+    cur = cur.parent_id ? byId.get(cur.parent_id) : undefined;
+  }
+  return false;
+}
+
+export function restoreTask(
+  id: string
+): { ok: true; task: Task } | { ok: false; error: string; task?: Task } {
+  const task = getTaskIncludingDeleted(id);
+  if (!task) return { ok: false, error: "not_found" };
+  if (!task.deleted_at) return { ok: true, task };
+  task.deleted_at = null;
+  task.version += 1;
+  task.updated_at = new Date().toISOString();
+  touch("tasks");
+  return { ok: true, task };
+}
+
+function writeWbs(id: string, code: string) {
+  const row = tasksMemory().tasks.find((t) => t.id === id && !t.deleted_at);
+  if (!row) return;
+  if (trimWbs(row.wbs_code) === code) return;
+  row.wbs_code = code;
+  row.updated_at = new Date().toISOString();
+}
+
+function assignDescendantWbs(parentId: string, parentCode: string) {
+  const kids = tasksMemory().tasks.filter(
+    (t) => t.parent_id === parentId && !t.deleted_at
+  );
+  kids.sort((a, b) => {
+    const wa = trimWbs(a.wbs_code);
+    const wb = trimWbs(b.wbs_code);
+    if (wa && wb) return wa.localeCompare(wb, undefined, { numeric: true });
+    return 0;
+  });
+  kids.forEach((child, i) => {
+    const code = `${parentCode}.${i + 1}`;
+    writeWbs(child.id, code);
+    assignDescendantWbs(child.id, code);
+  });
+}
+
+/** Move a task. When auto WBS is on, assign next sibling under the new parent and recompute descendants. */
+export function reparentTask(
+  id: string,
+  parentId: string | null,
+  expectedVersion?: number,
+  opts?: { autoWbs?: boolean }
+): { ok: true; task: Task } | { ok: false; error: string; task?: Task } {
+  const task = getTask(id);
+  if (!task) return { ok: false, error: "not_found" };
+  const auto = opts?.autoWbs !== false;
+  const patch: Partial<Task> = { parent_id: parentId };
+  if (auto) {
+    const siblings = listTasks(task.project_id).filter(
+      (t) => t.parent_id === parentId && t.id !== id
+    );
+    const parentCode = parentId
+      ? (getTask(parentId)?.wbs_code ?? null)
+      : null;
+    patch.wbs_code = nextSiblingCode(siblings, parentCode);
+  }
+  const result = updateTask(id, patch, expectedVersion);
+  if (!result.ok) return result;
+  if (auto && result.task.wbs_code) {
+    assignDescendantWbs(result.task.id, result.task.wbs_code);
+  }
+  touch("tasks");
+  return { ok: true, task: getTask(id) ?? result.task };
+}
+
+/** Persist outline WBS on live tasks that have an empty code. Does not overwrite imports. */
+export function fillEmptyWbsCodes(projectId?: string): { updated: number } {
+  const live = tasksMemory().tasks.filter(
+    (t) => !t.deleted_at && (!projectId || t.project_id === projectId)
+  );
+  const byProject = new Map<string, typeof live>();
+  for (const t of live) {
+    const list = byProject.get(t.project_id) ?? [];
+    list.push(t);
+    byProject.set(t.project_id, list);
+  }
+  let updated = 0;
+  for (const rows of byProject.values()) {
+    const planned = plannedOutlineCodes(rows);
+    for (const t of rows) {
+      if (trimWbs(t.wbs_code)) continue;
+      const code = planned.get(t.id);
+      if (!code) continue;
+      writeWbs(t.id, code);
+      updated += 1;
+    }
+  }
+  if (updated) touch("tasks");
+  return { updated };
 }
 
 export function updateTask(
@@ -208,17 +695,120 @@ export function updateTask(
 ): { ok: true; task: Task } | { ok: false; error: string; task?: Task } {
   const task = getTask(id);
   if (!task) return { ok: false, error: "not_found" };
-  if (expectedVersion != null && task.version !== expectedVersion) {
+  if (isStaleVersion(task.version, expectedVersion)) {
     return { ok: false, error: "conflict", task };
   }
   const cleaned = Object.fromEntries(
     Object.entries(patch).filter(([, v]) => v !== undefined)
   ) as Partial<Task>;
-  Object.assign(task, cleaned, {
+  const withQty = applyQtyProgress(task, cleaned);
+  const { dependencies, checklist, ...rest } = withQty;
+  Object.assign(task, rest, {
     version: task.version + 1,
     updated_at: new Date().toISOString(),
   });
+  if (dependencies) setTaskDependencies(id, dependencies);
+  if (checklist) setTaskChecklist(id, checklist);
+  touch("tasks");
   return { ok: true, task };
+}
+
+export const CLEAR_OVERDUE_FLAG = {
+  overdue_flag_reason: null,
+  overdue_flagged_by: null,
+  overdue_flagged_by_name: null,
+  overdue_flagged_at: null,
+} satisfies Partial<Task>;
+
+/** Predecessor ids (for CPM / lookups). */
+export function predecessorIds(task: Pick<Task, "dependencies">): string[] {
+  return (Array.isArray(task.dependencies) ? task.dependencies : []).map(
+    (d) => d.depends_on_task_id
+  );
+}
+
+export type DateChangeError =
+  | "not_found"
+  | "conflict"
+  | "date_locked"
+  | "reason_required"
+  | "invalid_range"
+  | "unchanged";
+
+/**
+ * Move a task's start/due dates. The first time dates are set they become the
+ * baseline; any later change to a dated task needs a reason and is recorded
+ * in `task_date_changes`.
+ */
+export function changeTaskDates(input: {
+  taskId: string;
+  start_date: string | null;
+  end_date: string | null;
+  reason?: string | null;
+  source: TaskDateChangeSource;
+  actor: { id: string; name: string };
+  expectedVersion?: number;
+}):
+  | { ok: true; task: Task; before: Task; change: TaskDateChange }
+  | { ok: false; error: DateChangeError; task?: Task } {
+  const task = getTask(input.taskId);
+  if (!task) return { ok: false, error: "not_found" };
+  if (isStaleVersion(task.version, input.expectedVersion)) {
+    return { ok: false, error: "conflict", task };
+  }
+  if (task.date_locked) return { ok: false, error: "date_locked", task };
+  const start = input.start_date || null;
+  const end = input.end_date || null;
+  if (start && end && end < start) {
+    return { ok: false, error: "invalid_range", task };
+  }
+  if (start === task.start_date && end === task.end_date) {
+    return { ok: false, error: "unchanged", task };
+  }
+  const reason = (input.reason ?? "").trim();
+  const hadDates = Boolean(task.start_date || task.end_date);
+  if (hadDates && !reason) return { ok: false, error: "reason_required", task };
+
+  const before = { ...task };
+  withBaseline(task);
+  const patch: Partial<Task> = {
+    start_date: start,
+    end_date: end,
+    ...CLEAR_OVERDUE_FLAG,
+  };
+  if (task.baseline_start == null && task.baseline_due == null) {
+    patch.baseline_start = start;
+    patch.baseline_due = end;
+  }
+  Object.assign(task, patch, {
+    version: task.version + 1,
+    updated_at: new Date().toISOString(),
+  });
+  const change: TaskDateChange = {
+    id: crypto.randomUUID(),
+    org_id: task.org_id,
+    project_id: task.project_id,
+    task_id: task.id,
+    old_start: before.start_date,
+    old_due: before.end_date,
+    new_start: start,
+    new_due: end,
+    reason: reason || "Dates first set",
+    source: input.source,
+    changed_by: input.actor.id,
+    changed_by_name: input.actor.name,
+    changed_at: task.updated_at,
+  };
+  tasksMemory().dateChanges.push(change);
+  touch("tasks");
+  touch("task_date_changes");
+  return { ok: true, task, before, change };
+}
+
+export function listDateChanges(taskId: string) {
+  return tasksMemory()
+    .dateChanges.filter((c) => c.task_id === taskId)
+    .sort((a, b) => b.changed_at.localeCompare(a.changed_at));
 }
 
 export function addComment(input: {
@@ -227,10 +817,7 @@ export function addComment(input: {
   author_name: string;
   body: string;
 }) {
-  const mentions = Array.from(
-    input.body.matchAll(/@([A-Za-z0-9._-]+)/g),
-    (m) => m[1]!
-  );
+  const mentions = parseMentionIds(input.body);
   const row: TaskComment = {
     id: crypto.randomUUID(),
     task_id: input.task_id,
@@ -241,7 +828,12 @@ export function addComment(input: {
     created_at: new Date().toISOString(),
   };
   tasksMemory().comments.push(row);
+  touch("task_comments");
   return row;
+}
+
+export function getComment(id: string) {
+  return tasksMemory().comments.find((c) => c.id === id) ?? null;
 }
 
 export function listComments(taskId: string) {
@@ -271,5 +863,17 @@ export function renameUserDisplayNamesInTasks(
 }
 
 export function _seedTasks(rows: Task[]) {
-  tasksMemory().tasks.push(...rows);
+  if (skipDemoSeed("demo.projects")) return;
+  const { tasks } = tasksMemory();
+  for (const raw of rows) {
+    if (tasks.some((t) => t.id === raw.id)) continue;
+    const row = withBaseline({ ...raw });
+    const deps = row.dependencies ?? [];
+    const checks = row.checklist ?? [];
+    row.dependencies = [];
+    row.checklist = [];
+    tasks.push(row);
+    setTaskDependencies(row.id, deps);
+    setTaskChecklist(row.id, checks);
+  }
 }

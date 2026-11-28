@@ -1,0 +1,94 @@
+@keyframes gantt-bar-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0
+      color-mix(in srgb, var(--gantt-pulse, var(--primary)) 0%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 3px
+      color-mix(in srgb, var(--gantt-pulse, var(--primary)) 38%, transparent);
+  }
+}
+
+@keyframes gantt-fill-sheen {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.78;
+  }
+}
+
+@keyframes gantt-today-ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  80%,
+  100% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+
+.board {
+  scrollbar-gutter: stable;
+}
+
+.pane {
+  scrollbar-gutter: stable;
+}
+
+.splitHandle {
+  z-index: 45;
+  display: flex;
+  width: 10px;
+  flex-shrink: 0;
+  align-self: stretch;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  cursor: col-resize;
+  border: 0;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--primary) 22%, transparent);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--primary) 40%, transparent);
+  backdrop-filter: blur(10px);
+  touch-action: none;
+}
+
+.splitHandle:hover,
+.splitHandle:focus-visible {
+  background: color-mix(in srgb, var(--primary) 40%, transparent);
+}
+
+.splitHandle:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.splitGrip {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--primary) 75%, white 8%);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--primary) 35%, transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .barPulse {
+    animation: gantt-bar-pulse 2.4s ease-in-out infinite;
+  }
+
+  .fillPulse {
+    animation: gantt-fill-sheen 2.4s ease-in-out infinite;
+  }
+
+  .todayPing {
+    animation: gantt-today-ping 2s ease-out infinite;
+  }
+}

@@ -1,5 +1,6 @@
 import { hashPassword } from "@/lib/auth/password";
 import { DEMO_ORG_ID } from "@/lib/permissions";
+import { persistentMap, touch } from "@/lib/persistence/state";
 
 export type LocalUser = {
   id: string;
@@ -19,9 +20,9 @@ export type LocalUser = {
 export { hashPassword };
 
 /**
- * Local demo users when AUTH_MODE=local (no Docker/Supabase).
- * Default demo password: Password123!
- * d3serv@outlook.com uses Password1 (see that entry).
+ * Local users when AUTH_MODE=local (no Docker/Supabase).
+ * Seeded accounts keep their existing hashes; the login page does not print them.
+ * d3serv@outlook.com uses Password1 (QA only — not shown in the UI).
  */
 export const DEFAULT_LOCAL_PASSWORD = "Password123!";
 const PASS = hashPassword(DEFAULT_LOCAL_PASSWORD);
@@ -100,14 +101,19 @@ export const LOCAL_USERS: LocalUser[] = [
   },
 ];
 
-/** Mutable in-memory store for lockout / MFA during local sessions. */
-const runtimeUsers = new Map(LOCAL_USERS.map((u) => [u.email.toLowerCase(), { ...u }]));
+/** DB-backed `users` table (keyed by lower-cased email in memory). */
+const runtimeUsers = persistentMap<LocalUser>(
+  "users",
+  () => new Map(LOCAL_USERS.map((u) => [u.email.toLowerCase(), { ...u }])),
+  (u) => u.email.toLowerCase()
+);
 
-// Local boot: never start with leftover lockouts from a previous process state.
-for (const user of runtimeUsers.values()) {
-  user.failed_login_count = 0;
-  user.locked_until = null;
-  if (user.status === "locked") user.status = "active";
+// Seed accounts added to LOCAL_USERS later are inserted; existing rows win.
+for (const u of LOCAL_USERS) {
+  const key = u.email.toLowerCase();
+  if (!runtimeUsers.has(key) && !Array.from(runtimeUsers.values()).some((x) => x.id === u.id)) {
+    runtimeUsers.set(key, { ...u });
+  }
 }
 
 export function getLocalUser(email: string) {
@@ -123,6 +129,16 @@ export function getLocalUser(email: string) {
 
 export function saveLocalUser(user: LocalUser) {
   runtimeUsers.set(user.email.toLowerCase(), user);
+  touch("users");
+}
+
+/** Remove a user from the in-memory map (SQL delete follows on flush). */
+export function deleteLocalUser(userId: string): LocalUser | null {
+  const user = listLocalUsers().find((u) => u.id === userId) ?? null;
+  if (!user) return null;
+  runtimeUsers.delete(user.email.toLowerCase());
+  touch("users");
+  return user;
 }
 
 export function unlockLocalUser(email: string) {
@@ -153,7 +169,7 @@ export function isLocalAuthMode() {
   return (process.env.AUTH_MODE ?? "local") === "local";
 }
 
-/** Force-clear every lock field — call on every local login attempt. */
+/** Force-clear every lock field (admin/dev recovery only). */
 export function clearAllLocalLockouts() {
   return unlockAllLocalUsers();
 }

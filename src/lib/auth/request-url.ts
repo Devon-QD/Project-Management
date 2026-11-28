@@ -37,3 +37,27 @@ export function requestOriginUrl(
   }
   return url;
 }
+
+/**
+ * Public origin behind Caddy. Next's `request.url` is the cluster bind
+ * (`https://0.0.0.0:3000`) which Safari cannot load.
+ */
+export function originFromRequest(request: Request): URL {
+  const fallback = new URL(request.url);
+  const host =
+    request.headers.get("x-forwarded-host")?.split(",")[0]?.trim() ||
+    request.headers.get("host") ||
+    fallback.host;
+  const proto =
+    request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() ||
+    fallback.protocol.replace(/:$/, "");
+  return new URL(`${proto}://${host}`);
+}
+
+/** Same-origin path only — login `next` must not become an open redirect. */
+export function safeNextPath(raw: unknown): string {
+  const s = String(raw ?? "").trim();
+  if (!s.startsWith("/") || s.startsWith("//") || s.includes("\\")) return "/";
+  if (s.includes("://")) return "/";
+  return s;
+}

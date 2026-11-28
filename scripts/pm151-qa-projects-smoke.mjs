@@ -200,11 +200,14 @@ try {
     await page.locator("#main-content").innerText()
   ).includes(starterTitle);
 
-  // --- Delete blank project from list ---
+  // --- Delete blank project from list ⋮ menu ---
   await page.goto(`${BASE}/projects`, { waitUntil: "networkidle" });
   const row = page.locator("tr", { hasText: bCode });
   await row.waitFor({ timeout: 10000 });
-  const listDelete = row.getByTestId("delete-project");
+  const overflow = row.getByTestId("projects-row-menu");
+  if ((await overflow.count()) !== 1) throw new Error("list overflow missing");
+  await overflow.click();
+  const listDelete = page.getByTestId("projects-row-delete");
   result.delete.listHad = (await listDelete.count()) > 0;
   if (!result.delete.listHad) throw new Error("list delete missing for blank");
   await listDelete.click();

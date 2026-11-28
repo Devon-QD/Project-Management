@@ -1,57 +1,60 @@
-import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { PageHeader } from "@/components/page-header";
-import { formatMoney } from "@/lib/format";
+import { PageShell } from "@/components/page-shell";
+import { hasPermission } from "@/lib/permissions/check";
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { requireSession } from "@/modules/auth/actions";
-import { listPRsAction } from "@/modules/procurement/actions";
-import { CreatePRForm } from "@/modules/procurement/create-pr-form";
+import {
+  listPRsAction,
+  procurementMetaAction,
+} from "@/modules/procurement/actions";
+import type { PurchaseRequestRow } from "@/modules/procurement/list-types";
+import { prDeleteBlockReason } from "@/modules/procurement/pr-guards";
+import { PurchaseRequestsClient } from "@/modules/procurement/purchase-requests-client";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 export default async function PurchaseRequestsPage() {
   const session = await requireSession();
   await requirePermissionOrRedirect(session, "procurement.view");
-  const prs = await listPRsAction();
+  const [prs, meta] = await Promise.all([
+    listPRsAction(),
+    procurementMetaAction(),
+  ]);
+  const canCreate = hasPermission(session, "procurement.create");
+  const canEdit =
+    hasPermission(session, "procurement.edit") || canCreate;
+  const canDelete =
+    hasPermission(session, "procurement.delete") || canCreate;
+  const rows: PurchaseRequestRow[] = prs.map((pr) => ({
+    id: pr.id,
+    title: pr.title,
+    project_id: pr.project_id,
+    status: pr.status,
+    items: pr.items,
+    deleteBlock: prDeleteBlockReason(pr.id),
+    updated_at: pr.updated_at ?? null,
+  }));
 
   return (
-    <div className="flex flex-col gap-6 p-6">
+    <PageShell>
       <PageHeader
         title="Purchase requests"
-        description="Request materials before converting to a PO."
+        description="Request materials before converting to a PO. Select a row to edit. Delete lives in each row’s overflow menu; attached requests stay blocked."
       />
-      {session.role_name !== "Viewer" ? <CreatePRForm /> : null}
-      <table className="w-full text-left text-sm">
-        <thead>
-          <tr className="border-b">
-            <th className="py-2 pr-3">Title</th>
-            <th className="py-2 pr-3">Status</th>
-            <th className="py-2 pr-3">Items</th>
-            <th className="py-2 pr-3">Est. TT$</th>
-          </tr>
-        </thead>
-        <tbody>
-          {prs.length === 0 ? (
-            <tr>
-              <td colSpan={4} className="text-muted-foreground py-4">
-                No purchase requests yet.
-              </td>
-            </tr>
-          ) : (
-            prs.map((pr) => (
-              <tr key={pr.id} className="border-b">
-                <td className="py-2 pr-3">{pr.title}</td>
-                <td className="py-2 pr-3">{pr.status}</td>
-                <td className="py-2 pr-3">{pr.items.length}</td>
-                <td className="py-2 pr-3">
-                  {formatMoney(
-                    pr.items.reduce(
-                      (s, i) => s + i.qty * i.est_unit_price_base,
-                      0
-                    )
-                  )}
-                </td>
-              </tr>
-            ))
-          )}
-        </tbody>
-      </table>
-    </div>
+      <PurchaseRequestsClient
+        initialPrs={rows}
+        projects={meta.projects}
+        codes={meta.codes.map((c) => ({
+          id: c.id,
+          code: c.code,
+          name: c.name,
+        }))}
+        defaultProjectId={meta.defaultProjectId}
+        canCreate={canCreate}
+        canEdit={canEdit}
+        canDelete={canDelete}
+      />
+    </PageShell>
   );
 }

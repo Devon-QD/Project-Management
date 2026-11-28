@@ -11,6 +11,7 @@ import {
   listRfis,
   listTrash,
   restoreTrash,
+  punchDeleteBlock,
   softDelete,
 } from "@/modules/field-control/store";
 
@@ -60,6 +61,19 @@ describe("field-control store", () => {
     expect(advancePunchStatus(punch.id)?.status).toBe("closed");
   });
 
+  it("stamps punch updated_at so a stale advance can be detected", () => {
+    const punch = createPunch({
+      org_id: ORG,
+      project_id: PROJ_A,
+      title: "Stale advance",
+      location: "Bay",
+    });
+    punch.updated_at = "2020-01-01T00:00:00.000Z";
+    const next = advancePunchStatus(punch.id);
+    expect(next?.updated_at).toBeTruthy();
+    expect(next?.updated_at).not.toBe("2020-01-01T00:00:00.000Z");
+  });
+
   it("failing inspection creates punch on same project", () => {
     const insp = createInspection({
       org_id: ORG,
@@ -71,6 +85,25 @@ describe("field-control store", () => {
     const punch = listPunch(PROJ_A).find((p) => p.id === insp.punch_id);
     expect(punch?.title).toContain("QA fail: Pour QA");
     expect(punch?.project_id).toBe(PROJ_A);
+  });
+
+  it("allows delete of user-created punch and blocks inspection punch", () => {
+    const userPunch = createPunch({
+      org_id: ORG,
+      project_id: PROJ_A,
+      title: "User crack",
+      location: "Bay 2",
+      created_by: "user-1",
+    });
+    expect(punchDeleteBlock(userPunch.id)).toBeNull();
+    const insp = createInspection({
+      org_id: ORG,
+      project_id: PROJ_A,
+      title: "Fail pour",
+      result: "fail",
+    });
+    expect(insp.punch_id).toBeTruthy();
+    expect(punchDeleteBlock(insp.punch_id!)).toMatch(/inspection/i);
   });
 
   it("soft-delete and restore move items through trash", () => {
@@ -106,5 +139,6 @@ describe("field-control store", () => {
     });
     expect(co.status).toBe("pending");
     expect(co.linked_rfi_id).toBe(rfi.id);
+    expect(co.cost_code_id).toBeNull();
   });
 });

@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 export const pageShellPadClass = "px-4 py-5 sm:px-6 sm:py-6";
 
 /** Header-only pad (project workspace chrome) — same horizontal rhythm. */
-export const pageShellHeaderPadClass = "px-4 pt-5 sm:px-6 sm:pt-6";
+export const pageShellHeaderPadClass = "px-4 pt-4 sm:px-6 sm:pt-5";
 
 const WIDTH: Record<"default" | "narrow" | "wide" | "full", string> = {
   /** Portfolio, lists, dashboards, settings hub */

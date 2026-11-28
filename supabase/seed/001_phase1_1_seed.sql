@@ -77,7 +77,7 @@ begin
     'projects.view','projects.create','projects.edit','projects.export',
     'tasks.view','tasks.create','tasks.edit','tasks.delete','tasks.export','tasks.manage',
     'schedule.view','schedule.create','schedule.edit','schedule.delete','schedule.manage',
-    'directory.view',
+    'directory.view','directory.delete',
     'procurement.view','procurement.create','procurement.approve',
     'budget.view','budget.edit','budget.export',
     'documents.view','documents.create','documents.edit','documents.delete','documents.approve','documents.manage',

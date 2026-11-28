@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { KeyRound, LogOut, Moon, Sun } from "lucide-react";
 
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { RoleAvatar, RoleDot } from "@/components/role-avatar";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -15,21 +15,14 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useThemeToggle } from "@/hooks/use-theme-toggle";
-import { cn } from "@/lib/utils";
 import { ChangePasswordDialog } from "@/modules/auth/change-password-dialog";
 import { logoutAction } from "@/modules/auth/actions";
 
 export type ProfileMenuUser = {
   fullName: string;
   email: string;
+  roleName?: string | null;
 };
-
-function initials(fullName: string) {
-  const parts = fullName.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
-  return `${parts[0]![0] ?? ""}${parts[parts.length - 1]![0] ?? ""}`.toUpperCase();
-}
 
 type ProfileMenuProps = {
   user: ProfileMenuUser;
@@ -51,28 +44,38 @@ export function ProfileMenu({ user, controlClass }: ProfileMenuProps) {
               type="button"
               variant="ghost"
               size="icon"
-              className={cn(controlClass, "rounded-full")}
-              aria-label={`Account menu, ${user.fullName}`}
+              data-testid="profile-badge"
+              className={controlClass}
+              aria-label={`Account menu, ${user.fullName}${user.roleName ? `, ${user.roleName}` : ""}`}
             />
           }
         >
-          <Avatar size="sm" className="size-8">
-            <AvatarFallback className="bg-secondary text-secondary-foreground text-xs font-medium">
-              {initials(user.fullName)}
-            </AvatarFallback>
-          </Avatar>
+          <RoleAvatar
+            name={user.fullName}
+            role={user.roleName}
+            className="rounded-none"
+          />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="min-w-56">
+        <DropdownMenuContent align="end" className="min-w-60">
           {/* GroupLabel requires Menu.Group — Base UI error #31 without it */}
           <DropdownMenuGroup>
             <DropdownMenuLabel className="font-normal">
-              <div className="flex flex-col gap-0.5">
-                <span className="text-foreground text-sm font-medium">
-                  {user.fullName}
-                </span>
-                <span className="text-muted-foreground text-xs">
-                  {user.email}
-                </span>
+              <div className="flex items-center gap-2.5">
+                <RoleAvatar name={user.fullName} role={user.roleName} />
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <span className="text-foreground truncate text-sm font-medium">
+                    {user.fullName}
+                  </span>
+                  <span className="text-muted-foreground truncate text-xs">
+                    {user.email}
+                  </span>
+                  {user.roleName ? (
+                    <span className="text-foreground/80 flex items-center gap-1.5 text-xs">
+                      <RoleDot role={user.roleName} />
+                      {user.roleName}
+                    </span>
+                  ) : null}
+                </div>
               </div>
             </DropdownMenuLabel>
           </DropdownMenuGroup>

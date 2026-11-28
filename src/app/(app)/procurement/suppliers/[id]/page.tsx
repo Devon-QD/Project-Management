@@ -2,9 +2,13 @@ import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { notFound } from "next/navigation";
 
 import { Can } from "@/components/can";
+import { KpiTile } from "@/components/kpi-tile";
 import { PageHeader } from "@/components/page-header";
+import { PageShell } from "@/components/page-shell";
 import { formatMoney } from "@/lib/format";
+import { hasPermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
+import { DirectoryEntryMenu } from "@/modules/directory/directory-entry-menu";
 import { getSupplierAction } from "@/modules/procurement/suppliers/actions";
 import { RateSupplierForm } from "@/modules/procurement/suppliers/rate-supplier-form";
 import { AddComplianceForm } from "@/modules/procurement/suppliers/add-compliance-form";
@@ -20,16 +24,32 @@ export default async function SupplierDetailPage({ params }: Props) {
   const { company, scorecard, compliance } = data;
 
   return (
-    <div className="flex flex-col gap-6 p-6">
+    <PageShell>
       <PageHeader
         title={company.name}
         description={`Supplier scorecard · ${company.city ?? "Trinidad and Tobago"}`}
+        backHref="/procurement/suppliers"
+        actions={
+          <DirectoryEntryMenu
+            kind="company"
+            id={company.id}
+            name={company.name}
+            canDelete={hasPermission(session, "directory.delete")}
+            redirectTo="/procurement/suppliers"
+          />
+        }
       />
-      <div className="grid gap-4 sm:grid-cols-4">
-        <Stat label="Rating" value={scorecard.rating.toFixed(1)} />
-        <Stat label="On-time" value={`${scorecard.on_time_pct}%`} />
-        <Stat label="Spend" value={formatMoney(scorecard.spend_base, "TTD")} />
-        <Stat label="Late deliveries" value={String(scorecard.late_deliveries)} />
+      <div className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <KpiTile label="Rating" value={scorecard.rating.toFixed(1)} />
+        <KpiTile label="On-time" value={`${scorecard.on_time_pct}%`} />
+        <KpiTile
+          label="Spend"
+          value={formatMoney(scorecard.spend_base, "TTD")}
+        />
+        <KpiTile
+          label="Late deliveries"
+          value={String(scorecard.late_deliveries)}
+        />
       </div>
 
       <Can permission="directory.edit" role={session.role_name}>
@@ -54,15 +74,6 @@ export default async function SupplierDetailPage({ params }: Props) {
           <AddComplianceForm companyId={company.id} />
         </Can>
       </section>
-    </div>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg border p-4">
-      <div className="text-muted-foreground text-xs">{label}</div>
-      <div className="font-heading text-2xl font-bold">{value}</div>
-    </div>
+    </PageShell>
   );
 }

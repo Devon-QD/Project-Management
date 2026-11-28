@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
 
-import { requestOriginUrl } from "@/lib/auth/request-url";
+import {
+  originFromRequest,
+  requestOriginUrl,
+  safeNextPath,
+} from "@/lib/auth/request-url";
 
 describe("requestOriginUrl", () => {
   it("preserves 127.0.0.1 Host even when nextUrl is localhost", () => {
@@ -23,5 +27,31 @@ describe("requestOriginUrl", () => {
     });
     const url = requestOriginUrl(request, "/login", { next: "/projects" });
     expect(url.href).toBe("http://127.0.0.1:3000/login?next=%2Fprojects");
+  });
+});
+
+describe("originFromRequest", () => {
+  it("uses x-forwarded-host not the 0.0.0.0 bind address", () => {
+    const request = new Request("https://0.0.0.0:3000/api/auth/login", {
+      headers: {
+        host: "0.0.0.0:3000",
+        "x-forwarded-host": "10.1.5.37",
+        "x-forwarded-proto": "https",
+      },
+    });
+    expect(originFromRequest(request).origin).toBe("https://10.1.5.37");
+  });
+});
+
+describe("safeNextPath", () => {
+  it("allows a same-origin path", () => {
+    expect(safeNextPath("/projects")).toBe("/projects");
+  });
+
+  it("rejects open redirects", () => {
+    expect(safeNextPath("https://evil.example/")).toBe("/");
+    expect(safeNextPath("//evil.example")).toBe("/");
+    expect(safeNextPath("\\evil")).toBe("/");
+    expect(safeNextPath("")).toBe("/");
   });
 });

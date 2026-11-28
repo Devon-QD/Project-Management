@@ -1,0 +1,592 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { logAudit } from "@/lib/audit/log";
+import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
+import { requirePermission } from "@/lib/permissions/check";
+import { isUpload } from "@/lib/files/store";
+import type { WorkCalendar } from "@/lib/working-days";
+import { requireSession } from "@/modules/auth/actions";
+import { SampleQaProjectError } from "@/lib/persistence/state";
+import {
+  autoWbsNumberingEnabled,
+  createProjectFromWizard,
+  getProject,
+} from "@/modules/projects/store";
+import { BLANK_TEMPLATE_ID } from "@/modules/projects/template-ids";
+import { projectForSession } from "@/modules/projects/resolve";
+import {
+  applyCanonical,
+  undoLastImport,
+} from "@/modules/schedule/import/apply";
+import { parseSchedule } from "@/modules/schedule/import/parse";
+import {
+  compareCanonicalToCpm,
+  cpmWouldMove,
+} from "@/modules/schedule/import/cpm-compare";
+import {
+  assignExportMspUids,
+  assignExportUids,
+} from "@/modules/schedule/import/stable-uid";
+import {
+  CSV_REMAP_KEYS,
+  EXPORT_STAYS_IN_PMTU,
+  IMPORT_MODES,
+  REPLACE_CONFIRM_TEXT,
+  type CanonicalSchedule,
+  type CsvRemap,
+  type ImportMode,
+} from "@/modules/schedule/import/types";
+import {
+  exportMspXml,
+  tasksToExportShape,
+} from "@/modules/schedule/import/msp-xml";
+import {
+  lastImportBatch,
+  listAssignments,
+  listCalendars,
+  listResources,
+  projectWorkCalendar,
+  setTaskAssignments,
+  updateCalendar,
+  updateResource,
+} from "@/modules/schedule/import/store";
+import {
+  listTasks,
+  reparentTask,
+  updateTask,
+  wouldNestUnderDescendant,
+} from "@/modules/tasks/store";
+import { fileHasWbsCodes } from "@/modules/tasks/wbs";
+
+function parseCsvRemap(raw: unknown): CsvRemap | undefined {
+  if (!raw) return undefined;
+  let obj: unknown = raw;
+  if (typeof raw === "string") {
+    const s = raw.trim();
+    if (!s) return undefined;
+    try {
+      obj = JSON.parse(s);
+    } catch {
+      return undefined;
+    }
+  }
+  if (!obj || typeof obj !== "object") return undefined;
+  const out: CsvRemap = {};
+  for (const key of CSV_REMAP_KEYS) {
+    const v = (obj as Record<string, unknown>)[key];
+    if (typeof v === "string" && v.trim()) out[key] = v.trim();
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+function previewFrom(
+  parsed: CanonicalSchedule,
+  filename: string,
+  payloadB64: string
+) {
+  const cpmDeltas = compareCanonicalToCpm(parsed);
+  const moved = cpmDeltas.filter(cpmWouldMove);
+  const warnings = [...parsed.warnings];
+  if (moved.length) {
+    warnings.push(
+      `CPM would move start/finish on ${moved.length} task(s). File dates are kept; this is a warning overlay.`
+    );
+  }
+  return {
+    filename,
+    name: parsed.name,
+    format: parsed.format,
+    payloadB64,
+    mapping: parsed.mapping,
+    csvHeaders: parsed.csvHeaders ?? [],
+    csvRemap: parsed.csvRemap ?? {},
+    cpmDeltas,
+    tasks: parsed.tasks.map((t) => {
+      const delta = cpmDeltas.find((d) => d.uid === t.uid);
+      return {
+        uid: t.uid,
+        wbs: t.wbs,
+        outlineLevel: t.outlineLevel,
+        name: t.name,
+        start: t.start,
+        finish: t.finish,
+        percent: t.percent,
+        predecessors: t.predecessors
+          .map((p) => `${p.type}${p.lagDays ? `+${p.lagDays}d` : ""}:${p.uid}`)
+          .join(", "),
+        resourceUids: [] as number[],
+        baseline:
+          t.baselineStart || t.baselineFinish
+            ? `${t.baselineStart ?? "—"} → ${t.baselineFinish ?? "—"}`
+            : "",
+        milestone: t.milestone,
+        summary: t.summary,
+        constraint: t.constraintType
+          ? `C${t.constraintType}${t.constraintDate ? ` ${t.constraintDate}` : ""}`
+          : "",
+        cost: t.cost,
+        actualStart: t.actualStart ?? null,
+        actualFinish: t.actualFinish ?? null,
+        cpmStart: delta?.cpmStart ?? null,
+        cpmFinish: delta?.cpmFinish ?? null,
+        startShiftDays: delta?.startShiftDays ?? null,
+        finishShiftDays: delta?.finishShiftDays ?? null,
+      };
+    }),
+    calendars: parsed.calendars.map((c) => ({
+      name: c.name,
+      weekdays: c.weekdays,
+      exceptions: c.exceptions.length,
+    })),
+    resources: parsed.resources.map((r) => ({ name: r.name, type: r.type })),
+    assignments: parsed.assignments.length,
+    unsupported: parsed.unsupported,
+    recomputed: parsed.recomputed,
+    warnings,
+    hasFileWbs: fileHasWbsCodes(parsed.tasks),
+  };
+}
+
+export async function previewScheduleImportAction(formData: FormData) {
+  const session = await requireSession();
+  const projectId = formData.get("project_id");
+  if (projectId) {
+    await requirePermission(session, "schedule.manage", {
+      projectId: String(projectId),
+    });
+    const project = projectForSession(session, projectId);
+    if (!project)
+      return { ok: false as const, error: "Choose a valid project." };
+  } else {
+    await requirePermission(session, "projects.create");
+  }
+  const upload = formData.get("file");
+  if (!isUpload(upload)) {
+    return {
+      ok: false as const,
+      error: "Drop or choose a schedule file (XML, MPP, CSV, XLSX, or XER).",
+    };
+  }
+  const bytes = new Uint8Array(await upload.arrayBuffer());
+  const csvRemap = parseCsvRemap(formData.get("csv_remap"));
+  const parsed = parseSchedule(upload.name, bytes, { csvRemap });
+  if (!parsed.ok) return { ok: false as const, error: parsed.error };
+  const payloadB64 = Buffer.from(bytes).toString("base64");
+  const preview = previewFrom(parsed.parsed, upload.name, payloadB64);
+  for (const a of parsed.parsed.assignments) {
+    const row = preview.tasks.find((t) => t.uid === a.taskUid);
+    if (row) row.resourceUids.push(a.resourceUid);
+  }
+  return { ok: true as const, preview };
+}
+
+function decodePayload(payloadB64: string) {
+  return Uint8Array.from(Buffer.from(payloadB64, "base64"));
+}
+
+function parseMode(raw: unknown): ImportMode {
+  const v = String(raw ?? "append");
+  return (IMPORT_MODES as readonly string[]).includes(v)
+    ? (v as ImportMode)
+    : "append";
+}
+
+export async function remapSchedulePreviewAction(input: {
+  filename: string;
+  payloadB64: string;
+  csvRemap?: CsvRemap;
+  projectId?: string | null;
+}) {
+  const session = await requireSession();
+  if (input.projectId) {
+    await requirePermission(session, "schedule.manage");
+    const project = projectForSession(session, input.projectId);
+    if (!project)
+      return { ok: false as const, error: "Choose a valid project." };
+  } else {
+    await requirePermission(session, "projects.create");
+  }
+  const bytes = decodePayload(input.payloadB64);
+  const parsed = parseSchedule(input.filename || "import.csv", bytes, {
+    csvRemap: parseCsvRemap(input.csvRemap),
+  });
+  if (!parsed.ok) return { ok: false as const, error: parsed.error };
+  const preview = previewFrom(parsed.parsed, input.filename, input.payloadB64);
+  for (const a of parsed.parsed.assignments) {
+    const row = preview.tasks.find((t) => t.uid === a.taskUid);
+    if (row) row.resourceUids.push(a.resourceUid);
+  }
+  return { ok: true as const, preview };
+}
+
+export async function applyScheduleImportAction(input: {
+  projectId: string;
+  filename: string;
+  payloadB64: string;
+  mode?: ImportMode;
+  replaceConfirm?: string;
+  csvRemap?: CsvRemap;
+  assignOutlineNumbers?: boolean;
+}) {
+  const session = await requireSession();
+  await requirePermission(session, "schedule.manage");
+  const project = projectForSession(session, input.projectId);
+  if (!project) return { ok: false as const, error: "Choose a valid project." };
+  const mode = parseMode(input.mode);
+  if (mode === "replace" && input.replaceConfirm !== REPLACE_CONFIRM_TEXT) {
+    return {
+      ok: false as const,
+      error: `Replace schedule requires typing ${REPLACE_CONFIRM_TEXT} to confirm.`,
+    };
+  }
+  const bytes = decodePayload(input.payloadB64);
+  const parsed = parseSchedule(input.filename || "import.xml", bytes, {
+    csvRemap: parseCsvRemap(input.csvRemap),
+  });
+  if (!parsed.ok) return { ok: false as const, error: parsed.error };
+  let result;
+  try {
+    result = applyCanonical({
+      org_id: session.org_id,
+      project_id: project.id,
+      filename: input.filename,
+      actor: { id: session.sub, name: session.full_name },
+      parsed: parsed.parsed,
+      mode,
+      replaceConfirm: input.replaceConfirm,
+      assignOutlineNumbers: input.assignOutlineNumbers,
+    });
+  } catch (err) {
+    return { ok: false as const, error: (err as Error).message };
+  }
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "schedule_imported",
+    entity_type: "project",
+    entity_id: project.id,
+    entity_label: input.filename,
+    project_id: project.id,
+    after_data: {
+      mode,
+      created: result.created,
+      updated: result.updated,
+      replaced: result.replaced,
+      calendars: result.calendars,
+      resources: result.resources,
+      backup: result.backup,
+      unsupported: parsed.parsed.unsupported.map((u) => u.field),
+    },
+  });
+  revalidatePath(`/projects/${project.id}/schedule`);
+  revalidatePath(`/projects/${project.id}/tasks`);
+  // SQL SoT + 6 workers: other workers 404 unless this write is committed first.
+  await flushPersistence(null);
+  return { ok: true as const, ...result };
+}
+
+export async function createProjectFromImportAction(input: {
+  filename: string;
+  payloadB64: string;
+  name?: string;
+  code?: string;
+  csvRemap?: CsvRemap;
+  assignOutlineNumbers?: boolean;
+}) {
+  const session = await requireSession();
+  await requirePermission(session, "projects.create");
+  await requirePermission(session, "schedule.manage");
+  const bytes = decodePayload(input.payloadB64);
+  const parsed = parseSchedule(input.filename || "import.xml", bytes, {
+    csvRemap: parseCsvRemap(input.csvRemap),
+  });
+  if (!parsed.ok) return { ok: false as const, error: parsed.error };
+  const msp =
+    parsed.parsed.format === "msp_xml" || parsed.parsed.format === "mpp";
+  const name = (input.name || parsed.parsed.name || "").trim().slice(0, 200);
+  if (msp && !name) {
+    return {
+      ok: false as const,
+      error:
+        "This Microsoft Project file has no Title or Name. Set Title in Project Information before exporting.",
+    };
+  }
+  const projectName = name || "Imported project";
+  let project;
+  try {
+    ({ project } = createProjectFromWizard({
+      org_id: session.org_id,
+      name: projectName,
+      code: input.code || undefined,
+      template_id: BLANK_TEMPLATE_ID,
+      creator: { id: session.sub, name: session.full_name },
+    }));
+  } catch (err) {
+    if (err instanceof SampleQaProjectError) {
+      return { ok: false as const, error: err.message };
+    }
+    throw err;
+  }
+  let result;
+  try {
+    result = applyCanonical({
+      org_id: session.org_id,
+      project_id: project.id,
+      filename: input.filename,
+      actor: { id: session.sub, name: session.full_name },
+      parsed: parsed.parsed,
+      mode: "append",
+      assignOutlineNumbers: input.assignOutlineNumbers,
+    });
+  } catch (err) {
+    await flushPersistence(null);
+    return { ok: false as const, error: (err as Error).message, project };
+  }
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "schedule_imported",
+    entity_type: "project",
+    entity_id: project.id,
+    entity_label: input.filename,
+    project_id: project.id,
+    after_data: {
+      mode: "append",
+      created: result.created,
+      created_from: "projects_new",
+    },
+  });
+  revalidatePath("/");
+  revalidatePath("/projects");
+  revalidatePath(`/projects/${project.id}`);
+  revalidatePath(`/projects/${project.id}/schedule`);
+  // Commit before returning the id. The wizard does location.assign to
+  // /projects/{id}/schedule; that GET reloads SQL on another of the 6 workers
+  // and notFound()s if the row is still RAM-only (write-behind kick).
+  await flushPersistence(null);
+  return { ok: true as const, project, ...result };
+}
+
+export async function undoScheduleImportAction(projectId: string) {
+  const session = await requireSession();
+  await requirePermission(session, "schedule.manage", { projectId });
+  const project = projectForSession(session, projectId);
+  if (!project) return { ok: false as const, error: "Choose a valid project." };
+  const res = undoLastImport(project.id);
+  if (!res.ok) return res;
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "msp_xml_import_undone",
+    entity_type: "project",
+    entity_id: project.id,
+    entity_label: res.filename,
+    project_id: project.id,
+    after_data: res,
+  });
+  revalidatePath(`/projects/${project.id}/schedule`);
+  await flushPersistence(null);
+  return res;
+}
+
+export async function exportScheduleXmlAction(projectId: string) {
+  const session = await requireSession();
+  await requirePermission(session, "schedule.view");
+  const project = getProject(projectId);
+  if (!project || project.org_id !== session.org_id) {
+    return { ok: false as const, error: "Project not found." };
+  }
+  const tasks = listTasks(projectId);
+  const idToUid = assignExportUids(tasks);
+  const cals = listCalendars(projectId);
+  const calUidByRow = assignExportMspUids(cals);
+  const calendars = cals.length
+    ? cals.map((c) => ({
+        uid: calUidByRow.get(c.id) ?? 1,
+        name: c.name,
+        isBase: c.is_project_calendar,
+        hoursPerDay: c.hours_per_day,
+        weekdays: (() => {
+          const w = [false, false, false, false, false, false, false];
+          for (const d of c.weekdays)
+            if (d.day >= 0 && d.day <= 6) w[d.day] = d.working;
+          return w;
+        })(),
+        exceptions: c.exceptions,
+      }))
+    : [
+        {
+          uid: 1,
+          name: "Standard",
+          isBase: true,
+          hoursPerDay: 8,
+          weekdays: [false, true, true, true, true, true, false],
+          exceptions: [],
+        },
+      ];
+  const calUidById = calUidByRow;
+  const resourceRows = listResources(projectId);
+  const resUidById = assignExportMspUids(resourceRows);
+  const resources = resourceRows.map((r) => ({
+    uid: resUidById.get(r.id) ?? 1,
+    name: r.name,
+    type: r.type,
+  }));
+  const assignments = listAssignments(projectId).flatMap((a) => {
+    const taskUid = idToUid.get(a.task_id);
+    const resourceUid = resUidById.get(a.resource_id);
+    if (!taskUid || !resourceUid) return [];
+    return [{ taskUid, resourceUid, units: a.units }];
+  });
+  const exportTasks = tasksToExportShape(tasks, idToUid).map((t) => ({
+    ...t,
+    calendarUid: (() => {
+      const task = tasks.find((x) => x.id === t.id);
+      return task?.calendar_id ? calUidById.get(task.calendar_id) : undefined;
+    })(),
+  }));
+  const xml = exportMspXml({
+    projectName: project.code
+      ? `${project.code} · ${project.name}`
+      : project.name,
+    tasks: exportTasks,
+    calendars,
+    resources,
+    assignments,
+  });
+  const stamp = new Date().toISOString().slice(0, 10);
+  const safe = (project.code || "schedule").replace(/[^A-Za-z0-9_-]/g, "");
+  return {
+    ok: true as const,
+    xml,
+    filename: `${safe}-${stamp}.xml`,
+    staysInPmTu: [...EXPORT_STAYS_IN_PMTU],
+  };
+}
+
+export async function scheduleImportStateAction(projectId: string) {
+  const session = await requireSession();
+  await requirePermission(session, "schedule.view");
+  const last = lastImportBatch(projectId);
+  return {
+    lastImport: last
+      ? {
+          id: last.id,
+          filename: last.filename,
+          created_at: last.created_at,
+          created_count: last.task_ids.length,
+          created_by_name: last.created_by_name,
+        }
+      : null,
+    calendars: listCalendars(projectId),
+    resources: listResources(projectId),
+    assignments: listAssignments(projectId),
+    workCalendar: projectWorkCalendar(projectId) as WorkCalendar | null,
+  };
+}
+
+export async function updateScheduleCalendarAction(input: {
+  calendarId: string;
+  name?: string;
+  is_project_calendar?: boolean;
+  weekdays?: { day: number; working: boolean }[];
+  exceptions?: { date: string; name: string; working: boolean }[];
+}) {
+  const session = await requireSession();
+  await requirePermission(session, "schedule.manage");
+  const row = updateCalendar(input.calendarId, {
+    name: input.name,
+    is_project_calendar: input.is_project_calendar,
+    weekdays: input.weekdays,
+    exceptions: input.exceptions,
+  });
+  if (!row) return { ok: false as const, error: "Calendar not found." };
+  return { ok: true as const, calendar: row };
+}
+
+export async function updateScheduleResourceAction(input: {
+  resourceId: string;
+  name?: string;
+  type?: "work" | "material" | "cost";
+}) {
+  const session = await requireSession();
+  await requirePermission(session, "schedule.manage");
+  const row = updateResource(input.resourceId, {
+    name: input.name,
+    type: input.type,
+  });
+  if (!row) return { ok: false as const, error: "Resource not found." };
+  return { ok: true as const, resource: row };
+}
+
+export async function setTaskAssignmentsAction(input: {
+  taskId: string;
+  rows: { resource_id: string; units: number }[];
+}) {
+  const session = await requireSession();
+  const { getTask } = await import("@/modules/tasks/store");
+  const task = getTask(input.taskId);
+  if (!task) return { ok: false as const, error: "Task not found." };
+  await requirePermission(session, "tasks.edit", {
+    projectId: task.project_id,
+    entityType: "task",
+    entityId: task.id,
+  });
+  const created = setTaskAssignments(task.project_id, task.id, input.rows);
+  const first = created[0]
+    ? listResources(task.project_id).find(
+        (r) => r.id === created[0]!.resource_id
+      )
+    : null;
+  if (first) {
+    updateTask(task.id, {
+      assignee_name: first.name,
+      assignee_id: first.user_id,
+    });
+  } else {
+    updateTask(task.id, { assignee_name: null, assignee_id: null });
+  }
+  return { ok: true as const, assignments: created };
+}
+
+export async function setTaskParentAction(input: {
+  taskId: string;
+  version: number;
+  parentId: string | null;
+}) {
+  const session = await requireSession();
+  await reloadSqlCollections(new Set(["tasks", "projects"]));
+  const { getTask } = await import("@/modules/tasks/store");
+  const task = getTask(input.taskId);
+  if (!task) return { ok: false as const, error: "Task not found." };
+  await requirePermission(session, "tasks.edit", {
+    projectId: task.project_id,
+    entityType: "task",
+    entityId: task.id,
+  });
+  if (wouldNestUnderDescendant(task.id, input.parentId)) {
+    return {
+      ok: false as const,
+      error: "A task cannot be nested under itself or a child.",
+    };
+  }
+  if (input.parentId) {
+    const parent = getTask(input.parentId);
+    if (!parent || parent.project_id !== task.project_id) {
+      return {
+        ok: false as const,
+        error: "Parent must be a task in this project.",
+      };
+    }
+  }
+  const project = getProject(task.project_id);
+  const result = reparentTask(task.id, input.parentId, input.version, {
+    autoWbs: autoWbsNumberingEnabled(project),
+  });
+  if (!result.ok) return { ok: false as const, error: result.error };
+  await flushPersistence(null);
+  revalidatePath(`/projects/${result.task.project_id}/tasks`);
+  revalidatePath(`/projects/${result.task.project_id}/schedule`);
+  return { ok: true as const, task: result.task };
+}

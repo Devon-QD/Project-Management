@@ -2,16 +2,24 @@ import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { notFound } from "next/navigation";
 
 import {
-  ProjectSubNav,
+  ProjectWorkspaceHeader,
   type ProjectSubNavItem,
-} from "@/components/layout/project-sub-nav";
-import { PageBreadcrumbs } from "@/components/page-breadcrumbs";
-import { pageShellHeaderPadClass } from "@/components/page-shell";
-import { cn } from "@/lib/utils";
+} from "@/components/layout/project-workspace-header";
+import { kpiHealthToKey } from "@/components/progress-fill";
+import { projectKpis } from "@/lib/dashboard/kpis";
+import { projectAcl } from "@/lib/permissions/project-acl";
 import { requireSession } from "@/modules/auth/actions";
 import { getProjectWorkspaceAction } from "@/modules/projects/actions";
-import { canDeleteProject } from "@/modules/projects/can-delete";
-import { DeleteProjectButton } from "@/modules/projects/delete-project-button";
+import { ProjectAclProvider } from "@/modules/projects/project-acl-context";
+import { getPrimaryContract } from "@/modules/contracts/store";
+import { ensureContractLibrary } from "@/modules/contracts/library";
+import { procurementEnabled } from "@/modules/projects/procurement-module";
+import { listTasks } from "@/modules/tasks/store";
+
+export const dynamic = "force-dynamic";
+export const dynamicParams = true;
+export const revalidate = 0;
+export const fetchCache = "force-no-store";
 
 type Props = {
   children: React.ReactNode;
@@ -27,66 +35,55 @@ export default async function ProjectWorkspaceLayout({
   const data = await getProjectWorkspaceAction(id);
   if (!data) notFound();
   const { project } = data;
+  const acl = projectAcl(session, id);
+  if (!acl.visible) notFound();
+  const healthKey = kpiHealthToKey(projectKpis(listTasks(id)).health);
 
   const overviewHref = `/projects/${id}`;
   // Project secondary nav only — Scale/Extend live under /settings hub.
+  const showProcurement = procurementEnabled(project);
+  ensureContractLibrary();
+  const hasContract = Boolean(getPrimaryContract(id));
   const tabs: ProjectSubNavItem[] = [
     { href: overviewHref, label: "Overview" },
     { href: `/projects/${id}/dashboard`, label: "Dashboard" },
     { href: `/projects/${id}/tasks`, label: "Tasks" },
     { href: `/projects/${id}/schedule`, label: "Schedule" },
     { href: `/projects/${id}/team`, label: "Team" },
+    ...(hasContract
+      ? [
+          { href: `/projects/${id}/contract`, label: "Contract" },
+          { href: `/projects/${id}/claims`, label: "Claims" },
+          { href: `/projects/${id}/payments`, label: "Payments" },
+          { href: `/projects/${id}/taking-over`, label: "Taking-over" },
+          { href: `/projects/${id}/disputes`, label: "Disputes" },
+        ]
+      : []),
     { href: `/projects/${id}/budget`, label: "Budget" },
     { href: `/projects/${id}/cost`, label: "Cost" },
-    { href: `/projects/${id}/procurement`, label: "Procurement" },
+    ...(showProcurement
+      ? [{ href: `/projects/${id}/procurement`, label: "Procurement" }]
+      : []),
     { href: `/projects/${id}/documents`, label: "Documents" },
     { href: `/projects/${id}/field`, label: "Field" },
     { href: `/projects/${id}/control`, label: "Control" },
     { href: `/projects/${id}/reports`, label: "Reports" },
+    { href: `/projects/${id}/settings`, label: "Settings" },
   ];
 
   return (
-    <div className="flex min-h-full flex-col">
-      <div className="border-b">
-        <div
-          className={cn("mx-auto w-full max-w-7xl", pageShellHeaderPadClass)}
-        >
-          <div className="mb-4 space-y-2">
-            <PageBreadcrumbs
-              backHref="/projects"
-              backLabel="Projects"
-              crumbs={[
-                { label: "Projects", href: "/projects" },
-                { label: project.name },
-              ]}
-            />
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0 space-y-2">
-                <p className="text-muted-foreground font-mono text-xs">
-                  {project.code}
-                </p>
-                <h1 className="font-heading text-2xl font-bold tracking-tight">
-                  {project.name}
-                </h1>
-                <p className="text-muted-foreground text-sm capitalize">
-                  {project.status.replace("_", " ")} · health {project.health}
-                </p>
-              </div>
-              {canDeleteProject(session, project) ? (
-                <DeleteProjectButton
-                  projectId={project.id}
-                  projectName={project.name}
-                  redirectTo="/projects"
-                  variant="outline"
-                  size="sm"
-                />
-              ) : null}
-            </div>
-          </div>
-          <ProjectSubNav items={tabs} overviewHref={overviewHref} />
-        </div>
-      </div>
-      <div className="flex-1">{children}</div>
-    </div>
+    <ProjectAclProvider canWrite={acl.canWrite} teamRole={acl.teamRole}>
+      <ProjectWorkspaceHeader
+        code={project.code}
+        name={project.name}
+        status={project.status}
+        healthKey={healthKey}
+        tabs={tabs}
+        overviewHref={overviewHref}
+        readOnly={!acl.canWrite}
+      >
+        {children}
+      </ProjectWorkspaceHeader>
+    </ProjectAclProvider>
   );
 }

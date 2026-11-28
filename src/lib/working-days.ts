@@ -1,6 +1,7 @@
 /**
  * Trinidad & Tobago–oriented working-day calendar (Mon–Fri).
  * Fixed public holidays for planning estimates (not a full statutory calendar).
+ * An imported project calendar (weekdays + exceptions) overrides this when given.
  */
 
 const FIXED_HOLIDAYS = new Set([
@@ -15,6 +16,12 @@ const FIXED_HOLIDAYS = new Set([
   "12-26", // Boxing Day
 ]);
 
+/** Sunday = 0 … Saturday = 6. Exceptions win over weekdays. */
+export type WorkCalendar = {
+  weekdays: boolean[];
+  exceptions: { date: string; working: boolean }[];
+};
+
 function ymd(d: Date): string {
   return d.toISOString().slice(0, 10);
 }
@@ -23,8 +30,18 @@ function md(d: Date): string {
   return ymd(d).slice(5);
 }
 
-export function isWorkingDay(date: Date | string): boolean {
-  const d = typeof date === "string" ? new Date(`${date}T12:00:00Z`) : date;
+export function isWorkingDay(
+  date: Date | string,
+  calendar?: WorkCalendar | null
+): boolean {
+  const iso = typeof date === "string" ? date.slice(0, 10) : ymd(date);
+  if (calendar && calendar.weekdays.length === 7) {
+    const ex = calendar.exceptions.find((e) => e.date === iso);
+    if (ex) return ex.working;
+    const day = new Date(`${iso}T12:00:00Z`).getUTCDay();
+    return Boolean(calendar.weekdays[day]);
+  }
+  const d = typeof date === "string" ? new Date(`${iso}T12:00:00Z`) : date;
   const day = d.getUTCDay();
   if (day === 0 || day === 6) return false;
   if (FIXED_HOLIDAYS.has(md(d))) return false;
@@ -49,13 +66,17 @@ export function addWorkingDays(start: Date | string, workingDays: number): strin
   return ymd(d);
 }
 
-export function countWorkingDays(from: string, to: string): number {
+export function countWorkingDays(
+  from: string,
+  to: string,
+  calendar?: WorkCalendar | null
+): number {
   if (to < from) return 0;
   let n = 0;
   const d = new Date(`${from}T12:00:00Z`);
   const end = new Date(`${to}T12:00:00Z`);
   while (d <= end) {
-    if (isWorkingDay(d)) n += 1;
+    if (isWorkingDay(d, calendar)) n += 1;
     d.setUTCDate(d.getUTCDate() + 1);
   }
   return n;

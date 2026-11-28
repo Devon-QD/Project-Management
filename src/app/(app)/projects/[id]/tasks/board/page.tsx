@@ -1,10 +1,15 @@
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
-import { notFound } from "next/navigation";
+import { requireProjectOrNotFound } from "@/lib/live/resolve-project";
 
+import { PageShell } from "@/components/page-shell";
+import { tzDateIso } from "@/lib/schedule/progress";
 import { requireSession } from "@/modules/auth/actions";
-import { getProject } from "@/modules/projects/store";
 import { listTasks } from "@/modules/tasks/store";
 import { TaskBoard } from "@/modules/tasks/task-board";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+export const fetchCache = "force-no-store";
 
 type Props = { params: Promise<{ id: string }> };
 
@@ -12,17 +17,18 @@ export default async function TaskBoardPage({ params }: Props) {
   const session = await requireSession();
   await requirePermissionOrRedirect(session, "tasks.view");
   const { id } = await params;
-  if (!getProject(id)) notFound();
+  await requireProjectOrNotFound(id);
   const tasks = listTasks(id);
 
   return (
-    <div className="p-6">
+    <PageShell width="wide" rhythm="dense">
       <TaskBoard
         projectId={id}
         initialTasks={tasks}
-        canEdit={session.role_name !== "Viewer"}
         role={session.role_name}
+        actorId={session.sub}
+        today={tzDateIso()}
       />
-    </div>
+    </PageShell>
   );
 }

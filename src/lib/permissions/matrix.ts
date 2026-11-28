@@ -1,4 +1,5 @@
 import type { SystemRoleName } from "@/lib/permissions";
+import { allPermissionKeys } from "@/lib/permissions/catalogue";
 
 export type RolePermission = {
   key: string;
@@ -6,115 +7,32 @@ export type RolePermission = {
   max_amount_base?: number | null;
 };
 
+export type LiveMatrixEntry = {
+  keys: string[];
+  permissions: RolePermission[];
+};
+
+let liveMatrix: Map<string, RolePermission[]> | null = null;
+
+/** Hydrate the in-process matrix (server after boot/save; client via AppShell). */
+export function hydrateLivePermissionMatrix(entries: LiveMatrixEntry[]) {
+  const next = new Map<string, RolePermission[]>();
+  for (const entry of entries) {
+    for (const key of entry.keys) {
+      if (!key) continue;
+      next.set(key, entry.permissions);
+    }
+  }
+  liveMatrix = next.size ? next : null;
+}
+
+export function clearLivePermissionMatrix() {
+  liveMatrix = null;
+}
+
 /** Default matrix mirroring supabase/seed/001_phase1_1_seed.sql */
 export const ROLE_PERMISSION_MATRIX: Record<SystemRoleName, RolePermission[]> = {
-  Admin: [
-    // Admin: treated as all keys — listed exhaustively for UI grids
-    ...[
-      "projects.view",
-      "projects.create",
-      "projects.edit",
-      "projects.delete",
-      "projects.export",
-      "projects.manage",
-      "tasks.view",
-      "tasks.create",
-      "tasks.edit",
-      "tasks.delete",
-      "tasks.approve",
-      "tasks.export",
-      "tasks.manage",
-      "schedule.view",
-      "schedule.create",
-      "schedule.edit",
-      "schedule.delete",
-      "schedule.manage",
-      "directory.view",
-      "directory.create",
-      "directory.edit",
-      "directory.delete",
-      "directory.manage",
-      "procurement.view",
-      "procurement.create",
-      "procurement.edit",
-      "procurement.delete",
-      "procurement.approve",
-      "procurement.export",
-      "procurement.manage",
-      "budget.view",
-      "budget.create",
-      "budget.edit",
-      "budget.delete",
-      "budget.export",
-      "budget.manage",
-      "documents.view",
-      "documents.create",
-      "documents.edit",
-      "documents.delete",
-      "documents.approve",
-      "documents.manage",
-      "field.view",
-      "field.create",
-      "field.edit",
-      "field.delete",
-      "field.manage",
-      "rfis.view",
-      "rfis.create",
-      "rfis.edit",
-      "rfis.delete",
-      "rfis.approve",
-      "rfis.manage",
-      "submittals.view",
-      "submittals.create",
-      "submittals.edit",
-      "submittals.delete",
-      "submittals.approve",
-      "submittals.manage",
-      "change_orders.view",
-      "change_orders.create",
-      "change_orders.edit",
-      "change_orders.delete",
-      "change_orders.approve",
-      "change_orders.manage",
-      "punch.view",
-      "punch.create",
-      "punch.edit",
-      "punch.delete",
-      "punch.manage",
-      "meetings.view",
-      "meetings.create",
-      "meetings.edit",
-      "meetings.delete",
-      "meetings.manage",
-      "reports.view",
-      "reports.export",
-      "reports.manage",
-      "automations.view",
-      "automations.create",
-      "automations.edit",
-      "automations.delete",
-      "automations.manage",
-      "users.view",
-      "users.create",
-      "users.edit",
-      "users.delete",
-      "users.manage",
-      "roles.view",
-      "roles.create",
-      "roles.edit",
-      "roles.delete",
-      "roles.manage",
-      "audit.view",
-      "audit.export",
-      "audit.manage",
-      "settings.view",
-      "settings.edit",
-      "settings.manage",
-      "email_settings.manage",
-      "integrations.view",
-      "integrations.manage",
-    ].map((key) => ({ key, scope: "all" as const })),
-  ],
+  Admin: allPermissionKeys().map((key) => ({ key, scope: "all" as const })),
   "Project Manager": [
     "projects.view",
     "projects.create",
@@ -132,6 +50,7 @@ export const ROLE_PERMISSION_MATRIX: Record<SystemRoleName, RolePermission[]> = 
     "schedule.delete",
     "schedule.manage",
     "directory.view",
+    "directory.delete",
     "procurement.view",
     "procurement.create",
     "procurement.approve",
@@ -178,6 +97,59 @@ export const ROLE_PERMISSION_MATRIX: Record<SystemRoleName, RolePermission[]> = 
     "reports.view",
     "reports.export",
     "reports.manage",
+    "contracts.view",
+    "contracts.create",
+    "contracts.edit",
+    "contracts.manage",
+    "claims.view",
+    "claims.create",
+    "claims.edit",
+    "claims.manage",
+    "notices.view",
+    "notices.create",
+    "notices.edit",
+    "notices.manage",
+    "contracts.export",
+    "certificates.view",
+    "certificates.create",
+    "certificates.edit",
+    "certificates.approve",
+    "certificates.export",
+    "disputes.view",
+    "disputes.create",
+    "disputes.edit",
+    "disputes.manage",
+    "disputes.export",
+    "masters.view",
+    "masters.create",
+    "masters.edit",
+    "masters.delete",
+    "masters.manage",
+    "what_if.view",
+    "what_if.create",
+    "what_if.edit",
+    "what_if.manage",
+    "heatmap.view",
+    "heatmap.manage",
+    "complete.view",
+    "complete.manage",
+    "diary.view",
+    "diary.create",
+    "diary.edit",
+    "diary.delete",
+    "diary.manage",
+    "drawings.view",
+    "drawings.create",
+    "drawings.edit",
+    "drawings.delete",
+    "drawings.manage",
+    "qty.view",
+    "qty.edit",
+    "qty.export",
+    "cash_flow.view",
+    "cash_flow.edit",
+    "cash_flow.export",
+    "mobile.view",
   ].map((key) => ({
     key,
     scope: "project" as const,
@@ -215,6 +187,22 @@ export const ROLE_PERMISSION_MATRIX: Record<SystemRoleName, RolePermission[]> = 
     "meetings.view",
     "reports.view",
     "reports.export",
+    "masters.view",
+    "what_if.view",
+    "heatmap.view",
+    "complete.view",
+    "diary.view",
+    "drawings.view",
+    "qty.view",
+    "qty.create",
+    "qty.edit",
+    "qty.delete",
+    "qty.export",
+    "qty.manage",
+    "cash_flow.view",
+    "cash_flow.edit",
+    "cash_flow.export",
+    "mobile.view",
   ].map((key) => ({ key, scope: "all" as const })),
   "Site Staff": [
     "projects.view",
@@ -238,6 +226,18 @@ export const ROLE_PERMISSION_MATRIX: Record<SystemRoleName, RolePermission[]> = 
     "punch.create",
     "punch.edit",
     "meetings.view",
+    "masters.view",
+    "what_if.view",
+    "heatmap.view",
+    "complete.view",
+    "diary.view",
+    "diary.create",
+    "diary.edit",
+    "drawings.view",
+    "drawings.create",
+    "drawings.edit",
+    "qty.view",
+    "mobile.view",
   ].map((key) => ({
     key,
     scope:
@@ -262,10 +262,26 @@ export const ROLE_PERMISSION_MATRIX: Record<SystemRoleName, RolePermission[]> = 
     "meetings.view",
     "reports.view",
     "reports.export",
+    "contracts.view",
+    "claims.view",
+    "notices.view",
+    "certificates.view",
+    "disputes.view",
+    "masters.view",
+    "what_if.view",
+    "heatmap.view",
+    "complete.view",
+    "diary.view",
+    "drawings.view",
+    "qty.view",
+    "cash_flow.view",
+    "mobile.view",
   ].map((key) => ({ key, scope: "all" as const })),
 };
 
 export function permissionsForRole(role: string): RolePermission[] {
+  const live = liveMatrix?.get(role);
+  if (live) return live;
   return ROLE_PERMISSION_MATRIX[role as SystemRoleName] ?? [];
 }
 
@@ -284,6 +300,9 @@ export function roleHasPermission(
   ) {
     return false;
   }
-  if (opts?.scopeNeeded === "all" && match.scope !== "all") return false;
+  if (opts?.scopeNeeded != null) {
+    const rank = { own: 0, project: 1, all: 2 } as const;
+    if (rank[match.scope] < rank[opts.scopeNeeded]) return false;
+  }
   return true;
 }

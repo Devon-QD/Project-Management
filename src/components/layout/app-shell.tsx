@@ -1,10 +1,11 @@
 "use client";
 
-import dynamic from "next/dynamic";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 
+import { LiveRefresh } from "@/components/live/live-refresh";
 import { NavProgress } from "@/components/layout/nav-progress";
 import type { ProfileMenuUser } from "@/components/layout/profile-menu";
+import { SearchPaletteProvider } from "@/components/layout/search-palette-context";
 import { Sidebar } from "@/components/layout/sidebar";
 import { TopBar } from "@/components/layout/top-bar";
 import {
@@ -13,61 +14,84 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { useSidebarCollapsed } from "@/hooks/use-sidebar-collapsed";
 import { cn } from "@/lib/utils";
-
-const CommandPalette = dynamic(
-  () =>
-    import("@/components/command-palette").then((m) => m.CommandPalette),
-  { ssr: false }
-);
 
 type AppShellProps = {
   children: React.ReactNode;
   user: ProfileMenuUser;
+  /** Sidebar header label from org settings. */
+  brandName?: string;
+  actorId?: string | null;
   className?: string;
 };
 
-export function AppShell({ children, user, className }: AppShellProps) {
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  return target.isContentEditable;
+}
+
+export function AppShell({
+  children,
+  user,
+  brandName,
+  actorId,
+  className,
+}: AppShellProps) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  const { collapsed, toggle } = useSidebarCollapsed();
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "[" || !(event.metaKey || event.ctrlKey)) return;
+      if (isTypingTarget(event.target)) return;
+      event.preventDefault();
+      toggle();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [toggle]);
 
   return (
-    <div className="bg-canvas flex h-dvh overflow-hidden">
-      <Suspense fallback={null}>
-        <NavProgress />
-      </Suspense>
+    <SearchPaletteProvider>
+      <div className="bg-canvas flex h-dvh overflow-hidden">
+        <Suspense fallback={null}>
+          <NavProgress />
+        </Suspense>
+        <LiveRefresh actorId={actorId} />
 
-      <div className="hidden md:block">
-        <Sidebar />
+        <div className="pm-sidebar-dock hidden md:block">
+          <Sidebar
+            brandName={brandName}
+            collapsed={collapsed}
+            onToggleCollapsed={toggle}
+          />
+        </div>
+
+        <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
+          <SheetContent
+            side="left"
+            className="bg-sidebar text-sidebar-foreground w-60 border-0 p-0"
+          >
+            <SheetHeader className="sr-only">
+              <SheetTitle>Navigation</SheetTitle>
+            </SheetHeader>
+            <Sidebar className="w-full" brandName={brandName} />
+          </SheetContent>
+        </Sheet>
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          <TopBar user={user} onMenuClick={() => setMobileNavOpen(true)} />
+          <main
+            className={cn("flex-1 overflow-y-auto", className)}
+            id="main-content"
+          >
+            {children}
+          </main>
+        </div>
       </div>
-
-      <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-        <SheetContent
-          side="left"
-          className="bg-sidebar text-sidebar-foreground w-60 border-0 p-0"
-        >
-          <SheetHeader className="sr-only">
-            <SheetTitle>Navigation</SheetTitle>
-          </SheetHeader>
-          <Sidebar className="w-full" />
-        </SheetContent>
-      </Sheet>
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar
-          user={user}
-          onMenuClick={() => setMobileNavOpen(true)}
-          onSearchClick={() => setPaletteOpen(true)}
-        />
-        <main
-          className={cn("flex-1 overflow-y-auto", className)}
-          id="main-content"
-        >
-          {children}
-        </main>
-      </div>
-
-      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
-    </div>
+    </SearchPaletteProvider>
   );
 }

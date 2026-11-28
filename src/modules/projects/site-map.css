@@ -1,0 +1,23 @@
+.pm-site-pin {
+  background: transparent;
+  border: none;
+}
+
+.pm-site-pin-dot {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border: 2px solid #fff;
+  background: #15803d;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.4);
+}
+
+.leaflet-container {
+  font-family: inherit;
+  background: var(--muted);
+}
+
+.leaflet-control-attribution {
+  font-size: 10px;
+  background: color-mix(in oklch, var(--background) 85%, transparent);
+}

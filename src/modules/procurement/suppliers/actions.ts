@@ -1,8 +1,10 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { logAudit } from "@/lib/audit/log";
+import { flushPersistence, preparePgRequest } from "@/lib/persistence/sync";
 import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { createCompany } from "@/modules/directory/store";
@@ -16,6 +18,7 @@ import {
 export async function listSuppliersAction() {
   const session = await requireSession();
   await requirePermission(session, "directory.view");
+  await preparePgRequest(null, { forceReload: true });
   return listSuppliers();
 }
 
@@ -28,6 +31,7 @@ export async function getSupplierAction(id: string) {
 export async function createSupplierAction(formData: FormData) {
   const session = await requireSession();
   await requirePermission(session, "directory.create");
+  await preparePgRequest(null, { forceReload: true });
   const parsed = z
     .object({
       name: z.string().min(1).max(200),
@@ -49,8 +53,21 @@ export async function createSupplierAction(formData: FormData) {
     email: parsed.data.email || undefined,
     city: parsed.data.city,
   });
-  // Touch scorecard seed path
-  listSuppliers();
+  const supplier = listSuppliers().find((s) => s.id === company.id) ?? {
+    ...company,
+    scorecard: {
+      id: company.id,
+      org_id: company.org_id,
+      company_id: company.id,
+      rating: 0,
+      on_time_pct: 0,
+      spend_base: 0,
+      open_pos: 0,
+      late_deliveries: 0,
+      notes: null,
+      computed_at: new Date(0).toISOString(),
+    },
+  };
   await logAudit({
     session,
     org_id: session.org_id,
@@ -60,7 +77,10 @@ export async function createSupplierAction(formData: FormData) {
     entity_label: company.name,
     after_data: company,
   });
-  return { ok: true as const, company };
+  await flushPersistence(null);
+  revalidatePath("/procurement/suppliers");
+  revalidatePath(`/procurement/suppliers/${company.id}`);
+  return { ok: true as const, company, supplier };
 }
 
 export async function rateSupplierAction(companyId: string, rating: number) {

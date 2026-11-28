@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  activeProjectSection,
+  isGanttPopoutPath,
+  isTabActive,
+  sectionTitleMatches,
+} from "@/components/layout/project-section";
+
+const id = "p1";
+const overview = `/projects/${id}`;
+const tabs = [
+  { href: overview, label: "Overview" },
+  { href: `${overview}/schedule`, label: "Schedule" },
+  { href: `${overview}/procurement`, label: "Procurement" },
+  { href: `${overview}/field`, label: "Field" },
+  { href: `${overview}/settings`, label: "Settings" },
+];
+
+describe("activeProjectSection", () => {
+  it("uses Overview only on the exact project root", () => {
+    expect(activeProjectSection(overview, tabs, overview)).toBe("Overview");
+    expect(
+      activeProjectSection(`${overview}/procurement`, tabs, overview)
+    ).toBe("Procurement");
+  });
+
+  it("picks the longest matching tab for nested routes", () => {
+    expect(
+      activeProjectSection(`${overview}/field/photos`, tabs, overview)
+    ).toBe("Field");
+  });
+
+  it("labels the pop-out Gantt route instead of Schedule", () => {
+    expect(isGanttPopoutPath(`${overview}/schedule/gantt`)).toBe(true);
+    expect(isGanttPopoutPath(`${overview}/schedule`)).toBe(false);
+    expect(
+      activeProjectSection(`${overview}/schedule/gantt`, tabs, overview)
+    ).toBe("Gantt");
+  });
+});
+
+describe("isTabActive", () => {
+  it("does not treat nested tabs as Overview", () => {
+    expect(isTabActive(`${overview}/tasks`, overview, overview)).toBe(false);
+    expect(isTabActive(overview, overview, overview)).toBe(true);
+  });
+});
+
+describe("sectionTitleMatches", () => {
+  it("treats the tab label as a restated title", () => {
+    expect(sectionTitleMatches("Procurement", "Procurement")).toBe(true);
+    expect(sectionTitleMatches("Field", "Field")).toBe(true);
+    expect(sectionTitleMatches("Cost & EVM", "Cost")).toBe(true);
+    expect(sectionTitleMatches("Project settings", "Settings")).toBe(false);
+    expect(sectionTitleMatches("Photos · Site Mode", "Field")).toBe(false);
+  });
+});

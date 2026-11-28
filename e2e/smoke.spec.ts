@@ -12,7 +12,8 @@ async function loginAsPm(page: import("@playwright/test").Page) {
 test.describe("Phase 0/1 smoke", () => {
   test("login page is branded", async ({ page }) => {
     await page.goto("/login");
-    await expect(page.getByText('PM-TU', { exact: true })).toBeVisible();
+    await expect(page.getByTestId("login-brand")).toBeVisible();
+    await expect(page.getByTestId("login-version")).toHaveText(/^v\d+\.\d+\.\d+/);
     await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
   });
 

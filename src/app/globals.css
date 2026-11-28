@@ -93,7 +93,8 @@
   --muted-foreground: #475569;
   --accent: #ffc21a;
   --accent-foreground: #1b2635;
-  --destructive: #dc2626;
+  /* Text on white ≥4.5:1 (WCAG AA). Was #dc2626 (~4.42:1 on KPI tiles). */
+  --destructive: #b91c1c;
   --border: #d1d5db;
   --input: #d1d5db;
   --ring: #0f766e;
@@ -105,15 +106,16 @@
   --chart-4: #ffc21a;
   --chart-5: #7c3aed;
   --radius: 0.625rem;
-  /* Frosted float sidebar — tip feel: solid white fallback; transparency via .pm-sidebar */
-  --sidebar: #ffffff;
-  --sidebar-foreground: #1b2635;
+  /* Frosted green glass sidebar (brand #0f766e, deepened for white-text AA);
+   * solid fallback here, translucency + gradient via .pm-sidebar */
+  --sidebar: #0d6861;
+  --sidebar-foreground: #ffffff;
   --sidebar-primary: #0f766e;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #f0fdfa;
-  --sidebar-accent-foreground: #134e4a;
-  --sidebar-border: #d1d5db;
-  --sidebar-ring: #0f766e;
+  --sidebar-accent: rgba(4, 47, 46, 0.36);
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: rgba(255, 255, 255, 0.16);
+  --sidebar-ring: #99f6e4;
 
   /* Status (§6.2) — identical everywhere */
   --status-not-started: #94a3b8;
@@ -126,31 +128,38 @@
   --status-cancelled: #475569;
 
   /* Health RAG (§6.3) */
-  --health-on-track: #16a34a;
-  --health-at-risk: #f26b1d;
-  --health-delayed: #dc2626;
+  /* Text on white and striped rows (#eaebef) ≥4.5:1 (WCAG AA). */
+  --health-on-track: #166534;
+  --health-at-risk: #9a3412;
+  --health-delayed: #b91c1c;
 
   /* Motion (§6.6) — 150–200ms ease-out for hover / drawer / menu */
   --motion-duration: 180ms;
   --motion-ease: ease-out;
 
   /* Soft grey elevation — no colored glow (zinc/neutral) */
-  --elevation-float: 0 1px 2px rgba(24, 24, 27, 0.06),
-    0 8px 24px rgba(24, 24, 27, 0.08);
-  --elevation-float-hover: 0 2px 4px rgba(24, 24, 27, 0.1),
-    0 14px 32px rgba(24, 24, 27, 0.14);
+  --elevation-float:
+    0 1px 2px rgba(24, 24, 27, 0.06), 0 8px 24px rgba(24, 24, 27, 0.08);
+  --elevation-float-hover:
+    0 2px 4px rgba(24, 24, 27, 0.1), 0 14px 32px rgba(24, 24, 27, 0.14);
+  /* Buttons — same deeper float as sidebar v1.0.43+ (downward, not rail-right) */
+  --elevation-btn-float:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.16),
+    0 8px 22px -4px color-mix(in srgb, var(--org-sidebar-glow, #0f766e) 42%, transparent),
+    0 12px 42px -8px rgba(24, 24, 27, 0.3),
+    0 28px 52px -10px rgba(24, 24, 27, 0.32);
 }
 
 .dark {
-  /* Neutral zinc surfaces — no steel-navy / blue cast */
+  /* Neutral zinc surfaces — no steel-navy / blue cast; primary stays green */
   --background: #09090b;
   --foreground: #fafafa;
   --card: #18181b;
   --card-foreground: #fafafa;
   --popover: #18181b;
   --popover-foreground: #fafafa;
-  --primary: #c2410c;
-  --brand: #f26b1d;
+  --primary: #0f766e;
+  --brand: #14b8a6;
   --primary-foreground: #ffffff;
   --secondary: #27272a;
   --secondary-foreground: #fafafa;
@@ -158,10 +167,10 @@
   --muted-foreground: #a1a1aa;
   --accent: #ffc21a;
   --accent-foreground: #18181b;
-  --destructive: #ef4444;
+  --destructive: #dc2626;
   --border: #3f3f46;
   --input: #3f3f46;
-  --ring: #f26b1d;
+  --ring: #0f766e;
   --canvas: #09090b;
   --info: #3b82f6;
   /* Dark sidebar stays neutral grey (no green / orange cast) */
@@ -174,10 +183,41 @@
   --sidebar-border: #3f3f46;
   --sidebar-ring: #71717a;
 
-  --elevation-float: 0 1px 2px rgba(0, 0, 0, 0.35),
-    0 10px 28px rgba(0, 0, 0, 0.45);
-  --elevation-float-hover: 0 2px 6px rgba(0, 0, 0, 0.4),
-    0 16px 36px rgba(0, 0, 0, 0.55);
+  --elevation-float:
+    0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 28px rgba(0, 0, 0, 0.45);
+  --elevation-float-hover:
+    0 2px 6px rgba(0, 0, 0, 0.4), 0 16px 36px rgba(0, 0, 0, 0.55);
+  --elevation-btn-float:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.08),
+    0 8px 24px -4px rgba(0, 0, 0, 0.38),
+    0 12px 46px -8px rgba(0, 0, 0, 0.58);
+}
+
+@layer components {
+  /*
+   * Dense panel padding — `.panel-dense` is the real pad (p-3 / sm:p-4).
+   * Marker-only usages (forms that forgot Tailwind pad) pick this up.
+   * Lives in components so Tailwind p-* utilities still win (compact p-2.5 tiles).
+   */
+  .panel-dense {
+    padding: 0.75rem;
+  }
+  @media (min-width: 640px) {
+    .panel-dense {
+      padding: 1rem;
+    }
+  }
+
+  /* Footer / action row inside a settings (or similar) panel. */
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 1rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border);
+  }
 }
 
 @layer base {
@@ -242,5 +282,97 @@
   /* Elevate only float cards (paired with .soft-hover for timing) — grey shadow, no glow */
   .panel-float-hover:hover {
     box-shadow: var(--elevation-float-hover);
+  }
+}
+
+/* @mentions — chips keep the surrounding font metrics so the editor backdrop lines up */
+.mention-chip {
+  color: #0f766e;
+  background-color: color-mix(in srgb, #0f766e 12%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, #0f766e 28%, transparent);
+  border-radius: 2px;
+}
+.dark .mention-chip {
+  color: #5eead4;
+  background-color: color-mix(in srgb, #14b8a6 18%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, #14b8a6 35%, transparent);
+}
+.mention-chip[data-self] {
+  color: #ffffff;
+  background-color: #0f766e;
+  box-shadow: 0 0 0 1px #0f766e;
+}
+.mention-chip[data-inactive] {
+  opacity: 0.65;
+  text-decoration: line-through;
+}
+
+@keyframes mention-highlight-fade {
+  0%,
+  60% {
+    background-color: color-mix(in srgb, #0f766e 14%, transparent);
+    outline-color: #0f766e;
+  }
+  100% {
+    background-color: transparent;
+    outline-color: transparent;
+  }
+}
+.mention-highlight {
+  outline: 2px solid #0f766e;
+  outline-offset: 2px;
+  animation: mention-highlight-fade 5s ease-out forwards;
+  scroll-margin: 96px;
+}
+
+[data-sonner-toast].mention-toast-open {
+  cursor: pointer;
+}
+
+/* Square native buttons. Float/frost is `.pm-btn` in button.css — not sidebar. */
+button:not(.pm-sidebar-collapse) {
+  border-radius: 0;
+}
+
+@keyframes procurement-step-saved-flash {
+  0%,
+  55% {
+    background-color: color-mix(in srgb, #16a34a 18%, transparent);
+    outline-color: #16a34a;
+  }
+  100% {
+    background-color: color-mix(in srgb, #16a34a 8%, transparent);
+    outline-color: transparent;
+  }
+}
+.procurement-step-done {
+  background-color: color-mix(in srgb, #16a34a 8%, transparent);
+}
+.procurement-step-saved {
+  outline: 2px solid #16a34a;
+  outline-offset: -2px;
+  animation: procurement-step-saved-flash 4s ease-out forwards;
+}
+.procurement-phase-complete {
+  outline: 2px solid color-mix(in srgb, #16a34a 55%, transparent);
+  outline-offset: -2px;
+  background-color: color-mix(in srgb, #16a34a 6%, transparent);
+}
+.procurement-phase-complete > header {
+  background-color: color-mix(in srgb, #16a34a 14%, transparent);
+}
+.procurement-phase-complete-flash {
+  animation: procurement-step-saved-flash 4s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mention-highlight {
+    animation-duration: 0.01s;
+    animation-delay: 4s;
+  }
+  .procurement-step-saved,
+  .procurement-phase-complete-flash {
+    animation-duration: 0.01s;
+    animation-delay: 4s;
   }
 }

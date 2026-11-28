@@ -4,6 +4,7 @@ import { requireSession } from "@/modules/auth/actions";
 import { listCompaniesAction } from "@/modules/directory/actions";
 import { wizardMetaAction } from "@/modules/projects/actions";
 import { ProjectWizard } from "@/modules/projects/project-wizard";
+import { NewProjectImport } from "@/modules/schedule/import/wizard";
 import { PageShell } from "@/components/page-shell";
 
 export default async function NewProjectPage() {
@@ -25,6 +26,14 @@ export default async function NewProjectPage() {
           { label: "New" },
         ]}
       />
+      <div className="border p-4">
+        <h2 className="text-lg font-semibold">Import a programme</h2>
+        <p className="text-muted-foreground mb-3 text-sm">
+          Optional. Pick an MS Project XML (or CSV / Excel / P6 XER) to create this
+          project from a schedule. Same engine as Project → Schedule.
+        </p>
+        <NewProjectImport />
+      </div>
       <ProjectWizard templates={meta.templates} fieldDefs={meta.fieldDefs} clients={companies} />
     </PageShell>
   );

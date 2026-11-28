@@ -1,63 +1,44 @@
-import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
-import Link from "next/link";
-
-import { Can } from "@/components/can";
 import { PageHeader } from "@/components/page-header";
-import { formatMoney } from "@/lib/format";
+import { PageShell } from "@/components/page-shell";
+import { hasPermission } from "@/lib/permissions/check";
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { requireSession } from "@/modules/auth/actions";
+import type { SupplierListRow } from "@/modules/procurement/list-types";
 import { listSuppliersAction } from "@/modules/procurement/suppliers/actions";
-import { CreateSupplierForm } from "@/modules/procurement/suppliers/create-supplier-form";
+import { SuppliersClient } from "@/modules/procurement/suppliers/suppliers-client";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 export default async function SuppliersPage() {
   const session = await requireSession();
   await requirePermissionOrRedirect(session, "directory.view");
   const suppliers = await listSuppliersAction();
+  const rows: SupplierListRow[] = suppliers.map((s) => ({
+    id: s.id,
+    name: s.name,
+    email: s.email,
+    phone: s.phone,
+    city: s.city,
+    rating: s.scorecard.rating,
+    on_time_pct: s.scorecard.on_time_pct,
+    spend_base: s.scorecard.spend_base,
+    open_pos: s.scorecard.open_pos,
+    late_deliveries: s.scorecard.late_deliveries,
+  }));
 
   return (
-    <div className="flex flex-col gap-6 p-6">
+    <PageShell>
       <PageHeader
         title="Suppliers"
-        description="Scorecards: on-time %, spend (TT$), rating."
+        description="Scorecards: on-time %, spend (TT$), rating. Select a supplier to fix a name or details. Delete lives in each row’s overflow menu."
       />
-      <Can permission="directory.create" role={session.role_name}>
-        <CreateSupplierForm />
-      </Can>
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <thead>
-            <tr className="border-b">
-              <th className="py-2 pr-3">Supplier</th>
-              <th className="py-2 pr-3">Rating</th>
-              <th className="py-2 pr-3">On-time %</th>
-              <th className="py-2 pr-3">Spend (TT$)</th>
-              <th className="py-2 pr-3">Open POs</th>
-              <th className="py-2 pr-3">Late</th>
-            </tr>
-          </thead>
-          <tbody>
-            {suppliers.map((s) => (
-              <tr key={s.id} className="border-b">
-                <td className="py-2 pr-3">
-                  <Link
-                    href={`/procurement/suppliers/${s.id}`}
-                    className="hover:underline"
-                  >
-                    {s.name}
-                  </Link>
-                  <div className="text-muted-foreground text-xs">{s.city}</div>
-                </td>
-                <td className="py-2 pr-3">{s.scorecard.rating.toFixed(1)}</td>
-                <td className="py-2 pr-3">{s.scorecard.on_time_pct}%</td>
-                <td className="py-2 pr-3">
-                  {formatMoney(s.scorecard.spend_base, "TTD")}
-                </td>
-                <td className="py-2 pr-3">{s.scorecard.open_pos}</td>
-                <td className="py-2 pr-3">{s.scorecard.late_deliveries}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
+      <SuppliersClient
+        initialSuppliers={rows}
+        canCreate={hasPermission(session, "directory.create")}
+        canEdit={hasPermission(session, "directory.edit")}
+        canDelete={hasPermission(session, "directory.delete")}
+      />
+    </PageShell>
   );
 }

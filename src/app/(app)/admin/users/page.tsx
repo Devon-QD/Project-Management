@@ -1,10 +1,10 @@
 import { PageHeader } from "@/components/page-header";
 import { PageShell } from "@/components/page-shell";
 import { hasPermission } from "@/lib/permissions/check";
-import { SYSTEM_ROLES } from "@/lib/permissions";
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { requireSession } from "@/modules/auth/actions";
 import { listUsersAction } from "@/modules/users/actions";
+import { listRoleNames } from "@/modules/users/roles-store";
 import { UsersAdminClient } from "@/modules/users/users-admin-client";
 
 export default async function AdminUsersPage() {
@@ -13,10 +13,10 @@ export default async function AdminUsersPage() {
   const users = await listUsersAction();
 
   return (
-    <PageShell>
+    <PageShell width="wide">
       <PageHeader
         title="Users"
-        description="Invite, edit names, manage roles, and set or reset passwords."
+        description="Create people with an email and password. Invite email is optional. Edit names, roles, and passwords from the panel. Delete uses a red confirm — the last admin and your signed-in account stay guarded."
         backHref="/settings"
         crumbs={[
           { label: "Settings", href: "/settings" },
@@ -25,10 +25,12 @@ export default async function AdminUsersPage() {
       />
       <UsersAdminClient
         initialUsers={users}
-        roles={[...SYSTEM_ROLES]}
+        roles={listRoleNames()}
         canInvite={hasPermission(session, "users.create")}
         canEdit={hasPermission(session, "users.edit")}
         canManage={hasPermission(session, "users.manage")}
+        canDelete={hasPermission(session, "users.delete")}
+        currentUserId={session.sub}
       />
     </PageShell>
   );

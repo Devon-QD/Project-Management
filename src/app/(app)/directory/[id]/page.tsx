@@ -1,11 +1,19 @@
-import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { notFound } from "next/navigation";
 
-import { Can } from "@/components/can";
 import { PageHeader } from "@/components/page-header";
+import { PageShell } from "@/components/page-shell";
+import { hasPermission } from "@/lib/permissions/check";
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { requireSession } from "@/modules/auth/actions";
 import { getCompanyAction } from "@/modules/directory/actions";
-import { CreateContactForm } from "@/modules/directory/create-contact-form";
+import { CompanyDetailClient } from "@/modules/directory/company-detail-client";
+import type {
+  DirectoryCompany,
+  DirectoryContact,
+} from "@/modules/directory/company-types";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 type Props = { params: Promise<{ id: string }> };
 
@@ -16,44 +24,42 @@ export default async function CompanyPage({ params }: Props) {
   const data = await getCompanyAction(id);
   if (!data) notFound();
 
-  const { company, contacts } = data;
+  const company: DirectoryCompany = {
+    id: data.company.id,
+    name: data.company.name,
+    company_type: data.company.company_type,
+    email: data.company.email,
+    phone: data.company.phone,
+    city: data.company.city,
+  };
+  const contacts: DirectoryContact[] = data.contacts.map((c) => ({
+    id: c.id,
+    company_id: c.company_id,
+    full_name: c.full_name,
+    email: c.email,
+    phone: c.phone,
+    job_title: c.job_title,
+    is_primary: c.is_primary,
+  }));
 
   return (
-    <div className="flex flex-col gap-6 p-6">
+    <PageShell>
       <PageHeader
         title={company.name}
         description={`${company.company_type} · ${company.city ?? "Trinidad and Tobago"}`}
+        backHref="/directory"
+        crumbs={[
+          { label: "Directory", href: "/directory" },
+          { label: company.name },
+        ]}
       />
-      <dl className="grid max-w-lg gap-2 text-sm">
-        <div className="flex justify-between gap-4">
-          <dt className="text-muted-foreground">Email</dt>
-          <dd>{company.email ?? "—"}</dd>
-        </div>
-        <div className="flex justify-between gap-4">
-          <dt className="text-muted-foreground">Phone</dt>
-          <dd>{company.phone ?? "—"}</dd>
-        </div>
-      </dl>
-
-      <section className="flex flex-col gap-3">
-        <h2 className="text-lg font-semibold">Contacts</h2>
-        <ul className="space-y-2 text-sm">
-          {contacts.map((c) => (
-            <li key={c.id} className="border-b py-2">
-              <div className="font-medium">
-                {c.full_name}
-                {c.is_primary ? " · Primary" : ""}
-              </div>
-              <div className="text-muted-foreground">
-                {[c.job_title, c.email, c.phone].filter(Boolean).join(" · ")}
-              </div>
-            </li>
-          ))}
-        </ul>
-        <Can permission="directory.create" role={session.role_name}>
-          <CreateContactForm companyId={company.id} />
-        </Can>
-      </section>
-    </div>
+      <CompanyDetailClient
+        company={company}
+        contacts={contacts}
+        canCreate={hasPermission(session, "directory.create")}
+        canEdit={hasPermission(session, "directory.edit")}
+        canDelete={hasPermission(session, "directory.delete")}
+      />
+    </PageShell>
   );
 }

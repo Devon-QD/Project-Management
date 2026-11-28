@@ -56,3 +56,10 @@ export function formatDate(
   const timePart = `${get("hour")}:${get("minute")}${dayPeriod ? ` ${dayPeriod}` : ""}`;
   return `${datePart} ${timePart}`;
 }
+
+/** Calendar date "YYYY-MM-DD" → DD/MM/YYYY with no timezone shift. */
+export function formatIsoDate(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : formatDate(iso);
+}

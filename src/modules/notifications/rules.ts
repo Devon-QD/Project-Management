@@ -1,3 +1,4 @@
+import { persistentArray, persistentMap, touch } from "@/lib/persistence/state";
 export type NotificationRule = {
   event_key: string;
   channels: ("in_app" | "email" | "toast")[];
@@ -7,7 +8,7 @@ export type NotificationRule = {
 };
 
 /** Defaults from SPEC §11.4 (subset for Phase 1). */
-export const DEFAULT_RULES: NotificationRule[] = [
+const RULE_SEED: NotificationRule[] = [
   {
     event_key: "task.updated",
     channels: ["in_app", "toast", "email"],
@@ -18,6 +19,26 @@ export const DEFAULT_RULES: NotificationRule[] = [
     event_key: "task.commented",
     channels: ["in_app", "toast", "email"],
     priority: "high",
+  },
+  {
+    event_key: "task.overdue_digest",
+    channels: ["in_app", "email"],
+    priority: "high",
+  },
+  {
+    event_key: "mention.created",
+    channels: ["in_app", "toast", "email"],
+    priority: "high",
+  },
+  {
+    event_key: "member.added",
+    channels: ["in_app", "toast", "email"],
+    priority: "high",
+  },
+  {
+    event_key: "member.removed",
+    channels: ["in_app", "toast"],
+    priority: "normal",
   },
   {
     event_key: "user.invited",
@@ -31,12 +52,56 @@ export const DEFAULT_RULES: NotificationRule[] = [
     priority: "normal",
   },
   {
+    event_key: "project.completed",
+    channels: ["in_app", "toast", "email"],
+    priority: "high",
+  },
+  {
     event_key: "security.suspicious_login",
     channels: ["in_app", "email", "toast"],
     priority: "high",
     mandatory: true,
   },
+  {
+    event_key: "contract.deadline.upcoming",
+    channels: ["in_app", "email", "toast"],
+    priority: "high",
+  },
+  {
+    event_key: "contract.deadline.due_today",
+    channels: ["in_app", "email", "toast"],
+    priority: "high",
+    mandatory: true,
+  },
+  {
+    event_key: "contract.deadline.missed",
+    channels: ["in_app", "email", "toast"],
+    priority: "high",
+    mandatory: true,
+  },
+  {
+    event_key: "contract.deadline.counterparty_missed",
+    channels: ["in_app", "toast"],
+    priority: "normal",
+  },
 ];
+
+export const DEFAULT_RULES: NotificationRule[] = persistentArray<NotificationRule>(
+  "notification_rules",
+  () => RULE_SEED.map((r) => ({ ...r, channels: [...r.channels] }))
+);
+
+/** Live DB already has rules; insert any seed keys that were added later. */
+export function ensureNotificationRules() {
+  let added = 0;
+  for (const rule of RULE_SEED) {
+    if (DEFAULT_RULES.some((r) => r.event_key === rule.event_key)) continue;
+    DEFAULT_RULES.push({ ...rule, channels: [...rule.channels] });
+    added += 1;
+  }
+  if (added) touch("notification_rules");
+  return added;
+}
 
 export type UserNotificationPrefs = {
   user_id: string;
@@ -47,7 +112,11 @@ export type UserNotificationPrefs = {
   muted_events: string[];
 };
 
-const prefs = new Map<string, UserNotificationPrefs>();
+const prefs = persistentMap<UserNotificationPrefs>(
+  "user_notification_prefs",
+  () => new Map(),
+  (r) => r.user_id
+);
 
 export function getPrefs(userId: string): UserNotificationPrefs {
   if (!prefs.has(userId)) {
@@ -70,10 +139,15 @@ export function savePrefs(userId: string, patch: Partial<UserNotificationPrefs>)
   return next;
 }
 
+export function deletePrefsForUser(userId: string) {
+  return prefs.delete(userId);
+}
+
 export function resolveChannels(
   eventKey: string,
   userId: string
 ): NotificationRule["channels"] {
+  ensureNotificationRules();
   const rule = DEFAULT_RULES.find((r) => r.event_key === eventKey);
   if (!rule) return ["in_app"];
   const userPrefs = getPrefs(userId);

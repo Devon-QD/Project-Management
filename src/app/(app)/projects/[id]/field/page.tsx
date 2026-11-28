@@ -1,11 +1,16 @@
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { requireProjectOrNotFound } from "@/lib/live/resolve-project";
 
 import { PageHeader } from "@/components/page-header";
+import { PageShell } from "@/components/page-shell";
+import { floatSurfaceClass, densePadClass } from "@/components/ui/card";
 import { ensureDemoSeed } from "@/lib/demo/seed";
 import { requireSession } from "@/modules/auth/actions";
-import { getProject } from "@/modules/projects/store";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+export const fetchCache = "force-no-store";
 
 type Props = { params: Promise<{ id: string }> };
 
@@ -14,29 +19,57 @@ export default async function FieldHubPage({ params }: Props) {
   const session = await requireSession();
   await requirePermissionOrRedirect(session, "field.view");
   const { id } = await params;
-  if (!getProject(id)) notFound();
+  await requireProjectOrNotFound(id);
 
   const links = [
-    { href: `/projects/${id}/field/daily-logs`, label: "Daily logs" },
-    { href: `/projects/${id}/field/photos`, label: "Photos & Site Mode" },
-    { href: `/projects/${id}/field/calendar`, label: "Calendar & look-ahead" },
+    {
+      href: `/projects/${id}/field/daily-logs`,
+      label: "Site diary",
+      hint: "Weather and photos for the day",
+    },
+    {
+      href: `/projects/${id}/field/photos`,
+      label: "Photos",
+      hint: "Camera, GPS, Site Mode",
+    },
+    {
+      href: `/projects/${id}/documents?type=drawing`,
+      label: "Drawing register",
+      hint: "Rev · SUPERSEDED · linked tasks",
+    },
+    {
+      href: `/projects/${id}/field/punch`,
+      label: "Punch",
+      hint: "Open items on the phone",
+    },
+    {
+      href: `/projects/${id}/field/calendar`,
+      label: "Calendar",
+      hint: "Look-ahead",
+    },
   ];
 
   return (
-    <div className="flex flex-col gap-6 p-6">
-      <PageHeader title="Field" description="Logs, photos, and look-ahead." />
-      <ul className="grid gap-3 sm:grid-cols-3">
+    <PageShell>
+      <PageHeader
+        title="Field"
+        description="Diary, photos, punch, and look-ahead."
+      />
+      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" data-testid="field-hub">
         {links.map((l) => (
           <li key={l.href}>
             <Link
               href={l.href}
-              className="hover:bg-muted/40 block rounded-lg border p-4 text-sm font-medium"
+              className={`${floatSurfaceClass} ${densePadClass} hover:bg-muted/40 block text-sm font-medium`}
             >
               {l.label}
+              <span className="text-muted-foreground mt-1 block text-xs font-normal">
+                {l.hint}
+              </span>
             </Link>
           </li>
         ))}
       </ul>
-    </div>
+    </PageShell>
   );
 }

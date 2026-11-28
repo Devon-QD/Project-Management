@@ -1,12 +1,17 @@
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
-import { notFound } from "next/navigation";
+import { requireProjectOrNotFound } from "@/lib/live/resolve-project";
+import { canWriteProject } from "@/lib/permissions/project-acl";
 
 import { PageHeader } from "@/components/page-header";
+import { PageShell } from "@/components/page-shell";
 import { ensureDemoSeed } from "@/lib/demo/seed";
 import { requireSession } from "@/modules/auth/actions";
 import { listPhotosAction } from "@/modules/field/actions";
+import { FieldSiteNav } from "@/modules/field/field-site-nav";
 import { PhotosClient } from "@/modules/field/photos-client";
-import { getProject } from "@/modules/projects/store";
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+export const fetchCache = "force-no-store";
 
 type Props = { params: Promise<{ id: string }> };
 
@@ -15,11 +20,11 @@ export default async function PhotosPage({ params }: Props) {
   const session = await requireSession();
   await requirePermissionOrRedirect(session, "field.view");
   const { id } = await params;
-  if (!getProject(id)) notFound();
+  await requireProjectOrNotFound(id);
   const photos = await listPhotosAction(id);
 
   return (
-    <div className="flex flex-col gap-6 p-6">
+    <PageShell>
       <PageHeader
         title="Photos · Site Mode"
         description="Captures with optional GPS (stubbed locally)."
@@ -27,9 +32,10 @@ export default async function PhotosPage({ params }: Props) {
       <PhotosClient
         projectId={id}
         initial={photos}
-        canEdit={session.role_name !== "Viewer"}
+        canEdit={canWriteProject(session, id) && session.role_name !== "Viewer"}
         siteMode
       />
-    </div>
+      <FieldSiteNav projectId={id} active="photos" />
+    </PageShell>
   );
 }

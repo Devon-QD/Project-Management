@@ -6,6 +6,7 @@ import { queueEmail } from "@/lib/email/send";
 import { listLocalUsers } from "@/lib/auth/local-users";
 import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
+import { processMentions } from "@/modules/mentions/service";
 import {
   createAnnouncement,
   listAnnouncements,
@@ -38,6 +39,14 @@ export async function createAnnouncementAction(formData: FormData) {
     org_id: session.org_id,
     created_by: session.sub,
     ...parsed.data,
+  });
+  await processMentions({
+    session,
+    source_type: "announcement",
+    source_id: row.id,
+    source_label: row.title,
+    text: row.body,
+    project_id: null,
   });
   return { ok: true as const, row };
 }

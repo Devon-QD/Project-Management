@@ -1,17 +1,23 @@
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
-import { notFound } from "next/navigation";
+import { requireProjectOrNotFound } from "@/lib/live/resolve-project";
 
+import { KpiTile } from "@/components/kpi-tile";
 import { PageHeader } from "@/components/page-header";
-import { formatMoney } from "@/lib/format";
-import { computeEvm, estimateEv, estimatePv } from "@/lib/evm";
-import { projectKpis } from "@/lib/dashboard/kpis";
+import { PageShell } from "@/components/page-shell";
+import { formatIsoDate, formatMoney } from "@/lib/format";
+import { hasPermission } from "@/lib/permissions/check";
+import { projectEvm } from "@/modules/budget/evm";
 import { ensureDemoSeed } from "@/lib/demo/seed";
 import { requireSession } from "@/modules/auth/actions";
-import { projectBudgetTotals } from "@/modules/budget/store";
 import { listCostEntries } from "@/modules/budget/cost-entries";
-import { getProject } from "@/modules/projects/store";
-import { listTasks } from "@/modules/tasks/store";
+import { CostEntriesTable } from "@/modules/budget/cost-entries-table";
+import { costEntryDeleteBlock } from "@/modules/budget/line-guards";
+import { listCostCodes } from "@/modules/budget/store";
 import { AddCostEntryForm } from "@/modules/budget/add-cost-entry-form";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+export const fetchCache = "force-no-store";
 
 type Props = { params: Promise<{ id: string }> };
 
@@ -20,77 +26,62 @@ export default async function ProjectCostPage({ params }: Props) {
   const session = await requireSession();
   await requirePermissionOrRedirect(session, "budget.view");
   const { id } = await params;
-  if (!getProject(id)) notFound();
+  await requireProjectOrNotFound(id);
 
-  const totals = projectBudgetTotals(id);
-  const tasks = listTasks(id);
-  const kpis = projectKpis(tasks);
-  const evm = computeEvm({
-    bac: totals.revised,
-    pv: estimatePv(totals.revised, 0.35),
-    ev: estimateEv(totals.revised, kpis.pctComplete),
-    ac: totals.actual,
-  });
+  const evm = projectEvm(id);
   const entries = listCostEntries(id);
+  const codes = listCostCodes().map((c) => ({
+    id: c.id,
+    code: c.code,
+    name: c.name,
+  }));
+  const canEdit = hasPermission(session, "budget.edit", { projectId: id });
 
   return (
-    <div className="flex flex-col gap-6 p-6">
+    <PageShell>
       <PageHeader
         title="Cost & EVM"
-        description="Cost entries, forecast and earned value (TT$)."
+        description="Posted cost entries are the only source of actual on the budget. Each entry needs a cost code. Earned value in TT$."
       />
-      <div className="grid gap-3 sm:grid-cols-4">
-        <Stat label="CPI" value={evm.cpi.toFixed(2)} />
-        <Stat label="SPI" value={evm.spi.toFixed(2)} />
-        <Stat label="EAC" value={formatMoney(evm.eac)} />
-        <Stat label="VAC" value={formatMoney(evm.vac)} />
+      <p className="text-muted-foreground text-xs">
+        As of {formatIsoDate(evm.asOf)}: PV = BAC × {evm.plannedPct.toFixed(1)}%
+        planned (
+        {evm.baselineName
+          ? `baseline “${evm.baselineName}”`
+          : "current task dates; no baseline saved"}
+        ), EV = BAC × {evm.earnedPct.toFixed(1)}% complete (duration-weighted),
+        AC = posted cost entries.
+      </p>
+      <div className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <KpiTile label="CPI" value={evm.cpi.toFixed(2)} />
+        <KpiTile label="SPI" value={evm.spi.toFixed(2)} />
+        <KpiTile label="EAC" value={formatMoney(evm.eac)} />
+        <KpiTile label="VAC" value={formatMoney(evm.vac)} />
       </div>
-      <div className="grid gap-3 sm:grid-cols-4 text-sm">
-        <Stat label="BAC" value={formatMoney(evm.bac)} />
-        <Stat label="PV" value={formatMoney(evm.pv)} />
-        <Stat label="EV" value={formatMoney(evm.ev)} />
-        <Stat label="AC" value={formatMoney(evm.ac)} />
+      <div className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <KpiTile label="BAC" value={formatMoney(evm.bac)} />
+        <KpiTile label="PV" value={formatMoney(evm.pv)} />
+        <KpiTile label="EV" value={formatMoney(evm.ev)} />
+        <KpiTile label="AC" value={formatMoney(evm.ac)} />
       </div>
 
-      {session.role_name !== "Viewer" ? (
-        <AddCostEntryForm projectId={id} />
-      ) : null}
+      {canEdit ? <AddCostEntryForm projectId={id} codes={codes} /> : null}
 
-      <table className="w-full text-left text-sm">
-        <thead>
-          <tr className="border-b">
-            <th className="py-2">Date</th>
-            <th className="py-2">Description</th>
-            <th className="py-2">Amount</th>
-          </tr>
-        </thead>
-        <tbody>
-          {entries.length === 0 ? (
-            <tr>
-              <td colSpan={3} className="text-muted-foreground py-4">
-                No cost entries yet.
-              </td>
-            </tr>
-          ) : (
-            entries.map((e) => (
-              <tr key={e.id} className="border-b">
-                <td className="py-2">{e.entry_date}</td>
-                <td className="py-2">{e.description}</td>
-                <td className="py-2">{formatMoney(e.amount_base)}</td>
-              </tr>
-            ))
-          )}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg border p-3">
-      <div className="text-muted-foreground text-xs">{label}</div>
-      <div className="font-heading text-xl font-bold">{value}</div>
-    </div>
+      <CostEntriesTable
+        projectId={id}
+        entries={entries.map((e) => ({
+          id: e.id,
+          entry_date: e.entry_date,
+          description: e.description,
+          cost_code_id: e.cost_code_id,
+          amount_base: e.amount_base,
+          po_id: e.po_id,
+          deleteBlock: costEntryDeleteBlock(e),
+          updated_at: e.updated_at ?? null,
+        }))}
+        codes={codes}
+        canEdit={canEdit}
+      />
+    </PageShell>
   );
 }

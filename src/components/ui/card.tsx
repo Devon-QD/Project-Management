@@ -27,8 +27,18 @@ export const floatHoverClass =
 export const floatSurfaceClass =
   "panel-float rounded-none border border-border bg-card/90 shadow-[0_1px_2px_rgba(24,24,27,0.06),0_8px_24px_rgba(24,24,27,0.08)] backdrop-blur-[20px]";
 
-/** Dense Monday-style padding — tags sibling `.panel-dense` when present. */
+/**
+ * Dense Monday-style padding — tags sibling `.panel-dense` (globals.css
+ * components layer) and repeats p-3 / sm:p-4 so Tailwind scan stays complete.
+ */
 export const densePadClass = "panel-dense p-3 sm:p-4";
+
+/**
+ * Footer / action row for Save (and similar) inside a float panel.
+ * Spacing lives on `.form-actions` in globals.css so marker-only markup
+ * and TSX callers share one rhythm — button is not flush to the card edge.
+ */
+export const formActionsClass = "form-actions";
 
 /** Recessed board lane — tags sibling `.surface-mica` when present. */
 export const micaLaneClass =
@@ -69,7 +79,10 @@ export function Card({
   );
 }
 
-export function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
+export function CardHeader({
+  className,
+  ...props
+}: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="card-header"
@@ -109,7 +122,19 @@ export function CardContent({
   className,
   ...props
 }: React.ComponentProps<"div">) {
+  return <div data-slot="card-content" className={cn(className)} {...props} />;
+}
+
+/** Save / action row — same spacing as `.form-actions` on settings panels. */
+export function CardFooter({
+  className,
+  ...props
+}: React.ComponentProps<"div">) {
   return (
-    <div data-slot="card-content" className={cn(className)} {...props} />
+    <div
+      data-slot="card-footer"
+      className={cn(formActionsClass, className)}
+      {...props}
+    />
   );
 }

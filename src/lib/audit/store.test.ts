@@ -203,4 +203,26 @@ describe("audit store", () => {
       listAuditLogs(org, 50, "changes").every((r) => r.action !== "logout")
     ).toBe(true);
   });
+
+  it("stores session_id on auth events when provided", () => {
+    const row = appendAuthEvent({
+      org_id: "org-sid",
+      event_type: "login_success",
+      user_id: "u1",
+      email_attempted: "a@test.local",
+      ip: "1.1.1.1",
+      city: null,
+      region: null,
+      country: null,
+      user_agent: "Chrome",
+      new_device: false,
+      new_country: false,
+      suspicious: false,
+      suspicious_reason: null,
+      failure_reason: null,
+      request_id: null,
+      session_id: "sid-abc",
+    });
+    expect(row.session_id).toBe("sid-abc");
+  });
 });

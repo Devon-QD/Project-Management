@@ -1,3 +1,4 @@
+import { resolveEmailSecret } from "@/lib/email/store";
 import type { EmailMessage, EmailSettings } from "@/lib/email/types";
 
 export type ProviderResult = {
@@ -28,9 +29,9 @@ export async function sendViaProvider(
   }
 
   if (provider === "resend") {
-    const key = process.env.RESEND_API_KEY;
+    const key = resolveEmailSecret(settings.org_id, "resend_api_key");
     if (!key) {
-      return { ok: false, provider: "resend", error: "RESEND_API_KEY missing" };
+      return { ok: false, provider: "resend", error: "Resend API key not set" };
     }
     try {
       const res = await fetch("https://api.resend.com/emails", {
@@ -76,7 +77,7 @@ export async function sendViaProvider(
       auth: settings.smtp_username
         ? {
             user: settings.smtp_username,
-            pass: process.env.EMAIL_SMTP_PASSWORD ?? "",
+            pass: resolveEmailSecret(settings.org_id, "smtp_password") ?? "",
           }
         : undefined,
     });

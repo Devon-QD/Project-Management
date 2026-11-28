@@ -40,16 +40,19 @@ try {
 
   await loginAdmin();
   await page.goto(`${BASE}/admin/users`, { waitUntil: "networkidle" });
-  const row = page.locator("tr", { hasText: "viewer@pm-tu.local" });
+  const row = page.getByTestId("user-row-viewer@pm-tu.local");
   await row.waitFor({ timeout: 10000 });
+  await row.click();
+  const panel = page.getByTestId("users-edit-panel");
+  await panel.waitFor({ timeout: 5000 });
   out.steps.push({
     s: "row_before",
     text: (await row.innerText()).slice(0, 120),
   });
 
-  await row.getByRole("button", { name: "Edit name", exact: true }).click();
-  await row.getByLabel(/Edit name for viewer@pm-tu.local/i).fill(NEW_NAME);
-  await row.getByRole("button", { name: /^Save$/i }).click();
+  await panel.getByRole("button", { name: "Edit name", exact: true }).click();
+  await panel.getByLabel(/Edit name for viewer@pm-tu.local/i).fill(NEW_NAME);
+  await panel.getByRole("button", { name: /^Save$/i }).click();
   await page.getByText(/Name updated/i).waitFor({ timeout: 10000 });
   out.steps.push({
     s: "row_after",
@@ -57,7 +60,7 @@ try {
     text: (await row.innerText()).slice(0, 160),
   });
 
-  await row.getByRole("button", { name: "Set password", exact: true }).click();
+  await panel.getByRole("button", { name: "Set password", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.waitFor({ timeout: 5000 });
   await dialog.getByLabel(/^New password$/i).fill(CUSTOM_PASS);

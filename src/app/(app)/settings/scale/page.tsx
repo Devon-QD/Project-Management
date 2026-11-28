@@ -1,21 +1,35 @@
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { PageHeader } from "@/components/page-header";
+import { PageShell } from "@/components/page-shell";
 import { requireSession } from "@/modules/auth/actions";
 import { scaleBundleAction } from "@/modules/scale/actions";
 import { ScaleClient } from "@/modules/scale/scale-client";
+import { listCompanies } from "@/modules/directory/store";
+import { filterVisibleProjects } from "@/lib/permissions/project-acl";
+import { listProjects } from "@/modules/projects/store";
 
-export default async function ScaleSettingsPage() {
+type Props = { searchParams: Promise<{ project?: string }> };
+
+export default async function ScaleSettingsPage({ searchParams }: Props) {
   const session = await requireSession();
   await requirePermissionOrRedirect(session, "projects.view", "/settings");
-  const data = await scaleBundleAction();
+  const { project } = await searchParams;
+  const data = await scaleBundleAction(project);
+  const projects = filterVisibleProjects(
+    session,
+    listProjects().filter((p) => p.org_id === session.org_id)
+  ).map((p) => ({ id: p.id, name: p.name, code: p.code }));
+  const companies = listCompanies()
+    .filter((c) => c.org_id === session.org_id)
+    .map((c) => ({ id: c.id, name: c.name }));
 
   return (
-    <div className="flex flex-col gap-6 p-6">
+    <PageShell>
       <PageHeader
         title="Scale & integrate"
         description="PWA, imports, calendar, accounting, custom reports, compliance, safety, payment apps, FX feed, API & webhooks."
       />
-      <ScaleClient initial={data} role={session.role_name} />
-    </div>
+      <ScaleClient key={data.projectId} initial={data} role={session.role_name} projects={projects} companies={companies} />
+    </PageShell>
   );
 }

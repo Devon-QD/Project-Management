@@ -10,6 +10,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
+import type { ReactNode } from "react";
+
 type ConfirmDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -20,6 +22,7 @@ type ConfirmDialogProps = {
   destructive?: boolean;
   onConfirm: () => void;
   loading?: boolean;
+  children?: ReactNode;
 };
 
 export function ConfirmDialog({
@@ -32,17 +35,19 @@ export function ConfirmDialog({
   destructive,
   onConfirm,
   loading,
+  children,
 }: ConfirmDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="rounded-none sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="font-heading">{title}</DialogTitle>
           {description ? (
             <DialogDescription>{description}</DialogDescription>
           ) : null}
         </DialogHeader>
-        <DialogFooter className="gap-2 sm:justify-end">
+        {children}
+        <DialogFooter className="gap-2 rounded-none sm:justify-end">
           <Button
             type="button"
             variant="outline"

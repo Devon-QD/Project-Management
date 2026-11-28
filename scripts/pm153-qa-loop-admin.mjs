@@ -159,30 +159,33 @@ try {
   };
   await page.goto(`${BASE}/admin/users`, { waitUntil: "networkidle" });
   users.broke = await broke(page);
-  const row = page.locator("tr", { hasText: "viewer@pm-tu.local" });
+  const row = page.getByTestId("user-row-viewer@pm-tu.local");
   await row.waitFor({ timeout: 10000 });
+  await row.click();
+  const panel = page.getByTestId("users-edit-panel");
+  await panel.waitFor({ timeout: 5000 });
   users.editNameVisible =
-    (await row.getByRole("button", { name: "Edit name", exact: true }).count()) >
+    (await panel.getByRole("button", { name: "Edit name", exact: true }).count()) >
     0;
   users.setPasswordVisible =
-    (await row
+    (await panel
       .getByRole("button", { name: "Set password", exact: true })
       .count()) > 0;
   users.resetPasswordVisible =
-    (await row
+    (await panel
       .getByRole("button", { name: "Reset password", exact: true })
       .count()) > 0;
 
   if (users.editNameVisible) {
-    await row.getByRole("button", { name: "Edit name", exact: true }).click();
-    const nameInput = row.getByLabel(/Edit name for viewer@pm-tu.local/i);
+    await panel.getByRole("button", { name: "Edit name", exact: true }).click();
+    const nameInput = panel.getByLabel(/Edit name for viewer@pm-tu.local/i);
     await nameInput.fill(NEW_NAME);
-    await row.getByRole("button", { name: /^Save$/i }).click();
+    await panel.getByRole("button", { name: /^Save$/i }).click();
     await page.getByText(/Name updated/i).waitFor({ timeout: 10000 });
     users.nameSaved = (await row.innerText()).includes(NEW_NAME);
   }
 
-  const roleSelect = row.locator("select").first();
+  const roleSelect = panel.locator("select").first();
   if (await roleSelect.count()) {
     const before = await roleSelect.inputValue().catch(() => null);
     const options = await roleSelect.locator("option").evaluateAll((os) =>
@@ -247,8 +250,10 @@ try {
   await context.clearCookies();
   await loginAdmin(page);
   await page.goto(`${BASE}/admin/users`, { waitUntil: "networkidle" });
-  const row2 = page.locator("tr", { hasText: "viewer@pm-tu.local" });
-  await row2
+  const row2 = page.getByTestId("user-row-viewer@pm-tu.local");
+  await row2.click();
+  const panel2 = page.getByTestId("users-edit-panel");
+  await panel2
     .getByRole("button", { name: "Reset password", exact: true })
     .click();
   const confirm = page

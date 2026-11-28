@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, MinusCircle, XCircle } from "lucide-react";
 
 import { HEALTH, type HealthKey } from "@/lib/design-tokens";
 import { cn } from "@/lib/utils";
@@ -7,12 +7,14 @@ const ICONS = {
   on_track: CheckCircle2,
   at_risk: AlertTriangle,
   delayed: XCircle,
+  no_data: MinusCircle,
 } as const;
 
 const TEXT_CLASS: Record<HealthKey, string> = {
   on_track: "text-health-on-track",
   at_risk: "text-health-at-risk",
   delayed: "text-health-delayed",
+  no_data: "text-muted-foreground",
 };
 
 type HealthBadgeProps = {

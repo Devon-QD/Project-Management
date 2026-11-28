@@ -13,3 +13,4 @@ alwaysApply: true
 - Optimistic updates for user edits; lazy-load heavy libraries; respect §7 performance budgets.
 - Notifications only via the notification engine (never send email directly from UI code).
 - After each step: list files changed, assumptions, and how to test.
+- Standing rule for this slice: every new signal must appear system-wide on every live surface that already shows that entity, and in generated reports when the signal is relevant. One source of truth — never copied rows. At-risk reads `task.at_risk` on project Schedule, Masters Gantt, My Work, and generated reports. Interface links live in `master_interface_links` (not copied tasks); master Gantt CPM overlay + generated reports read that table. Outline WBS is `task.wbs_code` on Tasks, Gantt, Masters, and generated reports; auto-assign on create/subtask (default on), recompute on reparent when auto, import keeps file codes.

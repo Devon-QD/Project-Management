@@ -4,9 +4,11 @@ import { z } from "zod";
 
 import { requirePermission } from "@/lib/permissions/check";
 import {
+  emailSecretSource,
   getEmailSettings,
   listEmailMessages,
   updateEmailSettings,
+  type EmailSecretSource,
 } from "@/lib/email/store";
 import { processEmailMessage, queueEmail } from "@/lib/email/send";
 import { renderTestEmail } from "@/lib/email/templates";
@@ -24,7 +26,27 @@ const settingsSchema = z.object({
   smtp_password: z.string().optional(),
   resend_api_key: z.string().optional(),
   enabled: z.boolean().optional(),
+  clear_smtp_password: z.boolean().optional(),
+  clear_resend_api_key: z.boolean().optional(),
 });
+
+export type EmailSecretStatus = {
+  smtp_password: EmailSecretSource;
+  resend_api_key: EmailSecretSource;
+};
+
+function secretStatus(orgId: string): EmailSecretStatus {
+  return {
+    smtp_password: emailSecretSource(orgId, "smtp_password"),
+    resend_api_key: emailSecretSource(orgId, "resend_api_key"),
+  };
+}
+
+export async function getEmailSecretStatusAction() {
+  const session = await requireSession();
+  await requirePermission(session, "email_settings.manage");
+  return secretStatus(session.org_id);
+}
 
 export async function getEmailSettingsAction() {
   const session = await requireSession();
@@ -47,6 +69,8 @@ export async function saveEmailSettingsAction(formData: FormData) {
     smtp_password: String(formData.get("smtp_password") ?? ""),
     resend_api_key: String(formData.get("resend_api_key") ?? ""),
     enabled: formData.get("enabled") === "on",
+    clear_smtp_password: formData.get("clear_smtp_password") === "on",
+    clear_resend_api_key: formData.get("clear_resend_api_key") === "on",
   };
 
   const parsed = settingsSchema.safeParse(raw);
@@ -66,7 +90,9 @@ export async function saveEmailSettingsAction(formData: FormData) {
     smtp_password: data.smtp_password || undefined,
     resend_api_key: data.resend_api_key || undefined,
     enabled: data.enabled ?? true,
-  });
+    clear_smtp_password: data.clear_smtp_password,
+    clear_resend_api_key: data.clear_resend_api_key,
+  }, session.full_name);
 
   await logAudit({
     session,
@@ -78,10 +104,12 @@ export async function saveEmailSettingsAction(formData: FormData) {
       provider: settings.provider,
       from_email: settings.from_email,
       enabled: settings.enabled,
+      smtp_password_set: settings.has_smtp_password,
+      resend_api_key_set: settings.has_resend_api_key,
     },
   });
 
-  return { ok: true as const, settings };
+  return { ok: true as const, settings, secrets: secretStatus(session.org_id) };
 }
 
 export async function sendTestEmailAction(toEmail: string) {

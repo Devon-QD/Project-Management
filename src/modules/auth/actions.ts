@@ -8,52 +8,77 @@ import { logAuthEvent, logAudit } from "@/lib/audit/log";
 import {
   DEFAULT_AUTH_POLICY,
   SESSION_COOKIE,
-  isLockoutEnabled,
+  SIGNED_OUT_PATH,
+  sessionCookieOptions,
 } from "@/lib/auth/constants";
+import { authenticateLocalLogin } from "@/lib/auth/local-login";
 import {
-  clearAllLocalLockouts,
   getLocalUser,
   hashPassword,
   isLocalAuthMode,
   saveLocalUser,
-  unlockLocalUser,
 } from "@/lib/auth/local-users";
 import {
-  newSessionId,
   signSession,
   verifySession,
   type SessionPayload,
 } from "@/lib/auth/session";
+import {
+  listUserSessions,
+  revokeUserSession,
+  touchSession,
+} from "@/lib/auth/user-sessions";
+import { LOGIN_SQL_KEYS } from "@/lib/auth/local-login";
+import { trackRequestForPersistence } from "@/lib/persistence/request";
+import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
 import { extractClientIp, extractUserAgent } from "@/lib/request-context";
+import {
+  isLocalMfaBypassEnabled,
+  LOCAL_MFA_FALLBACK_CODE,
+  verifyTotp,
+} from "@/lib/auth/totp";
+import { portalHomeForEmail } from "@/lib/auth/portal-home";
 
 export type AuthResult =
-  | { ok: true; mfaRequired?: boolean }
+  | { ok: true; mfaRequired?: boolean; next?: string }
   | { ok: false; error: string };
-
-function sessionCookieSecure() {
-  // next start sets NODE_ENV=production; local AUTH_MODE still serves plain HTTP
-  // (127.0.0.1 / localhost). Secure cookies there are fragile across hosts.
-  if ((process.env.AUTH_MODE ?? "local") === "local") return false;
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "";
-  if (appUrl.startsWith("https://")) return true;
-  return process.env.NODE_ENV === "production";
-}
 
 async function setSessionCookie(payload: SessionPayload) {
   const jar = await cookies();
-  jar.set(SESSION_COOKIE, await signSession(payload), {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: sessionCookieSecure(),
-    path: "/",
-    expires: new Date(payload.exp * 1000),
-  });
+  jar.set(SESSION_COOKIE, await signSession(payload), sessionCookieOptions(payload.exp));
 }
 
+/** Signed cookie whose server-side session row was revoked. */
+const readSession = cache(
+  async (): Promise<{ session: SessionPayload | null; revoked: boolean }> => {
+    const jar = await cookies();
+    const verified = await verifySession(jar.get(SESSION_COOKIE)?.value);
+    let session = verified;
+    let revoked = false;
+    if (verified) {
+      let ip: string | null = null;
+      let ua: string | null = null;
+      try {
+        const h = await headers();
+        ip = extractClientIp(h);
+        ua = extractUserAgent(h);
+      } catch {
+        // no request headers (e.g. build-time render)
+      }
+      if (!touchSession(verified, { ip, user_agent: ua })) {
+        session = null;
+        revoked = true;
+      }
+    }
+    await trackRequestForPersistence(session);
+    return { session, revoked };
+  }
+);
+
 export const getSession = cache(async (): Promise<SessionPayload | null> => {
-  const jar = await cookies();
-  return verifySession(jar.get(SESSION_COOKIE)?.value);
+  return (await readSession()).session;
 });
+
 
 /**
  * When an admin renames the signed-in user, refresh the session cookie so the
@@ -79,160 +104,37 @@ export async function syncSessionFullName(
 }
 
 export async function requireSession(): Promise<SessionPayload> {
-  const session = await getSession();
+  const { session, revoked } = await readSession();
+  if (revoked) redirect(SIGNED_OUT_PATH);
   if (!session) redirect("/login");
   if (session.mfa_required && !session.mfa_ok) redirect("/login/mfa");
   return session;
 }
 
 export async function loginAction(formData: FormData): Promise<AuthResult> {
-  const email = String(formData.get("email") ?? "")
-    .trim()
-    .toLowerCase();
-  const password = String(formData.get("password") ?? "");
-  const remember = formData.get("remember") === "on";
   const headerMap = await headers();
-  const ip = extractClientIp(headerMap);
-  const ua = extractUserAgent(headerMap);
-
-  if (!email || !password) {
-    return { ok: false, error: "Enter email and password." };
-  }
-  // Do not enforce password_min_length on login — that rule is for create/reset.
-  // Seeded accounts (e.g. d3serv@outlook.com / Password1) must still authenticate.
-
-  if (!isLocalAuthMode()) {
-    return {
-      ok: false,
-      error:
-        "Supabase auth is not configured in this environment. Set AUTH_MODE=local or start Supabase.",
-    };
-  }
-
-  // Local demo: wipe every lockout before auth so no leftover state can block.
-  clearAllLocalLockouts();
-
-  const user = getLocalUser(email);
-  if (!user) {
-    await logAuthEvent({
-      event_type: "login_failed",
-      email_attempted: email,
-      ip,
-      user_agent: ua,
-      failure_reason: "unknown_user",
-    });
-    return { ok: false, error: "Invalid email or password." };
-  }
-
-  // Never treat "locked" status as a hard block in local mode.
-  unlockLocalUser(user.email);
-
-  if (user.status === "deactivated") {
-    await logAuthEvent({
-      org_id: user.org_id,
-      event_type: "login_failed",
-      user_id: user.id,
-      email_attempted: email,
-      ip,
-      user_agent: ua,
-      failure_reason: "deactivated",
-    });
-    return { ok: false, error: "This account is deactivated." };
-  }
-
-  // Hard-disabled in local mode via isLockoutEnabled() (runtime AUTH_MODE).
-  if (
-    isLockoutEnabled() &&
-    user.locked_until &&
-    user.locked_until > Date.now()
-  ) {
-    const mins = Math.ceil((user.locked_until - Date.now()) / 60_000);
-    await logAuthEvent({
-      org_id: user.org_id,
-      event_type: "login_failed",
-      user_id: user.id,
-      email_attempted: email,
-      ip,
-      user_agent: ua,
-      failure_reason: "locked",
-    });
-    return {
-      ok: false,
-      error: `Account locked. Try again in ${mins} minute(s).`,
-    };
-  }
-
-  if (user.password_hash !== hashPassword(password)) {
-    if (isLockoutEnabled()) {
-      user.failed_login_count += 1;
-      if (user.failed_login_count >= DEFAULT_AUTH_POLICY.lockout_attempts) {
-        user.status = "locked";
-        user.locked_until =
-          Date.now() + DEFAULT_AUTH_POLICY.lockout_minutes * 60_000;
-        user.failed_login_count = 0;
-        saveLocalUser(user);
-        await logAuthEvent({
-          org_id: user.org_id,
-          event_type: "login_failed",
-          user_id: user.id,
-          email_attempted: email,
-          ip,
-          user_agent: ua,
-          failure_reason: "bad_password_lockout",
-        });
-        return {
-          ok: false,
-          error: `Too many failed attempts. Locked for ${DEFAULT_AUTH_POLICY.lockout_minutes} minutes.`,
-        };
-      }
-      saveLocalUser(user);
-    }
-    await logAuthEvent({
-      org_id: user.org_id,
-      event_type: "login_failed",
-      user_id: user.id,
-      email_attempted: email,
-      ip,
-      user_agent: ua,
-      failure_reason: "bad_password",
-    });
-    return { ok: false, error: "Invalid email or password." };
-  }
-
-  unlockLocalUser(user.email);
-  saveLocalUser(user);
-
-  const now = Math.floor(Date.now() / 1000);
-  const ttlHours = remember ? 24 * 30 : 12;
-  const payload: SessionPayload = {
-    sub: user.id,
-    email: user.email,
-    full_name: user.full_name,
-    org_id: user.org_id,
-    role_id: user.role_id,
-    role_name: user.role_name,
-    status: user.status,
-    mfa_required: user.mfa_required,
-    mfa_ok: !user.mfa_required,
-    sid: newSessionId(),
-    iat: now,
-    exp: now + ttlHours * 3600,
-  };
-
-  await setSessionCookie(payload);
-  await logAuthEvent({
-    org_id: user.org_id,
-    event_type: user.mfa_required ? "login_mfa_pending" : "login_success",
-    user_id: user.id,
-    email_attempted: email,
-    ip,
-    user_agent: ua,
+  const result = await authenticateLocalLogin({
+    email: String(formData.get("email") ?? ""),
+    password: String(formData.get("password") ?? ""),
+    remember: formData.get("remember") === "on",
+    ip: extractClientIp(headerMap),
+    ua: extractUserAgent(headerMap),
+    next: formData.get("next"),
   });
-
-  if (user.mfa_required) {
-    return { ok: true, mfaRequired: true };
+  if (!result.ok) return result;
+  await setSessionCookie(result.payload);
+  if (result.mfaRequired) {
+    return { ok: true, mfaRequired: true, next: result.next };
   }
-  return { ok: true };
+  return { ok: true, next: result.next };
+}
+
+function localMfaAccepted(user: { mfa_secret: string | null } | null, code: string) {
+  if (isLocalMfaBypassEnabled() && code === LOCAL_MFA_FALLBACK_CODE) return true;
+  if (user?.mfa_secret) return verifyTotp(user.mfa_secret, code);
+  // Seeded local accounts have no TOTP secret yet — accept the well-known
+  // fallback so QA (d3serv / Password1 / 123456) still works.
+  return code === LOCAL_MFA_FALLBACK_CODE;
 }
 
 export async function completeMfaAction(formData: FormData): Promise<AuthResult> {
@@ -240,8 +142,10 @@ export async function completeMfaAction(formData: FormData): Promise<AuthResult>
   const session = await getSession();
   if (!session) return { ok: false, error: "Session expired. Sign in again." };
 
+  await reloadSqlCollections(LOGIN_SQL_KEYS, { force: true });
   const headerMap = await headers();
-  if (code !== "123456") {
+  const user = getLocalUser(session.email);
+  if (!localMfaAccepted(user, code)) {
     await logAuthEvent({
       org_id: session.org_id,
       event_type: "mfa_failed",
@@ -250,8 +154,9 @@ export async function completeMfaAction(formData: FormData): Promise<AuthResult>
       ip: extractClientIp(headerMap),
       user_agent: extractUserAgent(headerMap),
       failure_reason: "bad_code",
+      session_id: session.sid,
     });
-    return { ok: false, error: "Invalid code. Use 123456 in local mode." };
+    return { ok: false, error: "Invalid authenticator code." };
   }
 
   await setSessionCookie({ ...session, mfa_ok: true });
@@ -262,8 +167,9 @@ export async function completeMfaAction(formData: FormData): Promise<AuthResult>
     email_attempted: session.email,
     ip: extractClientIp(headerMap),
     user_agent: extractUserAgent(headerMap),
+    session_id: session.sid,
   });
-  return { ok: true };
+  return { ok: true, next: portalHomeForEmail(session.email) ?? "/" };
 }
 
 export async function logoutAction() {
@@ -277,6 +183,7 @@ export async function logoutAction() {
       email_attempted: session.email,
       ip: extractClientIp(headerMap),
       user_agent: extractUserAgent(headerMap),
+      session_id: session.sid,
     });
     await logAudit({
       session,
@@ -286,6 +193,7 @@ export async function logoutAction() {
       entity_id: session.sid,
       entity_label: session.email,
     });
+    revokeUserSession(session.sid, session.full_name, "logout");
   }
   const jar = await cookies();
   jar.delete(SESSION_COOKIE);
@@ -361,6 +269,10 @@ export async function changePasswordAction(
 
   user.password_hash = hashPassword(newPassword);
   saveLocalUser(user);
+  await flushPersistence(null);
+  for (const other of listUserSessions({ orgId: session.org_id, userId: user.id })) {
+    if (other.sid !== session.sid) revokeUserSession(other.sid, session.full_name, "password_change");
+  }
 
   const headerMap = await headers();
   await logAudit({
@@ -378,6 +290,7 @@ export async function changePasswordAction(
     email_attempted: user.email,
     ip: extractClientIp(headerMap),
     user_agent: extractUserAgent(headerMap),
+    session_id: session.sid,
   });
 
   return { status: "success", message: "Your password has been updated." };

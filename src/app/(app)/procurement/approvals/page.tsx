@@ -1,5 +1,6 @@
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { PageHeader } from "@/components/page-header";
+import { PageShell } from "@/components/page-shell";
 import { formatMoney } from "@/lib/format";
 import { requireSession } from "@/modules/auth/actions";
 import { listApprovalsAction } from "@/modules/procurement/actions";
@@ -11,7 +12,7 @@ export default async function ApprovalsPage() {
   const data = await listApprovalsAction();
 
   return (
-    <div className="flex flex-col gap-6 p-6">
+    <PageShell>
       <PageHeader
         title="Approvals"
         description="Amount limits + 48h escalation to Admin."
@@ -34,6 +35,6 @@ export default async function ApprovalsPage() {
         approvals={data.approvals}
         role={session.role_name}
       />
-    </div>
+    </PageShell>
   );
 }

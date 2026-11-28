@@ -1,0 +1,48 @@
+# PM-TU live database — Postgres 16 on this Mac (LAN-reachable via the app, not PGlite).
+# Port 5433 avoids the existing OrbStack `local-postgres` on 5432.
+# Caddy/TLS is OFF until production (compose profile `tls`). Next binds HTTP on host :3000.
+# Start DB: docker compose --env-file .env.postgres up -d postgres
+# Production TLS later: docker compose --env-file .env.postgres --profile tls up -d
+# Data volume: pm-tu-pgdata (never wipe .data/ — that is the PGlite backup source).
+services:
+  postgres:
+    image: postgres:16
+    container_name: pm-tu-postgres
+    restart: unless-stopped
+    env_file:
+      - .env.postgres
+    environment:
+      POSTGRES_USER: pmtu
+      POSTGRES_PASSWORD: ${PM_TU_PG_PASSWORD}
+      POSTGRES_DB: pmtu
+    command: postgres -c max_connections=${PM_TU_PG_MAX_CONNECTIONS:-460}
+    ports:
+      - "5433:5432"
+    volumes:
+      - pm-tu-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pmtu -d pmtu"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+  caddy:
+    image: caddy:2
+    container_name: pm-tu-caddy
+    profiles:
+      - tls
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "443:443"
+      - "80:80"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs/lan.pem:/certs/lan.pem:ro
+      - ./certs/lan-key.pem:/certs/lan-key.pem:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+volumes:
+  pm-tu-pgdata:

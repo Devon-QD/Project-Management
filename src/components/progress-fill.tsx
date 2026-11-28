@@ -6,11 +6,7 @@ import {
 import { cn } from "@/lib/utils";
 
 export type ProgressFillTone =
-  | "default"
-  | "success"
-  | "warning"
-  | "danger"
-  | "info";
+  "default" | "success" | "warning" | "danger" | "info";
 
 type ProgressFillProps = {
   value: number;
@@ -55,10 +51,12 @@ export function ProgressFill({
   label,
 }: ProgressFillProps) {
   const pct = clampPct(value);
+  const barName = label ?? `Progress ${pct}%`;
   const bar = (
     <div
       className={PROGRESS_TRACK_CLASS}
       role="progressbar"
+      aria-label={barName}
       aria-valuenow={pct}
       aria-valuemin={0}
       aria-valuemax={100}
@@ -73,7 +71,7 @@ export function ProgressFill({
   const pctLabel = (
     <span
       className={cn(
-        "text-foreground min-w-[2.75rem] shrink-0 text-right",
+        "text-foreground min-w-0 shrink-0 text-right tabular-nums",
         PROGRESS_LABEL
       )}
     >
@@ -85,7 +83,7 @@ export function ProgressFill({
     return (
       <div
         className={cn(
-          "flex min-w-[7.5rem] max-w-full items-center gap-2.5",
+          "flex max-w-full min-w-0 items-center gap-2.5 overflow-hidden",
           className
         )}
         role="group"
@@ -99,7 +97,10 @@ export function ProgressFill({
 
   return (
     <div
-      className={cn("flex min-w-[6.5rem] max-w-full flex-col gap-1.5", className)}
+      className={cn(
+        "flex max-w-full min-w-0 flex-col gap-1.5 overflow-hidden",
+        className
+      )}
       role="group"
       aria-label={label ?? `Progress ${pct}%`}
     >
@@ -128,13 +129,7 @@ export function ProgressFill({
 /** Map project/task health keys to ProgressFill tone. */
 export function healthTone(
   health:
-    | "green"
-    | "amber"
-    | "red"
-    | "on_track"
-    | "at_risk"
-    | "delayed"
-    | string
+    "green" | "amber" | "red" | "on_track" | "at_risk" | "delayed" | string
 ): ProgressFillTone {
   if (health === "green" || health === "on_track") return "success";
   if (health === "amber" || health === "at_risk") return "warning";
@@ -142,12 +137,13 @@ export function healthTone(
   return "default";
 }
 
-/** Map KPI RAG keys to HealthBadge token keys. */
+/** Map KPI RAG keys to HealthBadge token keys ("na" = no tasks to rate). */
 export function kpiHealthToKey(
-  health: "green" | "amber" | "red" | string
-): "on_track" | "at_risk" | "delayed" {
+  health: "green" | "amber" | "red" | "na" | string
+): "on_track" | "at_risk" | "delayed" | "no_data" {
   if (health === "green" || health === "on_track") return "on_track";
   if (health === "amber" || health === "at_risk") return "at_risk";
+  if (health === "na" || health === "no_data") return "no_data";
   return "delayed";
 }
 

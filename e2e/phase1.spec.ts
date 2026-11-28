@@ -44,7 +44,10 @@ test.describe("Phase 1 Done when (local)", () => {
     await page.goto("/projects");
     await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
     await page.getByRole("link", { name: /Chaguaramas Jetty/i }).click();
-    await page.getByRole("link", { name: "Tasks" }).click();
+    await page
+      .getByRole("navigation", { name: "Project" })
+      .getByRole("link", { name: "Tasks", exact: true })
+      .click();
     await expect(page.getByText(/Mobilisation|Strip-out/i).first()).toBeVisible();
   });
 

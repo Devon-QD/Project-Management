@@ -1,14 +1,23 @@
-import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
-import Link from "next/link";
-
 import { PageHeader } from "@/components/page-header";
-import { formatMoney } from "@/lib/format";
+import { PageShell } from "@/components/page-shell";
+import { hasPermission } from "@/lib/permissions/check";
+import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { requireSession } from "@/modules/auth/actions";
 import {
   listPOsAction,
   procurementMetaAction,
 } from "@/modules/procurement/actions";
-import { CreatePOForm } from "@/modules/procurement/create-po-form";
+import type { PurchaseOrderRow } from "@/modules/procurement/list-types";
+import {
+  poDeleteBlockReason,
+  poUpdateBlockReason,
+} from "@/modules/procurement/po-guards";
+import { isOpenPurchaseOrder } from "@/modules/projects/complete";
+import { getProject } from "@/modules/projects/store";
+import { PurchaseOrdersClient } from "@/modules/procurement/purchase-orders-client";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 export default async function PurchaseOrdersPage() {
   const session = await requireSession();
@@ -17,51 +26,55 @@ export default async function PurchaseOrdersPage() {
     listPOsAction(),
     procurementMetaAction(),
   ]);
+  const canCreate = hasPermission(session, "procurement.create");
+  const canEdit =
+    hasPermission(session, "procurement.edit") || canCreate;
+  const canDelete =
+    hasPermission(session, "procurement.delete") || canCreate;
+  const rows: PurchaseOrderRow[] = orders.map((po) => ({
+    id: po.id,
+    number: po.number,
+    project_id: po.project_id,
+    supplier_id: po.supplier_id,
+    supplier_name: po.supplier?.name ?? po.supplier_name ?? "—",
+    status: po.status,
+    currency: po.currency,
+    fx_rate: po.fx_rate,
+    total: po.total,
+    total_base: po.total_base,
+    expected_delivery: po.expected_delivery,
+    task_ids: po.task_ids,
+    pr_id: po.pr_id,
+    lines: po.lines,
+    deleteBlock: poDeleteBlockReason(po.id),
+    updateBlock: poUpdateBlockReason(po.id),
+    closeOut:
+      getProject(po.project_id)?.status === "completed" &&
+      isOpenPurchaseOrder(po),
+    updated_at: po.updated_at ?? null,
+  }));
 
   return (
-    <div className="flex flex-col gap-6 p-6">
+    <PageShell>
       <PageHeader
         title="Purchase orders"
-        description="Multi-currency POs with locked FX and linked tasks."
+        description="Approved, sent, and received PO lines are the only source of committed on the budget. Select a row to edit. Committed POs cannot be deleted."
       />
-      {session.role_name !== "Viewer" ? (
-        <CreatePOForm
-          suppliers={meta.suppliers}
-          codes={meta.codes}
-          tasks={meta.tasks}
-        />
-      ) : null}
-      <table className="w-full text-left text-sm">
-        <thead>
-          <tr className="border-b">
-            <th className="py-2 pr-3">PO</th>
-            <th className="py-2 pr-3">Supplier</th>
-            <th className="py-2 pr-3">Status</th>
-            <th className="py-2 pr-3">Currency</th>
-            <th className="py-2 pr-3">TT$</th>
-          </tr>
-        </thead>
-        <tbody>
-          {orders.map((po) => (
-            <tr key={po.id} className="border-b">
-              <td className="py-2 pr-3">
-                <Link
-                  href={`/procurement/orders/${po.id}`}
-                  className="font-mono text-xs hover:underline"
-                >
-                  {po.number}
-                </Link>
-              </td>
-              <td className="py-2 pr-3">{po.supplier?.name ?? "—"}</td>
-              <td className="py-2 pr-3">{po.status}</td>
-              <td className="py-2 pr-3">
-                {po.currency} {po.total.toFixed(2)} @ {po.fx_rate}
-              </td>
-              <td className="py-2 pr-3">{formatMoney(po.total_base)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+      <PurchaseOrdersClient
+        initialOrders={rows}
+        suppliers={meta.suppliers.map((s) => ({ id: s.id, name: s.name }))}
+        codes={meta.codes.map((c) => ({
+          id: c.id,
+          code: c.code,
+          name: c.name,
+        }))}
+        tasks={meta.tasks}
+        projects={meta.projects}
+        defaultProjectId={meta.defaultProjectId}
+        canCreate={canCreate}
+        canEdit={canEdit}
+        canDelete={canDelete}
+      />
+    </PageShell>
   );
 }

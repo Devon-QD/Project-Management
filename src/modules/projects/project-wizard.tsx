@@ -6,11 +6,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { createProjectAction } from "@/modules/projects/actions";
+import { ProjectSiteFields } from "@/modules/projects/project-site-fields";
 import { BLANK_TEMPLATE_ID } from "@/modules/projects/template-ids";
-import type {
-  CustomFieldDef,
-  ProjectTemplate,
-} from "@/modules/projects/store";
+import type { CustomFieldDef, ProjectTemplate } from "@/modules/projects/store";
 
 type Client = { id: string; name: string };
 
@@ -127,10 +125,7 @@ export function ProjectWizard({ templates, fieldDefs, clients }: Props) {
             </label>
           ))}
         </div>
-        <Button
-          type="button"
-          onClick={(e) => goToStep2(e.currentTarget.form!)}
-        >
+        <Button type="button" onClick={(e) => goToStep2(e.currentTarget.form!)}>
           Continue
         </Button>
       </div>
@@ -160,6 +155,22 @@ export function ProjectWizard({ templates, fieldDefs, clients }: Props) {
             ))}
           </select>
         </div>
+        <label className="flex cursor-pointer items-start gap-2 rounded-md border p-3 text-sm">
+          <input
+            type="checkbox"
+            name="procurement_enabled"
+            value="on"
+            defaultChecked
+            className="accent-primary mt-0.5 size-4"
+          />
+          <span>
+            <span className="font-medium">Enable procurement module</span>
+            <span className="text-muted-foreground mt-0.5 block text-xs">
+              Uncheck to hide procurement for this project. You can turn it on
+              later under Project → Settings.
+            </span>
+          </span>
+        </label>
         <div className="grid gap-2 sm:grid-cols-2">
           <div className={fieldClass}>
             <Label htmlFor="start_date">Start</Label>
@@ -170,6 +181,7 @@ export function ProjectWizard({ templates, fieldDefs, clients }: Props) {
             <Input id="end_date" name="end_date" type="date" />
           </div>
         </div>
+        <ProjectSiteFields />
         <div className="flex gap-2">
           <Button type="button" variant="outline" onClick={() => setStep(1)}>
             Back
@@ -247,7 +259,7 @@ export function ProjectWizard({ templates, fieldDefs, clients }: Props) {
             Back
           </Button>
           <Button type="submit" disabled={pending}>
-            Create project
+            {pending ? "Creating…" : "New project"}
           </Button>
         </div>
       </div>

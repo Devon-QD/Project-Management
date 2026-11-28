@@ -1,0 +1,268 @@
+import { describe, expect, it } from "vitest";
+
+import { createProjectFromWizard, getProject } from "@/modules/projects/store";
+import {
+  applyCanonical,
+  undoLastImport,
+} from "@/modules/schedule/import/apply";
+import {
+  sampleMspXml,
+  parseMspProject,
+} from "@/modules/schedule/import/msp-xml";
+import {
+  listCalendars,
+  listResources,
+  lastImportBatch,
+} from "@/modules/schedule/import/store";
+import { listTasks } from "@/modules/tasks/store";
+
+function project() {
+  return createProjectFromWizard({
+    org_id: "org-1",
+    name: "MSP apply",
+    creator: { id: "user-1", name: "Pat" },
+  }).project;
+}
+
+describe("MSP XML apply", () => {
+  it("creates an editable outline with predecessors, calendar, resource and baseline", () => {
+    const p = project();
+    const parsed = parseMspProject(sampleMspXml("App"));
+    const result = applyCanonical({
+      org_id: "org-1",
+      project_id: p.id,
+      filename: "app.xml",
+      actor: { id: "user-1", name: "Pat" },
+      parsed,
+    });
+    expect(result.created).toBe(4);
+    const tasks = listTasks(p.id);
+    const civil = tasks.find((t) => t.title === "App Civil")!;
+    const mob = tasks.find((t) => t.title === "App Mobilise")!;
+    const pile = tasks.find((t) => t.title === "App Piling")!;
+    expect(mob.parent_id).toBe(civil.id);
+    expect(mob.progress).toBe(100);
+    expect(mob.status).toBe("done");
+    expect(mob.wbs_code).toBe("1.1");
+    expect(pile.dependencies[0]?.depends_on_task_id).toBe(mob.id);
+    expect(pile.dependencies[0]?.type).toBe("FS");
+    expect(pile.constraint_type).toBe("SNET");
+    expect(pile.constraint_date).toBe("2026-02-09");
+    expect(mob.cost_amount).toBe(12000);
+    expect(mob.actual_start).toBe("2026-02-02");
+    expect(mob.actual_finish).toBe("2026-02-06");
+    expect(result.backup).toBe(true);
+    expect(lastImportBatch(p.id)?.unsupported_stash).toMatch(
+      /Work|CurrencyCode/
+    );
+    expect(
+      listCalendars(p.id)[0]?.exceptions.some((e) => e.date === "2026-03-30")
+    ).toBe(true);
+    expect(listResources(p.id).map((r) => r.name)).toEqual(["Site engineer"]);
+    expect(mob.assignee_name).toBe("Site engineer");
+    expect(lastImportBatch(p.id)?.task_ids).toHaveLength(4);
+    expect(getProject(p.id)?.start_date).toBe("2026-02-02");
+    expect(getProject(p.id)?.end_date).toBe("2026-02-23");
+  });
+
+  it("match by WBS updates in place and does not duplicate", () => {
+    const p = project();
+    applyCanonical({
+      org_id: "org-1",
+      project_id: p.id,
+      filename: "first.xml",
+      actor: { id: "user-1", name: "Pat" },
+      parsed: parseMspProject(sampleMspXml("App")),
+    });
+    const before = listTasks(p.id).length;
+    const again = parseMspProject(
+      sampleMspXml("App").replace("App Piling", "App Piling v2")
+    );
+    const result = applyCanonical({
+      org_id: "org-1",
+      project_id: p.id,
+      filename: "second.xml",
+      actor: { id: "user-1", name: "Pat" },
+      parsed: again,
+      mode: "match",
+    });
+    expect(result.updated).toBeGreaterThan(0);
+    expect(result.created).toBe(0);
+    expect(listTasks(p.id).length).toBe(before);
+    expect(listTasks(p.id).some((t) => t.title === "App Piling v2")).toBe(true);
+    expect(listTasks(p.id).filter((t) => t.wbs_code === "1.2")).toHaveLength(1);
+  });
+
+  it("replace requires typed confirm, writes a backup, and swaps the programme", () => {
+    const p = project();
+    applyCanonical({
+      org_id: "org-1",
+      project_id: p.id,
+      filename: "old.xml",
+      actor: { id: "user-1", name: "Pat" },
+      parsed: parseMspProject(sampleMspXml("Old")),
+    });
+    expect(() =>
+      applyCanonical({
+        org_id: "org-1",
+        project_id: p.id,
+        filename: "new.xml",
+        actor: { id: "user-1", name: "Pat" },
+        parsed: parseMspProject(sampleMspXml("New")),
+        mode: "replace",
+        replaceConfirm: "nope",
+      })
+    ).toThrow(/REPLACE/);
+    const result = applyCanonical({
+      org_id: "org-1",
+      project_id: p.id,
+      filename: "new.xml",
+      actor: { id: "user-1", name: "Pat" },
+      parsed: parseMspProject(sampleMspXml("New")),
+      mode: "replace",
+      replaceConfirm: "REPLACE",
+    });
+    expect(result.backup).toBe(true);
+    expect(result.replaced).toBeGreaterThan(0);
+    expect(listTasks(p.id).some((t) => t.title.startsWith("New "))).toBe(true);
+    expect(listTasks(p.id).some((t) => t.title.startsWith("Old "))).toBe(false);
+  });
+
+  it("sets project.name from MSP Title on match and replace, not append", () => {
+    const p = createProjectFromWizard({
+      org_id: "org-1",
+      name: "Imported schedule",
+      creator: { id: "user-1", name: "Pat" },
+    }).project;
+    applyCanonical({
+      org_id: "org-1",
+      project_id: p.id,
+      filename: "stub.xml",
+      actor: { id: "user-1", name: "Pat" },
+      parsed: parseMspProject(sampleMspXml("App")),
+      mode: "append",
+    });
+    expect(getProject(p.id)?.name).toBe("Imported schedule");
+    applyCanonical({
+      org_id: "org-1",
+      project_id: p.id,
+      filename: "stub.xml",
+      actor: { id: "user-1", name: "Pat" },
+      parsed:
+        parseMspProject(`<Project xmlns="http://schemas.microsoft.com/project">
+        <Name>1Adventure Housing Project Baseline Schedule 20260423.xml</Name>
+        <Title>Preliminary Schedule</Title>
+        <Tasks>
+          <Task><UID>1</UID><ID>1</ID><Name>Adventure Housing Development</Name>
+            <OutlineLevel>1</OutlineLevel><WBS>1</WBS>
+            <Start>2026-02-02T08:00:00</Start><Finish>2026-02-20T17:00:00</Finish>
+          </Task>
+        </Tasks>
+      </Project>`),
+      mode: "match",
+    });
+    expect(getProject(p.id)?.name).toBe("Adventure Housing Development");
+    const p2 = project();
+    applyCanonical({
+      org_id: "org-1",
+      project_id: p2.id,
+      filename: "new.xml",
+      actor: { id: "user-1", name: "Pat" },
+      parsed:
+        parseMspProject(`<Project xmlns="http://schemas.microsoft.com/project">
+        <Name>Adventure Housing</Name>
+        <Title>Preliminary Schedule</Title>
+        <Tasks>
+          <Task><UID>1</UID><ID>1</ID><Name>Work</Name>
+            <OutlineLevel>1</OutlineLevel><WBS>1</WBS>
+            <Start>2026-04-23T08:00:00</Start><Finish>2026-04-24T17:00:00</Finish>
+          </Task>
+        </Tasks>
+      </Project>`),
+      mode: "replace",
+      replaceConfirm: "REPLACE",
+    });
+    expect(getProject(p2.id)?.name).toBe(
+      "Adventure Housing / Preliminary Schedule"
+    );
+  });
+
+  it("keeps file WBS even when assign outline is on", () => {
+    const p = project();
+    applyCanonical({
+      org_id: "org-1",
+      project_id: p.id,
+      filename: "adventure.xml",
+      actor: { id: "user-1", name: "Pat" },
+      parsed: parseMspProject(`<Project xmlns="http://schemas.microsoft.com/project">
+        <Name>Adventure Housing Development</Name>
+        <Title>Adventure Housing Development</Title>
+        <Tasks>
+          <Task><UID>1</UID><ID>1</ID><Name>Adventure Housing Development</Name>
+            <OutlineLevel>1</OutlineLevel><WBS>1</WBS>
+            <Start>2026-04-23T08:00:00</Start><Finish>2027-10-22T17:00:00</Finish>
+          </Task>
+          <Task><UID>2</UID><ID>2</ID><Name>Contract Award</Name>
+            <OutlineLevel>2</OutlineLevel><WBS>1.1</WBS>
+            <Start>2026-04-23T08:00:00</Start><Finish>2026-06-30T17:00:00</Finish>
+          </Task>
+        </Tasks>
+      </Project>`),
+      assignOutlineNumbers: true,
+    });
+    const tasks = listTasks(p.id);
+    expect(tasks.find((t) => t.title === "Adventure Housing Development")?.wbs_code).toBe("1");
+    expect(tasks.find((t) => t.title === "Contract Award")?.wbs_code).toBe("1.1");
+    expect(getProject(p.id)?.start_date).toBe("2026-04-23");
+    expect(getProject(p.id)?.end_date).toBe("2027-10-22");
+  });
+
+  it("assigns outline numbers when the file has no WBS and the option is on", () => {
+    const p = project();
+    const xml = sampleMspXml("NoWbs").replace(/<WBS>[^<]*<\/WBS>/g, "");
+    applyCanonical({
+      org_id: "org-1",
+      project_id: p.id,
+      filename: "nowbs.xml",
+      actor: { id: "user-1", name: "Pat" },
+      parsed: parseMspProject(xml),
+      assignOutlineNumbers: true,
+    });
+    const tasks = listTasks(p.id);
+    expect(tasks.find((t) => t.title === "NoWbs Civil")?.wbs_code).toBe("1");
+    expect(tasks.find((t) => t.title === "NoWbs Mobilise")?.wbs_code).toBe("1.1");
+    expect(tasks.find((t) => t.title === "NoWbs Piling")?.wbs_code).toBe("1.2");
+  });
+
+  it("does not invent WBS on import when assign outline is off", () => {
+    const p = project();
+    const xml = sampleMspXml("KeepEmpty").replace(/<WBS>[^<]*<\/WBS>/g, "");
+    applyCanonical({
+      org_id: "org-1",
+      project_id: p.id,
+      filename: "empty.xml",
+      actor: { id: "user-1", name: "Pat" },
+      parsed: parseMspProject(xml),
+      assignOutlineNumbers: false,
+    });
+    expect(
+      listTasks(p.id).every((t) => !t.wbs_code)
+    ).toBe(true);
+  });
+
+  it("undoes the last import", () => {
+    const p = project();
+    applyCanonical({
+      org_id: "org-1",
+      project_id: p.id,
+      filename: "undo.xml",
+      actor: { id: "user-1", name: "Pat" },
+      parsed: parseMspProject(sampleMspXml("Un")),
+    });
+    const before = listTasks(p.id).length;
+    const undid = undoLastImport(p.id);
+    expect(undid.ok).toBe(true);
+    expect(listTasks(p.id).length).toBeLessThan(before);
+    expect(lastImportBatch(p.id)).toBeNull();
+  });
+});

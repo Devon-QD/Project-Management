@@ -1,18 +1,28 @@
 import { searchDirectory } from "@/modules/directory/store";
 import {
-  listChangeOrders,
-  listPunch,
-  listRfis,
-  listSubmittals,
+  listAllChangeOrders,
+  listAllPunch,
+  listAllRfis,
+  listAllSubmittals,
 } from "@/modules/field-control/store";
 import { listProjects } from "@/modules/projects/store";
+import {
+  listMasterMembers,
+  listMasters,
+} from "@/modules/schedule/master-store";
 import { listAllTasks } from "@/modules/tasks/store";
 import { listLocalUsers } from "@/lib/auth/local-users";
-import { DEMO_PROJECT_ID } from "@/lib/demo/seed";
+import type { ProjectAclSession } from "@/lib/permissions/project-acl";
+import {
+  filterVisibleProjects,
+  isProjectVisibleTo,
+  orgBypassesProjectMembership,
+} from "@/lib/permissions/project-acl";
 
 export type SearchHit = {
   type:
     | "project"
+    | "master"
     | "company"
     | "contact"
     | "task"
@@ -28,20 +38,52 @@ export type SearchHit = {
   subtitle?: string;
 };
 
-export function globalSearch(q: string, limit = 20): SearchHit[] {
+function masterVisibleTo(session: ProjectAclSession, masterId: string) {
+  if (orgBypassesProjectMembership(session)) return true;
+  const members = listMasterMembers(masterId);
+  return members.some((m) => isProjectVisibleTo(session, m.project_id));
+}
+
+export function globalSearch(
+  q: string,
+  limit = 20,
+  session?: ProjectAclSession
+): SearchHit[] {
   const query = q.trim().toLowerCase();
-  if (!query) return [];
+  if (!query || !session) return [];
 
   const hits: SearchHit[] = [];
+  const visibleProjects = filterVisibleProjects(session, listProjects());
 
-  for (const p of listProjects({ q: query })) {
+  for (const p of visibleProjects) {
+    const hay = `${p.name} ${p.code} ${p.site_address ?? ""}`.toLowerCase();
+    if (!hay.includes(query)) continue;
     hits.push({
       type: "project",
       id: p.id,
       label: p.name,
-      subtitle: p.code,
+      subtitle:
+        p.site_address && p.site_address.toLowerCase().includes(query)
+          ? p.site_address
+          : p.code,
       href: `/projects/${p.id}`,
     });
+  }
+
+  for (const master of listMasters()) {
+    if (!masterVisibleTo(session, master.id)) continue;
+    if (
+      master.name.toLowerCase().includes(query) ||
+      master.description.toLowerCase().includes(query)
+    ) {
+      hits.push({
+        type: "master",
+        id: master.id,
+        label: master.name,
+        subtitle: "Master schedule",
+        href: `/masters/${master.id}`,
+      });
+    }
   }
 
   const dir = searchDirectory(query);
@@ -65,6 +107,7 @@ export function globalSearch(q: string, limit = 20): SearchHit[] {
   }
 
   for (const t of listAllTasks()) {
+    if (!isProjectVisibleTo(session, t.project_id)) continue;
     if (
       t.title.toLowerCase().includes(query) ||
       t.description.toLowerCase().includes(query)
@@ -73,7 +116,7 @@ export function globalSearch(q: string, limit = 20): SearchHit[] {
         type: "task",
         id: t.id,
         label: t.title,
-        subtitle: t.status,
+        subtitle: t.at_risk ? `${t.status} · at risk` : t.status,
         href: `/projects/${t.project_id}/tasks`,
       });
     }
@@ -94,8 +137,8 @@ export function globalSearch(q: string, limit = 20): SearchHit[] {
     }
   }
 
-  const controlHref = `/projects/${DEMO_PROJECT_ID}/control`;
-  for (const r of listRfis(DEMO_PROJECT_ID)) {
+  for (const r of listAllRfis()) {
+    if (!isProjectVisibleTo(session, r.project_id)) continue;
     if (
       r.number.toLowerCase().includes(query) ||
       r.subject.toLowerCase().includes(query) ||
@@ -106,11 +149,12 @@ export function globalSearch(q: string, limit = 20): SearchHit[] {
         id: r.id,
         label: `${r.number} ${r.subject}`,
         subtitle: r.status,
-        href: `${controlHref}?tab=rfis`,
+        href: `/projects/${r.project_id}/control?tab=rfis`,
       });
     }
   }
-  for (const s of listSubmittals(DEMO_PROJECT_ID)) {
+  for (const s of listAllSubmittals()) {
+    if (!isProjectVisibleTo(session, s.project_id)) continue;
     if (
       s.number.toLowerCase().includes(query) ||
       s.title.toLowerCase().includes(query) ||
@@ -121,11 +165,12 @@ export function globalSearch(q: string, limit = 20): SearchHit[] {
         id: s.id,
         label: `${s.number} ${s.title}`,
         subtitle: s.status,
-        href: `${controlHref}?tab=submittals`,
+        href: `/projects/${s.project_id}/control?tab=submittals`,
       });
     }
   }
-  for (const c of listChangeOrders(DEMO_PROJECT_ID)) {
+  for (const c of listAllChangeOrders()) {
+    if (!isProjectVisibleTo(session, c.project_id)) continue;
     if (
       c.number.toLowerCase().includes(query) ||
       c.title.toLowerCase().includes(query)
@@ -135,11 +180,12 @@ export function globalSearch(q: string, limit = 20): SearchHit[] {
         id: c.id,
         label: `${c.number} ${c.title}`,
         subtitle: c.status,
-        href: `${controlHref}?tab=changes`,
+        href: `/projects/${c.project_id}/control?tab=changes`,
       });
     }
   }
-  for (const p of listPunch(DEMO_PROJECT_ID)) {
+  for (const p of listAllPunch()) {
+    if (!isProjectVisibleTo(session, p.project_id)) continue;
     if (
       p.title.toLowerCase().includes(query) ||
       p.location.toLowerCase().includes(query)
@@ -149,7 +195,7 @@ export function globalSearch(q: string, limit = 20): SearchHit[] {
         id: p.id,
         label: p.title,
         subtitle: p.location,
-        href: `${controlHref}?tab=punch`,
+        href: `/projects/${p.project_id}/control?tab=punch`,
       });
     }
   }

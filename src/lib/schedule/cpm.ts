@@ -1,7 +1,28 @@
+import { countWorkingDays, type WorkCalendar } from "@/lib/working-days";
+
+export type CpmLink = {
+  id: string;
+  type?: "FS" | "SS" | "FF" | "SF" | null;
+  lag?: number | null;
+};
+
+export type CpmConstraintType =
+  "ASAP" | "ALAP" | "MSO" | "MFO" | "SNET" | "SNLT" | "FNET" | "FNLT";
+
+export type CpmConstraint = {
+  type?: CpmConstraintType | string | null;
+  /** Day offset from the same origin as `es` (file/project start = 0). */
+  offset?: number | null;
+};
+
 export type CpmTask = {
   id: string;
   duration_days: number;
-  depends_on: string[];
+  /** Finish-to-start predecessors (used when `links` is absent). */
+  depends_on?: string[];
+  /** Typed predecessor links with lag (days). */
+  links?: CpmLink[];
+  constraint?: CpmConstraint;
 };
 
 export type CpmResult = {
@@ -11,29 +32,94 @@ export type CpmResult = {
   ls: number;
   lf: number;
   slack: number;
+  /** Days this task can slip without delaying any successor's early start. */
+  freeFloat: number;
   critical: boolean;
 };
 
+type ResolvedLink = {
+  id: string;
+  type: "FS" | "SS" | "FF" | "SF";
+  lag: number;
+};
+
+function linksOf(t: CpmTask): ResolvedLink[] {
+  const raw: CpmLink[] = t.links ?? (t.depends_on ?? []).map((id) => ({ id }));
+  return raw.map((l) => ({
+    id: l.id,
+    type: l.type ?? "FS",
+    lag: Number.isFinite(l.lag) ? Number(l.lag) : 0,
+  }));
+}
+
+function constraintOf(t: CpmTask) {
+  const type = (t.constraint?.type ?? "ASAP").toUpperCase();
+  const offset = t.constraint?.offset;
+  const hasOffset = offset != null && Number.isFinite(offset);
+  return { type, offset: hasOffset ? Number(offset) : null };
+}
+
+/** SNET/MSO clamp early start; FNET/MFO clamp early finish (as start = finish − duration). */
+function clampEarlyStart(t: CpmTask, start: number, d: number) {
+  const { type, offset } = constraintOf(t);
+  if (offset == null) return start;
+  if (type === "SNET") return Math.max(start, offset);
+  if (type === "MSO") return offset;
+  if (type === "FNET") return Math.max(start, offset - d);
+  if (type === "MFO") return offset - d;
+  return start;
+}
+
+/** SNLT/FNLT clamp late dates. */
+function clampLateFinish(t: CpmTask, finish: number, d: number) {
+  const { type, offset } = constraintOf(t);
+  if (offset == null) return finish;
+  if (type === "SNLT") return Math.min(finish, offset + d);
+  if (type === "FNLT") return Math.min(finish, offset);
+  return finish;
+}
+
 /**
- * Classic forward/backward pass CPM on day offsets (0-based).
- * Duration in whole days; finish = start + duration (exclusive end).
+ * Forward/backward pass CPM on day offsets (0-based), with FS/SS/FF/SF links
+ * and lag. Duration in whole days; finish = start + duration (exclusive end).
+ * Cycles are ignored (their members fall back to offset 0).
  */
 export function computeCpm(tasks: CpmTask[]): CpmResult[] {
   const byId = new Map(tasks.map((t) => [t.id, t]));
+  const dur = (id: string) => Math.max(1, byId.get(id)!.duration_days);
+  const links = new Map(
+    tasks.map((t) => [
+      t.id,
+      linksOf(t).filter((l) => byId.has(l.id) && l.id !== t.id),
+    ])
+  );
   const es = new Map<string, number>();
   const ef = new Map<string, number>();
 
-  // Kahn-ish forward: process when preds done
   const remaining = new Set(tasks.map((t) => t.id));
   let guard = 0;
   while (remaining.size && guard++ < tasks.length * 3) {
     for (const id of [...remaining]) {
-      const t = byId.get(id)!;
-      const preds = t.depends_on.filter((d) => byId.has(d));
-      if (preds.some((p) => !ef.has(p))) continue;
-      const start = preds.length ? Math.max(...preds.map((p) => ef.get(p)!)) : 0;
+      const preds = links.get(id)!;
+      if (preds.some((p) => !ef.has(p.id))) continue;
+      const d = dur(id);
+      let start = 0;
+      for (const p of preds) {
+        const pS = es.get(p.id)!;
+        const pF = ef.get(p.id)!;
+        const req =
+          p.type === "SS"
+            ? pS + p.lag
+            : p.type === "FF"
+              ? pF + p.lag - d
+              : p.type === "SF"
+                ? pS + p.lag - d
+                : pF + p.lag;
+        start = Math.max(start, req);
+      }
+      start = clampEarlyStart(byId.get(id)!, start, d);
       es.set(id, start);
-      ef.set(id, start + Math.max(1, t.duration_days));
+      ef.set(id, start + d);
       remaining.delete(id);
     }
   }
@@ -42,13 +128,15 @@ export function computeCpm(tasks: CpmTask[]): CpmResult[] {
   const lf = new Map<string, number>();
   const ls = new Map<string, number>();
 
-  // successors map
-  const successors = new Map<string, string[]>();
+  const successors = new Map<
+    string,
+    { id: string; type: string; lag: number }[]
+  >();
   for (const t of tasks) {
-    for (const d of t.depends_on) {
-      const list = successors.get(d) ?? [];
-      list.push(t.id);
-      successors.set(d, list);
+    for (const l of links.get(t.id)!) {
+      const list = successors.get(l.id) ?? [];
+      list.push({ id: t.id, type: l.type, lag: l.lag });
+      successors.set(l.id, list);
     }
   }
 
@@ -57,15 +145,39 @@ export function computeCpm(tasks: CpmTask[]): CpmResult[] {
   while (remainingB.size && guard++ < tasks.length * 3) {
     for (const id of [...remainingB]) {
       const succs = successors.get(id) ?? [];
-      if (succs.some((s) => !ls.has(s))) continue;
-      const finish = succs.length
-        ? Math.min(...succs.map((s) => ls.get(s)!))
-        : projectEnd;
+      if (succs.some((s) => !ls.has(s.id))) continue;
+      const d = dur(id);
+      let finish = projectEnd;
+      for (const s of succs) {
+        const sS = ls.get(s.id)!;
+        const sF = lf.get(s.id)!;
+        const req =
+          s.type === "SS"
+            ? sS - s.lag + d
+            : s.type === "FF"
+              ? sF - s.lag
+              : s.type === "SF"
+                ? sF - s.lag + d
+                : sS - s.lag;
+        finish = Math.min(finish, req);
+      }
+      finish = clampLateFinish(byId.get(id)!, finish, d);
       lf.set(id, finish);
-      ls.set(id, finish - Math.max(1, byId.get(id)!.duration_days));
+      ls.set(id, finish - d);
       remainingB.delete(id);
     }
   }
+
+  for (const t of tasks) {
+    if (constraintOf(t).type !== "ALAP") continue;
+    const lateS = ls.get(t.id);
+    const lateF = lf.get(t.id);
+    if (lateS == null || lateF == null) continue;
+    es.set(t.id, lateS);
+    ef.set(t.id, lateF);
+  }
+
+  const projectEndFinal = Math.max(0, ...[...ef.values()]);
 
   return tasks.map((t) => {
     const earlyS = es.get(t.id) ?? 0;
@@ -73,6 +185,24 @@ export function computeCpm(tasks: CpmTask[]): CpmResult[] {
     const lateS = ls.get(t.id) ?? earlyS;
     const lateF = lf.get(t.id) ?? earlyF;
     const slack = lateS - earlyS;
+    const succs = successors.get(t.id) ?? [];
+    let free = succs.length
+      ? Number.POSITIVE_INFINITY
+      : projectEndFinal - earlyF;
+    for (const s of succs) {
+      const sS = es.get(s.id) ?? earlyS;
+      const sF = ef.get(s.id) ?? earlyF;
+      const gap =
+        s.type === "SS"
+          ? sS - s.lag - earlyS
+          : s.type === "FF"
+            ? sF - s.lag - earlyF
+            : s.type === "SF"
+              ? sF - s.lag - earlyS
+              : sS - s.lag - earlyF;
+      free = Math.min(free, gap);
+    }
+    const freeFloat = Number.isFinite(free) ? Math.max(0, free) : 0;
     return {
       id: t.id,
       es: earlyS,
@@ -80,9 +210,29 @@ export function computeCpm(tasks: CpmTask[]): CpmResult[] {
       ls: lateS,
       lf: lateF,
       slack,
+      freeFloat,
       critical: slack === 0,
     };
   });
+}
+
+/** CPM input for a task row. */
+export function cpmLinks(
+  deps:
+    | {
+        depends_on_task_id: string;
+        type: CpmLink["type"];
+        lag_days: number | null;
+      }[]
+    | undefined
+    | null
+): CpmLink[] {
+  const list = Array.isArray(deps) ? deps : [];
+  return list.map((d) => ({
+    id: d.depends_on_task_id,
+    type: d.type,
+    lag: d.lag_days,
+  }));
 }
 
 export function durationDays(start: string | null, end: string | null) {
@@ -92,8 +242,31 @@ export function durationDays(start: string | null, end: string | null) {
   return Math.max(1, Math.round((b - a) / 86_400_000));
 }
 
+/**
+ * CPM duration in working days when a schedule calendar is present.
+ * FIDIC clocks stay on calendar days (`modules/contracts/calendar`) and must
+ * not be passed a schedule calendar.
+ */
+export function cpmDurationDays(
+  start: string | null,
+  end: string | null,
+  calendar?: WorkCalendar | null
+) {
+  if (!calendar) return durationDays(start, end);
+  if (!start || !end) return 1;
+  return Math.max(1, countWorkingDays(start, end, calendar));
+}
+
 export function addDaysIso(start: string, days: number) {
   const d = new Date(start);
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
+}
+
+/** Signed whole-day delta (can be 0 or negative). Not a duration. */
+export function dayDelta(from: string, to: string) {
+  const a = Date.parse(`${from.slice(0, 10)}T00:00:00Z`);
+  const b = Date.parse(`${to.slice(0, 10)}T00:00:00Z`);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return 0;
+  return Math.round((b - a) / 86_400_000);
 }

@@ -1,5 +1,6 @@
 import { DEMO_ORG_ID } from "@/lib/permissions";
 import { LOCAL_USERS } from "@/lib/auth/local-users";
+import { isSeeded, markSeeded, skipDemoSeed } from "@/lib/persistence/state";
 import {
   _seedProject,
   BLANK_TEMPLATE_ID,
@@ -9,32 +10,41 @@ import {
   type ProjectMember,
 } from "@/modules/projects/store";
 import { _seedTasks, type Task } from "@/modules/tasks/store";
+import { CONTRACT_LIBRARY_IDS, ensureContractLibrary } from "@/modules/contracts/library";
+import { onClaimAware } from "@/modules/contracts/task-generator";
+import {
+  getContract,
+  getContractRoleByKey,
+  upsertClaim,
+  upsertContract,
+  upsertParty,
+} from "@/modules/contracts/store";
+import {
+  draftCertificateFromStatement,
+  grantExtensionOfTime,
+  onSecurityRecorded,
+  onVariationInstructed,
+} from "@/modules/contracts/money";
+import { createChangeOrder } from "@/modules/field-control/store";
+import { createPayApp, submitPayApp, getPayApp } from "@/modules/scale/store";
 
 const DEMO_PROJECT_ID = "00000000-0000-4000-8000-000000000501";
 const DEMO_BLANK_PROJECT_ID = "00000000-0000-4000-8000-000000000502";
 
-const SEED_KEY = "__pmTuDemoSeeded";
-const SEED_SYMBOL = Symbol.for("pm-tu.demo-seeded");
+const DEMO_SEED_FLAG = "demo.projects";
+const DEMO_CONTRACT_ID = "c0fdemo1-0000-4000-8000-000000000001";
+const FIDIC_DEMO_FLAG = "demo.fidic";
+const FIDIC_PHASE2_FLAG = "demo.fidic-phase2";
 
-type SeedGlobal = typeof globalThis & {
-  [SEED_KEY]?: boolean;
-  [SEED_SYMBOL]?: boolean;
-};
-
-function isDemoSeeded() {
-  const g = globalThis as SeedGlobal;
-  return Boolean(g[SEED_SYMBOL] ?? g[SEED_KEY]);
-}
-
-function markDemoSeeded() {
-  const g = globalThis as SeedGlobal;
-  g[SEED_SYMBOL] = true;
-  g[SEED_KEY] = true;
-}
-
-/** Idempotent local demo seed for Phase 1.16 / E2E. */
+/**
+ * Idempotent local demo seed for Phase 1.16 / E2E. Runs once on a first-empty
+ * database. If Postgres / `.data` already has live rows, this is a no-op
+ * (`skipDemoSeed` + demo-seed mode) so a rebuild, restart, or feature QA
+ * never inserts CHAG-01 / BLANK-01 / QSL / CAP / CMU / DEMO sample rows.
+ */
 export function ensureDemoSeed() {
-  if (isDemoSeeded()) return DEMO_PROJECT_ID;
+  if (skipDemoSeed(DEMO_SEED_FLAG)) return DEMO_PROJECT_ID;
+  console.log("[persistence] inserting first-empty demo seed (CHAG-01)");
 
   // Templates live in the projects store module; assert blank is wired.
   if (!listTemplates().some((t) => t.id === BLANK_TEMPLATE_ID)) {
@@ -57,6 +67,8 @@ export function ensureDemoSeed() {
       start_date: "2026-01-06",
       end_date: "2026-04-30",
       health: "green",
+      procurement_enabled: true,
+      procurement_on_schedule: true,
       custom_fields: { contract_no: "CDA-2026-01", ward: "Diego Martin" },
       created_by: pm.id,
       version: 1,
@@ -148,7 +160,8 @@ export function ensureDemoSeed() {
         end_date: def.end,
         progress: def.progress,
         parent_id: null,
-        depends_on: i > 0 ? [tasks[i - 1]!.id] : [],
+        dependencies:
+          i > 0 ? [{ depends_on_task_id: tasks[i - 1]!.id, type: "FS", lag_days: 0 }] : [],
         checklist: [],
         version: 1,
         deleted_at: null,
@@ -190,8 +203,163 @@ export function ensureDemoSeed() {
     ]);
   }
 
-  markDemoSeeded();
+  markSeeded(DEMO_SEED_FLAG);
   return DEMO_PROJECT_ID;
+}
+
+/** Additive seed for existing databases that predated FIDIC MVP. */
+export function ensureDemoFidicContract() {
+  if (isSeeded(FIDIC_DEMO_FLAG)) {
+    ensureDemoFidicPhase2();
+    return;
+  }
+  if (skipDemoSeed(FIDIC_DEMO_FLAG)) {
+    markSeeded(FIDIC_PHASE2_FLAG);
+    return;
+  }
+  if (!getProject(DEMO_PROJECT_ID)) return;
+
+  const pm = LOCAL_USERS.find((u) => u.role_name === "Project Manager")!;
+
+  upsertContract({
+    id: DEMO_CONTRACT_ID,
+    org_id: DEMO_ORG_ID,
+    project_id: DEMO_PROJECT_ID,
+    edition_id: CONTRACT_LIBRARY_IDS.red2017,
+    our_side: "contractor",
+    default_view_key: "claims",
+    reference: "MC-01",
+    title: "Main contract (FIDIC Red 2017)",
+    loa_date: "2026-01-02",
+    commencement_date: "2026-01-06",
+    time_for_completion_days: 120,
+    accepted_contract_amount: 2_500_000,
+    currency: "TTD",
+    is_primary: true,
+    status: "active",
+    locked_at: null,
+    locked_by: null,
+  });
+  const repRole = getContractRoleByKey("contractors_rep");
+  if (repRole) {
+    upsertParty({
+      id: "c0fdemo2-0000-4000-8000-000000000001",
+      org_id: DEMO_ORG_ID,
+      contract_id: DEMO_CONTRACT_ID,
+      role_id: repRole.id,
+      user_id: pm.id,
+      company_id: null,
+      contact_id: null,
+      is_our_side: true,
+      landing_view_key: null,
+      valid_from: "2026-01-06",
+      valid_to: null,
+      delegated_from_id: null,
+      authority_notes: pm.full_name,
+    });
+  }
+  const demoClaim = {
+    id: "c0fdemo3-0000-4000-8000-000000000001",
+    org_id: DEMO_ORG_ID,
+    contract_id: DEMO_CONTRACT_ID,
+    project_id: DEMO_PROJECT_ID,
+    number: "CLM-001",
+    claimant: "contractor" as const,
+    kind: "both" as const,
+    event_summary: "Engineer instruction delayed access to jetty",
+    aware_date: "2026-11-20",
+    notice_id: null,
+    detailed_submitted_at: null,
+    is_continuing: false,
+    status: "open",
+    claimed_amount_base: null,
+    claimed_days: 14,
+    agreed_amount_base: null,
+    agreed_days: null,
+    cost_code_id: null,
+    section_id: null,
+  };
+  upsertClaim(demoClaim);
+  onClaimAware(demoClaim);
+  markSeeded(FIDIC_DEMO_FLAG);
+  ensureDemoFidicPhase2();
+}
+
+/** Additive Phase 2 demo: Statement, variation, EOT, security. */
+export function ensureDemoFidicPhase2() {
+  if (skipDemoSeed(FIDIC_PHASE2_FLAG)) return;
+  ensureContractLibrary();
+  const contract = getContract(DEMO_CONTRACT_ID);
+  if (!contract) return;
+
+  const statement = createPayApp({
+    org_id: DEMO_ORG_ID,
+    project_id: DEMO_PROJECT_ID,
+    period: "2026-11",
+    amount_base: 180_000,
+    retention_pct: 0.1,
+    contract_id: contract.id,
+    statement_kind: "interim",
+    period_end: "2026-11-30",
+    currency: "TTD",
+  });
+  submitPayApp(statement.id, "2026-11-25");
+  draftCertificateFromStatement({
+    contract,
+    statement: getPayApp(statement.id) ?? statement,
+    orgId: DEMO_ORG_ID,
+    kind: "interim",
+  });
+
+  const variation = createChangeOrder({
+    org_id: DEMO_ORG_ID,
+    project_id: DEMO_PROJECT_ID,
+    title: "Jetty fender upgrade",
+    amount_base: 42_000,
+    schedule_impact_days: 7,
+    contract_id: contract.id,
+    variation_kind: "instruction",
+    instructed_at: "2026-11-18",
+    instructed_by_role_key: "engineer",
+  });
+  onVariationInstructed({
+    contract,
+    variation,
+    orgId: DEMO_ORG_ID,
+    instructedAt: "2026-11-18",
+  });
+
+  grantExtensionOfTime({
+    contract,
+    orgId: DEMO_ORG_ID,
+    daysGranted: 21,
+    approvedAt: "2026-11-22",
+    notes: "Linked to jetty access delay",
+  });
+
+  onSecurityRecorded({
+    contract,
+    orgId: DEMO_ORG_ID,
+    security: {
+      id: "c0fdemo4-0000-4000-8000-000000000001",
+      org_id: DEMO_ORG_ID,
+      contract_id: contract.id,
+      project_id: DEMO_PROJECT_ID,
+      kind: "performance",
+      issuer_company_id: null,
+      issuer_name: "Republic Bank",
+      amount: 250_000,
+      currency: "TTD",
+      issued_at: "2026-01-10",
+      required_by: "2026-01-30",
+      expires_at: "2027-01-15",
+      released_at: null,
+      document_id: null,
+      status: "active",
+    },
+  });
+
+  markSeeded(FIDIC_PHASE2_FLAG);
 }
 
 export { DEMO_PROJECT_ID, DEMO_BLANK_PROJECT_ID, BLANK_TEMPLATE_ID };

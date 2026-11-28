@@ -1,130 +1,3201 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import Link from "next/link";
+import { Monitor } from "lucide-react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { ConflictDialog, isConflictResult } from "@/components/live/conflict-dialog";
+import { LIVE_EVENT_NAME } from "@/components/live/use-live-refresh";
+import {
+  ProgressFill,
+  type ProgressFillTone,
+} from "@/components/progress-fill";
+import { Button, buttonVariants } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import type { CpmResult } from "@/lib/schedule/cpm";
+import type { OverallocResult } from "@/lib/schedule/overallocation";
+import type { WorkCalendar } from "@/lib/working-days";
+import { cn } from "@/lib/utils";
 import {
   getGanttAction,
   rescheduleTaskAction,
   saveBaselineAction,
 } from "@/modules/schedule/actions";
+import { getMasterGanttAction } from "@/modules/schedule/master-actions";
+import {
+  GANTT_SPLIT_DEFAULT,
+  clampGanttSplit,
+  readGanttSplit,
+  splitFromPointer,
+  writeGanttSplit,
+} from "@/modules/schedule/gantt-split";
+import {
+  byeMessage,
+  collapseIdsEqual,
+  collapseMessage,
+  helloMessage,
+  heldGanttPopout,
+  openGanttChannel,
+  openGanttPopout,
+  parseGanttSync,
+  publishGanttDocked,
+  subscribeGanttDocked,
+  ganttOriginId,
+  selectMessage,
+  type GanttPopoutKind,
+} from "@/modules/schedule/gantt-sync";
 import type { Baseline } from "@/modules/schedule/baselines";
-import type { Task } from "@/modules/tasks/store";
+import type { SuccessorShiftPreview } from "@/modules/tasks/actions";
+import { isAtRisk } from "@/modules/tasks/at-risk";
+import { AtRiskBadge } from "@/modules/tasks/at-risk-badge";
+import { SuccessorShiftPrompt } from "@/modules/tasks/dependency-ui";
+import {
+  PRIORITY_LABEL,
+  STATUS_LABEL,
+  ZOOM_DAY_PX,
+  barTone,
+  baselineDatesMoved,
+  buildGanttRows,
+  buildScale,
+  dayToIso,
+  defaultCollapsedParentIds,
+  formatDay,
+  initials,
+  isoToDay,
+  masterProjectGroupId,
+  nonWorkingDays,
+  parentIds,
+  spanStats,
+  timelineRange,
+  type BarTone,
+  type GanttPhase,
+  type GanttRow,
+  type GanttZoom,
+  type Span,
+} from "@/modules/schedule/gantt-model";
+import {
+  LOOKAHEAD_DAYS,
+  filterLookaheadTasks,
+  lookaheadSpan,
+} from "@/modules/schedule/lookahead";
+import {
+  GANTT_DEFAULT_VIEWPORT,
+  scrollTopForIndex,
+  virtualWindow,
+} from "@/modules/schedule/gantt-virtual";
+import { OverallocHeatmap } from "@/modules/schedule/overalloc-heatmap";
+import { WhatIfPanel } from "@/modules/schedule/what-if-panel";
+import {
+  ensureWhatIfAction,
+  getWhatIfAction,
+  setWhatIfDateAction,
+} from "@/modules/schedule/scenario-actions";
+import type { ScenarioOverlay } from "@/modules/schedule/scenario-store";
+import styles from "@/modules/schedule/gantt.module.css";
+import {
+  InterfaceLinksPanel,
+  type InterfacePickerProject,
+} from "@/modules/schedule/interface-links-panel";
+import type {
+  CpmOverlay,
+  InterfaceLinkView,
+} from "@/modules/schedule/interface-links";
+import { formatLink, linkLag, linkType } from "@/modules/tasks/dependencies";
+import { DueBadge } from "@/modules/tasks/due-badge";
+import { dueInfo } from "@/modules/tasks/overdue";
+import { TaskDrawer } from "@/modules/tasks/task-drawer";
+import {
+  TaskUndoControls,
+  TaskUndoProvider,
+  applyTaskUndoResult,
+  useRecordTaskUndo,
+} from "@/modules/tasks/task-undo";
+import type { Task, TaskPriority } from "@/modules/tasks/store";
+
+export type GanttPackage = {
+  id: string;
+  title: string;
+  method: string;
+  status: string;
+  task_id: string | null;
+  phases: GanttPhase[];
+};
+
+export type GanttContractMilestone = {
+  id: string;
+  label: string;
+  date: string;
+};
+
+export type GanttViewVariant =
+  | "schedule"
+  | "popout"
+  | "master"
+  | "master-popout";
+export type GanttHorizon = "full" | "lookahead";
+
+export type GanttMemberGroup = {
+  projectId: string;
+  code: string;
+  name: string;
+  status?: string;
+  packages: GanttPackage[];
+};
 
 type Props = {
   projectId: string;
   initialTasks: Task[];
   initialCpm: CpmResult[];
   initialBaselines: Baseline[];
+  contractMilestones?: GanttContractMilestone[];
   canEdit: boolean;
+  role: string;
+  actorId: string;
+  /** Server "today" (YYYY-MM-DD) so SSR and client agree. */
+  today: string;
+  packages: GanttPackage[];
+  /** Imported project calendar; omitted = TT Mon–Fri. */
+  workCalendar?: WorkCalendar | null;
+  initialOverallocation?: OverallocResult;
+  /** `popout` / `master-popout` = chart-only second-screen window. `master` = read-only multi-project. */
+  variant?: GanttViewVariant;
+  /** Member projects when `variant` is `master` or `master-popout`. */
+  groups?: GanttMemberGroup[];
+  /** Cross-project FS/SS/FF/SF links on a master. */
+  initialInterfaceLinks?: InterfaceLinkView[];
+  initialCpmOverlay?: CpmOverlay[];
+  interfacePicker?: InterfacePickerProject[];
+  canManageLinks?: boolean;
 };
 
-const DAY_PX = 18;
+type Line =
+  | { kind: "task"; row: GanttRow }
+  | {
+      kind: "group";
+      id: string;
+      label: string;
+      count: number;
+      collapsed: boolean;
+      completed?: boolean;
+    }
+  | {
+      kind: "package";
+      pkg: GanttPackage;
+      span: Span | null;
+      pct: number;
+      collapsed: boolean;
+    }
+  | { kind: "phase"; pkg: GanttPackage; phase: GanttPhase };
+
+type HoverTarget =
+  | { kind: "task"; id: string }
+  | { kind: "phase"; pkgId: string; phaseId: string }
+  | { kind: "package"; pkgId: string };
+
+type Hover = HoverTarget & { x: number; y: number };
+
+const ROW_H = 36;
+const LEFT_MIN_W = 712;
+const PROC_GROUP = "__procurement";
+const EMPTY_MASTER_GROUPS: GanttMemberGroup[] = [];
+const LEFT_COLS = "minmax(200px,1fr) 88px 72px 44px 34px 70px 70px 44px";
+
+const TONE_FILL: Record<BarTone, string> = {
+  done: "bg-health-on-track",
+  blocked: "bg-health-delayed",
+  overdue: "bg-health-at-risk",
+  active: "bg-primary",
+  todo: "bg-primary",
+  cancelled: "bg-muted-foreground/50",
+  na: "bg-muted-foreground/50",
+};
+
+const TONE_PROGRESS: Record<BarTone, ProgressFillTone> = {
+  done: "success",
+  blocked: "danger",
+  overdue: "warning",
+  active: "default",
+  todo: "default",
+  cancelled: "default",
+  na: "default",
+};
+
+const PRIORITY_CLASS: Record<TaskPriority, string> = {
+  low: "bg-muted-foreground/40",
+  medium: "bg-info",
+  high: "bg-health-at-risk",
+  critical: "bg-health-delayed",
+};
+
+const PHASE_FILL: Record<GanttPhase["status"], string> = {
+  done: "bg-health-on-track",
+  in_progress: "bg-primary",
+  not_started: "bg-muted-foreground/40",
+};
+
+const ZOOMS: { key: GanttZoom; label: string }[] = [
+  { key: "day", label: "Day" },
+  { key: "week", label: "Week" },
+  { key: "month", label: "Month" },
+];
+
+function phaseSpan(p: GanttPhase): Span | null {
+  if (!p.start || !p.end) return null;
+  return { start: isoToDay(p.start), end: isoToDay(p.end) };
+}
+
+function packageSummary(pkg: GanttPackage) {
+  const spans = pkg.phases.map(phaseSpan).filter((s): s is Span => !!s);
+  const span = spans.length
+    ? {
+        start: Math.min(...spans.map((s) => s.start)),
+        end: Math.max(...spans.map((s) => s.end)),
+      }
+    : null;
+  const weighted = pkg.phases.filter((p) => p.steps > 0);
+  const pct = weighted.length
+    ? Math.round(weighted.reduce((a, p) => a + p.pct, 0) / weighted.length)
+    : 0;
+  return { span, pct };
+}
 
 export function GanttView({
   projectId,
   initialTasks,
   initialCpm,
   initialBaselines,
+  contractMilestones = [],
   canEdit,
+  role,
+  actorId,
+  today: todayIso,
+  packages,
+  workCalendar = null,
+  initialOverallocation,
+  variant = "schedule",
+  groups = [],
+  initialInterfaceLinks = [],
+  initialCpmOverlay = [],
+  interfacePicker = [],
+  canManageLinks = false,
 }: Props) {
   const [tasks, setTasks] = useState(initialTasks);
+  const [undoEpoch, setUndoEpoch] = useState(0);
+  return (
+    <TaskUndoProvider
+      tasks={tasks}
+      onApply={(result) => {
+        setTasks((list) => applyTaskUndoResult(list, result));
+        setUndoEpoch((n) => n + 1);
+      }}
+    >
+      <GanttViewInner
+        projectId={projectId}
+        tasks={tasks}
+        setTasks={setTasks}
+        undoEpoch={undoEpoch}
+        initialCpm={initialCpm}
+        initialBaselines={initialBaselines}
+        contractMilestones={contractMilestones}
+        canEdit={canEdit && variant !== "master" && variant !== "master-popout"}
+        role={role}
+        actorId={actorId}
+        todayIso={todayIso}
+        packages={packages}
+        workCalendar={workCalendar}
+        initialOverallocation={initialOverallocation}
+        variant={variant}
+        groups={groups}
+        initialInterfaceLinks={initialInterfaceLinks}
+        initialCpmOverlay={initialCpmOverlay}
+        interfacePicker={interfacePicker}
+        canManageLinks={canManageLinks}
+      />
+    </TaskUndoProvider>
+  );
+}
+
+function GanttViewInner({
+  projectId,
+  tasks,
+  setTasks,
+  undoEpoch,
+  initialCpm,
+  initialBaselines,
+  contractMilestones,
+  canEdit,
+  role,
+  actorId,
+  todayIso,
+  packages,
+  workCalendar,
+  initialOverallocation,
+  variant,
+  groups,
+  initialInterfaceLinks,
+  initialCpmOverlay,
+  interfacePicker,
+  canManageLinks,
+}: {
+  projectId: string;
+  tasks: Task[];
+  setTasks: Dispatch<SetStateAction<Task[]>>;
+  undoEpoch: number;
+  initialCpm: CpmResult[];
+  initialBaselines: Baseline[];
+  contractMilestones: GanttContractMilestone[];
+  canEdit: boolean;
+  role: string;
+  actorId: string;
+  todayIso: string;
+  packages: GanttPackage[];
+  workCalendar: WorkCalendar | null;
+  initialOverallocation?: OverallocResult;
+  variant: GanttViewVariant;
+  groups: GanttMemberGroup[];
+  initialInterfaceLinks: InterfaceLinkView[];
+  initialCpmOverlay: CpmOverlay[];
+  interfacePicker: InterfacePickerProject[];
+  canManageLinks: boolean;
+}) {
+  const chartOnly = variant === "popout" || variant === "master-popout";
+  const isMaster = variant === "master" || variant === "master-popout";
+  const popoutKind: GanttPopoutKind = isMaster ? "master" : "project";
   const [cpm, setCpm] = useState(initialCpm);
   const [baselines, setBaselines] = useState(initialBaselines);
+  const [overallocation, setOverallocation] = useState(
+    initialOverallocation ?? { cells: [], over: [] }
+  );
+  const [zoom, setZoom] = useState<GanttZoom>("week");
+  const [horizon, setHorizon] = useState<GanttHorizon>("full");
+  const savedZoomRef = useRef<GanttZoom>("week");
+  const savedCollapsedRef = useRef<Set<string> | null>(null);
+  const [collapsed, setCollapsed] = useState<Set<string>>(
+    () => new Set(defaultCollapsedParentIds(tasks))
+  );
+  const [showDeps, setShowDeps] = useState(true);
+  const [showBaseline, setShowBaseline] = useState(true);
+  const [showOverlay, setShowOverlay] = useState(true);
+  const [interfaceLinks, setInterfaceLinks] = useState(initialInterfaceLinks);
+  const [cpmOverlay, setCpmOverlay] = useState(initialCpmOverlay);
+  const [whatIfOn, setWhatIfOn] = useState(false);
+  const [whatIfId, setWhatIfId] = useState<string | null>(null);
+  const whatIfIdRef = useRef<string | null>(null);
+  whatIfIdRef.current = whatIfId;
+  const [whatIfOverlay, setWhatIfOverlay] = useState<ScenarioOverlay[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [hover, setHover] = useState<Hover | null>(null);
+  const [drag, setDrag] = useState<{
+    id: string;
+    originX: number;
+    delta: number;
+  } | null>(null);
+  const [pendingMove, setPendingMove] = useState<{
+    task: Task;
+    delta: number;
+  } | null>(null);
+  const [shiftOffer, setShiftOffer] = useState<{
+    taskId: string;
+    title: string;
+    reason: string;
+    shifts: SuccessorShiftPreview[];
+  } | null>(null);
+  const [moveReason, setMoveReason] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+  const [conflictOpen, setConflictOpen] = useState(false);
+  const [conflictLabel, setConflictLabel] = useState<string | undefined>();
   const [pending, start] = useTransition();
+  const recordUndo = useRecordTaskUndo();
+  const splitRoot = useRef<HTMLDivElement>(null);
+  const tablePane = useRef<HTMLDivElement>(null);
+  const chartPane = useRef<HTMLDivElement>(null);
+  const syncingScroll = useRef(false);
+  const virtRaf = useRef<number | null>(null);
+  const [virtScroll, setVirtScroll] = useState({
+    top: 0,
+    height: GANTT_DEFAULT_VIEWPORT,
+  });
+  const originRef = useRef(ganttOriginId());
+  const channelRef = useRef<BroadcastChannel | null>(null);
+  const selectedRef = useRef<string | null>(null);
+  const collapsedRef = useRef<Set<string>>(collapsed);
+  const lineIndexRef = useRef<Map<string, number>>(new Map());
+  const [split, setSplit] = useState(GANTT_SPLIT_DEFAULT);
+  const [splitDragging, setSplitDragging] = useState(false);
+  const [popoutLive, setPopoutLive] = useState(() =>
+    Boolean(!chartOnly && heldGanttPopout(projectId, popoutKind))
+  );
+  const dockedToPopout = !chartOnly && popoutLive;
+
+  const today = isoToDay(todayIso);
+  const px = ZOOM_DAY_PX[zoom];
+  const displayTasks = useMemo(
+    () =>
+      horizon === "lookahead"
+        ? filterLookaheadTasks(tasks, todayIso)
+        : tasks,
+    [horizon, tasks, todayIso]
+  );
 
   const cpmMap = useMemo(() => new Map(cpm.map((c) => [c.id, c])), [cpm]);
-  const maxEf = Math.max(10, ...cpm.map((c) => c.ef));
+  const overlayById = useMemo(
+    () => new Map(cpmOverlay.map((o) => [o.id, o])),
+    [cpmOverlay]
+  );
+  const whatIfById = useMemo(
+    () => new Map(whatIfOverlay.map((o) => [o.task_id, o])),
+    [whatIfOverlay]
+  );
+  const taskById = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
+  const memberGroups = isMaster ? groups : EMPTY_MASTER_GROUPS;
+  const completedProjectIds = useMemo(
+    () =>
+      new Set(
+        memberGroups
+          .filter((g) => g.status === "completed")
+          .map((g) => g.projectId)
+      ),
+    [memberGroups]
+  );
+  const allPackages = isMaster
+    ? memberGroups.flatMap((g) => g.packages)
+    : packages;
+  const rows = useMemo(() => {
+    if (!isMaster) return buildGanttRows(displayTasks, collapsed);
+    return memberGroups.flatMap((g) =>
+      collapsed.has(masterProjectGroupId(g.projectId))
+        ? []
+        : buildGanttRows(
+            displayTasks.filter((t) => t.project_id === g.projectId),
+            collapsed
+          )
+    );
+  }, [isMaster, memberGroups, displayTasks, collapsed]);
+  const allRows = useMemo(() => {
+    if (!isMaster) return buildGanttRows(displayTasks, new Set());
+    return memberGroups.flatMap((g) =>
+      buildGanttRows(
+        displayTasks.filter((t) => t.project_id === g.projectId),
+        new Set()
+      )
+    );
+  }, [isMaster, memberGroups, displayTasks]);
+  const rowById = useMemo(
+    () => new Map(allRows.map((r) => [r.task.id, r])),
+    [allRows]
+  );
+  const parents = useMemo(() => parentIds(displayTasks), [displayTasks]);
+  const latestBaseline = baselines[baselines.length - 1] ?? null;
+  /** Task's own first-set baseline; a saved named baseline fills tasks that lack one. */
+  const baselineById = useMemo(() => {
+    const m = new Map<
+      string,
+      { id: string; start_date: string | null; end_date: string | null }
+    >((latestBaseline?.tasks ?? []).map((b) => [b.id, b]));
+    for (const t of tasks) {
+      if (t.baseline_start || t.baseline_due) {
+        m.set(t.id, {
+          id: t.id,
+          start_date: t.baseline_start ?? t.baseline_due ?? null,
+          end_date: t.baseline_due ?? t.baseline_start ?? null,
+        });
+      }
+    }
+    return m;
+  }, [latestBaseline, tasks]);
+  const hasBaseline = baselineById.size > 0;
+  const anyBaselineMoved = useMemo(
+    () => tasks.some((t) => baselineDatesMoved(t, baselineById.get(t.id))),
+    [tasks, baselineById]
+  );
+  const level2Collapsed = useMemo(
+    () => defaultCollapsedParentIds(displayTasks),
+    [displayTasks]
+  );
+
+  const pkgSummaries = useMemo(
+    () => new Map(allPackages.map((p) => [p.id, packageSummary(p)])),
+    [allPackages]
+  );
+
+  const lines = useMemo<Line[]>(() => {
+    function pushPackages(out: Line[], pkgs: GanttPackage[], groupId: string) {
+      if (!pkgs.length) return;
+      const groupCollapsed = collapsed.has(groupId);
+      out.push({
+        kind: "group",
+        id: groupId,
+        label: "Procurement packages · phases A–H",
+        count: pkgs.length,
+        collapsed: groupCollapsed,
+      });
+      if (groupCollapsed) return;
+      for (const pkg of pkgs) {
+        const key = `pkg:${pkg.id}`;
+        const s = pkgSummaries.get(pkg.id)!;
+        const pc = collapsed.has(key);
+        out.push({
+          kind: "package",
+          pkg,
+          span: s.span,
+          pct: s.pct,
+          collapsed: pc,
+        });
+        if (!pc) {
+          for (const phase of pkg.phases)
+            out.push({ kind: "phase", pkg, phase });
+        }
+      }
+    }
+
+    if (!isMaster) {
+      const out: Line[] = rows.map((row) => ({ kind: "task", row }));
+      if (horizon !== "lookahead") pushPackages(out, packages, PROC_GROUP);
+      return out;
+    }
+
+    const out: Line[] = [];
+    for (const g of memberGroups) {
+      const gid = masterProjectGroupId(g.projectId);
+      const projectRows = buildGanttRows(
+        displayTasks.filter((t) => t.project_id === g.projectId),
+        collapsed
+      );
+      if (horizon === "lookahead" && projectRows.length === 0) continue;
+      const groupCollapsed = collapsed.has(gid);
+      out.push({
+        kind: "group",
+        id: gid,
+        label: `${g.code} · ${g.name}`,
+        count: projectRows.length,
+        collapsed: groupCollapsed,
+        completed: g.status === "completed",
+      });
+      if (groupCollapsed) continue;
+      for (const row of projectRows) out.push({ kind: "task", row });
+      if (horizon !== "lookahead")
+        pushPackages(out, g.packages, `__procurement:${g.projectId}`);
+    }
+    return out;
+  }, [
+    isMaster,
+    rows,
+    packages,
+    memberGroups,
+    displayTasks,
+    collapsed,
+    pkgSummaries,
+    horizon,
+  ]);
+
+  const virt = useMemo(
+    () =>
+      virtualWindow({
+        scrollTop: virtScroll.top,
+        viewportHeight: virtScroll.height,
+        rowCount: lines.length,
+        rowHeight: ROW_H,
+      }),
+    [virtScroll, lines.length]
+  );
+  const visibleLines = useMemo(
+    () => lines.slice(virt.start, virt.end),
+    [lines, virt.start, virt.end]
+  );
+
+  const range = useMemo(() => {
+    if (horizon === "lookahead") return lookaheadSpan(today);
+    const spans: (Span | null)[] = allRows.map((r) => r.span);
+    for (const s of pkgSummaries.values()) spans.push(s.span);
+    if (showOverlay) {
+      for (const o of cpmOverlay) {
+        spans.push({ start: isoToDay(o.start), end: isoToDay(o.finish) });
+      }
+    }
+    return timelineRange(spans, today, zoom);
+  }, [horizon, allRows, pkgSummaries, today, zoom, showOverlay, cpmOverlay]);
+
+  const scale = useMemo(
+    () => buildScale(range, zoom, today, workCalendar),
+    [range, zoom, today, workCalendar]
+  );
+  const offDays = useMemo(
+    () => (zoom === "month" ? [] : nonWorkingDays(range, workCalendar)),
+    [range, zoom, workCalendar]
+  );
+  const totalDays = range.end - range.start + 1;
+  const timelineW = Math.ceil(totalDays * px);
+  const x = useCallback(
+    (day: number) => (day - range.start) * px,
+    [range.start, px]
+  );
+  const todayX = x(today) + px / 2;
+
+  const stats = useMemo(() => {
+    const live = allRows.filter((r) => r.task.status !== "cancelled");
+    const leaves = live.filter((r) => !r.hasChildren && r.task.status !== "na");
+    let w = 0;
+    let acc = 0;
+    for (const r of leaves) {
+      const d = r.span ? r.span.end - r.span.start + 1 : 1;
+      w += d;
+      acc += d * r.progress;
+    }
+    const spans = live.map((r) => r.span).filter((s): s is Span => !!s);
+    return {
+      total: live.length,
+      progress: w
+        ? Math.round(acc / w)
+        : live.some((r) => r.task.status === "na")
+          ? 100
+          : 0,
+      active: live.filter((r) => r.task.status === "in_progress").length,
+      overdue: live.filter(
+        (r) => barTone(r.task.status, r.span, r.progress, today) === "overdue"
+      ).length,
+      atRisk: live.filter((r) => isAtRisk(r.task)).length,
+      blocked: live.filter((r) => r.task.status === "blocked").length,
+      milestones: live.filter((r) => r.milestone).length,
+      critical: live.filter((r) => cpmMap.get(r.task.id)?.critical).length,
+      start: spans.length ? Math.min(...spans.map((s) => s.start)) : null,
+      end: spans.length ? Math.max(...spans.map((s) => s.end)) : null,
+    };
+  }, [allRows, cpmMap, today]);
+
+  const scrollToToday = useCallback(() => {
+    const el = chartPane.current;
+    if (!el) return;
+    const visible = el.clientWidth;
+    el.scrollLeft = Math.max(0, todayX - visible / 2);
+  }, [todayX]);
+
+  /** Centre today when it falls inside the plan, otherwise show the plan start. */
+  const scrollToFocus = useCallback(() => {
+    const el = chartPane.current;
+    if (!el) return;
+    if (stats.start === null || stats.end === null) return scrollToToday();
+    if (today >= stats.start && today <= stats.end) return scrollToToday();
+    el.scrollLeft = Math.max(0, x(stats.start) - 4 * px);
+  }, [stats.start, stats.end, today, x, px, scrollToToday]);
+
+  useEffect(() => {
+    scrollToFocus();
+    // Re-centre only when the scale or horizon changes, not on every data refresh.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [zoom, horizon]);
+
+  function applyHorizon(next: GanttHorizon) {
+    if (next === horizon) return;
+    if (next === "lookahead") {
+      savedZoomRef.current = zoom;
+      savedCollapsedRef.current = collapsed;
+      setZoom("day");
+      setCollapsed(new Set());
+      setHorizon("lookahead");
+      return;
+    }
+    setZoom(savedZoomRef.current);
+    if (savedCollapsedRef.current) setCollapsed(savedCollapsedRef.current);
+    setHorizon("full");
+  }
 
   function refresh() {
     start(async () => {
+      if (isMaster) {
+        const data = await getMasterGanttAction(projectId);
+        if (!data) return;
+        setTasks(data.tasks);
+        setCpm(data.cpm);
+        setBaselines(data.baselines);
+        setInterfaceLinks(data.interfaceLinks);
+        setCpmOverlay(data.overlay);
+        if (data.overallocation) setOverallocation(data.overallocation);
+        return;
+      }
       const data = await getGanttAction(projectId);
       setTasks(data.tasks);
       setCpm(data.cpm);
       setBaselines(data.baselines);
+      if (data.overallocation) setOverallocation(data.overallocation);
     });
   }
 
-  return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-2">
-        {canEdit ? (
-          <Button
-            type="button"
-            size="sm"
-            disabled={pending}
-            onClick={() =>
-              start(async () => {
-                const res = await saveBaselineAction(projectId, `Baseline ${baselines.length + 1}`);
-                if (res.ok) setBaselines((b) => [...b, res.baseline]);
-              })
+  useEffect(() => {
+    if (undoEpoch === 0) return;
+    refresh();
+    // Refresh CPM after an undo applied to the shared task list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [undoEpoch]);
+
+  useEffect(() => {
+    function onImportRefresh(ev: Event) {
+      const id = (ev as CustomEvent<{ projectId?: string }>).detail?.projectId;
+      if (isMaster) {
+        if (id && !memberGroups.some((g) => g.projectId === id)) return;
+      } else if (id && id !== projectId) return;
+      start(async () => {
+        if (isMaster) {
+          const data = await getMasterGanttAction(projectId);
+          if (!data) return;
+          setTasks(data.tasks);
+          setCpm(data.cpm);
+          setBaselines(data.baselines);
+          setInterfaceLinks(data.interfaceLinks);
+          setCpmOverlay(data.overlay);
+          setCollapsed(new Set(defaultCollapsedParentIds(data.tasks)));
+          return;
+        }
+        const data = await getGanttAction(projectId);
+        setTasks(data.tasks);
+        setCpm(data.cpm);
+        setBaselines(data.baselines);
+        if (data.overallocation) setOverallocation(data.overallocation);
+        setCollapsed(new Set(defaultCollapsedParentIds(data.tasks)));
+      });
+    }
+    window.addEventListener("pm-tu:gantt-refresh", onImportRefresh);
+    return () =>
+      window.removeEventListener("pm-tu:gantt-refresh", onImportRefresh);
+    // refresh reads latest projectId/setters from this render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId]);
+
+  useEffect(() => {
+    if (drag || pendingMove) {
+      document.documentElement.dataset.liveHold = "1";
+    } else {
+      delete document.documentElement.dataset.liveHold;
+    }
+    return () => {
+      delete document.documentElement.dataset.liveHold;
+    };
+  }, [drag, pendingMove]);
+
+  useEffect(() => {
+    function onLive() {
+      if (drag || pendingMove) return;
+      refresh();
+    }
+    window.addEventListener(LIVE_EVENT_NAME, onLive);
+    return () => window.removeEventListener(LIVE_EVENT_NAME, onLive);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, drag, pendingMove]);
+
+  useEffect(() => {
+    setSplit(readGanttSplit(projectId));
+  }, [projectId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const data = await getWhatIfAction(
+        isMaster ? { masterId: projectId } : { projectId }
+      );
+      if (cancelled || !data?.scenario) return;
+      setWhatIfId(data.scenario.id);
+      setWhatIfOverlay(data.overlay);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, isMaster]);
+
+  useEffect(() => {
+    const panes = [tablePane.current, chartPane.current].filter(
+      (el): el is HTMLDivElement => Boolean(el)
+    );
+    if (!panes.length) return;
+    const ro = new ResizeObserver(() => {
+      const el = tablePane.current ?? chartPane.current;
+      if (el) noteVirt(el);
+    });
+    for (const el of panes) ro.observe(el);
+    noteVirt(panes[0]!);
+    return () => {
+      ro.disconnect();
+      if (virtRaf.current != null) window.cancelAnimationFrame(virtRaf.current);
+    };
+  }, [chartOnly, dockedToPopout, lines.length]);
+
+  function syncPaneScroll(
+    source: HTMLDivElement,
+    target: HTMLDivElement | null
+  ) {
+    if (!target || syncingScroll.current) return;
+    syncingScroll.current = true;
+    target.scrollTop = source.scrollTop;
+    syncingScroll.current = false;
+  }
+
+  function noteVirt(el: HTMLDivElement) {
+    if (virtRaf.current != null) return;
+    virtRaf.current = window.requestAnimationFrame(() => {
+      virtRaf.current = null;
+      const next = { top: el.scrollTop, height: el.clientHeight };
+      setVirtScroll((prev) =>
+        prev.top === next.top && prev.height === next.height ? prev : next
+      );
+    });
+  }
+
+  useEffect(() => {
+    const origin = originRef.current;
+    const ch = openGanttChannel(projectId, popoutKind);
+    channelRef.current = ch;
+    if (!ch) return;
+    const onMessage = (ev: MessageEvent) => {
+      const msg = parseGanttSync(ev.data, projectId);
+      if (!msg || msg.origin === origin) return;
+      if (msg.type === "hello") {
+        if (!chartOnly) {
+          setPopoutLive(true);
+          ch.postMessage(selectMessage(projectId, origin, selectedRef.current));
+          ch.postMessage(
+            collapseMessage(projectId, origin, collapsedRef.current)
+          );
+        }
+        return;
+      }
+      if (msg.type === "bye") {
+        if (!chartOnly) setPopoutLive(false);
+        return;
+      }
+      if (msg.type === "collapse") {
+        setCollapsed((prev) =>
+          collapseIdsEqual(prev, msg.ids) ? prev : new Set(msg.ids)
+        );
+        return;
+      }
+      const taskId = msg.taskId;
+      setSelected(taskId);
+      if (taskId) {
+        const idx = lineIndexRef.current.get(taskId);
+        requestAnimationFrame(() => {
+          const pane = tablePane.current ?? chartPane.current;
+          if (pane && idx !== undefined) {
+            const viewTop = pane.scrollTop;
+            const viewBottom = viewTop + pane.clientHeight;
+            const y = idx * ROW_H;
+            if (y < viewTop || y + ROW_H > viewBottom) {
+              pane.scrollTop = scrollTopForIndex(idx, pane.clientHeight);
+              noteVirt(pane);
+              return;
+            }
+          }
+          const row = splitRoot.current?.querySelector(
+            `[data-testid="gantt-row-${CSS.escape(taskId)}"], [data-testid="gantt-bar-${CSS.escape(taskId)}"]`
+          );
+          row?.scrollIntoView({ block: "nearest" });
+        });
+      }
+    };
+    ch.addEventListener("message", onMessage);
+    if (chartOnly) {
+      ch.postMessage(helloMessage(projectId, origin));
+      const onPageHide = () => ch.postMessage(byeMessage(projectId, origin));
+      window.addEventListener("pagehide", onPageHide);
+      window.addEventListener("beforeunload", onPageHide);
+      return () => {
+        onPageHide();
+        window.removeEventListener("pagehide", onPageHide);
+        window.removeEventListener("beforeunload", onPageHide);
+        ch.removeEventListener("message", onMessage);
+        ch.close();
+        if (channelRef.current === ch) channelRef.current = null;
+      };
+    }
+    return () => {
+      ch.removeEventListener("message", onMessage);
+      ch.close();
+      if (channelRef.current === ch) channelRef.current = null;
+    };
+  }, [projectId, chartOnly, popoutKind]);
+
+  useEffect(() => {
+    selectedRef.current = selected;
+    channelRef.current?.postMessage(
+      selectMessage(projectId, originRef.current, selected)
+    );
+  }, [selected, projectId]);
+
+  useEffect(() => {
+    collapsedRef.current = collapsed;
+    if (chartOnly) return;
+    channelRef.current?.postMessage(
+      collapseMessage(projectId, originRef.current, collapsed)
+    );
+  }, [collapsed, projectId, chartOnly]);
+
+  useEffect(() => {
+    if (chartOnly) return;
+    const tick = window.setInterval(() => {
+      if (heldGanttPopout(projectId, popoutKind) === null) setPopoutLive(false);
+    }, 400);
+    return () => window.clearInterval(tick);
+  }, [projectId, chartOnly, popoutKind]);
+
+  useEffect(() => {
+    if (chartOnly) return;
+    publishGanttDocked(dockedToPopout);
+    return () => publishGanttDocked(false);
+  }, [dockedToPopout, chartOnly]);
+
+  function onSplitPointerDown(e: ReactPointerEvent<HTMLButtonElement>) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setSplitDragging(true);
+  }
+
+  function onSplitPointerMove(e: ReactPointerEvent<HTMLButtonElement>) {
+    if (!splitDragging && e.buttons === 0) return;
+    const el = splitRoot.current;
+    if (!el) return;
+    setSplit(
+      splitFromPointer(
+        e.clientX,
+        el.getBoundingClientRect().left,
+        el.clientWidth
+      )
+    );
+  }
+
+  function onSplitPointerUp(e: ReactPointerEvent<HTMLButtonElement>) {
+    const el = splitRoot.current;
+    const next = el
+      ? splitFromPointer(
+          e.clientX,
+          el.getBoundingClientRect().left,
+          el.clientWidth
+        )
+      : split;
+    setSplit(next);
+    writeGanttSplit(projectId, next);
+    setSplitDragging(false);
+  }
+
+  function resetSplit() {
+    setSplit(GANTT_SPLIT_DEFAULT);
+    writeGanttSplit(projectId, GANTT_SPLIT_DEFAULT);
+  }
+
+  function toggle(id: string) {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function overlayShift(task: Task, deltaDays: number) {
+    const scenarioId = whatIfIdRef.current ?? whatIfId;
+    if (!scenarioId || !task.start_date || !deltaDays) return;
+    const startDate = dayToIso(isoToDay(task.start_date) + deltaDays);
+    const endDate = task.end_date
+      ? dayToIso(isoToDay(task.end_date) + deltaDays)
+      : null;
+    start(async () => {
+      const res = await setWhatIfDateAction({
+        scenarioId,
+        taskId: task.id,
+        start_date: startDate,
+        end_date: endDate,
+      });
+      if (res.ok) {
+        setWhatIfOverlay(res.overlay);
+        setNotice(
+          `What-if overlay on “${task.title}” → ${formatDay(isoToDay(startDate))} (stored dates unchanged)`
+        );
+      } else {
+        setNotice(`Could not overlay “${task.title}”`);
+      }
+    });
+  }
+
+  function reschedule(task: Task, deltaDays: number, reason: string) {
+    if (!task.start_date || !deltaDays) return;
+    const startDate = dayToIso(isoToDay(task.start_date) + deltaDays);
+    const endDate = task.end_date
+      ? dayToIso(isoToDay(task.end_date) + deltaDays)
+      : null;
+    setTasks((list) =>
+      list.map((t) =>
+        t.id === task.id
+          ? { ...t, start_date: startDate, end_date: endDate }
+          : t
+      )
+    );
+    start(async () => {
+      const res = await rescheduleTaskAction({
+        taskId: task.id,
+        start_date: startDate,
+        version: task.version,
+        reason,
+      });
+      if (res.ok) {
+        recordUndo({
+          kind: "dates",
+          label: `Dates · ${task.title}`,
+          source: "gantt",
+          items: [
+            {
+              taskId: task.id,
+              start_date: task.start_date,
+              end_date: task.end_date,
+            },
+          ],
+        });
+      } else if (isConflictResult(res)) {
+        setConflictLabel(task.title);
+        setConflictOpen(true);
+      }
+      setNotice(
+        res.ok
+          ? `Moved “${task.title}” to ${formatDay(isoToDay(startDate))}`
+          : `Could not move “${task.title}” (${res.message})`
+      );
+      if (res.ok && res.successorShifts.length) {
+        setShiftOffer({
+          taskId: task.id,
+          title: task.title,
+          reason,
+          shifts: res.successorShifts,
+        });
+      }
+      refresh();
+    });
+  }
+
+  function onBarPointerDown(e: ReactPointerEvent<HTMLElement>, row: GanttRow) {
+    if (e.button !== 0) return;
+    const draggable =
+      canEdit &&
+      !row.hasChildren &&
+      !!row.task.start_date &&
+      !row.task.date_locked;
+    if (!draggable) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDrag({ id: row.task.id, originX: e.clientX, delta: 0 });
+  }
+
+  function onBarPointerMove(e: ReactPointerEvent<HTMLElement>) {
+    if (!drag) return;
+    const delta = Math.round((e.clientX - drag.originX) / px);
+    if (delta !== drag.delta) setDrag({ ...drag, delta });
+    if (Math.abs(e.clientX - drag.originX) > 3) setHover(null);
+  }
+
+  function onBarPointerUp(e: ReactPointerEvent<HTMLElement>, row: GanttRow) {
+    if (drag && drag.id === row.task.id) {
+      const moved = Math.abs(e.clientX - drag.originX) > 3;
+      const delta = drag.delta;
+      setDrag(null);
+      if (moved) {
+        if (delta) {
+          setMoveReason("");
+          setPendingMove({ task: row.task, delta });
+        }
+        return;
+      }
+    }
+    setSelected(row.task.id);
+  }
+
+  const lineIndex = useMemo(() => {
+    const m = new Map<string, number>();
+    lines.forEach((l, i) => {
+      if (l.kind === "task") m.set(l.row.task.id, i);
+    });
+    return m;
+  }, [lines]);
+  lineIndexRef.current = lineIndex;
+
+  const depPaths = useMemo(() => {
+    if (!showDeps || !selected) return [];
+    const paths: {
+      key: string;
+      d: string;
+      critical: boolean;
+      kind: ReturnType<typeof linkType>;
+      label: string | null;
+      lx: number;
+      ly: number;
+      iface: boolean;
+    }[] = [];
+    function pushPath(
+      predId: string,
+      succId: string,
+      type: ReturnType<typeof linkType>,
+      label: string | null,
+      iface: boolean
+    ) {
+      const pred = rowById.get(predId);
+      const succ = rowById.get(succId);
+      const pi = lineIndex.get(predId);
+      const si = lineIndex.get(succId);
+      if (pi === undefined || si === undefined || !pred?.span || !succ?.span)
+        return;
+      const fromEnd = type === "FS" || type === "FF";
+      const toStart = type === "FS" || type === "SS";
+      const x1 = fromEnd ? x(pred.span.end + 1) : x(pred.span.start);
+      const y1 = pi * ROW_H + ROW_H / 2;
+      const x2 = toStart ? x(succ.span.start) : x(succ.span.end + 1);
+      const y2 = si * ROW_H + ROW_H / 2;
+      const gap = 8;
+      const out = fromEnd ? x1 + gap : x1 - gap;
+      const inn = toStart ? x2 - gap : x2 + gap;
+      const mid = y2 - (y2 > y1 ? ROW_H / 2 : -ROW_H / 2);
+      const d =
+        type === "FS" && x2 - gap >= x1 + gap
+          ? `M${x1},${y1} H${x1 + gap} V${y2} H${x2}`
+          : `M${x1},${y1} H${out} V${mid} H${inn} V${y2} H${x2}`;
+      const critical =
+        !!cpmMap.get(predId)?.critical && !!cpmMap.get(succId)?.critical;
+      paths.push({
+        key: `${iface ? "if-" : ""}${predId}-${succId}`,
+        d,
+        critical,
+        kind: type,
+        label,
+        lx: inn,
+        ly: mid,
+        iface,
+      });
+    }
+    for (const line of lines) {
+      if (line.kind !== "task") continue;
+      const succ = line.row;
+      if (!succ.span) continue;
+      for (const link of succ.task.dependencies ?? []) {
+        const predId = link.depends_on_task_id;
+        if (predId !== selected && succ.task.id !== selected) continue;
+        const type = linkType(link);
+        const lag = linkLag(link);
+        pushPath(
+          predId,
+          succ.task.id,
+          type,
+          type !== "FS" || lag ? formatLink(link) : null,
+          false
+        );
+      }
+    }
+    for (const link of interfaceLinks) {
+      if (link.pred_task_id !== selected && link.succ_task_id !== selected)
+        continue;
+      pushPath(
+        link.pred_task_id,
+        link.succ_task_id,
+        link.type,
+        link.label,
+        true
+      );
+    }
+    return paths;
+  }, [
+    showDeps,
+    selected,
+    lines,
+    lineIndex,
+    rowById,
+    x,
+    cpmMap,
+    interfaceLinks,
+  ]);
+
+  const hoverCard = hover ? renderHover(hover) : null;
+
+  function renderHover(h: Hover) {
+    if (h.kind === "task") {
+      const row = rowById.get(h.id);
+      if (!row) return null;
+      const t = row.task;
+      const meta = cpmMap.get(t.id);
+      const tone = barTone(t.status, row.span, row.progress, today);
+      const st = spanStats(row.span, workCalendar);
+      const preds = (t.dependencies ?? [])
+        .map((d) => {
+          const title = taskById.get(d.depends_on_task_id)?.title;
+          return title ? `${title} (${formatLink(d)})` : null;
+        })
+        .filter(Boolean) as string[];
+      const ifacePreds = interfaceLinks
+        .filter((l) => l.succ_task_id === t.id)
+        .map(
+          (l) =>
+            `${l.pred.project_code} ${l.pred.title} (${l.label})`
+        );
+      const overlay = overlayById.get(t.id);
+      const parent = t.parent_id ? taskById.get(t.parent_id) : null;
+      const base = baselineById.get(t.id);
+      const slip =
+        base?.end_date && t.end_date
+          ? isoToDay(t.end_date) - isoToDay(base.end_date)
+          : null;
+      return (
+        <>
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-muted-foreground text-[10px] font-semibold tracking-wide uppercase">
+                {row.wbs} ·{" "}
+                {row.milestone
+                  ? "Milestone"
+                  : row.hasChildren
+                    ? "Summary"
+                    : "Task"}
+              </p>
+              <p className="truncate text-sm font-semibold">{t.title}</p>
+            </div>
+            <span className={cn("mt-1 size-2.5 shrink-0", TONE_FILL[tone])} />
+          </div>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+            <dt className="text-muted-foreground">Status</dt>
+            <dd>
+              {STATUS_LABEL[t.status]}
+              {tone === "overdue" ? " · overdue" : ""}
+            </dd>
+            <dt className="text-muted-foreground">Priority</dt>
+            <dd className="capitalize">{t.priority}</dd>
+            {isAtRisk(t) ? (
+              <>
+                <dt className="text-muted-foreground">Risk</dt>
+                <dd data-testid="gantt-hover-at-risk">
+                  At risk · late delivery (dates unchanged)
+                </dd>
+              </>
+            ) : null}
+            <dt className="text-muted-foreground">Assignee</dt>
+            <dd>{t.assignee_name ?? "Unassigned"}</dd>
+            <dt className="text-muted-foreground">Dates</dt>
+            <dd>
+              {row.span
+                ? `${formatDay(row.span.start)} → ${formatDay(row.span.end)}`
+                : "Not scheduled"}
+            </dd>
+            <dt className="text-muted-foreground">Duration</dt>
+            <dd>
+              {st.calendarDays} days · {st.workingDays} working
+            </dd>
+            {parent ? (
+              <>
+                <dt className="text-muted-foreground">Parent</dt>
+                <dd className="truncate">{parent.title}</dd>
+              </>
+            ) : null}
+            {preds.length ? (
+              <>
+                <dt className="text-muted-foreground">Depends on</dt>
+                <dd className="truncate">{preds.join(", ")}</dd>
+              </>
+            ) : null}
+            {ifacePreds.length ? (
+              <>
+                <dt className="text-muted-foreground">Interface</dt>
+                <dd className="truncate" data-testid="gantt-hover-interface">
+                  {ifacePreds.join(", ")}
+                </dd>
+              </>
+            ) : null}
+            {meta ? (
+              <>
+                <dt className="text-muted-foreground">CPM</dt>
+                <dd data-free-float={meta.freeFloat}>
+                  {meta.critical
+                    ? "Critical path"
+                    : `${meta.slack}d total slack`}
+                  {` · ${meta.freeFloat}d free float`}
+                </dd>
+              </>
+            ) : null}
+            {overlay?.wouldMove && showOverlay ? (
+              <>
+                <dt className="text-muted-foreground">CPM overlay</dt>
+                <dd data-testid="gantt-hover-overlay">
+                  {formatDay(isoToDay(overlay.start))} →{" "}
+                  {formatDay(isoToDay(overlay.finish))} (stored dates unchanged)
+                </dd>
+              </>
+            ) : null}
+            {slip !== null && showBaseline && baselineDatesMoved(t, base) ? (
+              <>
+                <dt className="text-muted-foreground">Vs baseline</dt>
+                <dd>{slip > 0 ? `+${slip}d late` : `${-slip}d early`}</dd>
+              </>
+            ) : null}
+          </dl>
+          <ProgressFill
+            value={row.progress}
+            tone={TONE_PROGRESS[tone]}
+            layout="inline"
+            label={row.hasChildren ? "Rolled-up progress" : "Progress"}
+          />
+          <p className="text-muted-foreground text-[10px]">
+            Click to open
+            {canEdit && !row.hasChildren ? " · drag to reschedule" : ""}
+          </p>
+        </>
+      );
+    }
+    const pkg = packages.find((p) => p.id === h.pkgId);
+    if (!pkg) return null;
+    if (h.kind === "package") {
+      const s = pkgSummaries.get(pkg.id)!;
+      return (
+        <>
+          <div>
+            <p className="text-muted-foreground text-[10px] font-semibold tracking-wide uppercase">
+              Procurement package · {pkg.method}
+            </p>
+            <p className="text-sm font-semibold">{pkg.title}</p>
+          </div>
+          <p className="text-xs">
+            {s.span
+              ? `${formatDay(s.span.start)} → ${formatDay(s.span.end)}`
+              : "Not scheduled"}
+            {" · "}
+            <span className="capitalize">{pkg.status}</span>
+          </p>
+          <div className="grid grid-cols-8 gap-1">
+            {pkg.phases.map((p) => (
+              <div key={p.id} className="flex flex-col items-center gap-0.5">
+                <span className={cn("h-1.5 w-full", PHASE_FILL[p.status])} />
+                <span className="text-[10px] font-bold">{p.id}</span>
+              </div>
+            ))}
+          </div>
+          <ProgressFill
+            value={s.pct}
+            layout="inline"
+            label="Package progress"
+          />
+        </>
+      );
+    }
+    const phase = pkg.phases.find((p) => p.id === h.phaseId);
+    if (!phase) return null;
+    const span = phaseSpan(phase);
+    const st = spanStats(span);
+    return (
+      <>
+        <div>
+          <p className="text-muted-foreground text-[10px] font-semibold tracking-wide uppercase">
+            {pkg.title} · Phase {phase.id}
+          </p>
+          <p className="text-sm font-semibold">{phase.name}</p>
+        </div>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+          <dt className="text-muted-foreground">Status</dt>
+          <dd className="capitalize">{phase.status.replace("_", " ")}</dd>
+          <dt className="text-muted-foreground">Planned</dt>
+          <dd>
+            {span ? `${formatDay(span.start)} → ${formatDay(span.end)}` : "—"}
+          </dd>
+          <dt className="text-muted-foreground">Duration</dt>
+          <dd>
+            {st.calendarDays} days · {st.workingDays} working
+          </dd>
+          <dt className="text-muted-foreground">Steps</dt>
+          <dd>{phase.steps}</dd>
+        </dl>
+        <ProgressFill
+          value={phase.pct}
+          tone={phase.status === "done" ? "success" : "default"}
+          layout="inline"
+          label="Phase progress"
+        />
+      </>
+    );
+  }
+
+  function hoverAt(e: ReactMouseEvent, h: HoverTarget) {
+    if (drag) return;
+    setHover({ ...h, x: e.clientX, y: e.clientY });
+  }
+
+  function renderTaskBar(row: GanttRow) {
+    if (!row.span) {
+      return (
+        <span
+          className="text-muted-foreground absolute top-1/2 -translate-y-1/2 text-[11px] italic"
+          style={{ left: 8 }}
+        >
+          No dates
+        </span>
+      );
+    }
+    const t = row.task;
+    const meta = cpmMap.get(t.id);
+    const tone = barTone(t.status, row.span, row.progress, today);
+    const dragDelta =
+      drag?.id === t.id
+        ? drag.delta
+        : pendingMove?.task.id === t.id
+          ? pendingMove.delta
+          : 0;
+    const left = x(row.span.start + dragDelta);
+    const width = Math.max(px, (row.span.end - row.span.start + 1) * px);
+    const live = t.status === "in_progress";
+    const handlers = {
+      onMouseMove: (e: ReactMouseEvent) =>
+        hoverAt(e, { kind: "task", id: t.id }),
+      onMouseLeave: () => setHover(null),
+      onPointerDown: (e: ReactPointerEvent<HTMLElement>) =>
+        onBarPointerDown(e, row),
+      onPointerMove: onBarPointerMove,
+      onPointerUp: (e: ReactPointerEvent<HTMLElement>) =>
+        onBarPointerUp(e, row),
+      onKeyDown: (e: ReactKeyboardEvent) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          setSelected(t.id);
+        }
+      },
+    };
+    const pctLabel = t.status === "na" ? "N/A" : `${row.progress}%`;
+    const aria = `${t.title}: ${STATUS_LABEL[t.status]}, ${
+      t.status === "na" ? "not applicable" : `${row.progress}% complete`
+    }, ${formatDay(row.span.start)} to ${formatDay(row.span.end)}${
+      isAtRisk(t) ? ", at risk" : ""
+    }`;
+    const base = showBaseline ? baselineById.get(t.id) : undefined;
+    const moved = baselineDatesMoved(t, base);
+    const slipDays =
+      moved && base?.end_date && t.end_date
+        ? isoToDay(t.end_date) - isoToDay(base.end_date)
+        : null;
+    const slipTag =
+      slipDays && slipDays > 0 ? (
+        <span className="text-destructive font-extrabold">
+          {" "}
+          · +{slipDays}d slip
+        </span>
+      ) : null;
+    const baseBar =
+      base?.start_date && base.end_date ? (
+        <span
+          aria-hidden
+          className="bg-muted-foreground/60 pointer-events-none absolute bottom-[2px] h-[4px]"
+          style={{
+            left: x(isoToDay(base.start_date)),
+            width: Math.max(
+              px,
+              (isoToDay(base.end_date) - isoToDay(base.start_date) + 1) * px
+            ),
+          }}
+        />
+      ) : null;
+    const over = showOverlay ? overlayById.get(t.id) : undefined;
+    const whatIf = whatIfById.get(t.id);
+    const overlayBar =
+      over?.wouldMove ? (
+        <span
+          aria-hidden
+          data-testid={`gantt-cpm-overlay-${t.id}`}
+          title={`CPM overlay ${over.start} → ${over.finish} (stored dates unchanged)`}
+          className="bg-info pointer-events-none absolute top-[2px] h-[4px]"
+          style={{
+            left: x(isoToDay(over.start)),
+            width: Math.max(
+              px,
+              (isoToDay(over.finish) - isoToDay(over.start) + 1) * px
+            ),
+          }}
+        />
+      ) : null;
+    const whatIfBar =
+      whatIf?.wouldMove && whatIf.finish ? (
+        <span
+          aria-hidden
+          data-testid={`gantt-whatif-overlay-${t.id}`}
+          title={`What-if ${whatIf.start} → ${whatIf.finish} (stored dates unchanged)`}
+          className="bg-health-at-risk pointer-events-none absolute top-[7px] h-[4px]"
+          style={{
+            left: x(isoToDay(whatIf.start)),
+            width: Math.max(
+              px,
+              (isoToDay(whatIf.finish) - isoToDay(whatIf.start) + 1) * px
+            ),
+          }}
+        />
+      ) : null;
+    const label = (
+      <span className="text-muted-foreground pointer-events-none absolute top-1/2 ml-2 -translate-y-1/2 truncate text-[11px] whitespace-nowrap">
+        {zoom !== "month" ? t.title : null}
+        {t.assignee_name ? (
+          <span className="text-foreground/70"> · {t.assignee_name}</span>
+        ) : null}
+        {slipTag}
+      </span>
+    );
+
+    if (row.milestone) {
+      return (
+        <>
+          {baseBar}
+          {overlayBar}
+          {whatIfBar}
+          <div
+            role="button"
+            tabIndex={0}
+            aria-label={`Milestone ${aria}`}
+            className={cn(
+              "border-foreground/40 focus-visible:ring-ring absolute top-1/2 z-10 size-3.5 -translate-x-1/2 -translate-y-1/2 rotate-45 cursor-pointer border focus-visible:ring-2 focus-visible:outline-none",
+              TONE_FILL[tone],
+              meta?.critical && "ring-health-delayed ring-1",
+              isAtRisk(t) && "outline-health-at-risk outline outline-1"
+            )}
+            style={{ left: left + px / 2 }}
+            {...handlers}
+          />
+          <span
+            className="absolute top-0 h-full"
+            style={{ left: left + px / 2 + 8 }}
+          >
+            <span className="relative block h-full">{label}</span>
+          </span>
+        </>
+      );
+    }
+
+    if (row.hasChildren) {
+      return (
+        <>
+          {baseBar}
+          {overlayBar}
+          {whatIfBar}
+          <div
+            role="button"
+            tabIndex={0}
+            aria-label={`Summary ${aria}`}
+            className="focus-visible:ring-ring absolute top-1/2 z-10 h-2.5 -translate-y-1/2 cursor-pointer focus-visible:ring-2 focus-visible:outline-none"
+            style={{ left, width }}
+            {...handlers}
+          >
+            <span className="bg-foreground/25 absolute inset-0" />
+            <span
+              className="bg-foreground/80 absolute inset-y-0 left-0"
+              style={{ width: `${row.progress}%` }}
+            />
+            <span className="bg-foreground/80 absolute top-full left-0 h-1.5 w-1" />
+            <span className="bg-foreground/80 absolute top-full right-0 h-1.5 w-1" />
+          </div>
+          <span
+            className="absolute top-0 h-full"
+            style={{ left: left + width }}
+          >
+            <span className="relative block h-full">
+              <span className="pointer-events-none absolute top-1/2 ml-2 -translate-y-1/2 text-[11px] font-extrabold whitespace-nowrap tabular-nums">
+                {row.progress}%
+                <span className="text-muted-foreground font-normal">
+                  {zoom !== "month" ? ` · ${t.title}` : ""}
+                </span>
+              </span>
+            </span>
+          </span>
+        </>
+      );
+    }
+
+    const labelInside = width >= 46;
+    return (
+      <>
+        {baseBar}
+        {overlayBar}
+        {whatIfBar}
+        <div
+          role="button"
+          tabIndex={0}
+          aria-label={aria}
+          className={cn(
+            "border-border bg-muted absolute top-[7px] z-10 h-[20px] overflow-hidden rounded-none border",
+            "soft-hover focus-visible:ring-ring hover:shadow-[var(--elevation-float-hover)] focus-visible:ring-2 focus-visible:outline-none",
+            canEdit ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
+            meta?.critical && "border-health-delayed/70",
+            isAtRisk(t) && "ring-health-at-risk ring-1",
+            (tone === "cancelled" || tone === "na") && "opacity-50",
+            live && styles.barPulse,
+            dragDelta !== 0 && "ring-primary ring-2"
+          )}
+          style={{
+            left,
+            width,
+            touchAction: "none",
+            ["--gantt-pulse" as string]: `var(--${tone === "overdue" ? "health-at-risk" : "primary"})`,
+          }}
+          {...handlers}
+        >
+          <span
+            className={cn(
+              "absolute inset-y-0 left-0 rounded-none shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]",
+              "transition-[width] duration-[var(--motion-duration)] ease-[var(--motion-ease)]",
+              TONE_FILL[tone],
+              live && styles.fillPulse
+            )}
+            style={{ width: `${t.status === "na" ? 100 : row.progress}%` }}
+          />
+          {labelInside ? (
+            <span className="text-foreground pointer-events-none absolute inset-y-0 left-1.5 flex items-center text-[11px] font-extrabold tracking-tight tabular-nums [text-shadow:0_1px_1px_rgba(0,0,0,0.35)]">
+              {pctLabel}
+            </span>
+          ) : null}
+        </div>
+        <span className="absolute top-0 h-full" style={{ left: left + width }}>
+          <span className="relative block h-full">
+            {labelInside ? (
+              label
+            ) : (
+              <span className="pointer-events-none absolute top-1/2 ml-2 -translate-y-1/2 text-[11px] whitespace-nowrap">
+                <span className="font-extrabold tabular-nums">{pctLabel}</span>
+                <span className="text-muted-foreground">
+                  {zoom !== "month" ? ` · ${t.title}` : ""}
+                </span>
+                {slipTag}
+              </span>
+            )}
+          </span>
+        </span>
+      </>
+    );
+  }
+
+  function renderLeft(line: Line) {
+    if (line.kind === "group") {
+      return (
+        <button
+          type="button"
+          className={cn(
+            "hover:bg-muted/60 flex h-full w-full items-center gap-2 px-3 text-left text-xs font-semibold tracking-wide uppercase",
+            line.completed && "text-muted-foreground opacity-60"
+          )}
+          aria-expanded={!line.collapsed}
+          onClick={() => toggle(line.id)}
+        >
+          <Caret open={!line.collapsed} />
+          {line.label}
+          <span className="text-muted-foreground font-normal normal-case">
+            ({line.count})
+          </span>
+        </button>
+      );
+    }
+    if (line.kind === "package") {
+      const key = `pkg:${line.pkg.id}`;
+      return (
+        <div
+          className="grid h-full items-center text-xs"
+          style={{ gridTemplateColumns: LEFT_COLS }}
+        >
+          <div className="flex min-w-0 items-center gap-1.5 pl-6">
+            <button
+              type="button"
+              aria-label={
+                line.collapsed ? "Expand package" : "Collapse package"
+              }
+              aria-expanded={!line.collapsed}
+              className="hover:bg-muted flex size-5 items-center justify-center"
+              onClick={() => toggle(key)}
+            >
+              <Caret open={!line.collapsed} />
+            </button>
+            {line.pkg.task_id && taskById.has(line.pkg.task_id) ? (
+              <button
+                type="button"
+                className="truncate text-left font-semibold hover:underline"
+                onClick={() => setSelected(line.pkg.task_id)}
+              >
+                {line.pkg.title}
+              </button>
+            ) : (
+              <Link
+                href={`/projects/${projectId}/procurement`}
+                className="truncate font-semibold hover:underline"
+              >
+                {line.pkg.title}
+              </Link>
+            )}
+          </div>
+          <span className="text-muted-foreground capitalize">
+            {line.pkg.status}
+          </span>
+          <div className="pr-2">
+            <ProgressFill
+              value={line.pct}
+              layout="inline"
+              label={`${line.pkg.title} progress`}
+              className="gap-1"
+            />
+          </div>
+          <span className="text-muted-foreground">{line.pkg.method}</span>
+          <span />
+          <DateCell day={line.span?.start} />
+          <DateCell day={line.span?.end} />
+          <span className="text-muted-foreground pr-3 text-right tabular-nums">
+            {line.pct}%
+          </span>
+        </div>
+      );
+    }
+    if (line.kind === "phase") {
+      const span = phaseSpan(line.phase);
+      const st = spanStats(span, workCalendar);
+      return (
+        <div
+          className="grid h-full items-center text-xs"
+          style={{ gridTemplateColumns: LEFT_COLS }}
+        >
+          <div className="flex min-w-0 items-center gap-2 pl-[3.25rem]">
+            <span
+              className={cn(
+                "flex size-4 shrink-0 items-center justify-center text-[10px] font-extrabold text-white",
+                PHASE_FILL[line.phase.status]
+              )}
+            >
+              {line.phase.id}
+            </span>
+            <span className="truncate">{line.phase.name}</span>
+          </div>
+          <span className="text-muted-foreground capitalize">
+            {line.phase.status.replace("_", " ")}
+          </span>
+          <div className="pr-2">
+            <ProgressFill
+              value={line.phase.pct}
+              layout="inline"
+              label={`${line.phase.name} progress`}
+              className="gap-1"
+            />
+          </div>
+          <span />
+          <span />
+          <DateCell day={span?.start} />
+          <DateCell day={span?.end} />
+          <span
+            className="text-muted-foreground pr-3 text-right tabular-nums"
+            title={
+              span
+                ? `${st.calendarDays} calendar days · ${st.workingDays} working`
+                : undefined
             }
           >
-            Save baseline
-          </Button>
-        ) : null}
-        <span className="text-muted-foreground text-xs">
-          {baselines.length} baseline(s) · critical path in bold
+            {span ? `${st.calendarDays}d` : "—"}
+          </span>
+        </div>
+      );
+    }
+    const row = line.row;
+    const t = row.task;
+    const tone = barTone(t.status, row.span, row.progress, today);
+    const critical = cpmMap.get(t.id)?.critical;
+    const st = spanStats(row.span, workCalendar);
+    return (
+      <div
+        className="grid h-full items-center text-xs"
+        style={{ gridTemplateColumns: LEFT_COLS }}
+      >
+        <div
+          className="flex min-w-0 items-center gap-1.5"
+          style={{ paddingLeft: 8 + row.depth * 18 }}
+        >
+          {row.hasChildren ? (
+            <button
+              type="button"
+              aria-label={
+                row.collapsed ? `Expand ${t.title}` : `Collapse ${t.title}`
+              }
+              aria-expanded={!row.collapsed}
+              className="hover:bg-muted flex size-5 shrink-0 items-center justify-center"
+              onClick={() => toggle(t.id)}
+            >
+              <Caret open={!row.collapsed} />
+            </button>
+          ) : (
+            <span className="size-5 shrink-0" />
+          )}
+          <span
+            className="text-muted-foreground shrink-0 tabular-nums"
+            data-wbs={row.wbs}
+          >
+            {row.wbs}
+          </span>
+          <button
+            type="button"
+            title={t.title}
+            className={cn(
+              "min-w-0 truncate text-left hover:underline",
+              row.hasChildren ? "font-semibold" : "font-medium",
+              t.status === "cancelled" && "text-muted-foreground line-through",
+              t.status === "na" && "text-muted-foreground"
+            )}
+            onClick={() => setSelected(t.id)}
+          >
+            {row.milestone ? (
+              <span aria-hidden className="mr-1">
+                ◆
+              </span>
+            ) : null}
+            {t.title}
+          </button>
+          {critical ? (
+            <span
+              title="Critical path"
+              className="text-health-delayed shrink-0 text-[10px] font-bold"
+            >
+              ★
+            </span>
+          ) : null}
+        </div>
+        <span className="flex items-center gap-1.5">
+          <span className={cn("size-2 shrink-0", TONE_FILL[tone])} />
+          {dueInfo(t, todayIso).state === "overdue" ||
+          dueInfo(t, todayIso).state === "seriously_overdue" ? (
+            <DueBadge
+              info={dueInfo(t, todayIso)}
+              compact
+              className="px-1 text-[10px]"
+            />
+          ) : (
+            <span className="truncate">{STATUS_LABEL[t.status]}</span>
+          )}
+          {isAtRisk(t) ? <AtRiskBadge compact className="px-1 text-[10px]" /> : null}
+        </span>
+        <div className="pr-2" data-testid={`gantt-pct-${t.id}`}>
+          {t.status === "na" ? (
+            <span className="text-muted-foreground text-[11px]">N/A</span>
+          ) : (
+            <ProgressFill
+              value={row.progress}
+              tone={TONE_PROGRESS[tone]}
+              layout="inline"
+              label={`${t.title} progress`}
+              className="gap-1"
+            />
+          )}
+        </div>
+        <span
+          className="flex items-center gap-1"
+          title={`Priority: ${t.priority}`}
+        >
+          <span
+            className={cn("h-3 w-1 shrink-0", PRIORITY_CLASS[t.priority])}
+          />
+          <span className="text-muted-foreground">
+            {PRIORITY_LABEL[t.priority]}
+          </span>
+        </span>
+        <span
+          title={t.assignee_name ?? "Unassigned"}
+          className={cn(
+            "flex size-6 items-center justify-center border text-[10px] font-bold",
+            t.assignee_name ? "bg-muted" : "text-muted-foreground border-dashed"
+          )}
+        >
+          {initials(t.assignee_name) || "–"}
+        </span>
+        <DateCell day={row.span?.start} />
+        <DateCell day={row.span?.end} />
+        <span
+          className="text-muted-foreground pr-3 text-right tabular-nums"
+          data-testid={`gantt-dur-${t.id}`}
+          title={
+            row.span
+              ? `${st.calendarDays} calendar days · ${st.workingDays} working`
+              : undefined
+          }
+        >
+          {row.span ? `${st.calendarDays}d` : "—"}
         </span>
       </div>
+    );
+  }
 
-      <div className="overflow-x-auto rounded-md border">
-        <div
-          className="relative min-w-full"
-          style={{ width: Math.max(640, maxEf * DAY_PX + 220) }}
-        >
-          {tasks.map((task) => {
-            const meta = cpmMap.get(task.id);
-            const left = (meta?.es ?? 0) * DAY_PX + 200;
-            const width = Math.max(DAY_PX, ((meta?.ef ?? 1) - (meta?.es ?? 0)) * DAY_PX);
-            const critical = meta?.critical;
+  function renderTimeline(line: Line) {
+    if (line.kind === "task") return renderTaskBar(line.row);
+    if (line.kind === "group") return null;
+    if (line.kind === "package") {
+      return (
+        <>
+          {line.span ? (
+            <div
+              className="absolute top-1/2 z-10 h-2 -translate-y-1/2 cursor-pointer"
+              style={{
+                left: x(line.span.start),
+                width: (line.span.end - line.span.start + 1) * px,
+              }}
+              onMouseMove={(e) =>
+                hoverAt(e, { kind: "package", pkgId: line.pkg.id })
+              }
+              onMouseLeave={() => setHover(null)}
+            >
+              <span className="bg-foreground/20 absolute inset-0" />
+              <span
+                className="bg-foreground/75 absolute inset-y-0 left-0"
+                style={{ width: `${line.pct}%` }}
+              />
+            </div>
+          ) : null}
+          {line.pkg.phases.map((p) => {
+            const s = phaseSpan(p);
+            if (!s) return null;
             return (
               <div
-                key={task.id}
-                className="relative flex h-10 items-center border-b text-sm"
+                key={p.id}
+                className="absolute top-1/2 z-20 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center"
+                style={{ left: x(s.end + 1) }}
+                onMouseMove={(e) =>
+                  hoverAt(e, {
+                    kind: "phase",
+                    pkgId: line.pkg.id,
+                    phaseId: p.id,
+                  })
+                }
+                onMouseLeave={() => setHover(null)}
               >
-                <div className="absolute left-0 w-[200px] truncate px-2 text-xs">
-                  {task.title}
-                  {critical ? " ★" : ""}
-                </div>
-                <div
-                  className={
-                    critical
-                      ? "bg-primary absolute h-6 rounded-sm"
-                      : "bg-muted-foreground/40 absolute h-6 rounded-sm"
-                  }
-                  style={{ left, width }}
-                  title={`ES ${meta?.es} EF ${meta?.ef} slack ${meta?.slack}`}
+                <span
+                  aria-label={`Phase ${p.id} milestone ${formatDay(s.end)}`}
+                  className={cn(
+                    "border-background flex size-3 rotate-45 border",
+                    PHASE_FILL[p.status]
+                  )}
                 />
-                {canEdit ? (
-                  <div className="absolute right-2 flex items-center gap-1">
-                    <Input
-                      type="date"
-                      className="h-7 w-[140px] text-xs"
-                      defaultValue={task.start_date ?? ""}
-                      disabled={pending}
-                      onChange={(e) => {
-                        const start_date = e.target.value;
-                        if (!start_date) return;
-                        start(async () => {
-                          const res = await rescheduleTaskAction({
-                            taskId: task.id,
-                            start_date,
-                            version: task.version,
-                          });
-                          if (res.ok) refresh();
-                        });
-                      }}
-                    />
-                  </div>
-                ) : null}
+                <span className="absolute top-3 text-[9px] leading-none font-extrabold">
+                  {p.id}
+                </span>
               </div>
             );
           })}
+        </>
+      );
+    }
+    const s = phaseSpan(line.phase);
+    if (!s) return null;
+    const left = x(s.start);
+    const width = Math.max(px, (s.end - s.start + 1) * px);
+    const live = line.phase.status === "in_progress";
+    return (
+      <>
+        <div
+          className={cn(
+            "border-border bg-muted absolute top-[9px] z-10 h-4 overflow-hidden border",
+            live && styles.barPulse
+          )}
+          style={{ left, width }}
+          onMouseMove={(e) =>
+            hoverAt(e, {
+              kind: "phase",
+              pkgId: line.pkg.id,
+              phaseId: line.phase.id,
+            })
+          }
+          onMouseLeave={() => setHover(null)}
+        >
+          <span
+            className={cn(
+              "absolute inset-y-0 left-0",
+              line.phase.status === "done"
+                ? "bg-health-on-track"
+                : "bg-primary",
+              live && styles.fillPulse
+            )}
+            style={{ width: `${line.phase.pct}%` }}
+          />
+          {width >= 40 ? (
+            <span className="text-foreground absolute inset-y-0 left-1 flex items-center text-[10px] font-extrabold tabular-nums [text-shadow:0_1px_1px_rgba(0,0,0,0.35)]">
+              {line.phase.pct}%
+            </span>
+          ) : null}
         </div>
+        <span
+          aria-hidden
+          className={cn(
+            "border-background absolute top-1/2 z-20 size-3 -translate-x-1/2 -translate-y-1/2 rotate-45 border",
+            PHASE_FILL[line.phase.status]
+          )}
+          style={{ left: x(s.end + 1) }}
+        />
+      </>
+    );
+  }
+
+  const lineKey = (l: Line) =>
+    l.kind === "task"
+      ? l.row.task.id
+      : l.kind === "group"
+        ? l.id
+        : l.kind === "package"
+          ? `pkg:${l.pkg.id}`
+          : `ph:${l.pkg.id}:${l.phase.id}`;
+
+  function lineCompleted(line: Line): boolean {
+    if (line.kind === "group") return Boolean(line.completed);
+    if (line.kind === "task")
+      return completedProjectIds.has(line.row.task.project_id);
+    return memberGroups.some(
+      (g) =>
+        g.status === "completed" && g.packages.some((p) => p.id === line.pkg.id)
+    );
+  }
+
+  function lineAttrs(line: Line) {
+    return {
+      "data-completed": lineCompleted(line) ? "1" : undefined,
+      "data-progress":
+        line.kind === "task"
+          ? String(line.row.progress)
+          : line.kind === "phase"
+            ? String(line.phase.pct)
+            : line.kind === "package"
+              ? String(line.pct)
+              : undefined,
+      "data-status":
+        line.kind === "task"
+          ? line.row.task.status
+          : line.kind === "phase"
+            ? line.phase.status
+            : undefined,
+      "data-at-risk":
+        line.kind === "task" && isAtRisk(line.row.task) ? "1" : undefined,
+      "data-gantt-has-children":
+        line.kind === "task" && line.row.hasChildren ? "1" : undefined,
+      "data-gantt-leaf":
+        line.kind === "task" && !line.row.hasChildren ? "1" : undefined,
+      "data-title":
+        line.kind === "task"
+          ? line.row.task.title
+          : line.kind === "phase"
+            ? line.phase.name
+            : line.kind === "package"
+              ? line.pkg.title
+              : line.kind === "group"
+                ? line.label
+                : undefined,
+    };
+  }
+
+  function lineTestId(line: Line, pane: "table" | "chart") {
+    const primary = pane === "table" || chartOnly;
+    if (line.kind === "task") {
+      if (pane === "chart" && !chartOnly)
+        return `gantt-bar-${line.row.task.id}`;
+      if (primary) return `gantt-row-${line.row.task.id}`;
+      return undefined;
+    }
+    if (!primary) return undefined;
+    if (line.kind === "phase")
+      return `gantt-phase-${line.pkg.id}-${line.phase.id}`;
+    if (line.kind === "package") return `gantt-package-${line.pkg.id}`;
+    if (line.kind === "group") return `gantt-group-${line.id}`;
+    return undefined;
+  }
+
+  const hoverPos = hover
+    ? {
+        left: Math.min(
+          hover.x + 14,
+          (typeof window === "undefined" ? 1200 : window.innerWidth) - 300
+        ),
+        top: Math.min(
+          hover.y + 14,
+          (typeof window === "undefined" ? 800 : window.innerHeight) - 280
+        ),
+      }
+    : null;
+
+  return (
+    <div
+      className={
+        chartOnly
+          ? "flex h-dvh flex-col gap-0 overflow-hidden"
+          : "flex flex-col gap-4"
+      }
+      data-gantt-variant={variant}
+      data-gantt-popout-kind={popoutKind}
+      data-gantt-horizon={horizon}
+      data-gantt-source-count={tasks.length}
+      data-gantt-view-count={displayTasks.length}
+      data-gantt-docked={dockedToPopout ? "true" : undefined}
+    >
+      {chartOnly || dockedToPopout ? null : (
+        <div className="bg-border grid min-w-0 grid-cols-2 gap-px border sm:grid-cols-4 lg:grid-cols-4 xl:grid-cols-8">
+          <Stat label="Overall progress">
+            <span
+              data-testid="gantt-overall-progress"
+              data-progress={
+                isMaster && stats.total === 0 ? "na" : stats.progress
+              }
+              className="block"
+            >
+              {isMaster && stats.total === 0 ? (
+                <span className="text-muted-foreground text-sm">—</span>
+              ) : (
+                <ProgressFill
+                  value={stats.progress}
+                  layout="inline"
+                  label="Overall progress"
+                />
+              )}
+            </span>
+          </Stat>
+          <Stat label="Tasks" value={stats.total} />
+          <Stat label="In progress" value={stats.active} />
+          <Stat
+            label="Overdue"
+            value={stats.overdue}
+            tone={stats.overdue ? "text-health-at-risk" : undefined}
+          />
+          <Stat
+            label="At risk"
+            value={stats.atRisk}
+            tone={stats.atRisk ? "text-health-at-risk" : undefined}
+          />
+          <Stat
+            label="Blocked"
+            value={stats.blocked}
+            tone={stats.blocked ? "text-health-delayed" : undefined}
+          />
+          <Stat label="Critical path" value={stats.critical} />
+          {isMaster ? (
+            <Stat label="Interfaces">
+              <span
+                data-testid="gantt-interfaces"
+                data-count={interfaceLinks.length}
+                className="text-lg leading-6 font-extrabold tabular-nums"
+              >
+                {interfaceLinks.length}
+              </span>
+            </Stat>
+          ) : null}
+          <Stat
+            label={horizon === "lookahead" ? "Lookahead" : "Project window"}
+            value={
+              horizon === "lookahead"
+                ? `${formatDay(today)} – ${formatDay(today + LOOKAHEAD_DAYS - 1)}`
+                : stats.start !== null && stats.end !== null
+                  ? `${formatDay(stats.start)} – ${formatDay(stats.end)}`
+                  : "—"
+            }
+            small
+          />
+        </div>
+      )}
+
+      {isMaster && !chartOnly && !dockedToPopout ? (
+        <InterfaceLinksPanel
+          masterId={projectId}
+          links={interfaceLinks}
+          picker={interfacePicker}
+          canManage={canManageLinks}
+          selectedTaskId={selected}
+          overlayCount={cpmOverlay.filter((o) => o.wouldMove).length}
+          onChanged={refresh}
+        />
+      ) : null}
+
+      {chartOnly || dockedToPopout ? null : (
+        <OverallocHeatmap result={overallocation} org={isMaster} />
+      )}
+
+      {chartOnly || dockedToPopout ? null : (
+        <WhatIfPanel
+          active={whatIfOn}
+          scenarioId={whatIfId}
+          overlayCount={whatIfOverlay.filter((o) => o.wouldMove).length}
+          canManage={canEdit || canManageLinks}
+          onToggle={() => {
+            start(async () => {
+              if (whatIfOn) {
+                setWhatIfOn(false);
+                return;
+              }
+              const res = await ensureWhatIfAction(
+                isMaster ? { masterId: projectId } : { projectId }
+              );
+              if (!res.ok) return;
+              setWhatIfId(res.scenario.id);
+              setWhatIfOverlay(res.overlay);
+              setWhatIfOn(true);
+            });
+          }}
+          onDiscarded={() => {
+            setWhatIfId(null);
+            setWhatIfOverlay([]);
+            setWhatIfOn(false);
+            setNotice("What-if overlay discarded. Stored dates unchanged.");
+          }}
+          onPromoted={() => {
+            setWhatIfId(null);
+            setWhatIfOverlay([]);
+            setWhatIfOn(false);
+            refresh();
+          }}
+        />
+      )}
+      {chartOnly || dockedToPopout || !whatIfOn || !selected ? null : (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="rounded-none"
+          data-testid="whatif-plus-7"
+          disabled={pending || !whatIfId}
+          onClick={() => {
+            const task = tasks.find((t) => t.id === selected);
+            if (task) overlayShift(task, 7);
+          }}
+        >
+          +7d overlay on selected
+        </Button>
+      )}
+
+      {chartOnly ? null : (
+        <div className="flex flex-wrap items-center gap-2">
+          {dockedToPopout ? null : (
+            <>
+              <div
+                role="group"
+                aria-label="Programme view"
+                data-testid="gantt-horizon"
+                className="flex border"
+              >
+                <button
+                  type="button"
+                  data-testid="gantt-horizon-lookahead"
+                  aria-pressed={horizon === "lookahead"}
+                  className={buttonVariants({
+                    variant: horizon === "lookahead" ? "default" : "ghost",
+                    size: "sm",
+                  })}
+                  onClick={() => applyHorizon("lookahead")}
+                >
+                  Lookahead
+                </button>
+                <button
+                  type="button"
+                  data-testid="gantt-horizon-full"
+                  aria-pressed={horizon === "full"}
+                  className={buttonVariants({
+                    variant: horizon === "full" ? "default" : "ghost",
+                    size: "sm",
+                  })}
+                  onClick={() => applyHorizon("full")}
+                >
+                  Full programme
+                </button>
+              </div>
+              {horizon === "lookahead" ? (
+                <span
+                  className="text-muted-foreground text-xs"
+                  data-testid="gantt-horizon-caption"
+                >
+                  Next {LOOKAHEAD_DAYS} days · {formatDay(today)} –{" "}
+                  {formatDay(today + LOOKAHEAD_DAYS - 1)}
+                </span>
+              ) : null}
+              <div role="group" aria-label="Zoom" className="flex border">
+                {ZOOMS.map((z) => (
+                  <button
+                    key={z.key}
+                    type="button"
+                    aria-pressed={zoom === z.key}
+                    className={buttonVariants({
+                      variant: zoom === z.key ? "default" : "ghost",
+                      size: "sm",
+                    })}
+                    onClick={() => setZoom(z.key)}
+                  >
+                    {z.label}
+                  </button>
+                ))}
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="rounded-none"
+                onClick={scrollToToday}
+              >
+                Today
+              </Button>
+              {isMaster ? null : <TaskUndoControls />}
+            </>
+          )}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="rounded-none"
+            disabled={
+              !parents.length && !allPackages.length && !memberGroups.length
+            }
+            onClick={() => setCollapsed(new Set())}
+          >
+            Expand all
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="rounded-none"
+            disabled={
+              !parents.length && !allPackages.length && !memberGroups.length
+            }
+            onClick={() =>
+              setCollapsed(
+                new Set([
+                  ...parents,
+                  ...memberGroups.map((g) => masterProjectGroupId(g.projectId)),
+                  ...allPackages.map((p) => `pkg:${p.id}`),
+                ])
+              )
+            }
+          >
+            Collapse all
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="rounded-none"
+            data-gantt-wbs-level-2
+            disabled={!level2Collapsed.length && !memberGroups.length}
+            onClick={() =>
+              setCollapsed(
+                new Set([
+                  ...level2Collapsed,
+                  ...allPackages.map((p) => `pkg:${p.id}`),
+                ])
+              )
+            }
+          >
+            WBS level 2
+          </Button>
+          {dockedToPopout ? null : (
+            <>
+              <label className="flex items-center gap-1.5 text-xs">
+                <input
+                  type="checkbox"
+                  checked={showDeps}
+                  onChange={(e) => setShowDeps(e.target.checked)}
+                  className="accent-primary"
+                />
+                Dependencies
+              </label>
+              {showDeps && !selected ? (
+                <span className="text-muted-foreground text-xs">
+                  Select a task to see links
+                </span>
+              ) : null}
+              {isMaster ? (
+                <label className="flex items-center gap-1.5 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={showOverlay}
+                    disabled={!cpmOverlay.length}
+                    onChange={(e) => setShowOverlay(e.target.checked)}
+                    className="accent-primary"
+                    data-testid="gantt-overlay-toggle"
+                  />
+                  CPM overlay
+                </label>
+              ) : null}
+              <label className="flex items-center gap-1.5 text-xs">
+                <input
+                  type="checkbox"
+                  checked={showBaseline}
+                  disabled={!hasBaseline}
+                  onChange={(e) => setShowBaseline(e.target.checked)}
+                  className="accent-primary"
+                />
+                Baseline vs current
+              </label>
+              {hasBaseline && !anyBaselineMoved ? (
+                <span className="text-muted-foreground text-xs">
+                  Baseline matches current dates
+                </span>
+              ) : null}
+            </>
+          )}
+          {chartOnly ? null : (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="rounded-none"
+              data-testid="gantt-open-popout"
+              onClick={() => {
+                const w = openGanttPopout(projectId, popoutKind);
+                if (!w) {
+                  setNotice(
+                    "Pop-out was blocked. Allow pop-ups for this site."
+                  );
+                  return;
+                }
+                setPopoutLive(true);
+              }}
+            >
+              <Monitor data-icon="inline-start" className="size-3.5" />
+              Open Gantt on second screen
+            </Button>
+          )}
+          {dockedToPopout ? null : (
+            <div className="ml-auto flex items-center gap-2">
+              {pending ? (
+                <span className="text-muted-foreground text-xs">Saving…</span>
+              ) : null}
+              {canEdit && !chartOnly && !isMaster ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="rounded-none"
+                  disabled={pending}
+                  onClick={() =>
+                    start(async () => {
+                      const res = await saveBaselineAction(
+                        projectId,
+                        `Baseline ${baselines.length + 1}`
+                      );
+                      if (res.ok) {
+                        setBaselines((b) => [...b, res.baseline]);
+                        setNotice(`Saved ${res.baseline.name}`);
+                      }
+                    })
+                  }
+                >
+                  Save baseline snapshot
+                </Button>
+              ) : null}
+            </div>
+          )}
+        </div>
+      )}
+
+      {notice && !chartOnly ? (
+        <p role="status" className="text-xs">
+          {notice}
+        </p>
+      ) : null}
+
+      <ConflictDialog
+        open={conflictOpen}
+        onOpenChange={setConflictOpen}
+        entityLabel={conflictLabel}
+        onReload={() => refresh()}
+      />
+
+      <Dialog
+        open={pendingMove !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingMove(null);
+        }}
+      >
+        <DialogContent className="rounded-none">
+          <form
+            className="grid gap-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!pendingMove) return;
+              if (whatIfOn) {
+                overlayShift(pendingMove.task, pendingMove.delta);
+                setPendingMove(null);
+                return;
+              }
+              if (!moveReason.trim()) return;
+              reschedule(
+                pendingMove.task,
+                pendingMove.delta,
+                moveReason.trim()
+              );
+              setPendingMove(null);
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>
+                {whatIfOn ? "What-if overlay" : "Reason for date change"}
+              </DialogTitle>
+              <DialogDescription>
+                {pendingMove
+                  ? whatIfOn
+                    ? `Overlay “${pendingMove.task.title}” ${pendingMove.delta > 0 ? "later" : "earlier"} by ${Math.abs(pendingMove.delta)} day(s). Stored dates stay until Promote.`
+                    : `Move “${pendingMove.task.title}” ${pendingMove.delta > 0 ? "later" : "earlier"} by ${Math.abs(pendingMove.delta)} day(s). The baseline is kept.`
+                  : null}
+              </DialogDescription>
+            </DialogHeader>
+            {whatIfOn ? null : (
+              <input
+                type="text"
+                aria-label="Reason for date change"
+                autoFocus
+                required
+                maxLength={500}
+                value={moveReason}
+                onChange={(e) => setMoveReason(e.target.value)}
+                placeholder="e.g. Crane availability pushed this a week"
+                className="border-input bg-background h-8 rounded-none border px-2 text-sm"
+              />
+            )}
+            <DialogFooter>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="rounded-none"
+                onClick={() => setPendingMove(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                className="rounded-none"
+                disabled={pending || (!whatIfOn && !moveReason.trim())}
+              >
+                {whatIfOn ? "Overlay dates" : "Move task"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={shiftOffer !== null}
+        onOpenChange={(open) => {
+          if (!open) setShiftOffer(null);
+        }}
+      >
+        <DialogContent className="rounded-none sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Shift successors?</DialogTitle>
+            <DialogDescription>
+              {shiftOffer
+                ? `“${shiftOffer.title}” moved later. Preview of dependent tasks:`
+                : null}
+            </DialogDescription>
+          </DialogHeader>
+          {shiftOffer ? (
+            <SuccessorShiftPrompt
+              taskId={shiftOffer.taskId}
+              shifts={shiftOffer.shifts}
+              defaultReason={shiftOffer.reason}
+              onDone={(moved) => {
+                setShiftOffer(null);
+                if (moved.length) {
+                  const movedIds = new Set(moved.map((m) => m.id));
+                  recordUndo({
+                    kind: "dates",
+                    label: `Dates · ${moved.length} successor(s)`,
+                    source: "dependency",
+                    items: shiftOffer.shifts
+                      .filter((s) => movedIds.has(s.id))
+                      .map((s) => ({
+                        taskId: s.id,
+                        start_date: s.from.start,
+                        end_date: s.from.end,
+                      })),
+                  });
+                  setNotice(
+                    `Shifted ${moved.length} successor(s) after “${shiftOffer.title}”`
+                  );
+                  refresh();
+                }
+              }}
+            />
+          ) : null}
+        </DialogContent>
+      </Dialog>
+
+      <div
+        ref={splitRoot}
+        className={cn(
+          "bg-background relative flex overflow-hidden border",
+          chartOnly
+            ? "min-h-0 flex-1 border-0"
+            : dockedToPopout
+              ? "max-h-[calc(100dvh-10rem)]"
+              : "max-h-[72vh]",
+          splitDragging && "cursor-col-resize select-none",
+          styles.board
+        )}
+          data-gantt-board
+          data-gantt-split={split.toFixed(3)}
+          data-gantt-docked={dockedToPopout ? "true" : undefined}
+          data-gantt-virtual
+          data-gantt-row-count={lines.length}
+          data-gantt-virtual-start={virt.start}
+          data-gantt-virtual-end={virt.end}
+          data-gantt-virtual-rendered={virt.rendered}
+      >
+        {chartOnly ? null : (
+          <div
+            ref={tablePane}
+            className={cn(
+              "bg-background min-w-0 overflow-auto",
+              !dockedToPopout && "border-r",
+              styles.pane
+            )}
+            data-testid="gantt-table-pane"
+            style={{
+              width: dockedToPopout ? "100%" : `${split * 100}%`,
+            }}
+            onScroll={(e) => {
+              if (hover) setHover(null);
+              syncPaneScroll(e.currentTarget, chartPane.current);
+              noteVirt(e.currentTarget);
+            }}
+          >
+            <div style={{ minWidth: LEFT_MIN_W }}>
+              <div
+                className="bg-background text-muted-foreground sticky top-0 z-40 grid items-end border-b pb-2 text-[11px] font-semibold tracking-wide uppercase"
+                style={{ height: 52, gridTemplateColumns: LEFT_COLS }}
+              >
+                <span className="pl-[3.25rem]">Task</span>
+                <span>Status</span>
+                <span>%</span>
+                <span>Pri</span>
+                <span>Who</span>
+                <span>Start</span>
+                <span>Finish</span>
+                <span className="pr-3 text-right">Dur</span>
+              </div>
+              {lines.length === 0 ? (
+                <div
+                  className="text-muted-foreground p-6 text-sm"
+                  data-testid="gantt-empty"
+                >
+                  {horizon === "lookahead"
+                    ? "Nothing in the next 21 days."
+                    : "No tasks yet. Add tasks on the Tasks tab to build the schedule."}
+                </div>
+              ) : (
+                <div
+                  style={{ height: lines.length * ROW_H }}
+                  data-testid="gantt-table-rows"
+                >
+                  {virt.padTop ? (
+                    <div
+                      aria-hidden
+                      data-gantt-spacer="top"
+                      style={{ height: virt.padTop }}
+                    />
+                  ) : null}
+                  {visibleLines.map((line) => {
+                    const isGroup = line.kind === "group";
+                    const isSelected =
+                      line.kind === "task" && selected === line.row.task.id;
+                    return (
+                      <div
+                        key={lineKey(line)}
+                        className={cn(
+                          "group/row hover:bg-muted/80 border-b",
+                          isGroup && "bg-muted/50",
+                          isSelected && "bg-primary/15",
+                          lineCompleted(line) &&
+                            "text-muted-foreground opacity-60"
+                        )}
+                        style={{ height: ROW_H }}
+                        data-testid={lineTestId(line, "table")}
+                        data-gantt-selected={isSelected ? "true" : undefined}
+                        {...lineAttrs(line)}
+                      >
+                        {renderLeft(line)}
+                      </div>
+                    );
+                  })}
+                  {virt.padBottom ? (
+                    <div
+                      aria-hidden
+                      data-gantt-spacer="bottom"
+                      style={{ height: virt.padBottom }}
+                    />
+                  ) : null}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {chartOnly || dockedToPopout ? null : (
+          <button
+            type="button"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize table and Gantt"
+            aria-valuemin={Math.round(18)}
+            aria-valuemax={Math.round(72)}
+            aria-valuenow={Math.round(split * 100)}
+            data-testid="gantt-split-handle"
+            title="Drag to resize · double-click resets 40 / 60"
+            className={styles.splitHandle}
+            onPointerDown={onSplitPointerDown}
+            onPointerMove={onSplitPointerMove}
+            onPointerUp={onSplitPointerUp}
+            onPointerCancel={() => setSplitDragging(false)}
+            onDoubleClick={resetSplit}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowLeft") {
+                e.preventDefault();
+                const next = clampGanttSplit(split - 0.02);
+                setSplit(next);
+                writeGanttSplit(projectId, next);
+              } else if (e.key === "ArrowRight") {
+                e.preventDefault();
+                const next = clampGanttSplit(split + 0.02);
+                setSplit(next);
+                writeGanttSplit(projectId, next);
+              } else if (e.key === "Home" || e.key === "Enter") {
+                e.preventDefault();
+                resetSplit();
+              }
+            }}
+          >
+            <span className={styles.splitGrip} aria-hidden />
+          </button>
+        )}
+
+        {dockedToPopout ? null : (
+          <div
+            ref={chartPane}
+            className={cn("relative min-w-0 flex-1 overflow-auto", styles.pane)}
+            data-testid="gantt-chart-pane"
+            onScroll={(e) => {
+              if (hover) setHover(null);
+              if (!chartOnly)
+                syncPaneScroll(e.currentTarget, tablePane.current);
+              noteVirt(e.currentTarget);
+            }}
+          >
+            <div
+              className={cn(
+                "relative",
+                horizon === "lookahead" && "overflow-hidden"
+              )}
+              style={{ width: timelineW }}
+              data-gantt-days={totalDays}
+              data-testid="gantt-timeline"
+            >
+              <div
+                className="bg-background sticky top-0 z-30 border-b"
+                style={{ height: 52 }}
+              >
+                <div className="absolute inset-x-0 top-0 h-6 border-b">
+                  {scale.top.map((c) => (
+                    <div
+                      key={c.key}
+                      className="absolute inset-y-0 truncate border-l px-2 text-[11px] leading-6 font-semibold"
+                      style={{ left: x(c.start), width: c.days * px }}
+                    >
+                      {c.label}
+                    </div>
+                  ))}
+                </div>
+                <div className="absolute inset-x-0 top-6 bottom-0">
+                  {scale.bottom.map((c) => (
+                    <div
+                      key={c.key}
+                      className={cn(
+                        "absolute inset-y-0 flex items-center justify-center overflow-hidden border-l text-[10px] tabular-nums",
+                        c.weekend
+                          ? "bg-muted/60 text-muted-foreground"
+                          : "text-muted-foreground",
+                        c.today && "text-primary font-extrabold"
+                      )}
+                      style={{ left: x(c.start), width: c.days * px }}
+                    >
+                      {c.days * px >= 16 ? c.label : ""}
+                    </div>
+                  ))}
+                </div>
+                <div
+                  className="pointer-events-none absolute bottom-0 z-10 -translate-x-1/2"
+                  style={{ left: todayX }}
+                >
+                  <span className="bg-primary text-primary-foreground relative mb-1 block px-1 text-[9px] leading-3 font-bold">
+                    TODAY
+                  </span>
+                </div>
+              </div>
+
+              <div className="relative">
+                <div
+                  aria-hidden
+                  className="pointer-events-none absolute top-0 bottom-0"
+                  style={{ left: 0, width: timelineW }}
+                >
+                  {offDays.map((d) => (
+                    <span
+                      key={d}
+                      className="bg-muted/45 absolute inset-y-0"
+                      style={{ left: x(d), width: px }}
+                    />
+                  ))}
+                  {scale.bottom.map((c) => (
+                    <span
+                      key={c.key}
+                      className="border-border/50 absolute inset-y-0 border-l"
+                      style={{ left: x(c.start) }}
+                    />
+                  ))}
+                  <span
+                    className="bg-primary absolute inset-y-0 z-[5] w-0.5 -translate-x-1/2"
+                    style={{ left: todayX }}
+                  >
+                    <span className="bg-primary absolute top-0 left-1/2 size-2 -translate-x-1/2" />
+                    <span
+                      className={cn(
+                        "bg-primary absolute top-0 left-1/2 size-2 -translate-x-1/2",
+                        styles.todayPing
+                      )}
+                    />
+                  </span>
+                  {contractMilestones.map((m) => {
+                    const day = isoToDay(m.date);
+                    const left = x(day) + px / 2;
+                    return (
+                      <span
+                        key={m.id}
+                        title={m.label}
+                        className="absolute inset-y-0 z-[4] w-0.5 -translate-x-1/2 border-l border-dashed border-violet-600"
+                        style={{ left }}
+                      />
+                    );
+                  })}
+                </div>
+
+                {depPaths.length ? (
+                  <svg
+                    aria-hidden
+                    className="pointer-events-none absolute top-0 z-[6] overflow-visible"
+                    style={{ left: 0 }}
+                    width={timelineW}
+                    height={lines.length * ROW_H}
+                  >
+                    <defs>
+                      <marker
+                        id="gantt-arrow"
+                        viewBox="0 0 8 8"
+                        refX="7"
+                        refY="4"
+                        markerWidth="6"
+                        markerHeight="6"
+                        orient="auto"
+                      >
+                        <path
+                          d="M0,0 L8,4 L0,8 z"
+                          fill="var(--muted-foreground)"
+                        />
+                      </marker>
+                      <marker
+                        id="gantt-arrow-crit"
+                        viewBox="0 0 8 8"
+                        refX="7"
+                        refY="4"
+                        markerWidth="6"
+                        markerHeight="6"
+                        orient="auto"
+                      >
+                        <path
+                          d="M0,0 L8,4 L0,8 z"
+                          fill="var(--health-delayed)"
+                        />
+                      </marker>
+                    </defs>
+                    {depPaths.map((p) => (
+                      <Fragment key={p.key}>
+                        <path
+                          d={p.d}
+                          fill="none"
+                          stroke={
+                            p.critical
+                              ? "var(--health-delayed)"
+                              : "var(--muted-foreground)"
+                          }
+                          strokeOpacity={p.critical ? 0.85 : 0.55}
+                          strokeWidth={p.critical ? 1.75 : 1.25}
+                          strokeDasharray={
+                            p.iface
+                              ? "2 3"
+                              : p.kind === "SS" || p.kind === "SF"
+                                ? "6 4"
+                                : undefined
+                          }
+                          data-interface={p.iface ? "true" : undefined}
+                          markerEnd={`url(#${p.critical ? "gantt-arrow-crit" : "gantt-arrow"})`}
+                        />
+                        {p.label ? (
+                          <text
+                            x={p.lx + 3}
+                            y={p.ly - 2}
+                            fontSize={9}
+                            fontWeight={700}
+                            fill={
+                              p.critical
+                                ? "var(--health-delayed)"
+                                : "var(--muted-foreground)"
+                            }
+                          >
+                            {p.label}
+                          </text>
+                        ) : null}
+                      </Fragment>
+                    ))}
+                  </svg>
+                ) : null}
+
+                <div
+                  style={{ height: lines.length * ROW_H }}
+                  data-testid="gantt-chart-rows"
+                >
+                  {virt.padTop ? (
+                    <div
+                      aria-hidden
+                      data-gantt-spacer="top"
+                      style={{ height: virt.padTop }}
+                    />
+                  ) : null}
+                  {visibleLines.map((line) => {
+                    const isGroup = line.kind === "group";
+                    const isSelected =
+                      line.kind === "task" && selected === line.row.task.id;
+                    return (
+                      <div
+                        key={lineKey(line)}
+                        className={cn(
+                          "group/row hover:bg-foreground/[0.03] relative border-b",
+                          isGroup && "bg-muted/50",
+                          isSelected && "bg-primary/10",
+                          lineCompleted(line) && "opacity-60"
+                        )}
+                        style={{ height: ROW_H }}
+                        data-testid={lineTestId(line, "chart")}
+                        data-gantt-selected={isSelected ? "true" : undefined}
+                        {...lineAttrs(line)}
+                      >
+                        {renderTimeline(line)}
+                      </div>
+                    );
+                  })}
+                  {virt.padBottom ? (
+                    <div
+                      aria-hidden
+                      data-gantt-spacer="bottom"
+                      style={{ height: virt.padBottom }}
+                    />
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
+
+      {dockedToPopout ? null : (
+        <div className={chartOnly ? "shrink-0 px-3 py-1" : undefined}>
+          <Legend master={isMaster} />
+        </div>
+      )}
+
+      {hover && hoverCard && hoverPos ? (
+        <div
+          role="tooltip"
+          data-testid="gantt-hover"
+          className="bg-popover text-popover-foreground pointer-events-none fixed z-50 flex w-72 flex-col gap-2 border p-3 shadow-[var(--elevation-float-hover)]"
+          style={hoverPos}
+        >
+          {hoverCard}
+        </div>
+      ) : null}
+
+      {selected && !chartOnly && !isMaster ? (
+        <TaskDrawer
+          key={selected}
+          taskId={selected}
+          role={role}
+          actorId={actorId}
+          today={todayIso}
+          projectTasks={tasks}
+          onClose={() => setSelected(null)}
+          onUpdated={(task) => {
+            setTasks((list) => list.map((t) => (t.id === task.id ? task : t)));
+            refresh();
+          }}
+          onCreated={(task) => {
+            setTasks((list) => [...list, task]);
+            refresh();
+          }}
+          onDeleted={(task) => {
+            setTasks((list) => list.filter((t) => t.id !== task.id));
+            setSelected(null);
+            setNotice(`Deleted ${task.title}`);
+            refresh();
+          }}
+        />
+      ) : null}
     </div>
   );
+}
+
+function Caret({ open }: { open: boolean }) {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 10 10"
+      className={cn("motion-safe size-2.5", open ? "rotate-90" : "rotate-0")}
+    >
+      <path d="M3 1 L7 5 L3 9 z" fill="currentColor" />
+    </svg>
+  );
+}
+
+function DateCell({ day }: { day?: number | null }) {
+  if (day === undefined || day === null) {
+    return <span className="text-muted-foreground">—</span>;
+  }
+  const label = formatDay(day);
+  return (
+    <span className="tabular-nums" title={label}>
+      {label.slice(0, 6)}
+      <span className="text-muted-foreground"> ’{label.slice(-2)}</span>
+    </span>
+  );
+}
+
+function Stat({
+  label,
+  value,
+  tone,
+  small,
+  children,
+}: {
+  label: string;
+  value?: number | string;
+  tone?: string;
+  small?: boolean;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="bg-background flex min-w-0 flex-col justify-center gap-1 overflow-hidden px-3 py-2">
+      <span
+        title={label}
+        className="text-muted-foreground line-clamp-2 text-[10px] font-semibold tracking-wide break-words uppercase"
+      >
+        {label}
+      </span>
+      {children ?? (
+        <span
+          title={value == null ? undefined : String(value)}
+          className={cn(
+            "min-w-0 truncate font-extrabold tabular-nums",
+            small ? "text-xs" : "text-lg leading-6",
+            tone
+          )}
+        >
+          {value}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function Legend({ master = false }: { master?: boolean }) {
+  const items: { label: string; node: ReactNode }[] = [
+    { label: "In progress", node: <span className="bg-primary h-2.5 w-5" /> },
+    { label: "Done", node: <span className="bg-health-on-track h-2.5 w-5" /> },
+    {
+      label: "Overdue",
+      node: <span className="bg-health-at-risk h-2.5 w-5" />,
+    },
+    {
+      label: "At risk",
+      node: (
+        <span className="border-health-at-risk h-2.5 w-5 border border-dashed" />
+      ),
+    },
+    {
+      label: "Blocked",
+      node: <span className="bg-health-delayed h-2.5 w-5" />,
+    },
+    {
+      label: "Not started",
+      node: <span className="border-border bg-muted h-2.5 w-5 border" />,
+    },
+    {
+      label: "Summary (rolled up)",
+      node: <span className="bg-foreground/70 h-1.5 w-5" />,
+    },
+    {
+      label: "Milestone",
+      node: <span className="bg-primary size-2.5 rotate-45" />,
+    },
+    {
+      label: "Critical path ★",
+      node: <span className="border-health-delayed h-2.5 w-5 border" />,
+    },
+    {
+      label: "Baseline (first-set dates)",
+      node: <span className="bg-muted-foreground/60 h-[4px] w-5" />,
+    },
+    {
+      label: "Slip vs baseline",
+      node: (
+        <span className="text-destructive text-[10px] font-extrabold">+3d</span>
+      ),
+    },
+    { label: "Non-working day", node: <span className="bg-muted h-2.5 w-5" /> },
+    { label: "Today", node: <span className="bg-primary h-3 w-0.5" /> },
+  ];
+  if (master) {
+    items.push(
+      {
+        label: "CPM overlay (dates unchanged)",
+        node: <span className="bg-info h-[4px] w-5" />,
+      },
+      {
+        label: "Interface link",
+        node: (
+          <span className="border-primary w-5 border-t-2 border-dotted" />
+        ),
+      }
+    );
+  }
+  items.push({
+    label: "What-if overlay (dates unchanged)",
+    node: <span className="bg-health-at-risk h-[4px] w-5" />,
+  });
+  return (
+    <ul className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1.5 text-[11px]">
+      {items.map((i) => (
+        <li key={i.label} className="flex items-center gap-1.5">
+          {i.node}
+          {i.label}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function GanttDockHide({ children }: { children: ReactNode }) {
+  const [docked, setDocked] = useState(false);
+  useEffect(() => subscribeGanttDocked(setDocked), []);
+  if (docked) return null;
+  return <>{children}</>;
 }

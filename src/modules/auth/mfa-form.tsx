@@ -26,8 +26,7 @@ export function MfaForm() {
             setError(result.error);
             return;
           }
-          router.push("/");
-          router.refresh();
+          router.replace(result.next ?? "/");
         });
       }}
     >
@@ -39,10 +38,11 @@ export function MfaForm() {
           inputMode="numeric"
           autoComplete="one-time-code"
           required
-          placeholder="123456"
+          placeholder="000000"
+          className="rounded-none"
         />
         <p className="text-xs text-muted-foreground">
-          Local mode: enter <strong>123456</strong>. Real TOTP uses Supabase MFA.
+          Enter the 6-digit code from your authenticator app.
         </p>
       </div>
       {error ? (

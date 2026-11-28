@@ -1,6 +1,6 @@
 /**
  * PM-143 smoke: create → delete (confirm) from list → gone from portfolio + /projects.
- * Also checks detail Delete button + confirm dialog.
+ * Delete lives on project Settings (not workspace header) plus the list ⋮ menu.
  */
 import { chromium } from "playwright";
 
@@ -24,7 +24,8 @@ const result = {
   code: CODE,
   createdId: null,
   listHadDelete: false,
-  detailHadDelete: false,
+  headerHadDelete: false,
+  settingsHadDelete: false,
   confirmOpened: false,
   deletedFromList: false,
   goneFromPortfolio: false,
@@ -59,20 +60,34 @@ try {
   await page.waitForURL(/\/projects\/[^/]+\/dashboard/, { timeout: 20000 });
   result.createdId = page.url().match(/\/projects\/([^/]+)\//)?.[1] ?? null;
 
-  // Detail: Delete present
+  // Workspace header: Delete must not appear on overview
   await page.goto(`${BASE}/projects/${result.createdId}`, {
     waitUntil: "networkidle",
   });
-  const detailDelete = page.getByTestId("delete-project");
-  result.detailHadDelete = (await detailDelete.count()) > 0;
+  result.headerHadDelete =
+    (await page.getByTestId("delete-project").count()) > 0;
+  if (result.headerHadDelete) {
+    throw new Error("delete control still on project workspace header");
+  }
 
-  // List: Delete present for our row
+  // Settings: Delete present
+  await page.goto(`${BASE}/projects/${result.createdId}/settings`, {
+    waitUntil: "networkidle",
+  });
+  const settingsDelete = page.getByTestId("delete-project");
+  result.settingsHadDelete = (await settingsDelete.count()) > 0;
+  if (!result.settingsHadDelete) throw new Error("settings delete missing");
+
+  // List: Delete lives in the row ⋮ menu
   await page.goto(`${BASE}/projects`, { waitUntil: "networkidle" });
   const row = page.locator("tr", { hasText: CODE });
   await row.waitFor({ timeout: 10000 });
-  const listDelete = row.getByTestId("delete-project");
+  const overflow = row.getByTestId("projects-row-menu");
+  if ((await overflow.count()) !== 1) throw new Error("list overflow missing");
+  await overflow.click();
+  const listDelete = page.getByTestId("projects-row-delete");
   result.listHadDelete = (await listDelete.count()) > 0;
-  if (!result.listHadDelete) throw new Error("list delete button missing");
+  if (!result.listHadDelete) throw new Error("list delete menu item missing");
 
   await listDelete.click();
   const confirm = page.getByRole("button", { name: /Delete project/i });
@@ -95,7 +110,8 @@ try {
   result.ok = Boolean(
     result.createdId &&
       result.listHadDelete &&
-      result.detailHadDelete &&
+      !result.headerHadDelete &&
+      result.settingsHadDelete &&
       result.confirmOpened &&
       result.deletedFromList &&
       result.goneFromProjects &&

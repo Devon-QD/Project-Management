@@ -6,6 +6,7 @@ import {
   Briefcase,
   Building2,
   ClipboardList,
+  GanttChart,
   LayoutDashboard,
   Package,
   Search,
@@ -39,6 +40,12 @@ const ACTIONS = [
     keywords: "project",
   },
   {
+    href: "/masters",
+    label: "Go to masters",
+    icon: GanttChart,
+    keywords: "master schedule gantt programme portfolio",
+  },
+  {
     href: "/my-work",
     label: "Go to my work",
     icon: ClipboardList,
@@ -63,6 +70,12 @@ const ACTIONS = [
     keywords: "notifications",
   },
   {
+    href: "/settings",
+    label: "Go to settings",
+    icon: Settings,
+    keywords: "admin hub email scale extend",
+  },
+  {
     href: "/settings/email",
     label: "Go to email settings",
     icon: Settings,
@@ -79,6 +92,8 @@ function hitIcon(type: SearchHit["type"]) {
   switch (type) {
     case "project":
       return Briefcase;
+    case "master":
+      return GanttChart;
     case "company":
       return Building2;
     case "contact":
@@ -171,7 +186,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                   role="option"
                   aria-selected={false}
                   className={cn(
-                    "motion-safe hover:bg-muted flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm"
+                    "pm-btn--bare motion-safe hover:bg-muted flex w-full items-center gap-3 rounded-none px-3 py-2.5 text-left text-sm"
                   )}
                   onClick={() => {
                     onOpenChange(false);
@@ -199,7 +214,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                   role="option"
                   aria-selected={false}
                   className={cn(
-                    "motion-safe hover:bg-muted flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm"
+                    "pm-btn--bare motion-safe hover:bg-muted flex w-full items-center gap-3 rounded-none px-3 py-2.5 text-left text-sm"
                   )}
                   onClick={() => {
                     onOpenChange(false);

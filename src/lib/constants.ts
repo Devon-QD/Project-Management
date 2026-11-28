@@ -2,6 +2,13 @@
 
 export const APP_NAME = "PM-TU";
 
+/** package.json `version`, inlined at build time by next.config.ts. */
+export const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0";
+
+/** Build year (not render time) so server and client HTML always match. */
+export const COPYRIGHT_YEAR =
+  process.env.NEXT_PUBLIC_APP_BUILD_YEAR ?? String(new Date().getFullYear());
+
 export const BASE_CURRENCY = "TTD" as const;
 export const BASE_CURRENCY_SYMBOL = "TT$";
 

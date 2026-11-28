@@ -1,29 +1,53 @@
-import { PageHeader } from "@/components/page-header";
-import { EmptyState } from "@/components/empty-state";
-import { requireSession } from "@/modules/auth/actions";
+import Link from "next/link";
 
-export default async function SessionsPage() {
+import { PageHeader } from "@/components/page-header";
+import { PageShell } from "@/components/page-shell";
+import { hasPermission } from "@/lib/permissions/check";
+import { requireSession } from "@/modules/auth/actions";
+import { listSessionsAction } from "@/modules/sessions/actions";
+import { SessionsClient } from "@/modules/sessions/sessions-client";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+export const fetchCache = "force-no-store";
+
+type Props = { searchParams: Promise<{ scope?: string; focus?: string }> };
+
+export default async function SessionsPage({ searchParams }: Props) {
   const session = await requireSession();
+  const { scope, focus } = await searchParams;
+  const canOrg = hasPermission(session, "users.manage");
+  const data = await listSessionsAction(scope === "org" ? "org" : "mine");
 
   return (
-    <div className="space-y-6 p-6">
+    <PageShell>
       <PageHeader
         title="Sessions & devices"
-        description="Active sessions for your account. Admins can force sign-out in Phase 1.7."
+        description="Where you are signed in. Signing a session out ends it on its next request."
       />
-      <div className="rounded-xl border border-border bg-card p-4 text-sm">
-        <p>
-          <span className="font-semibold">Current session</span> · {session.email} ·{" "}
-          {session.role_name}
-        </p>
-        <p className="mt-1 text-muted-foreground">
-          Session id <code className="text-xs">{session.sid}</code>
-        </p>
-      </div>
-      <EmptyState
-        title="Device history comes next"
-        description="Known devices persist in Supabase (known_devices). Local mode shows the current session only."
+      {canOrg ? (
+        <nav className="flex gap-2 text-sm">
+          <Link
+            href="/account/sessions"
+            className={data.scope === "mine" ? "font-semibold" : "text-primary hover:underline"}
+          >
+            My sessions
+          </Link>
+          <span className="text-muted-foreground">·</span>
+          <Link
+            href="/account/sessions?scope=org"
+            className={data.scope === "org" ? "font-semibold" : "text-primary hover:underline"}
+          >
+            Everyone in the organisation
+          </Link>
+        </nav>
+      ) : null}
+      <SessionsClient
+        rows={data.rows}
+        currentSid={data.currentSid}
+        showUser={data.scope === "org"}
+        focusSid={focus ?? null}
       />
-    </div>
+    </PageShell>
   );
 }

@@ -1,0 +1,29 @@
+{
+	auto_https off
+	servers {
+		# Safari 26 + mkcert IP certs: HTTP/2 can stall the document or drop
+		# Secure cookies. Edge is fine on HTTP/1.1. No HTTP/3 (no UDP 443).
+		protocols h1
+	}
+}
+
+# Unused on the test bench (compose profile `tls` is off). Re-enable at
+# production launch. Catch-all on 443 so IP clients (https://10.1.5.37 and
+# https://127.0.0.1) and Bonjour work even when SNI is an IP or is omitted.
+:443 {
+	tls /certs/lan.pem /certs/lan-key.pem
+	encode gzip
+	header -Alt-Svc
+	reverse_proxy host.docker.internal:3000 {
+		header_up Host {host}
+		header_up X-Forwarded-Host {host}
+		header_up X-Forwarded-Proto https
+		transport http {
+			read_timeout 120s
+		}
+	}
+}
+
+:80 {
+	redir https://{host}{uri} permanent
+}

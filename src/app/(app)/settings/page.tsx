@@ -2,6 +2,7 @@ import Link from "next/link";
 import {
   Blocks,
   Hash,
+  KeyRound,
   Mail,
   Scaling,
   ScrollText,
@@ -35,7 +36,7 @@ const TILES: HubTile[] = [
   {
     href: "/admin/users",
     label: "Users",
-    description: "Invite people, assign roles, lock or unlock accounts.",
+    description: "Create people with a password, assign roles, lock, unlock, or delete accounts.",
     icon: UserCog,
     permission: "users.view",
     group: "access",
@@ -43,17 +44,33 @@ const TILES: HubTile[] = [
   {
     href: "/admin/roles",
     label: "Roles",
-    description: "System role matrix — who can do what.",
+    description: "Edit names and grants. Features grouped by module.",
     icon: Users,
     permission: "roles.view",
     group: "access",
   },
   {
-    href: "/admin/audit",
+    href: "/settings/audit",
     label: "Audit",
-    description: "Logins, activity, and hash-chain integrity.",
+    description: "Every change and login — filter, diff, export CSV.",
     icon: ScrollText,
     permission: "audit.view",
+    group: "access",
+  },
+  {
+    href: "/settings/organization",
+    label: "Organization",
+    description: "Display name and sidebar colour for the whole org.",
+    icon: Shield,
+    permission: "settings.manage",
+    group: "access",
+  },
+  {
+    href: "/settings/security",
+    label: "Security",
+    description: "Org 2FA switch and your authenticator. Off until you turn it on.",
+    icon: KeyRound,
+    permission: "settings.manage",
     group: "access",
   },
   {
@@ -107,7 +124,7 @@ function TileGrid({ tiles }: { tiles: HubTile[] }) {
         return (
           <li key={tile.href}>
             <Link href={tile.href} prefetch className={tileClass}>
-              <span className="bg-muted text-foreground/80 inline-flex size-10 items-center justify-center rounded-lg">
+              <span className="bg-muted text-foreground/80 inline-flex size-10 items-center justify-center rounded-none">
                 <Icon className="size-5" aria-hidden />
               </span>
               <span>
@@ -138,7 +155,7 @@ export default async function SettingsHubPage() {
     <PageShell rhythm="loose">
       <PageHeader
         title="Settings"
-        description="Administration and workspace controls in one place. Open a card for the full screen."
+        description="Access, audit, and workspace controls in one place. Open a card for the full screen."
         breadcrumbs={
           <span className="text-muted-foreground inline-flex items-center gap-1.5 text-xs font-medium tracking-wide uppercase">
             <Shield className="size-3.5" aria-hidden />
