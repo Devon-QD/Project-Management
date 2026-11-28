@@ -7,14 +7,14 @@
 	}
 }
 
-# Unused on the test bench (compose profile `tls` is off). Re-enable at
-# production launch. Catch-all on 443 so IP clients (https://10.1.5.37 and
-# https://127.0.0.1) and Bonjour work even when SNI is an IP or is omitted.
+# Unused until production (compose profile `tls` is off). Catch-all on 443
+# so IP clients and Bonjour work even when SNI is an IP or is omitted.
+# The app service is on the Docker network (`app:3000`), not the host.
 :443 {
 	tls /certs/lan.pem /certs/lan-key.pem
 	encode gzip
 	header -Alt-Svc
-	reverse_proxy host.docker.internal:3000 {
+	reverse_proxy app:3000 {
 		header_up Host {host}
 		header_up X-Forwarded-Host {host}
 		header_up X-Forwarded-Proto https

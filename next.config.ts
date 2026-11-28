@@ -9,6 +9,31 @@ const { version: appVersion } = JSON.parse(
   readFileSync(path.join(process.cwd(), "package.json"), "utf8")
 ) as { version: string };
 
+function actionOrigins(): string[] {
+  const fromUrl = (() => {
+    const raw = process.env.NEXT_PUBLIC_APP_URL;
+    if (!raw) return [];
+    try {
+      return [new URL(raw).hostname];
+    } catch {
+      return [];
+    }
+  })();
+  const fromEnv = (process.env.PM_TU_ACTION_ORIGINS ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return [
+    "10.1.5.37",
+    "127.0.0.1",
+    "localhost",
+    "Mac.local",
+    "Devons-MacBook-Pro.local",
+    ...fromUrl,
+    ...fromEnv,
+  ];
+}
+
 const nextConfig: NextConfig = {
   env: {
     NEXT_PUBLIC_APP_VERSION: appVersion,
@@ -89,13 +114,7 @@ const nextConfig: NextConfig = {
     },
     serverActions: {
       bodySizeLimit: "30mb",
-      allowedOrigins: [
-        "10.1.5.37",
-        "127.0.0.1",
-        "localhost",
-        "Mac.local",
-        "Devons-MacBook-Pro.local",
-      ],
+      allowedOrigins: actionOrigins(),
     },
     middlewareClientMaxBodySize: "30mb",
   },

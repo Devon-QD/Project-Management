@@ -1,0 +1,30 @@
+# Optional overlay: edit source on the Ubuntu host, run Next inside the
+# container. Linux `node_modules` live in a named volume so a Mac copy is
+# never used.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml run --rm app npm ci
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+#
+# First `npm ci` fills `pm-tu-node-modules`. Do not bind-mount a Mac node_modules.
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: deps
+    image: pm-tu-app-dev
+    command: ["npx", "next", "dev", "--turbopack", "-H", "0.0.0.0", "-p", "3000"]
+    volumes:
+      - .:/app
+      - pm-tu-node-modules:/app/node_modules
+    environment:
+      NODE_ENV: development
+      PM_TU_DIST_DIR: .next-dev
+      PM_TU_DATA_DIR: .data-dev
+      NEXT_MANUAL_SIG_HANDLE: "true"
+    healthcheck:
+      disable: true
+
+volumes:
+  pm-tu-node-modules:

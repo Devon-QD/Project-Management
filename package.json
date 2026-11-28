@@ -2,6 +2,9 @@
   "name": "pm-tu",
   "version": "1.0.199",
   "private": true,
+  "engines": {
+    "node": "^18.18.0 || ^19.8.0 || >=20.0.0"
+  },
   "scripts": {
     "dev": "PM_TU_DIST_DIR=.next-dev PM_TU_DATA_DIR=.data-dev next dev --turbopack -H 127.0.0.1 -p 3001",
     "build": "PM_TU_PERSISTENCE=off next build",
@@ -14,7 +17,7 @@
     "test:watch": "vitest",
     "db:backup": "node scripts/db-backup.mjs",
     "db:restore": "node scripts/db-restore.mjs",
-    "db:up": "docker compose --env-file .env.postgres up -d",
+    "db:up": "docker compose --env-file .env.postgres up -d postgres",
     "db:migrate-pg": "npx --yes tsx scripts/migrate-pglite-to-postgres.ts",
     "prod:restart": "sh scripts/pm-tu-restart.sh",
     "prod:serve": "node scripts/pm-tu-serve.mjs",
