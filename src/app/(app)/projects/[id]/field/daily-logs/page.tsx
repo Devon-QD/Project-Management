@@ -46,7 +46,7 @@ export default async function DailyLogsPage({ params, searchParams }: Props) {
         projectId={id}
         initial={logs}
         photos={photos}
-        canEdit={canWriteProject(session, id) && session.role_name !== "Viewer"}
+        canEdit={canWriteProject(session, id)}
         siteMode={sp.site === "1"}
       />
       <FieldSiteNav projectId={id} active="diary" />

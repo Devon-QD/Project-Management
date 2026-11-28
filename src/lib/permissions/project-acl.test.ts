@@ -7,6 +7,7 @@ import {
   canWriteProject,
   filterVisibleProjects,
   orgBypassesProjectMembership,
+  permissionAllowedOnProject,
   projectAcl,
 } from "@/lib/permissions/project-acl";
 import type { SessionPayload } from "@/lib/auth/session";
@@ -147,6 +148,47 @@ describe("project ACL", () => {
     expect(
       roleHasPermission("Site Staff", "tasks.edit", { scopeNeeded: "own" })
     ).toBe(true);
+  });
+
+  it("org Viewer added as Member can write; team Viewer cannot", () => {
+    const p = seeded();
+    addProjectMember({
+      project_id: p.id,
+      user_id: viewer.sub,
+      user_name: "Vince",
+      project_role: "member",
+    });
+    expect(canWriteProject(viewer, p.id)).toBe(true);
+    expect(projectAcl(viewer, p.id).teamRole).toBe("member");
+    addProjectMember({
+      project_id: p.id,
+      user_id: "viewer-as-viewer",
+      user_name: "Val",
+      project_role: "viewer",
+    });
+    const val = session({
+      sub: "viewer-as-viewer",
+      role_name: "Viewer",
+      role_id: ROLE_IDS.Viewer,
+    });
+    expect(canWriteProject(val, p.id)).toBe(false);
+    expect(projectAcl(val, p.id).teamRole).toBe("viewer");
+    expect(
+      permissionAllowedOnProject({
+        key: "tasks.edit",
+        orgOk: false,
+        orgHoldsKey: false,
+        acl: projectAcl(viewer, p.id),
+      })
+    ).toBe(true);
+    expect(
+      permissionAllowedOnProject({
+        key: "tasks.edit",
+        orgOk: false,
+        orgHoldsKey: false,
+        acl: projectAcl(val, p.id),
+      })
+    ).toBe(false);
   });
 
   it("last-PM rule is unchanged (removal still blocked in store)", () => {

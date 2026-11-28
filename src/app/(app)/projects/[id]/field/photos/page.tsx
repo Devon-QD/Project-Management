@@ -32,7 +32,7 @@ export default async function PhotosPage({ params }: Props) {
       <PhotosClient
         projectId={id}
         initial={photos}
-        canEdit={canWriteProject(session, id) && session.role_name !== "Viewer"}
+        canEdit={canWriteProject(session, id)}
         siteMode
       />
       <FieldSiteNav projectId={id} active="photos" />

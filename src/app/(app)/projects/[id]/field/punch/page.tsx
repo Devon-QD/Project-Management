@@ -38,7 +38,7 @@ export default async function FieldPunchPage({ params }: Props) {
       <PunchSiteClient
         projectId={id}
         initial={data.punch ?? []}
-        canEdit={canWriteProject(session, id) && session.role_name !== "Viewer"}
+        canEdit={canWriteProject(session, id)}
       />
       <FieldSiteNav projectId={id} active="punch" />
     </PageShell>

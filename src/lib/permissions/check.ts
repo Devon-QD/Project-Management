@@ -1,8 +1,10 @@
 import "server-only";
 
 import { logAudit } from "@/lib/audit/log";
-import { isWritePermissionKey } from "@/lib/permissions/project-acl-keys";
-import { projectAcl } from "@/lib/permissions/project-acl";
+import {
+  permissionAllowedOnProject,
+  projectAcl,
+} from "@/lib/permissions/project-acl";
 import { roleHasPermission } from "@/lib/permissions/matrix";
 import type { PermissionScopeNeeded } from "@/lib/permissions/scope";
 import type { SessionPayload } from "@/lib/auth/session";
@@ -27,17 +29,23 @@ export function hasPermission(
     amount: opts?.amount,
     scopeNeeded: opts?.scopeNeeded,
   };
+  const orgHoldsKey =
+    roleHasPermission(session.role_name, key) ||
+    (Boolean(session.role_id && session.role_id !== session.role_name) &&
+      roleHasPermission(session.role_id, key));
   const orgOk =
     roleHasPermission(session.role_name, key, optsCheck) ||
     (Boolean(session.role_id && session.role_id !== session.role_name) &&
       roleHasPermission(session.role_id, key, optsCheck));
-  if (!orgOk) return false;
   if (opts?.projectId) {
-    const acl = projectAcl(session, opts.projectId);
-    if (!acl.visible) return false;
-    if (isWritePermissionKey(key) && !acl.canWrite) return false;
+    return permissionAllowedOnProject({
+      key,
+      orgOk,
+      orgHoldsKey,
+      acl: projectAcl(session, opts.projectId),
+    });
   }
-  return true;
+  return orgOk;
 }
 
 export async function requirePermission(

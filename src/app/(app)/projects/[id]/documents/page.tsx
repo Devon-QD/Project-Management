@@ -56,7 +56,7 @@ export default async function ProjectDocumentsPage({ params, searchParams }: Pro
       <DocumentsClient
         projectId={id}
         initial={docs}
-        canEdit={canWriteProject(session, id) && session.role_name !== "Viewer"}
+        canEdit={canWriteProject(session, id)}
         tasks={extra.tasks}
         links={extra.links}
         drawingsOnly={drawingsOnly}

@@ -1,6 +1,10 @@
 import type { SessionPayload } from "@/lib/auth/session";
 import { ROLE_IDS } from "@/lib/permissions";
 import {
+  isTeamWriteKey,
+  isWritePermissionKey,
+} from "@/lib/permissions/project-acl-keys";
+import {
   listProjectMembers,
   listProjectMembershipsForUser,
 } from "@/modules/projects/store";
@@ -61,6 +65,22 @@ export function canViewProject(session: ProjectAclSession, projectId: string) {
 
 export function canWriteProject(session: ProjectAclSession, projectId: string) {
   return projectAcl(session, projectId).canWrite;
+}
+
+/**
+ * Combine org keys with project team write. Org Viewer on a Member/PM seat
+ * may edit/create; team Viewer stays read-only.
+ */
+export function permissionAllowedOnProject(opts: {
+  key: string;
+  orgOk: boolean;
+  orgHoldsKey: boolean;
+  acl: ProjectAcl;
+}): boolean {
+  if (!opts.acl.visible) return false;
+  if (isWritePermissionKey(opts.key) && !opts.acl.canWrite) return false;
+  if (opts.orgOk) return true;
+  return !opts.orgHoldsKey && opts.acl.canWrite && isTeamWriteKey(opts.key);
 }
 
 /** `null` = org bypass, every project. */

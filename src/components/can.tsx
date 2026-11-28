@@ -2,7 +2,10 @@
 
 import type { ReactNode } from "react";
 
-import { isWritePermissionKey } from "@/lib/permissions/project-acl-keys";
+import {
+  isTeamWriteKey,
+  isWritePermissionKey,
+} from "@/lib/permissions/project-acl-keys";
 import { roleHasPermission } from "@/lib/permissions/matrix";
 import { useProjectAcl } from "@/modules/projects/project-acl-context";
 
@@ -31,8 +34,15 @@ export function Can({
   if (isWritePermissionKey(permission) && !canWrite) {
     return <>{fallback}</>;
   }
-  if (!roleHasPermission(role, permission, { amount, scopeNeeded })) {
-    return <>{fallback}</>;
+  if (roleHasPermission(role, permission, { amount, scopeNeeded })) {
+    return <>{children}</>;
   }
-  return <>{children}</>;
+  if (
+    canWrite &&
+    !roleHasPermission(role, permission) &&
+    isTeamWriteKey(permission)
+  ) {
+    return <>{children}</>;
+  }
+  return <>{fallback}</>;
 }

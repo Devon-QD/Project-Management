@@ -160,7 +160,11 @@ export function TaskDrawer({
     );
   }
 
-  const canEdit = canWrite && canEditTaskAs(role, actorId, task);
+  const canEdit =
+    canWrite &&
+    (canEditTaskAs(role, actorId, task) ||
+      !roleHasPermission(role, "tasks.edit"));
+  const canComment = canWrite;
   const canDelete = canWrite && roleHasPermission(role, "tasks.delete");
   const canOverride = roleHasPermission(role, "tasks.manage");
   const due = dueInfo(task, today);
@@ -1373,7 +1377,7 @@ export function TaskDrawer({
               </li>
             ))}
           </ul>
-          {canEdit ? (
+          {canComment ? (
             <form
               data-testid="task-comment-form"
               className="grid gap-2"
