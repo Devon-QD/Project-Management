@@ -11,6 +11,7 @@ import {
   reloadSqlCollections,
 } from "@/lib/persistence/sync";
 import { requirePermission } from "@/lib/permissions/check";
+import { canWriteProject } from "@/lib/permissions/project-acl";
 import { taskEditScopeNeeded } from "@/lib/permissions/scope";
 import { requireSession } from "@/modules/auth/actions";
 import { dismissLinkedNotices } from "@/modules/notifications/dismiss";
@@ -347,10 +348,15 @@ export async function changeTaskDatesAction(input: {
 
 type Session = Awaited<ReturnType<typeof requireSession>>;
 
+async function hydrateProjectAcl() {
+  await reloadSqlCollections(new Set(["project_members"]), { force: true });
+}
+
 async function requireTaskEdit(
   session: Session,
   task: Pick<Task, "id" | "project_id" | "assignee_id" | "ball_in_court_id">
 ) {
+  await hydrateProjectAcl();
   await requirePermission(session, "tasks.edit", {
     scopeNeeded: taskEditScopeNeeded(session, task),
     projectId: task.project_id,
@@ -1044,11 +1050,26 @@ export async function addCommentAction(formData: FormData) {
     return { ok: false as const, error: "Invalid comment" };
   }
   await reloadSqlCollections(
-    new Set(["tasks", "task_comments", "mentions", "notifications"])
+    new Set([
+      "tasks",
+      "task_comments",
+      "mentions",
+      "notifications",
+      "project_members",
+      "users",
+    ])
   );
   const task = getTask(parsed.data.task_id);
   if (!task) return { ok: false as const, error: "not_found" };
-  await requireTaskEdit(session, task);
+  // Commenting follows the project seat (Member/PM), not scoped tasks.edit.
+  // Site Staff own-scope still applies to field edits via requireTaskEdit.
+  if (!canWriteProject(session, task.project_id)) {
+    return {
+      ok: false as const,
+      error: "permission",
+      message: "Comments are read-only for viewers.",
+    };
+  }
 
   const comment = addComment({
     task_id: task.id,

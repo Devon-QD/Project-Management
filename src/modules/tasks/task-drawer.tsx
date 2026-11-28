@@ -1387,6 +1387,9 @@ export function TaskDrawer({
                   if (res.ok) {
                     setComments((c) => [...c, res.comment]);
                     setBody("");
+                    setError(null);
+                  } else {
+                    noteSaveError(res);
                   }
                 })
               }
