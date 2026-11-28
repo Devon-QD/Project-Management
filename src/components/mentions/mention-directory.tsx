@@ -38,6 +38,7 @@ export function MentionDirectoryProvider({
         .then(setUsers)
         .catch(() => {});
     };
+    refresh();
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
   }, [viewerId]);

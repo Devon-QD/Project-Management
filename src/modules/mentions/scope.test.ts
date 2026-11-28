@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { mentionableUserIdsForProject } from "@/modules/mentions/scope";
+import {
+  mentionableUserIdsForProject,
+  mentionableUsersForProject,
+} from "@/modules/mentions/scope";
 import {
   addProjectMember,
   createProjectFromWizard,
@@ -27,5 +30,13 @@ describe("mentionableUserIdsForProject", () => {
     const ids = mentionableUserIdsForProject(project.id, ORG);
     expect(ids).toEqual(expect.arrayContaining(["pm-owner", SITE, ADMIN]));
     expect(ids).not.toContain(VINCE);
+
+    const people = mentionableUsersForProject(project.id, ORG);
+    expect(people.map((p) => p.id)).toEqual(
+      expect.arrayContaining([SITE, ADMIN])
+    );
+    expect(people.map((p) => p.id)).not.toContain(VINCE);
+    expect(people.find((p) => p.id === SITE)?.member).toBe(true);
+    expect(people.find((p) => p.id === ADMIN)?.member).toBe(false);
   });
 });

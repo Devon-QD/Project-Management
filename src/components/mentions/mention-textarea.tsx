@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 
 import { useMentionDirectory } from "@/components/mentions/mention-directory";
 import { RoleAvatar } from "@/components/role-avatar";
@@ -26,6 +27,7 @@ import {
 import { roleHasPermission } from "@/lib/permissions/matrix";
 import { cn } from "@/lib/utils";
 import { mentionScopeAction } from "@/modules/mentions/actions";
+import type { MentionScopePerson } from "@/modules/mentions/scope";
 
 type Props = {
   /** Form field name; the hidden input carries the token text (`@[Name](id)`). */
@@ -53,16 +55,7 @@ type Props = {
 const BOX =
   "w-full border px-2.5 py-2 text-sm leading-5 whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-sans";
 
-const scopeCache = new Map<string, Promise<string[]>>();
-
-function loadScope(projectId: string) {
-  let p = scopeCache.get(projectId);
-  if (!p) {
-    p = mentionScopeAction(projectId).catch(() => []);
-    scopeCache.set(projectId, p);
-  }
-  return p;
-}
+/** null = not loaded yet — do not treat as “nobody is mentionable”. */
 
 export function MentionTextarea({
   name,
@@ -105,7 +98,7 @@ export function MentionTextarea({
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [focused, setFocused] = useState(false);
   const [active, setActive] = useState(0);
-  const [members, setMembers] = useState<Set<string>>(new Set());
+  const [roster, setRoster] = useState<MentionScopePerson[] | null>(null);
   const [pos, setPos] = useState<{ top: number; left: number; up: boolean }>({
     top: 0,
     left: 0,
@@ -122,15 +115,23 @@ export function MentionTextarea({
   }, [value, liveName]);
 
   useEffect(() => {
-    if (!projectId || !focused) return;
+    if (!projectId) {
+      setRoster(null);
+      return;
+    }
     let alive = true;
-    void loadScope(projectId).then((ids) => {
-      if (alive) setMembers(new Set(ids));
-    });
+    setRoster(null);
+    void mentionScopeAction(projectId)
+      .then((people) => {
+        if (alive) setRoster(people);
+      })
+      .catch(() => {
+        if (alive) setRoster([]);
+      });
     return () => {
       alive = false;
     };
-  }, [projectId, focused]);
+  }, [projectId]);
 
   const commit = useCallback(
     (next: EditorState, caret?: number) => {
@@ -163,19 +164,19 @@ export function MentionTextarea({
     }
   }, [state]);
 
-  const candidates: MentionCandidate[] = useMemo(
-    () =>
-      users
-        .filter(
-          (u) =>
-            u.active &&
-            u.id !== viewerId &&
-            (!permission || roleHasPermission(u.role ?? "", permission)) &&
-            (!projectId || members.has(u.id))
-        )
-        .map((u) => ({ ...u, member: members.has(u.id) })),
-    [users, viewerId, members, permission, projectId]
-  );
+  const rosterReady = !projectId || roster != null;
+  const candidates: MentionCandidate[] = useMemo(() => {
+    const pool: MentionCandidate[] = projectId
+      ? (roster ?? [])
+      : users
+          .filter((u) => u.active)
+          .map((u) => ({ ...u, member: false }));
+    return pool.filter(
+      (u) =>
+        u.id !== viewerId &&
+        (!permission || roleHasPermission(u.role ?? "", permission))
+    );
+  }, [users, viewerId, roster, permission, projectId]);
   const options = useMemo(
     () => (query ? filterCandidates(candidates, query.query) : []),
     [candidates, query]
@@ -188,16 +189,22 @@ export function MentionTextarea({
 
   useLayoutEffect(() => {
     if (!open) return;
-    const a = anchorRef.current;
     const ta = taRef.current;
-    if (!a || !ta) return;
-    const top = a.offsetTop - ta.scrollTop;
-    const width = ta.clientWidth;
-    const left = Math.max(0, Math.min(a.offsetLeft, width - 288));
-    const rect = ta.getBoundingClientRect();
-    const up =
-      rect.top + top + 20 + 280 > window.innerHeight && rect.top + top > 300;
-    setPos({ top, left, up });
+    if (!ta) return;
+    const a = anchorRef.current;
+    const taRect = ta.getBoundingClientRect();
+    const anchor = a?.getBoundingClientRect();
+    const left = Math.max(
+      8,
+      Math.min((anchor?.left ?? taRect.left), window.innerWidth - 296)
+    );
+    const below = (anchor?.bottom ?? taRect.bottom) + 4;
+    const up = below + 280 > window.innerHeight && taRect.top > 280;
+    setPos({
+      top: up ? (anchor?.top ?? taRect.top) - 4 : below,
+      left,
+      up,
+    });
   }, [open, query, state]);
 
   function syncQuery() {
@@ -376,59 +383,69 @@ export function MentionTextarea({
       />
       {name ? <input type="hidden" name={name} value={tokens} /> : null}
 
-      <ul
-        id={listId}
-        role="listbox"
-        aria-label="Mention a person"
-        hidden={!open}
-        className={cn(
-          "bg-popover text-popover-foreground border-border panel-float absolute z-50 max-h-64 w-72 overflow-y-auto border py-1 text-sm",
-          pos.up && "-translate-y-full"
-        )}
-        style={{
-          top: pos.up ? pos.top - 4 : pos.top + 24,
-          left: pos.left,
-        }}
-        onMouseDown={(e) => e.preventDefault()}
-      >
-        {open && options.length === 0 ? (
-          <li className="text-muted-foreground px-3 py-2" role="presentation">
-            No active people match “{query?.query}”
-          </li>
-        ) : null}
-        {open
-          ? options.map((u, i) => (
-              <li
-                key={u.id}
-                id={`${listId}-${u.id}`}
-                role="option"
-                aria-selected={i === active}
-                className={cn(
-                  "flex cursor-pointer items-center gap-2.5 px-2.5 py-1.5",
-                  i === active
-                    ? "bg-primary/10 text-foreground"
-                    : "hover:bg-muted/70"
-                )}
-                onMouseEnter={() => setActive(i)}
-                onClick={() => choose(u)}
-              >
-                <RoleAvatar name={u.name} role={u.role} size="sm" />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium">{u.name}</span>
-                  <span className="text-muted-foreground block truncate text-xs">
-                    {u.email}
-                    {u.role ? ` · ${u.role}` : ""}
+      {open && typeof document !== "undefined"
+        ? createPortal(
+            <ul
+              id={listId}
+              role="listbox"
+              aria-label="Mention a person"
+              data-testid="mention-listbox"
+              className={cn(
+                "bg-popover text-popover-foreground border-border panel-float fixed z-[70] max-h-64 w-72 overflow-y-auto border py-1 text-sm",
+                pos.up && "-translate-y-full"
+              )}
+              style={{ top: pos.top, left: pos.left }}
+              onMouseDown={(e) => e.preventDefault()}
+            >
+              {options.length === 0 ? (
+                <li
+                  className="text-muted-foreground px-3 py-2"
+                  role="presentation"
+                  data-testid="mention-empty"
+                >
+                  {!rosterReady
+                    ? "Loading people…"
+                    : query?.query
+                      ? `No active people match “${query.query}”`
+                      : "No teammates to mention"}
+                </li>
+              ) : null}
+              {options.map((u, i) => (
+                <li
+                  key={u.id}
+                  id={`${listId}-${u.id}`}
+                  role="option"
+                  aria-selected={i === active}
+                  data-testid="mention-option"
+                  data-user-id={u.id}
+                  className={cn(
+                    "flex cursor-pointer items-center gap-2.5 px-2.5 py-1.5",
+                    i === active
+                      ? "bg-primary/10 text-foreground"
+                      : "hover:bg-muted/70"
+                  )}
+                  onMouseEnter={() => setActive(i)}
+                  onClick={() => choose(u)}
+                >
+                  <RoleAvatar name={u.name} role={u.role} size="sm" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium">{u.name}</span>
+                    <span className="text-muted-foreground block truncate text-xs">
+                      {u.email}
+                      {u.role ? ` · ${u.role}` : ""}
+                    </span>
                   </span>
-                </span>
-                {u.member ? (
-                  <span className="text-primary shrink-0 text-[10px] font-semibold tracking-wide uppercase">
-                    Team
-                  </span>
-                ) : null}
-              </li>
-            ))
-          : null}
-      </ul>
+                  {u.member ? (
+                    <span className="text-primary shrink-0 text-[10px] font-semibold tracking-wide uppercase">
+                      Team
+                    </span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>,
+            document.body
+          )
+        : null}
       <span className="sr-only" aria-live="polite">
         {open
           ? options.length
