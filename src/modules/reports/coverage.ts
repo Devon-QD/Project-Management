@@ -286,6 +286,7 @@ export const EXTRA_CSV: { csv: ReportCsvTable; csvLabel: string; relevant: (d: P
  */
 export const DEFERRED_PROJECT_TABLES = [
   "task_date_changes",
+  "task_status_events",
   "file_objects",
   "drawing_pins",
   "ai_summaries",

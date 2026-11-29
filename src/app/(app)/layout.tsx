@@ -7,6 +7,7 @@ import { HighlightTarget } from "@/components/mentions/highlight-target";
 import { MentionDirectoryProvider } from "@/components/mentions/mention-directory";
 import { SIGNED_OUT_PATH } from "@/lib/auth/constants";
 import { getLocalUser } from "@/lib/auth/local-users";
+import { formatRoleNames, sessionRoleNames } from "@/lib/permissions/session-roles";
 import { getSession } from "@/modules/auth/actions";
 import { IdleTimeout } from "@/modules/auth/idle-timeout";
 import { OrgBranding } from "@/components/layout/org-branding";
@@ -33,10 +34,15 @@ export default async function AppLayout({
   // left a sticky shell briefly). Session remains the auth source of truth.
   const liveUser =
     session?.email != null ? getLocalUser(session.email) : undefined;
+  const roleNames = liveUser
+    ? sessionRoleNames(liveUser)
+    : session
+      ? sessionRoleNames(session)
+      : [];
   const user = {
     fullName: liveUser?.full_name?.trim() || session?.full_name?.trim() || "User",
     email: session?.email ?? "",
-    roleName: liveUser?.role_name || session?.role_name || null,
+    roleName: formatRoleNames(roleNames) || liveUser?.role_name || session?.role_name || null,
   };
   const directory = session ? mentionDirectory(session.org_id) : [];
   const orgSettings = session ? getOrgSettings(session.org_id) : null;

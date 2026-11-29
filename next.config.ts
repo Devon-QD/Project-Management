@@ -46,6 +46,15 @@ const nextConfig: NextConfig = {
   // `localhost`, which drops host-only session cookies (and can land on a
   // different server bound to ::1).
   skipMiddlewareUrlNormalize: true,
+  async redirects() {
+    return [
+      {
+        source: "/import-export",
+        destination: "/settings/import-export",
+        permanent: false,
+      },
+    ];
+  },
   async headers() {
     return [
       {

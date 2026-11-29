@@ -8,18 +8,31 @@ const { denied, revalidated } = vi.hoisted(() => ({
 vi.mock("@/modules/auth/actions", () => ({
   requireSession: async () => ({
     sub: "user-1",
-    email: "pm@example.com",
-    full_name: "Pat Manager",
+    email: "procurement@example.com",
+    full_name: "Pat Procurement",
     org_id: "org-1",
-    role_name: "Project Manager",
+    role_id: "00000000-0000-4000-8000-000000000013",
+    role_name: "Procurement Officer",
+    role_ids: ["00000000-0000-4000-8000-000000000013"],
+    role_names: ["Procurement Officer"],
     status: "active",
   }),
 }));
-vi.mock("@/lib/permissions/check", () => ({
-  requirePermission: async (_s: unknown, key: string) => {
-    if (denied.value) throw new Error(`Permission denied: ${key}`);
-  },
-}));
+vi.mock("@/lib/permissions/check", async () => {
+  class PermissionDeniedError extends Error {
+    readonly code = "PERMISSION_DENIED" as const;
+    constructor(public readonly permission: string) {
+      super(`Permission denied: ${permission}`);
+      this.name = "PermissionDeniedError";
+    }
+  }
+  return {
+    PermissionDeniedError,
+    requirePermission: async (_s: unknown, key: string) => {
+      if (denied.value) throw new PermissionDeniedError(key);
+    },
+  };
+});
 vi.mock("next/cache", () => ({
   revalidatePath: (p: string) => {
     revalidated.push(p);
@@ -27,6 +40,9 @@ vi.mock("next/cache", () => ({
 }));
 vi.mock("@/lib/audit/log", () => ({
   logAudit: async () => undefined,
+}));
+vi.mock("@/lib/events/emit", () => ({
+  emitEvent: async () => ({ id: "evt-1" }),
 }));
 
 import { DEMO_PROJECT_ID, ensureDemoSeed } from "@/lib/demo/seed";
@@ -40,6 +56,7 @@ import {
   listProjectPackagesAction,
   setProcurementOnScheduleAction,
   unarchiveProcurementHubAction,
+  uncompletePackagePhaseAction,
   updatePackagePhaseAction,
   updatePackageStepAction,
 } from "@/modules/procurement/packages/actions";
@@ -356,6 +373,91 @@ describe("updatePackageStepAction", () => {
     expect(weightedPctExact(listTasks(project.id))).toBeGreaterThan(beforePct);
   });
 
+  it("undoes Mark phase complete and reopens matching schedule tasks", async () => {
+    const { project } = createProjectFromWizard({
+      org_id: DEMO_ORG_ID,
+      name: "Procurement unmark phase",
+      code: `PUP-${Date.now().toString(36)}`,
+      creator: { id: "user-1", name: "Pat Manager" },
+    });
+    const issue = createTask({
+      org_id: DEMO_ORG_ID,
+      project_id: project.id,
+      title: "Issue / advertise",
+      wbs_code: "C.1",
+      start_date: "2026-02-02",
+      end_date: "2026-02-04",
+      progress: 0,
+    });
+    const pkg = createPackage({
+      org_id: DEMO_ORG_ID,
+      project_id: project.id,
+      title: "Unmark package",
+    });
+
+    const marked = await completePackagePhaseAction(
+      project.id,
+      form({ package_id: pkg.id, phase_id: "C" })
+    );
+    expect(marked.ok).toBe(true);
+    expect(listTasks(project.id).find((t) => t.id === issue.id)).toMatchObject({
+      status: "done",
+      progress: 100,
+    });
+
+    const undid = await uncompletePackagePhaseAction(
+      project.id,
+      form({
+        package_id: pkg.id,
+        phase_id: "C",
+        expected_updated_at: getPackage(pkg.id)!.updated_at,
+      })
+    );
+    expect(undid).toMatchObject({ ok: true, phaseId: "C" });
+    expect(undid.ok && undid.statuses).toMatchObject({
+      c_issue: "not_started",
+      c_tender: "not_started",
+      c_addenda: "not_started",
+    });
+    const listed = await listProjectPackagesAction(project.id);
+    const phaseC = listed
+      .find((p) => p.id === pkg.id)
+      ?.phases.find((p) => p.id === "C");
+    expect(phaseC?.status).toBe("not_started");
+    expect(listTasks(project.id).find((t) => t.id === issue.id)).toMatchObject({
+      status: "todo",
+      progress: 0,
+      actual_finish: null,
+    });
+
+    const empty = await uncompletePackagePhaseAction(
+      project.id,
+      form({
+        package_id: pkg.id,
+        phase_id: "C",
+        expected_updated_at: getPackage(pkg.id)!.updated_at,
+      })
+    );
+    expect(empty).toMatchObject({
+      ok: false,
+      error: "Phase has no completed steps to undo.",
+    });
+  });
+
+  it("refuses Undo phase complete without procurement phase permission", async () => {
+    denied.value = true;
+    const pkg = listPackages(DEMO_PROJECT_ID)[0]!;
+    const res = await uncompletePackagePhaseAction(
+      DEMO_PROJECT_ID,
+      form({ package_id: pkg.id, phase_id: "A" })
+    );
+    expect(res).toMatchObject({
+      ok: false,
+      error:
+        "Only Procurement Officers (or Admin) can unmark procurement phases.",
+    });
+  });
+
   it("sets matching schedule tasks to N/A on item save and skips N/A on phase complete", async () => {
     const { project } = createProjectFromWizard({
       org_id: DEMO_ORG_ID,
@@ -458,13 +560,21 @@ describe("updatePackageStepAction", () => {
       DEMO_PROJECT_ID,
       form({ package_id: pkg.id, step_key: "c_issue", status: "done" })
     );
-    expect(res.ok).toBe(false);
+    expect(res).toMatchObject({
+      ok: false,
+      error:
+        "Only Procurement Officers (or Admin) can change procurement phase steps.",
+    });
     expect(
       await completePackagePhaseAction(
         DEMO_PROJECT_ID,
         form({ package_id: pkg.id, phase_id: "C" })
       )
-    ).toMatchObject({ ok: false });
+    ).toMatchObject({
+      ok: false,
+      error:
+        "Only Procurement Officers (or Admin) can mark procurement phases complete.",
+    });
   });
 });
 

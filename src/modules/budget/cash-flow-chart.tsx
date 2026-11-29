@@ -18,6 +18,11 @@ function niceMax(v: number) {
 
 const compact = (n: number) => formatMoney(n, "TTD", { compact: true });
 
+function areaFromLine(line: string, xFirst: number, xLast: number, yBase: number) {
+  if (!line) return "";
+  return `${line}L${xLast.toFixed(1)},${yBase.toFixed(1)}L${xFirst.toFixed(1)},${yBase.toFixed(1)}Z`;
+}
+
 export function CashFlowChart({
   points,
   className,
@@ -33,8 +38,8 @@ export function CashFlowChart({
     );
   }
   const W = 640;
-  const H = 220;
-  const m = { l: 48, r: 14, t: 10, b: 26 };
+  const H = 236;
+  const m = { l: 54, r: 16, t: 14, b: 30 };
   const d0 = isoDay(points[0]!.date);
   const d1 = Math.max(isoDay(points[points.length - 1]!.date), d0 + 1);
   const max = niceMax(
@@ -43,17 +48,23 @@ export function CashFlowChart({
   const x = (iso: string) =>
     m.l + ((isoDay(iso) - d0) / (d1 - d0)) * (W - m.l - m.r);
   const y = (v: number) => m.t + (1 - v / max) * (H - m.t - m.b);
+  const yBase = y(0);
   const path = (key: keyof CashFlowPoint) =>
     points
       .map((p, i) => `${i ? "L" : "M"}${x(p.date).toFixed(1)},${y(p[key] as number).toFixed(1)}`)
       .join("");
+  const x0 = x(points[0]!.date);
+  const x1 = x(points[points.length - 1]!.date);
+  const planned = path("planned");
+  const committed = path("committed");
+  const actual = path("actual");
   return (
     <figure className={className} data-testid="cash-flow-chart">
       <svg
         viewBox={`0 0 ${W} ${H}`}
         role="img"
         aria-label="Cash-flow: planned budget, committed POs, actual cost"
-        className="h-auto w-full"
+        className="h-auto w-full overflow-visible"
       >
         {ticks(0, max, 5).map((v) => (
           <g key={v}>
@@ -63,9 +74,10 @@ export function CashFlowChart({
               y1={y(v)}
               y2={y(v)}
               className="stroke-border"
+              strokeOpacity={0.55}
             />
             <text
-              x={m.l - 6}
+              x={m.l - 8}
               y={y(v) + 3}
               textAnchor="end"
               className="fill-muted-foreground text-[10px]"
@@ -78,22 +90,38 @@ export function CashFlowChart({
           <text
             key={p.date}
             x={x(p.date)}
-            y={H - 8}
+            y={H - 10}
             textAnchor="middle"
             className="fill-muted-foreground text-[10px]"
           >
             {p.date.slice(5, 7)}/{p.date.slice(2, 4)}
           </text>
         ))}
-        <path d={path("planned")} className="fill-none stroke-muted-foreground stroke-2" />
         <path
-          d={path("committed")}
+          d={areaFromLine(planned, x0, x1, yBase)}
+          className="fill-muted-foreground"
+          fillOpacity={0.12}
+        />
+        <path
+          d={areaFromLine(committed, x0, x1, yBase)}
+          className="fill-primary"
+          fillOpacity={0.1}
+        />
+        <path
+          d={areaFromLine(actual, x0, x1, yBase)}
+          className="fill-primary"
+          fillOpacity={0.18}
+        />
+        <path d={planned} className="fill-none stroke-muted-foreground stroke-2" strokeDasharray="6 3" />
+        <path
+          d={committed}
           className="fill-none stroke-primary stroke-2"
           strokeDasharray="6 4"
+          strokeOpacity={0.85}
         />
-        <path d={path("actual")} className="fill-none stroke-primary stroke-2 opacity-80" />
+        <path d={actual} className="fill-none stroke-primary stroke-[2.5]" />
       </svg>
-      <figcaption className="text-muted-foreground mt-2 flex flex-wrap gap-3 text-xs">
+      <figcaption className="text-muted-foreground mt-3 flex flex-wrap gap-x-4 gap-y-2 text-xs">
         <span>Planned (budget)</span>
         <span>Committed (PO dates)</span>
         <span>Actual (cost)</span>

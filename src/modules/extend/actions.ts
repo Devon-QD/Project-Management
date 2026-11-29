@@ -69,6 +69,8 @@ export async function invitePortalUserAction(formData: FormData) {
       full_name: display_name,
       role_id: "00000000-0000-4000-8000-000000000015",
       role_name: "Viewer",
+      role_ids: ["00000000-0000-4000-8000-000000000015"],
+      role_names: ["Viewer"],
       status: "active",
       mfa_required: false,
       mfa_secret: null,

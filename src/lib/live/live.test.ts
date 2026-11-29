@@ -36,6 +36,7 @@ describe("live topics", () => {
     expect(topicFromCollection("budget_lines")).toBe("budget");
     expect(topicFromCollection("daily_logs")).toBe("field");
     expect(topicFromCollection("user_sessions")).toBe("my-work");
+    expect(topicFromCollection("users")).toBe("my-work");
     expect(topicFromCollection("unknown")).toBeNull();
   });
 

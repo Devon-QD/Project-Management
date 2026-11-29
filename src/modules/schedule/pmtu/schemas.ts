@@ -1,0 +1,128 @@
+import { z } from "zod";
+
+const depSchema = z.object({
+  depends_on_task_id: z.string().min(1),
+  type: z.enum(["FS", "SS", "FF", "SF"]).nullable(),
+  lag_days: z.number().int().nullable().optional(),
+});
+
+export const pmtuProjectSchema = z.object({
+  id: z.string().uuid(),
+  code: z.string().max(64),
+  name: z.string().min(1).max(200),
+  description: z.string().max(10_000).default(""),
+  status: z
+    .enum(["draft", "active", "on_hold", "completed", "cancelled"])
+    .or(z.string()),
+  start_date: z.string().nullable(),
+  end_date: z.string().nullable(),
+  health: z.enum(["green", "amber", "red"]).default("green"),
+  procurement_enabled: z.boolean().default(true),
+  procurement_on_schedule: z.boolean().default(true),
+  auto_wbs_numbering: z.boolean().default(true),
+  custom_fields: z.record(z.string(), z.string()).default({}),
+  site_address: z.string().nullable().optional(),
+  site_lat: z.number().nullable().optional(),
+  site_lng: z.number().nullable().optional(),
+});
+
+export const pmtuTaskSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1).max(500),
+  description: z.string().max(20_000).default(""),
+  status: z.string(),
+  priority: z.enum(["low", "medium", "high", "critical"]).default("medium"),
+  at_risk: z.boolean().nullable().optional(),
+  assignee_name: z.string().nullable().optional(),
+  start_date: z.string().nullable(),
+  end_date: z.string().nullable(),
+  baseline_start: z.string().nullable().optional(),
+  baseline_due: z.string().nullable().optional(),
+  progress: z.number().int().min(0).max(100).default(0),
+  parent_id: z.string().nullable(),
+  wbs_code: z.string().nullable().optional(),
+  milestone: z.boolean().nullable().optional(),
+  calendar_id: z.string().nullable().optional(),
+  constraint_type: z.string().nullable().optional(),
+  constraint_date: z.string().nullable().optional(),
+  cost_amount: z.number().nullable().optional(),
+  actual_start: z.string().nullable().optional(),
+  actual_finish: z.string().nullable().optional(),
+  import_uid: z.string().nullable().optional(),
+  custom_fields: z.record(z.string(), z.string()).default({}),
+  dependencies: z.array(depSchema).default([]),
+});
+
+export const pmtuCalendarSchema = z.object({
+  id: z.string().min(1),
+  project_id: z.string().min(1),
+  msp_uid: z.number().int().nullable(),
+  name: z.string().min(1).max(200),
+  is_project_calendar: z.boolean(),
+  hours_per_day: z.number().positive().max(24),
+  weekdays: z.array(
+    z.object({ day: z.number().int().min(0).max(6), working: z.boolean() })
+  ),
+  exceptions: z.array(
+    z.object({
+      date: z.string(),
+      name: z.string(),
+      working: z.boolean(),
+    })
+  ),
+});
+
+export const pmtuResourceSchema = z.object({
+  id: z.string().min(1),
+  project_id: z.string().min(1),
+  msp_uid: z.number().int().nullable(),
+  name: z.string().min(1).max(200),
+  type: z.enum(["work", "material", "cost"]),
+  user_id: z
+    .union([z.string(), z.null()])
+    .optional()
+    .transform(() => null as null),
+  calendar_id: z.string().nullable(),
+  max_units: z.number().nullable().optional(),
+  standard_rate: z.number().nullable().optional(),
+});
+
+export const pmtuAssignmentSchema = z.object({
+  id: z.string().min(1),
+  project_id: z.string().min(1),
+  task_id: z.string().min(1),
+  resource_id: z.string().min(1),
+  units: z.number(),
+});
+
+export const pmtuBaselineSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1).max(200),
+  created_at: z.string(),
+  kind: z
+    .enum(["manual", "contract_programme", "eot"])
+    .nullable()
+    .optional(),
+  tasks: z.array(
+    z.object({
+      id: z.string().min(1),
+      start_date: z.string().nullable(),
+      end_date: z.string().nullable(),
+    })
+  ),
+});
+
+export const pmtuFilesIndexSchema = z.object({
+  included: z.literal(false),
+  mode: z.literal("schedule-only"),
+  objects: z.array(z.unknown()).max(0).default([]),
+  note: z.string().optional(),
+});
+
+export const pmtuTasksArraySchema = z.array(pmtuTaskSchema).max(2000);
+export const pmtuCalendarsArraySchema = z.array(pmtuCalendarSchema).max(200);
+export const pmtuResourcesArraySchema = z.array(pmtuResourceSchema).max(2000);
+export const pmtuAssignmentsArraySchema = z
+  .array(pmtuAssignmentSchema)
+  .max(10_000);
+export const pmtuBaselinesArraySchema = z.array(pmtuBaselineSchema).max(50);

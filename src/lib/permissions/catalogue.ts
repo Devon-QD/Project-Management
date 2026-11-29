@@ -62,6 +62,8 @@ export const PERMISSION_CATALOGUE: CatalogueModule[] = [
       ["create", "Create"],
       ["edit", "Edit"],
       ["delete", "Delete"],
+      ["import", "Import schedule"],
+      ["export", "Export schedule"],
       ["manage", "Manage"],
     ]),
   },

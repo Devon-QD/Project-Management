@@ -8,7 +8,7 @@ import { getProject } from "@/modules/projects/store";
 import { AutoPrint } from "@/modules/reports/auto-print";
 import { plainMentions } from "@/modules/mentions/plain";
 import { ReportDocument } from "@/modules/reports/report-document";
-import { getRun } from "@/modules/reports/store";
+import { resolveLiveReportRun } from "@/modules/reports/resolve-run";
 
 type Props = {
   params: Promise<{ runId: string }>;
@@ -23,7 +23,7 @@ export default async function PrintReportPage({ params, searchParams }: Props) {
   await requirePermissionOrRedirect(session, "reports.view");
   const { runId } = await params;
   const { paper, autoprint } = await searchParams;
-  const run = getRun(runId);
+  const run = await resolveLiveReportRun(runId);
   if (
     !run?.data ||
     !getProject(run.project_id) ||

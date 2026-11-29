@@ -37,7 +37,7 @@ import {
   setUserStatus,
   unlockUserByEmail,
   updateUserFullName,
-  updateUserRole,
+  updateUserRoles,
   userHasBlockingFkRefs,
 } from "@/modules/users/store";
 import {
@@ -125,6 +125,7 @@ export async function createUserAction(input: {
   email: string;
   full_name: string;
   role_name: string;
+  role_names?: string[];
   password: string;
   confirmPassword: string;
   sendInvite?: boolean;
@@ -137,6 +138,7 @@ export async function createUserAction(input: {
       email: z.string().email(),
       full_name: z.string().min(1).max(120),
       role_name: z.string().min(1),
+      role_names: z.array(z.string().min(1)).optional(),
       password: z.string().min(1),
       confirmPassword: z.string().min(1),
       sendInvite: z.boolean().optional(),
@@ -165,6 +167,7 @@ export async function createUserAction(input: {
     email: parsed.data.email,
     full_name: parsed.data.full_name,
     role_name: parsed.data.role_name,
+    role_names: parsed.data.role_names,
     password: parsed.data.password,
   });
   if ("error" in result) return { ok: false as const, error: result.error };
@@ -183,6 +186,7 @@ export async function createUserAction(input: {
     entity_label: result.email,
     after_data: {
       role: result.role_name,
+      roles: result.role_names,
       status: result.status,
       with_password: true,
       invite_email: Boolean(parsed.data.sendInvite),
@@ -197,6 +201,7 @@ export async function createUserAction(input: {
     payload: {
       email: result.email,
       role: result.role_name,
+      roles: result.role_names,
       invite_email: Boolean(parsed.data.sendInvite),
     },
   });
@@ -241,9 +246,26 @@ export async function bulkInviteAction(csvText: string) {
 }
 
 export async function changeRoleAction(userId: string, role_name: string) {
+  return changeRolesAction(userId, [role_name]);
+}
+
+export async function changeRolesAction(userId: string, role_names: string[]) {
   const session = await requireSession();
   await requirePermission(session, "users.edit");
-  const result = updateUserRole(userId, role_name);
+
+  const parsed = z
+    .array(z.string().trim().min(1))
+    .min(1, "Select at least one role")
+    .safeParse(role_names);
+  if (!parsed.success) {
+    return {
+      ok: false as const,
+      error: parsed.error.issues[0]?.message ?? "Invalid roles",
+    };
+  }
+
+  const before = listUsers().find((u) => u.id === userId);
+  const result = updateUserRoles(userId, parsed.data);
   if ("error" in result) return { ok: false as const, error: result.error };
   await flushPersistence(null);
   await logAudit({
@@ -253,11 +275,33 @@ export async function changeRoleAction(userId: string, role_name: string) {
     entity_type: "user",
     entity_id: userId,
     entity_label: result.user.email,
-    after_data: { role: role_name },
+    before_data: before
+      ? { role: before.role_name, roles: before.role_names }
+      : null,
+    after_data: {
+      role: result.user.role_name,
+      roles: result.user.role_names,
+    },
+  });
+  await emitEvent({
+    session,
+    org_id: session.org_id,
+    event_key: "security.role_changed",
+    entity_type: "user",
+    entity_id: userId,
+    payload: {
+      email: result.user.email,
+      role: result.user.role_name,
+      roles: result.user.role_names,
+    },
   });
   revalidatePath("/admin/users");
   revalidatePath("/", "layout");
-  return { ok: true as const, role_name: result.user.role_name };
+  return {
+    ok: true as const,
+    role_name: result.user.role_name,
+    role_names: result.user.role_names,
+  };
 }
 
 export async function updateUserNameAction(userId: string, full_name: string) {
@@ -269,6 +313,9 @@ export async function updateUserNameAction(userId: string, full_name: string) {
   const name = result.user.full_name;
   renameProjectMemberDisplayNames(userId, name);
   renameUserDisplayNamesInTasks(userId, name);
+  // Same as role edits: write SQL SoT + NOTIFY before soft-nav / other workers
+  // rehydrate resident `users` from a stale snapshot.
+  await flushPersistence(null);
   const sessionSynced = await syncSessionFullName(userId, name, session);
 
   await logAudit({
@@ -286,6 +333,7 @@ export async function updateUserNameAction(userId: string, full_name: string) {
   revalidatePath("/admin/users");
   revalidatePath("/directory");
   revalidatePath("/projects");
+  revalidatePath("/my-work");
 
   return {
     ok: true as const,

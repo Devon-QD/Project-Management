@@ -28,4 +28,11 @@ describe("permission catalogue", () => {
       expect(admin.has(key)).toBe(true);
     }
   });
+
+  it("exposes schedule.import and schedule.export in the Schedule module", () => {
+    const schedule = PERMISSION_CATALOGUE.find((m) => m.id === "schedule");
+    expect(schedule?.keys.map((k) => k.key)).toEqual(
+      expect.arrayContaining(["schedule.import", "schedule.export"])
+    );
+  });
 });

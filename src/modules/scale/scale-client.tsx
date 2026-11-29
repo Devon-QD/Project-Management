@@ -48,11 +48,14 @@ export function ScaleClient({
   role,
   projects,
   companies,
+  canImport = false,
 }: {
   initial: Bundle;
   role: string;
   projects: ProjectOption[];
   companies: { id: string; name: string }[];
+  /** schedule.import — Scale Excel/CSV/XML import tab. */
+  canImport?: boolean;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -189,7 +192,7 @@ export function ScaleClient({
 
       {tab === "import" ? (
         <Section title="Excel / MS Project import">
-          {canEdit ? (
+          {canImport ? (
             <form
               className="mb-4 flex max-w-lg flex-wrap gap-2"
               action={(fd) =>
@@ -214,12 +217,18 @@ export function ScaleClient({
               <p className="text-muted-foreground w-full text-xs">
                 Excel / CSV now map WBS, Parent, Predecessors (3FS+2d), %, Resource and
                 Constraint when those columns exist (missing columns stay listed as
-                unsupported). XML is the same engine as Project → Schedule. Native .mpp
-                is on Project → Schedule (Java MPXJ sidecar → XML wizard). P6 XER is on
-                Schedule import. Applying here still creates tasks in the selected project.
+                unsupported). XML is the same engine as Project → Schedule. Native .mpp /
+                .mpx and other MPXJ binaries are on Project → Schedule (Java → MSPDI
+                wizard). P6 XER is on Schedule import (Node mapper). No native .mpp
+                write. Applying here still creates tasks in the selected project.
+                Requires <code>schedule.import</code>.
               </p>
             </form>
-          ) : null}
+          ) : (
+            <p className="text-muted-foreground mb-4 text-sm">
+              Schedule import needs the <code>schedule.import</code> permission.
+            </p>
+          )}
           <ul className="space-y-2 text-sm">
             {data.imports.map((j) => (
               <li key={j.id} className="flex flex-wrap items-center gap-2 border-b py-2">
@@ -237,7 +246,7 @@ export function ScaleClient({
                   )}{" "}
                   · {j.status} — {j.summary}
                 </span>
-                {canEdit && j.status === "parsed" ? (
+                {canImport && j.status === "parsed" ? (
                   <Button
                     type="button"
                     size="sm"

@@ -1,5 +1,6 @@
 "use client";
 
+import { Suspense } from "react";
 import { usePathname } from "next/navigation";
 
 import { HealthBadge } from "@/components/health-badge";
@@ -16,6 +17,8 @@ import { PageBreadcrumbs } from "@/components/page-breadcrumbs";
 import { pageShellHeaderPadClass } from "@/components/page-shell";
 import type { HealthKey } from "@/lib/design-tokens";
 import { cn } from "@/lib/utils";
+import { ProjectViewSwitcher } from "@/modules/tasks/project-view-switcher";
+import type { ProjectViewAvailability } from "@/modules/tasks/project-views";
 
 export type { ProjectSubNavItem };
 
@@ -26,6 +29,8 @@ type ProjectWorkspaceHeaderProps = {
   healthKey: HealthKey;
   tabs: ProjectSubNavItem[];
   overviewHref: string;
+  projectId: string;
+  viewAvailability?: ProjectViewAvailability;
   readOnly?: boolean;
   children: React.ReactNode;
 };
@@ -41,6 +46,8 @@ export function ProjectWorkspaceHeader({
   healthKey,
   tabs,
   overviewHref,
+  projectId,
+  viewAvailability = {},
   readOnly = false,
   children,
 }: ProjectWorkspaceHeaderProps) {
@@ -127,7 +134,15 @@ export function ProjectWorkspaceHeader({
               </div>
             </div>
             {popout ? null : (
-              <ProjectSubNav items={tabs} overviewHref={overviewHref} />
+              <>
+                <ProjectSubNav items={tabs} overviewHref={overviewHref} />
+                <Suspense fallback={null}>
+                  <ProjectViewSwitcher
+                    projectId={projectId}
+                    availability={viewAvailability}
+                  />
+                </Suspense>
+              </>
             )}
           </div>
         </div>

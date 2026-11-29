@@ -66,6 +66,62 @@ export function wouldCreateCycle(
   return false;
 }
 
+/**
+ * Distinct simple cycles already present in predecessor links
+ * (walk successor → predecessor). Caps paths so huge SCCs stay usable.
+ */
+export function findDependencyCycles(
+  tasks: Pick<Task, "id" | "dependencies">[],
+  limit = 20
+): string[][] {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const cycles: string[][] = [];
+  const seenCycle = new Set<string>();
+  const color = new Map<string, 0 | 1 | 2>();
+  const path: string[] = [];
+
+  function keyOf(cycle: string[]) {
+    let min = 0;
+    for (let i = 1; i < cycle.length; i++) {
+      if (cycle[i]! < cycle[min]!) min = i;
+    }
+    const rotated = [...cycle.slice(min), ...cycle.slice(0, min)];
+    return rotated.join(">");
+  }
+
+  function dfs(id: string) {
+    if (cycles.length >= limit) return;
+    const c = color.get(id) ?? 0;
+    if (c === 1) {
+      const i = path.indexOf(id);
+      if (i >= 0) {
+        const cycle = path.slice(i);
+        const key = keyOf(cycle);
+        if (!seenCycle.has(key)) {
+          seenCycle.add(key);
+          cycles.push(cycle);
+        }
+      }
+      return;
+    }
+    if (c === 2 || !byId.has(id)) return;
+    color.set(id, 1);
+    path.push(id);
+    for (const d of dependencyList(byId.get(id))) {
+      dfs(d.depends_on_task_id);
+      if (cycles.length >= limit) break;
+    }
+    path.pop();
+    color.set(id, 2);
+  }
+
+  for (const t of tasks) {
+    if ((color.get(t.id) ?? 0) === 0) dfs(t.id);
+    if (cycles.length >= limit) break;
+  }
+  return cycles;
+}
+
 export type WaitingOn = {
   task: Task;
   type: DependencyType;

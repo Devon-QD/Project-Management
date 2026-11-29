@@ -354,9 +354,11 @@ export async function disconnectIntegrationAction(kind: IntegrationKind) {
 
 export async function queueImportAction(formData: FormData) {
   const session = await requireSession();
-  await requirePermission(session, "projects.edit");
   const project = projectForSession(session, formData.get("project_id"));
   if (!project) return { ok: false as const, error: "Choose a valid project." };
+  await requirePermission(session, "schedule.import", {
+    projectId: project.id,
+  });
   const upload = formData.get("file");
   if (!isUpload(upload)) return { ok: false as const, error: "Choose a file to import." };
   const kind = importKindFor(upload.name);
@@ -400,10 +402,12 @@ export async function queueImportAction(formData: FormData) {
 
 export async function applyImportAction(id: string) {
   const session = await requireSession();
-  await requirePermission(session, "projects.edit");
   const job = getImport(id);
   if (!job || job.org_id !== session.org_id || !job.project_id || !job.file_id)
     return { ok: false as const, error: "not_found" };
+  await requirePermission(session, "schedule.import", {
+    projectId: job.project_id,
+  });
   if (job.status === "applied") return { ok: false as const, error: "Already applied" };
   const project = projectForSession(session, job.project_id);
   const file = getFileObject(job.file_id);

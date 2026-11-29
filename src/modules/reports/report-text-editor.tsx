@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState } from "react";
 
+import { acquireLiveHold } from "@/components/live/live-hold";
 import { MentionText } from "@/components/mentions/mention-text";
 import { MentionTextarea } from "@/components/mentions/mention-textarea";
 import { Button } from "@/components/ui/button";
@@ -34,8 +35,42 @@ export function ReportTextEditor({
   const [saved, setSaved] = useState({ narrative: initialNarrative, notes: initialNotes });
   const [stamp, setStamp] = useState({ at: updatedAt, by: updatedBy });
   const [msg, setMsg] = useState<string | null>(null);
-  const [pending, start] = useTransition();
+  const [pending, setPending] = useState(false);
   const dirty = narrative !== saved.narrative || notes !== saved.notes;
+
+  // Editors own narrative/notes locally on a frozen snapshot. Hold live
+  // router.refresh() so a mention/notification flush after save does not
+  // remount ReportDocument (and flash projects/[id]/loading.tsx).
+  useEffect(() => (canEdit ? acquireLiveHold() : undefined), [canEdit]);
+
+  async function save() {
+    setPending(true);
+    setMsg(null);
+    try {
+      const res = await saveReportTextAction(runId, { narrative, notes });
+      if (res.ok) {
+        setSaved({ narrative, notes });
+        setStamp({ at: res.text_updated_at, by: res.text_updated_by });
+        setMsg("Saved.");
+      } else setMsg(res.error);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function resetGenerated() {
+    setPending(true);
+    setMsg(null);
+    try {
+      const res = await generatedNarrativeAction(runId);
+      if (res.ok) {
+        setNarrative(res.narrative);
+        setMsg("Generated text restored; save to keep it.");
+      } else setMsg(res.error);
+    } finally {
+      setPending(false);
+    }
+  }
 
   return (
     <div id={`report-text-${runId}`} className="space-y-3">
@@ -80,35 +115,14 @@ export function ReportTextEditor({
       <div className="flex flex-wrap items-center gap-2">
         {canEdit ? (
           <>
-            <Button
-              type="button"
-              disabled={pending || !dirty}
-              onClick={() =>
-                start(async () => {
-                  const res = await saveReportTextAction(runId, { narrative, notes });
-                  if (res.ok) {
-                    setSaved({ narrative, notes });
-                    setStamp({ at: res.text_updated_at, by: res.text_updated_by });
-                    setMsg("Saved.");
-                  } else setMsg(res.error);
-                })
-              }
-            >
+            <Button type="button" disabled={pending || !dirty} onClick={() => void save()}>
               Save assessment
             </Button>
             <Button
               type="button"
               variant="outline"
               disabled={pending}
-              onClick={() =>
-                start(async () => {
-                  const res = await generatedNarrativeAction(runId);
-                  if (res.ok) {
-                    setNarrative(res.narrative);
-                    setMsg("Generated text restored; save to keep it.");
-                  }
-                })
-              }
+              onClick={() => void resetGenerated()}
             >
               Reset to generated
             </Button>

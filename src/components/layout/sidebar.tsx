@@ -7,6 +7,7 @@ import {
   ClipboardList,
   GanttChart,
   HardHat,
+  Map,
   Package,
   PanelLeft,
   PanelLeftClose,
@@ -26,6 +27,7 @@ import "./sidebar.css";
 
 const WORKSPACE_NAV = [
   { href: "/projects", label: "Projects", icon: Briefcase },
+  { href: "/roadmap", label: "Roadmap", icon: Map },
   { href: "/masters", label: "Masters", icon: GanttChart },
   { href: "/my-work", label: "My work", icon: ClipboardList },
   { href: "/procurement", label: "Procurement", icon: Package },

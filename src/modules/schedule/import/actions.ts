@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { logAudit } from "@/lib/audit/log";
+import { commitLiveProject } from "@/lib/live/resolve-project";
 import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
 import { requirePermission } from "@/lib/permissions/check";
 import { isUpload } from "@/lib/files/store";
@@ -19,7 +20,18 @@ import {
   applyCanonical,
   undoLastImport,
 } from "@/modules/schedule/import/apply";
+import { diffScheduleImport } from "@/modules/schedule/import/diff";
+import {
+  convertMspdiToFormat,
+  mppRefuseMessage,
+  mppSidecarStatus,
+} from "@/modules/schedule/import/mpp-sidecar";
 import { parseSchedule } from "@/modules/schedule/import/parse";
+import {
+  applyScheduleDiffSelection,
+  scheduleDiffSelectionSchema,
+  type ScheduleDiffSelection,
+} from "@/modules/schedule/import/selective-apply";
 import {
   compareCanonicalToCpm,
   cpmWouldMove,
@@ -37,6 +49,16 @@ import {
   type CsvRemap,
   type ImportMode,
 } from "@/modules/schedule/import/types";
+import {
+  summarizeValidationStats,
+  validateCanonicalSchedule,
+} from "@/modules/schedule/import/validate";
+import {
+  formatValidationReportJson,
+  formatValidationReportText,
+  reportPayloadFromValidation,
+  validationReportBasename,
+} from "@/modules/schedule/import/validation-report";
 import {
   exportMspXml,
   tasksToExportShape,
@@ -93,6 +115,19 @@ function previewFrom(
       `CPM would move start/finish on ${moved.length} task(s). File dates are kept; this is a warning overlay.`
     );
   }
+  const validation = validateCanonicalSchedule(parsed);
+  if (moved.length) {
+    validation.issues.push({
+      severity: "warning",
+      code: "cpm_overlay",
+      message: `CPM would move start/finish on ${moved.length} task(s). File dates are kept; this is a warning overlay.`,
+      area: "task",
+    });
+    validation.stats.warningCount += 1;
+  }
+  const errors = validation.issues.filter((i) => i.severity === "error");
+  const warnIssues = validation.issues.filter((i) => i.severity === "warning");
+  const infoIssues = validation.issues.filter((i) => i.severity === "info");
   return {
     filename,
     name: parsed.name,
@@ -144,15 +179,29 @@ function previewFrom(
     unsupported: parsed.unsupported,
     recomputed: parsed.recomputed,
     warnings,
+    /** Structured validation (errors block apply; warnings ≠ unsupported info). */
+    validation,
+    validationSummary: summarizeValidationStats(validation.stats),
+    blockingErrors: errors,
+    warningIssues: warnIssues,
+    infoIssues,
+    canApply: validation.stats.canApply,
     hasFileWbs: fileHasWbsCodes(parsed.tasks),
   };
+}
+
+function blockingValidationError(parsed: CanonicalSchedule): string | null {
+  const { stats, issues } = validateCanonicalSchedule(parsed);
+  if (stats.canApply) return null;
+  const first = issues.find((i) => i.severity === "error");
+  return first?.message ?? "Import failed validation.";
 }
 
 export async function previewScheduleImportAction(formData: FormData) {
   const session = await requireSession();
   const projectId = formData.get("project_id");
   if (projectId) {
-    await requirePermission(session, "schedule.manage", {
+    await requirePermission(session, "schedule.import", {
       projectId: String(projectId),
     });
     const project = projectForSession(session, projectId);
@@ -160,12 +209,14 @@ export async function previewScheduleImportAction(formData: FormData) {
       return { ok: false as const, error: "Choose a valid project." };
   } else {
     await requirePermission(session, "projects.create");
+    await requirePermission(session, "schedule.import");
   }
   const upload = formData.get("file");
   if (!isUpload(upload)) {
     return {
       ok: false as const,
-      error: "Drop or choose a schedule file (XML, MPP, CSV, XLSX, or XER).",
+      error:
+        "Drop or choose a schedule file (XML, MPP/MPT/MPX, CSV, XLSX, XER, or MPXJ formats .pp/.ppx/.gan/.planner).",
     };
   }
   const bytes = new Uint8Array(await upload.arrayBuffer());
@@ -192,6 +243,58 @@ function parseMode(raw: unknown): ImportMode {
     : "append";
 }
 
+/**
+ * Rebuild a downloadable validation report from the same parse path as preview.
+ * Agent C / wizard can also call `downloadValidationReport` client-side from
+ * `preview.validation` without this round-trip.
+ */
+export async function scheduleValidationReportAction(input: {
+  filename: string;
+  payloadB64: string;
+  csvRemap?: CsvRemap;
+  projectId?: string | null;
+  format?: "text" | "json";
+}) {
+  const session = await requireSession();
+  if (input.projectId) {
+    await requirePermission(session, "schedule.import", {
+      projectId: String(input.projectId),
+    });
+    const project = projectForSession(session, input.projectId);
+    if (!project)
+      return { ok: false as const, error: "Choose a valid project." };
+  } else {
+    await requirePermission(session, "projects.create");
+    await requirePermission(session, "schedule.import");
+  }
+  const bytes = decodePayload(input.payloadB64);
+  const parsed = parseSchedule(input.filename || "import.xml", bytes, {
+    csvRemap: parseCsvRemap(input.csvRemap),
+  });
+  if (!parsed.ok) return { ok: false as const, error: parsed.error };
+  const report = validateCanonicalSchedule(parsed.parsed);
+  const payload = reportPayloadFromValidation(
+    {
+      filename: input.filename,
+      format: parsed.parsed.format,
+      name: parsed.parsed.name,
+    },
+    report
+  );
+  const kind = input.format === "json" ? "json" : "text";
+  const body =
+    kind === "json"
+      ? formatValidationReportJson(payload)
+      : formatValidationReportText(payload);
+  return {
+    ok: true as const,
+    format: kind,
+    filename: `${validationReportBasename(input.filename)}.${kind === "json" ? "json" : "txt"}`,
+    body,
+    report,
+  };
+}
+
 export async function remapSchedulePreviewAction(input: {
   filename: string;
   payloadB64: string;
@@ -200,12 +303,15 @@ export async function remapSchedulePreviewAction(input: {
 }) {
   const session = await requireSession();
   if (input.projectId) {
-    await requirePermission(session, "schedule.manage");
+    await requirePermission(session, "schedule.import", {
+      projectId: String(input.projectId),
+    });
     const project = projectForSession(session, input.projectId);
     if (!project)
       return { ok: false as const, error: "Choose a valid project." };
   } else {
     await requirePermission(session, "projects.create");
+    await requirePermission(session, "schedule.import");
   }
   const bytes = decodePayload(input.payloadB64);
   const parsed = parseSchedule(input.filename || "import.csv", bytes, {
@@ -230,7 +336,9 @@ export async function applyScheduleImportAction(input: {
   assignOutlineNumbers?: boolean;
 }) {
   const session = await requireSession();
-  await requirePermission(session, "schedule.manage");
+  await requirePermission(session, "schedule.import", {
+    projectId: input.projectId,
+  });
   const project = projectForSession(session, input.projectId);
   if (!project) return { ok: false as const, error: "Choose a valid project." };
   const mode = parseMode(input.mode);
@@ -245,6 +353,8 @@ export async function applyScheduleImportAction(input: {
     csvRemap: parseCsvRemap(input.csvRemap),
   });
   if (!parsed.ok) return { ok: false as const, error: parsed.error };
+  const blocked = blockingValidationError(parsed.parsed);
+  if (blocked) return { ok: false as const, error: blocked };
   let result;
   try {
     result = applyCanonical({
@@ -286,6 +396,105 @@ export async function applyScheduleImportAction(input: {
   return { ok: true as const, ...result };
 }
 
+/**
+ * Match-mode diff for Agent C compare UI.
+ * Returns added / removed / modified / unchanged with field-level deltas + protection flags.
+ */
+export async function diffScheduleImportAction(input: {
+  projectId: string;
+  filename: string;
+  payloadB64: string;
+  csvRemap?: CsvRemap;
+  assignOutlineNumbers?: boolean;
+}) {
+  const session = await requireSession();
+  await requirePermission(session, "schedule.import", {
+    projectId: input.projectId,
+  });
+  const project = projectForSession(session, input.projectId);
+  if (!project) return { ok: false as const, error: "Choose a valid project." };
+  const bytes = decodePayload(input.payloadB64);
+  const parsed = parseSchedule(input.filename || "import.xml", bytes, {
+    csvRemap: parseCsvRemap(input.csvRemap),
+  });
+  if (!parsed.ok) return { ok: false as const, error: parsed.error };
+  const diff = diffScheduleImport({
+    projectId: project.id,
+    parsed: parsed.parsed,
+    assignOutlineNumbers: input.assignOutlineNumbers,
+  });
+  return { ok: true as const, diff, format: parsed.parsed.format };
+}
+
+/**
+ * Selective apply: accept_all | reject_all | accept_selected (change IDs from diff).
+ * zod → permission → write → audit → flushPersistence.
+ */
+export async function applyScheduleDiffSelectionAction(input: {
+  projectId: string;
+  filename: string;
+  payloadB64: string;
+  selection: ScheduleDiffSelection;
+  csvRemap?: CsvRemap;
+  assignOutlineNumbers?: boolean;
+}) {
+  const session = await requireSession();
+  await requirePermission(session, "schedule.import", {
+    projectId: input.projectId,
+  });
+  const project = projectForSession(session, input.projectId);
+  if (!project) return { ok: false as const, error: "Choose a valid project." };
+  const selectionParsed = scheduleDiffSelectionSchema.safeParse(input.selection);
+  if (!selectionParsed.success) {
+    return {
+      ok: false as const,
+      error: selectionParsed.error.issues[0]?.message ?? "Invalid selection.",
+    };
+  }
+  const bytes = decodePayload(input.payloadB64);
+  const parsed = parseSchedule(input.filename || "import.xml", bytes, {
+    csvRemap: parseCsvRemap(input.csvRemap),
+  });
+  if (!parsed.ok) return { ok: false as const, error: parsed.error };
+  let result;
+  try {
+    result = applyScheduleDiffSelection({
+      org_id: session.org_id,
+      project_id: project.id,
+      filename: input.filename,
+      actor: { id: session.sub, name: session.full_name },
+      parsed: parsed.parsed,
+      selection: selectionParsed.data,
+      assignOutlineNumbers: input.assignOutlineNumbers,
+    });
+  } catch (err) {
+    return { ok: false as const, error: (err as Error).message };
+  }
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "schedule_import_diff_applied",
+    entity_type: "project",
+    entity_id: project.id,
+    entity_label: input.filename,
+    project_id: project.id,
+    after_data: {
+      mode: selectionParsed.data.mode,
+      created: result.created,
+      updated: result.updated,
+      removed: result.removed,
+      skipped: result.skipped,
+      rejected: result.rejected,
+      appliedChangeIds: result.appliedChangeIds,
+      skippedChangeIds: result.skippedChangeIds,
+    },
+  });
+  revalidatePath(`/projects/${project.id}/schedule`);
+  revalidatePath(`/projects/${project.id}/tasks`);
+  await flushPersistence(null);
+  return { ok: true as const, ...result };
+}
+
 export async function createProjectFromImportAction(input: {
   filename: string;
   payloadB64: string;
@@ -296,16 +505,21 @@ export async function createProjectFromImportAction(input: {
 }) {
   const session = await requireSession();
   await requirePermission(session, "projects.create");
-  await requirePermission(session, "schedule.manage");
+  await requirePermission(session, "schedule.import");
   const bytes = decodePayload(input.payloadB64);
   const parsed = parseSchedule(input.filename || "import.xml", bytes, {
     csvRemap: parseCsvRemap(input.csvRemap),
   });
   if (!parsed.ok) return { ok: false as const, error: parsed.error };
-  const msp =
-    parsed.parsed.format === "msp_xml" || parsed.parsed.format === "mpp";
+  const blocked = blockingValidationError(parsed.parsed);
+  if (blocked) return { ok: false as const, error: blocked };
+  const needsProjectTitle =
+    parsed.parsed.format === "msp_xml" ||
+    parsed.parsed.format === "mpp" ||
+    parsed.parsed.format === "mpx" ||
+    parsed.parsed.format === "mpt";
   const name = (input.name || parsed.parsed.name || "").trim().slice(0, 200);
-  if (msp && !name) {
+  if (needsProjectTitle && !name) {
     return {
       ok: false as const,
       error:
@@ -361,16 +575,23 @@ export async function createProjectFromImportAction(input: {
   revalidatePath("/projects");
   revalidatePath(`/projects/${project.id}`);
   revalidatePath(`/projects/${project.id}/schedule`);
-  // Commit before returning the id. The wizard does location.assign to
-  // /projects/{id}/schedule; that GET reloads SQL on another of the 6 workers
-  // and notFound()s if the row is still RAM-only (write-behind kick).
-  await flushPersistence(null);
-  return { ok: true as const, project, ...result };
+  // Commit + SQL read-back before returning the id. The wizard does
+  // location.assign to /projects/{id}/schedule; that GET often lands on
+  // another of the 8 workers and notFound()s if the row is still RAM-only.
+  if (!(await commitLiveProject(project.id))) {
+    return {
+      ok: false as const,
+      error:
+        "Project was created but not yet visible in the database. Wait a moment and open it from Projects, or try the import again.",
+      project,
+    };
+  }
+  return { ok: true as const, project: getProject(project.id) ?? project, ...result };
 }
 
 export async function undoScheduleImportAction(projectId: string) {
   const session = await requireSession();
-  await requirePermission(session, "schedule.manage", { projectId });
+  await requirePermission(session, "schedule.import", { projectId });
   const project = projectForSession(session, projectId);
   if (!project) return { ok: false as const, error: "Choose a valid project." };
   const res = undoLastImport(project.id);
@@ -392,7 +613,7 @@ export async function undoScheduleImportAction(projectId: string) {
 
 export async function exportScheduleXmlAction(projectId: string) {
   const session = await requireSession();
-  await requirePermission(session, "schedule.view");
+  await requirePermission(session, "schedule.export", { projectId });
   const project = getProject(projectId);
   if (!project || project.org_id !== session.org_id) {
     return { ok: false as const, error: "Project not found." };
@@ -461,6 +682,31 @@ export async function exportScheduleXmlAction(projectId: string) {
     ok: true as const,
     xml,
     filename: `${safe}-${stamp}.xml`,
+    staysInPmTu: [...EXPORT_STAYS_IN_PMTU],
+  };
+}
+
+/** MSPDI via Node, then MPXJ UniversalProjectWriter → XER (one extra export path). */
+export async function exportScheduleXerAction(projectId: string) {
+  const session = await requireSession();
+  await requirePermission(session, "schedule.view");
+  const project = getProject(projectId);
+  if (!project || project.org_id !== session.org_id) {
+    return { ok: false as const, error: "Project not found." };
+  }
+  const xmlRes = await exportScheduleXmlAction(projectId);
+  if (!xmlRes.ok) return xmlRes;
+  if (!mppSidecarStatus().ready) {
+    return { ok: false as const, error: mppRefuseMessage("export") };
+  }
+  const converted = convertMspdiToFormat(xmlRes.xml, "xer");
+  if (!converted.ok) return converted;
+  const stamp = new Date().toISOString().slice(0, 10);
+  const safe = (project.code || "schedule").replace(/[^A-Za-z0-9_-]/g, "");
+  return {
+    ok: true as const,
+    xer: converted.bytes.toString("utf8"),
+    filename: `${safe}-${stamp}.xer`,
     staysInPmTu: [...EXPORT_STAYS_IN_PMTU],
   };
 }

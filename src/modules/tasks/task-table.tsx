@@ -181,13 +181,6 @@ function TaskTableInner({
     <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3 text-sm">
-          <span className="font-semibold">Table</span>
-          <Link
-            href={`/projects/${projectId}/tasks/board`}
-            className="text-muted-foreground underline"
-          >
-            Board
-          </Link>
           <TaskUndoControls />
         </div>
         <Can permission="tasks.create" role={role}>

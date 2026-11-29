@@ -6,6 +6,7 @@ import { persistGlobal } from "@/lib/persistence/state";
 import {
   DEMO_PACKAGE_TITLE,
   completePhaseSteps,
+  uncompletePhaseSteps,
   createPackage,
   deletePackage,
   deletePackagesForProject,
@@ -180,6 +181,43 @@ describe("updateStepStatus feeds phase progress", () => {
       );
     } finally {
       g.kick = prev;
+      updatePhaseSteps({
+        package_id: pkg.id,
+        steps: [
+          { key: "c_issue", status: "not_started" },
+          { key: "c_tender", status: "not_started" },
+          { key: "c_addenda", status: "not_started" },
+        ],
+      });
+    }
+  });
+
+  it("uncompletePhaseSteps resets Done steps to Not started and leaves N/A", () => {
+    ensureDemoSeed();
+    ensurePackageDemoSeed();
+    const pkg = listPackages(DEMO_PROJECT_ID)[0]!;
+    try {
+      updateStepStatus({
+        package_id: pkg.id,
+        step_key: "c_addenda",
+        status: "na",
+      });
+      completePhaseSteps({ package_id: pkg.id, phase_id: "C" });
+      const res = uncompletePhaseSteps({ package_id: pkg.id, phase_id: "C" });
+      expect(res).not.toBeNull();
+      expect(res!.reopenedKeys.sort()).toEqual(["c_issue", "c_tender"]);
+      expect(res!.statuses).toEqual({
+        c_issue: "not_started",
+        c_tender: "not_started",
+        c_addenda: "na",
+      });
+      const after = getPackage(pkg.id)!;
+      expect(after.steps.find((s) => s.key === "c_issue")?.status).toBe(
+        "not_started"
+      );
+      expect(after.steps.find((s) => s.key === "c_addenda")?.status).toBe("na");
+      expect(uncompletePhaseSteps({ package_id: pkg.id, phase_id: "C" })).toBeNull();
+    } finally {
       updatePhaseSteps({
         package_id: pkg.id,
         steps: [

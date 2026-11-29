@@ -10,7 +10,11 @@ import {
 
 export { resolveNotificationHref } from "@/modules/notifications/notification-href";
 
-/** Persist read immediately, then open the source. Do not wait for Mark read. */
+/**
+ * Mark read (fast in-memory; SQL flush via after()), then open the source.
+ * Awaiting the action keeps the POST from being aborted by navigate/reload;
+ * the action itself must not await flushPersistence (that hung navigation).
+ */
 export async function openNotification(input: {
   id: string;
   href?: string | null;
@@ -23,10 +27,10 @@ export async function openNotification(input: {
   pathname?: string | null;
   router: { push: (href: string) => void };
 }) {
+  toast.dismiss(input.id);
   if (!input.readAt) {
     await markNotificationReadAction(input.id);
   }
-  toast.dismiss(input.id);
   const href = resolveNotificationHref({
     event_key: input.event_key,
     href: input.href,
@@ -37,7 +41,12 @@ export async function openNotification(input: {
   } satisfies NotificationHrefInput);
   if (!href) return { unreadMarked: !input.readAt };
   const target = new URL(href, window.location.origin);
-  if (input.pathname && target.pathname === input.pathname) {
+  const samePath = input.pathname && target.pathname === input.pathname;
+  const sameHref =
+    typeof window !== "undefined" &&
+    `${window.location.pathname}${window.location.search}` ===
+      `${target.pathname}${target.search}`;
+  if (samePath || sameHref) {
     window.location.assign(href);
   } else {
     input.router.push(href);

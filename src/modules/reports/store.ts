@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { persistentArray } from "@/lib/persistence/state";
+import { persistentArray, touch } from "@/lib/persistence/state";
 import type { ProjectReportData } from "@/modules/reports/types";
 
 /**
@@ -78,6 +78,7 @@ export function upsertWeeklySchedule(input: {
     existing.cron = WEEKLY_CRON;
     existing.recipients = input.recipients;
     existing.enabled = input.enabled ?? true;
+    touch("report_schedules");
     return existing;
   }
   const row: ScheduledReport = {
@@ -91,6 +92,7 @@ export function upsertWeeklySchedule(input: {
     last_run_at: null,
   };
   schedules.push(row);
+  touch("report_schedules");
   return row;
 }
 
@@ -101,9 +103,13 @@ export function recordRun(run: Omit<ReportRun, "id" | "created_at">) {
     created_at: new Date().toISOString(),
   };
   runs.push(row);
+  touch("report_runs");
   if (run.schedule_id) {
     const s = schedules.find((x) => x.id === run.schedule_id);
-    if (s) s.last_run_at = row.created_at;
+    if (s) {
+      s.last_run_at = row.created_at;
+      touch("report_schedules");
+    }
   }
   return row;
 }
@@ -119,6 +125,7 @@ export function updateRun(
   const run = getRun(id);
   if (!run) return null;
   Object.assign(run, patch);
+  touch("report_runs");
   return run;
 }
 

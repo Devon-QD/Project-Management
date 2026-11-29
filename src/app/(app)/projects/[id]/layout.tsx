@@ -14,6 +14,7 @@ import { ProjectAclProvider } from "@/modules/projects/project-acl-context";
 import { getPrimaryContract } from "@/modules/contracts/store";
 import { ensureContractLibrary } from "@/modules/contracts/library";
 import { procurementEnabled } from "@/modules/projects/procurement-module";
+import { discoverProjectViewAvailability } from "@/modules/tasks/project-view-routes";
 import { listTasks } from "@/modules/tasks/store";
 
 export const dynamic = "force-dynamic";
@@ -38,6 +39,7 @@ export default async function ProjectWorkspaceLayout({
   const acl = projectAcl(session, id);
   if (!acl.visible) notFound();
   const healthKey = kpiHealthToKey(projectKpis(listTasks(id)).health);
+  const viewAvailability = discoverProjectViewAvailability();
 
   const overviewHref = `/projects/${id}`;
   // Project secondary nav only — Scale/Extend live under /settings hub.
@@ -49,6 +51,7 @@ export default async function ProjectWorkspaceLayout({
     { href: `/projects/${id}/dashboard`, label: "Dashboard" },
     { href: `/projects/${id}/tasks`, label: "Tasks" },
     { href: `/projects/${id}/schedule`, label: "Schedule" },
+    { href: `/projects/${id}/roadmap`, label: "Roadmap" },
     { href: `/projects/${id}/team`, label: "Team" },
     ...(hasContract
       ? [
@@ -80,6 +83,8 @@ export default async function ProjectWorkspaceLayout({
         healthKey={healthKey}
         tabs={tabs}
         overviewHref={overviewHref}
+        projectId={id}
+        viewAvailability={viewAvailability}
         readOnly={!acl.canWrite}
       >
         {children}

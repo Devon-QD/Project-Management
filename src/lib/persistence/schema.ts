@@ -7,6 +7,12 @@ import { CONTRACT_ENTITY_SPECS } from "@/lib/persistence/contract-entity-specs";
  * table. Array-valued fields map to child tables so rows stay in 3NF.
  * `extra` (jsonb) on every entity table holds any field the code adds
  * before a column exists for it, so no field is ever silently dropped.
+ *
+ * Multi-view analytics (Board / Gantt / Workload / Roadmap): UX reference is
+ * Monday.com Work OS (same items across views) + Linear-like density for
+ * status / critical path. Effort estimates are hours only (no story points).
+ * See `task_status_events`, `tasks.estimate_hours`, `users.weekly_capacity_hours`,
+ * and `roadmap_horizon` / `target_quarter` on projects + tasks.
  */
 
 export type ColType =
@@ -288,7 +294,28 @@ export const ENTITY_SPECS: EntitySpec[] = [
       mfa_secret: "text",
       failed_login_count: "int",
       locked_until: "bigint",
+      /** Workload view: hours/week; default 40 in SQL. */
+      weekly_capacity_hours: "float",
     },
+    children: [
+      {
+        kind: "scalar",
+        field: "role_ids",
+        table: "user_roles",
+        parentColumn: "user_id",
+        valueColumn: "role_id",
+        valueType: "text",
+        fk: { ref: "roles", onDelete: "cascade" },
+      },
+      {
+        kind: "scalar",
+        field: "role_names",
+        table: "user_role_names",
+        parentColumn: "user_id",
+        valueColumn: "role_name",
+        valueType: "text",
+      },
+    ],
     uniques: [["email"]],
     fks: [{ column: "role_id", ref: "roles" }],
     redact: ["password_hash", "mfa_secret"],
@@ -403,6 +430,9 @@ export const ENTITY_SPECS: EntitySpec[] = [
       site_address: "text",
       site_lat: "float",
       site_lng: "float",
+      /** Roadmap view: now | next | later | null. */
+      roadmap_horizon: "text",
+      target_quarter: "text",
       created_by: "text",
       version: "int",
       deleted_at: "ts",
@@ -501,6 +531,11 @@ export const ENTITY_SPECS: EntitySpec[] = [
       cost_amount: "float",
       actual_start: "date",
       actual_finish: "date",
+      /** Workload / capacity: hours only (no story points). */
+      estimate_hours: "float",
+      /** Roadmap view (milestones/summaries): now | next | later | null. */
+      roadmap_horizon: "text",
+      target_quarter: "text",
       version: "int",
       deleted_at: "ts",
       updated_at: "ts",
@@ -616,6 +651,38 @@ export const ENTITY_SPECS: EntitySpec[] = [
     label: (r) => s(r.reason)?.slice(0, 60) ?? null,
     projectField: "project_id",
     source: "src/modules/tasks/store.ts (tasksMemory.dateChanges)",
+  },
+  /**
+   * Append-oriented status history (peer of task_date_changes).
+   * No created_at/version/deleted_at — same shape as date-change peers.
+   * UI Board/Gantt agents: call recordTaskStatusChange on status writes.
+   */
+  {
+    key: "task_status_events",
+    table: "task_status_events",
+    module: "tasks",
+    entityType: "task_status_event",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      task_id: "text",
+      from_status: "text",
+      to_status: "text",
+      changed_at: "ts",
+      changed_by: "text",
+      changed_by_name: "text",
+    },
+    fks: [
+      { column: "task_id", ref: "tasks", onDelete: "cascade" },
+      { column: "project_id", ref: "projects", onDelete: "cascade" },
+    ],
+    label: (r) =>
+      [s(r.from_status), s(r.to_status)].filter(Boolean).join(" → ") || null,
+    projectField: "project_id",
+    source: "src/modules/tasks/store.ts (tasksMemory.statusEvents)",
   },
   {
     key: "task_digest_runs",

@@ -10,6 +10,7 @@ import {
   parseMspProject,
 } from "@/modules/schedule/import/msp-xml";
 import {
+  listAssignments,
   listCalendars,
   listResources,
   lastImportBatch,
@@ -63,6 +64,96 @@ describe("MSP XML apply", () => {
     expect(lastImportBatch(p.id)?.task_ids).toHaveLength(4);
     expect(getProject(p.id)?.start_date).toBe("2026-02-02");
     expect(getProject(p.id)?.end_date).toBe("2026-02-23");
+  });
+
+  it("applies blank-Name resources with fallback names so assignments are not dropped", () => {
+    const p = project();
+    const xml = `<Project xmlns="http://schemas.microsoft.com/project">
+      <Name>Blank apply</Name>
+      <Title>Blank apply</Title>
+      <CalendarUID>1</CalendarUID>
+      <Calendars>
+        <Calendar><UID>1</UID><Name>Standard</Name><IsBaseCalendar>1</IsBaseCalendar>
+          <WeekDays>
+            <WeekDay><DayType>2</DayType><DayWorking>1</DayWorking></WeekDay>
+          </WeekDays>
+        </Calendar>
+      </Calendars>
+      <Tasks>
+        <Task><UID>1</UID><ID>1</ID><Name>Pour</Name><OutlineLevel>1</OutlineLevel><WBS>1</WBS>
+          <Start>2026-02-02T08:00:00</Start><Finish>2026-02-06T17:00:00</Finish>
+        </Task>
+      </Tasks>
+      <Resources>
+        <Resource><UID>0</UID><Name></Name></Resource>
+        <Resource><UID>7</UID><Name></Name><Initials>CR</Initials><Type>1</Type></Resource>
+      </Resources>
+      <Assignments>
+        <Assignment><UID>1</UID><TaskUID>1</TaskUID><ResourceUID>7</ResourceUID><Units>1</Units></Assignment>
+      </Assignments>
+    </Project>`;
+    const parsed = parseMspProject(xml);
+    expect(parsed.resources).toHaveLength(1);
+    expect(parsed.resources[0]?.name).toBe("CR");
+    expect(parsed.assignments).toHaveLength(1);
+    const result = applyCanonical({
+      org_id: "org-1",
+      project_id: p.id,
+      filename: "blank-res.xml",
+      actor: { id: "user-1", name: "Pat" },
+      parsed,
+    });
+    expect(result.resources).toBe(1);
+    expect(result.assignments).toBe(1);
+    expect(listResources(p.id).map((r) => r.name)).toEqual(["CR"]);
+    expect(listAssignments(p.id)).toHaveLength(1);
+  });
+
+  it("applies MSP unassigned ResourceUID -65535 as Unassigned without inventing a user assignee", () => {
+    const p = project();
+    const xml = `<Project xmlns="http://schemas.microsoft.com/project">
+      <Name>Unassigned apply</Name>
+      <Title>Unassigned apply</Title>
+      <CalendarUID>1</CalendarUID>
+      <Calendars>
+        <Calendar><UID>1</UID><Name>Standard</Name><IsBaseCalendar>1</IsBaseCalendar>
+          <WeekDays>
+            <WeekDay><DayType>2</DayType><DayWorking>1</DayWorking></WeekDay>
+          </WeekDays>
+        </Calendar>
+      </Calendars>
+      <Tasks>
+        <Task><UID>1</UID><ID>1</ID><Name>Strip forms</Name><OutlineLevel>1</OutlineLevel><WBS>1</WBS>
+          <Start>2026-02-02T08:00:00</Start><Finish>2026-02-06T17:00:00</Finish>
+        </Task>
+      </Tasks>
+      <Resources>
+        <Resource><UID>0</UID><Name></Name><GUID>A0CB8B7E-2A8C-436D-0000-0000000000FF</GUID></Resource>
+      </Resources>
+      <Assignments>
+        <Assignment><UID>1</UID><TaskUID>1</TaskUID><ResourceUID>-65535</ResourceUID><Units>1</Units></Assignment>
+      </Assignments>
+    </Project>`;
+    const parsed = parseMspProject(xml);
+    expect(parsed.resources).toHaveLength(1);
+    expect(parsed.resources[0]?.name).toBe("Unassigned");
+    expect(parsed.assignments).toHaveLength(1);
+    const result = applyCanonical({
+      org_id: "org-1",
+      project_id: p.id,
+      filename: "unassigned.xml",
+      actor: { id: "user-1", name: "Pat" },
+      parsed,
+    });
+    expect(result.resources).toBe(1);
+    expect(result.assignments).toBe(1);
+    expect(listResources(p.id).map((r) => ({ name: r.name, msp_uid: r.msp_uid }))).toEqual([
+      { name: "Unassigned", msp_uid: -65535 },
+    ]);
+    expect(listAssignments(p.id)).toHaveLength(1);
+    const task = listTasks(p.id).find((t) => t.title === "Strip forms");
+    expect(task?.assignee_id).toBeNull();
+    expect(task?.assignee_name).toBeNull();
   });
 
   it("match by WBS updates in place and does not duplicate", () => {

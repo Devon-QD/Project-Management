@@ -5,8 +5,12 @@ export type SessionPayload = {
   email: string;
   full_name: string;
   org_id: string;
+  /** Primary role (Admin preferred when multi-role). */
   role_id: string;
   role_name: string;
+  /** All org roles; OR'd for permission grants. Legacy cookies may omit. */
+  role_ids?: string[];
+  role_names?: string[];
   status: string;
   mfa_required: boolean;
   mfa_ok: boolean;

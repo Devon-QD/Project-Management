@@ -27,6 +27,7 @@ import {
   completePackagePhaseAction,
   createProjectPackageAction,
   deleteProjectPackageAction,
+  uncompletePackagePhaseAction,
   updatePackageStepAction,
 } from "@/modules/procurement/packages/actions";
 import { setProjectProcurementOnScheduleAction } from "@/modules/projects/actions";
@@ -154,6 +155,7 @@ export function ProjectProcurementClient({
   const [overrides, setOverrides] = useState<StepOverride>({});
   const [justSaved, setJustSaved] = useState<Set<string>>(() => new Set());
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [unmarkPhase, setUnmarkPhase] = useState<PhaseId | null>(null);
   const [packageView, setPackageViewState] = useState<"basic" | "advanced">(
     "basic"
   );
@@ -316,6 +318,31 @@ export function ProjectProcurementClient({
     });
   }
 
+  function undoCompletePhase(packageId: string, phaseId: PhaseId) {
+    setError(null);
+    const fd = new FormData();
+    fd.set("package_id", packageId);
+    fd.set("phase_id", phaseId);
+    const pkg = packages.find((p) => p.id === packageId);
+    if (pkg?.updated_at) fd.set("expected_updated_at", pkg.updated_at);
+    startTransition(async () => {
+      const res = await uncompletePackagePhaseAction(projectId, fd);
+      if (!res.ok) {
+        if (isConflictResult(res)) setConflictOpen(true);
+        setError(res.error);
+        return;
+      }
+      setUnmarkPhase(null);
+      commitSteps(
+        packageId,
+        Object.fromEntries(
+          Object.entries(res.statuses).map(([key, status]) => [key, { status }])
+        )
+      );
+      router.refresh();
+    });
+  }
+
   const barKpis = selectedKpis ?? projectKpis;
   const barTone = healthTone(
     barKpis.stepsTotal === 0
@@ -334,6 +361,24 @@ export function ProjectProcurementClient({
         onOpenChange={setConflictOpen}
         entityLabel={selected?.title}
         onReload={() => router.refresh()}
+      />
+      <ConfirmDialog
+        open={unmarkPhase != null}
+        onOpenChange={(open) => {
+          if (!open) setUnmarkPhase(null);
+        }}
+        title="Undo phase complete?"
+        description={
+          unmarkPhase
+            ? `Phase ${unmarkPhase} will go back to Not started so you can edit stages again. Linked schedule tasks that were marked Done from this phase will reopen.`
+            : undefined
+        }
+        confirmLabel="Undo complete"
+        onConfirm={() => {
+          if (!selected || !unmarkPhase) return;
+          undoCompletePhase(selected.id, unmarkPhase);
+        }}
+        loading={pending}
       />
       {packages.length > 0 ? (
         <section
@@ -654,6 +699,7 @@ export function ProjectProcurementClient({
                     saveStep(selected.id, key, draft)
                   }
                   onCompletePhase={() => completePhase(selected.id, phase.id)}
+                  onUncompletePhase={() => setUnmarkPhase(phase.id)}
                 />
               );
             })}
@@ -956,6 +1002,7 @@ function PhasePanel({
   onToggle,
   onSaveStep,
   onCompletePhase,
+  onUncompletePhase,
 }: {
   phaseId: PhaseId;
   name: string;
@@ -970,6 +1017,7 @@ function PhasePanel({
   onToggle: () => void;
   onSaveStep: (key: string, draft: StepDraft) => void;
   onCompletePhase: () => void;
+  onUncompletePhase: () => void;
 }) {
   const committed = Object.fromEntries(
     steps.map((s) => [s.key, draftFromStep(s)] as const)
@@ -1046,21 +1094,31 @@ function PhasePanel({
           <p className="text-muted-foreground text-[11px]">{summary}</p>
         </button>
         {canEdit && open ? (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="rounded-none"
-            data-testid={`complete-phase-${phaseId}`}
-            disabled={pending || phaseComplete}
-            onClick={onCompletePhase}
-          >
-            {pending && !phaseComplete
-              ? "Marking…"
-              : phaseComplete
-                ? "Phase complete"
-                : "Mark phase complete"}
-          </Button>
+          phaseComplete ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="rounded-none"
+              data-testid={`uncomplete-phase-${phaseId}`}
+              disabled={pending}
+              onClick={onUncompletePhase}
+            >
+              {pending ? "Undoing…" : "Undo complete"}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="rounded-none"
+              data-testid={`complete-phase-${phaseId}`}
+              disabled={pending}
+              onClick={onCompletePhase}
+            >
+              {pending ? "Marking…" : "Mark phase complete"}
+            </Button>
+          )
         ) : null}
       </header>
       <ul

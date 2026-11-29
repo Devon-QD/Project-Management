@@ -287,3 +287,21 @@ export function markBatchUndone(id: string) {
 export function listImportBatches(projectId: string) {
   return batches.filter((b) => b.project_id === projectId);
 }
+
+/** Newest-first org (or project-scoped) import history for the Centre. */
+export function listRecentImportBatches(opts: {
+  orgId: string;
+  projectIds?: readonly string[] | null;
+  limit?: number;
+}) {
+  const limit = opts.limit ?? 25;
+  const projectSet = opts.projectIds ? new Set(opts.projectIds) : null;
+  const out: ScheduleImportBatch[] = [];
+  for (const b of batches) {
+    if (b.org_id !== opts.orgId) continue;
+    if (projectSet && !projectSet.has(b.project_id)) continue;
+    out.push(b);
+    if (out.length >= limit) break;
+  }
+  return out;
+}

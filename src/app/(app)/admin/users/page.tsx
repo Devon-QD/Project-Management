@@ -16,7 +16,7 @@ export default async function AdminUsersPage() {
     <PageShell width="wide">
       <PageHeader
         title="Users"
-        description="Create people with an email and password. Invite email is optional. Edit names, roles, and passwords from the panel. Delete uses a red confirm — the last admin and your signed-in account stay guarded."
+        description="Create people with an email and password. Invite email is optional. Assign one or more roles (permissions combine). Edit names, roles, and passwords from the panel. Delete uses a red confirm — the last admin and your signed-in account stay guarded."
         backHref="/settings"
         crumbs={[
           { label: "Settings", href: "/settings" },

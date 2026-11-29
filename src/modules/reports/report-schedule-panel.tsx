@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
+import { acquireLiveHold } from "@/components/live/live-hold";
 import { Button } from "@/components/ui/button";
 import { formatDate } from "@/lib/format";
 import {
@@ -12,6 +13,8 @@ import {
   setWeeklyScheduleAction,
 } from "@/modules/reports/actions";
 import { pause, useGenerateLoad } from "@/modules/reports/generate-load";
+
+const GENERATE_HOLD_GRACE_MS = 2500;
 
 export function ReportSchedulePanel({
   projectId,
@@ -75,33 +78,51 @@ export function ReportSchedulePanel({
             onClick={() => {
               setMsg(null);
               gen.begin();
+              const release = acquireLiveHold();
+              let released = false;
+              const releaseNow = () => {
+                if (released) return;
+                released = true;
+                release();
+              };
               start(async () => {
-                const res = await prepareWeeklyNowAction(projectId);
-                if (gen.cancelledRef.current) {
-                  if (res.ok) await discardPreparedReportAction(res.token);
-                  return;
-                }
-                if (!res.ok) {
+                try {
+                  const res = await prepareWeeklyNowAction(projectId);
+                  if (gen.cancelledRef.current) {
+                    if (res.ok) await discardPreparedReportAction(res.token);
+                    releaseNow();
+                    return;
+                  }
+                  if (!res.ok) {
+                    gen.fail();
+                    setMsg(res.error);
+                    releaseNow();
+                    return;
+                  }
+                  gen.showCounts(res.progress);
+                  await pause(280);
+                  if (gen.cancelledRef.current) {
+                    await discardPreparedReportAction(res.token);
+                    releaseNow();
+                    return;
+                  }
+                  gen.lockWrite("email", res.progress);
+                  const committed = await commitWeeklyNowAction(res.token);
+                  if (!committed.ok) {
+                    gen.fail();
+                    setMsg(committed.error);
+                    releaseNow();
+                    return;
+                  }
+                  gen.close();
+                  setMsg(`Sent last week's report to ${committed.emailed.length} recipient(s).`);
+                  window.setTimeout(releaseNow, GENERATE_HOLD_GRACE_MS);
+                  void router.push(`/projects/${projectId}/reports?run=${committed.runId}`);
+                } catch {
+                  releaseNow();
                   gen.fail();
-                  setMsg(res.error);
-                  return;
+                  setMsg("Could not send report");
                 }
-                gen.showCounts(res.progress);
-                await pause(280);
-                if (gen.cancelledRef.current) {
-                  await discardPreparedReportAction(res.token);
-                  return;
-                }
-                gen.lockWrite("email", res.progress);
-                const committed = await commitWeeklyNowAction(res.token);
-                if (!committed.ok) {
-                  gen.fail();
-                  setMsg(committed.error);
-                  return;
-                }
-                gen.close();
-                setMsg(`Sent last week's report to ${committed.emailed.length} recipient(s).`);
-                void router.push(`/projects/${projectId}/reports?run=${committed.runId}`);
               });
             }}
           >

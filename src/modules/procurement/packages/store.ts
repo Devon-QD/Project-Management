@@ -259,6 +259,39 @@ export function completePhaseSteps(input: {
   return { pkg, statuses };
 }
 
+/**
+ * Undo Mark phase complete: Done → Not started (leaves N/A).
+ * Does not invent prior in-progress state — single source of truth stays on step rows.
+ */
+export function uncompletePhaseSteps(input: {
+  package_id: string;
+  phase_id: PhaseId;
+}) {
+  const pkg = getPackage(input.package_id);
+  if (!pkg) return null;
+  const phase = PROCUREMENT_PHASES.find((p) => p.id === input.phase_id);
+  if (!phase) return null;
+  const allowed = new Set(phase.steps.map((s) => s.key));
+  let found = 0;
+  let reopened = 0;
+  const statuses: Record<string, StepStatus> = {};
+  const reopenedKeys: string[] = [];
+  for (const step of pkg.steps) {
+    if (!allowed.has(step.key)) continue;
+    found += 1;
+    if (step.status === "done") {
+      step.status = "not_started";
+      reopened += 1;
+      reopenedKeys.push(step.key);
+    }
+    statuses[step.key] = step.status;
+  }
+  if (found === 0 || reopened === 0) return null;
+  pkg.updated_at = new Date().toISOString();
+  touch("procurement_packages");
+  return { pkg, statuses, reopenedKeys };
+}
+
 export function phaseProgress(pkg: ProcurementPackage, phaseId: PhaseId) {
   return phaseStepsProgress(pkg.steps, phaseId);
 }

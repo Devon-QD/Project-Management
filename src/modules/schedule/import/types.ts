@@ -3,12 +3,50 @@ import type { DependencyType, TaskPriority } from "@/modules/tasks/store";
 export const IMPORT_FORMATS = [
   "msp_xml",
   "mpp",
+  "mpx",
+  "mpt",
+  "asta",
+  "phoenix",
+  "ganttproject",
+  "planner",
   "csv",
   "excel",
   "p6_xer",
   "p6_xml",
 ] as const;
 export type ImportFormat = (typeof IMPORT_FORMATS)[number];
+
+/**
+ * Formats routed through Java MPXJ → MSPDI → parseMspProject (no parallel mapper).
+ * P6 XER / cheap P6 XML stay on Node parsers (work without JRE).
+ */
+export const MPXJ_CONVERT_FORMATS = [
+  "mpp",
+  "mpx",
+  "mpt",
+  "asta",
+  "phoenix",
+  "ganttproject",
+  "planner",
+] as const;
+export type MpxjConvertFormat = (typeof MPXJ_CONVERT_FORMATS)[number];
+
+/** Extension → ImportFormat for MPXJ convert path. */
+export const MPXJ_CONVERT_EXT: Record<string, MpxjConvertFormat> = {
+  mpp: "mpp",
+  mpt: "mpt",
+  mpx: "mpx",
+  pp: "asta",
+  ppx: "phoenix",
+  gan: "ganttproject",
+  planner: "planner",
+};
+
+export function isMpxjConvertFormat(
+  format: ImportFormat
+): format is MpxjConvertFormat {
+  return (MPXJ_CONVERT_FORMATS as readonly string[]).includes(format);
+}
 
 export const IMPORT_MODES = ["append", "match", "replace"] as const;
 export type ImportMode = (typeof IMPORT_MODES)[number];
@@ -66,6 +104,54 @@ export type UnsupportedField = {
 export type RecomputedField = {
   field: string;
   reason: string;
+};
+
+/** Pre-import issue severity — errors block apply; warnings need ack/awareness; info is informational. */
+export const VALIDATION_SEVERITIES = ["error", "warning", "info"] as const;
+export type ValidationSeverity = (typeof VALIDATION_SEVERITIES)[number];
+
+export type ValidationIssue = {
+  severity: ValidationSeverity;
+  code: string;
+  message: string;
+  area?: UnsupportedField["area"] | "dependency";
+  uid?: number;
+  sample?: string | null;
+  /**
+   * When a mass of unsupported:* rows is collapsed into one summary,
+   * children hold the full per-field detail (UI expand + report appendix).
+   */
+  children?: ValidationIssue[];
+};
+
+/** Cheap aggregate preview stats (counts + span + integrity signals). */
+export type ImportPreviewStats = {
+  taskCount: number;
+  calendarCount: number;
+  resourceCount: number;
+  assignmentCount: number;
+  milestoneCount: number;
+  summaryCount: number;
+  spanStart: string | null;
+  spanEnd: string | null;
+  /** Inclusive calendar days from spanStart→spanEnd; null when undated. */
+  spanCalendarDays: number | null;
+  costTotal: number | null;
+  duplicateUidCount: number;
+  invalidDateCount: number;
+  circularDepCount: number;
+  criticalTaskCount: number;
+  truncated: boolean;
+  errorCount: number;
+  warningCount: number;
+  infoCount: number;
+  /** False when any error-severity issue is present. */
+  canApply: boolean;
+};
+
+export type ImportValidationReport = {
+  issues: ValidationIssue[];
+  stats: ImportPreviewStats;
 };
 
 export type CanonicalPredecessor = {
@@ -373,5 +459,17 @@ export const EXPORT_STAYS_IN_PMTU = [
   "Comments and checklist",
   "Date-lock (contractual)",
   "Overdue flags",
-  "Native .mpp write (MPXJ 16.11 has no MPPWriter — XML is the write path)",
+  "Native .mpp write (MPXJ 16.11 has no MPPWriter — MSPDI XML and optional XER are the write paths)",
+] as const;
+
+/**
+ * Match-mode re-import protection (Agent B / brief §9).
+ * Full matrix + helpers: `./protection` (`FIELD_PROTECTION_MATRIX`).
+ * Diff + selective apply: `diffScheduleImport`, `applyScheduleDiffSelection`.
+ */
+export const IMPORT_MATCH_PROTECTION_SUMMARY = [
+  "Never auto-wipe comments, documents, procurement links, contracts, checklist, or ball-in-court",
+  "Skip schedule field updates on date-locked, time-bar, contract, and auto-generated tasks",
+  "Never soft-delete locked / time-bar / contract / auto-generated tasks",
+  "Removals of tasks with comments, documents, or procurement require confirmRemovals",
 ] as const;

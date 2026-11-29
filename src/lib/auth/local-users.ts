@@ -1,6 +1,10 @@
 import { hashPassword } from "@/lib/auth/password";
 import { DEMO_ORG_ID } from "@/lib/permissions";
 import { persistentMap, touch } from "@/lib/persistence/state";
+import {
+  collectRoleIds,
+  collectRoleNames,
+} from "@/lib/permissions/session-roles";
 
 export type LocalUser = {
   id: string;
@@ -8,14 +12,64 @@ export type LocalUser = {
   email: string;
   password_hash: string;
   full_name: string;
+  /** Primary role (Admin preferred when multi-role). */
   role_id: string;
   role_name: string;
+  /** All assigned org roles. Migrated from single role_id when missing. */
+  role_ids: string[];
+  role_names: string[];
   status: "invited" | "active" | "locked" | "deactivated";
   mfa_required: boolean;
   mfa_secret: string | null;
   failed_login_count: number;
   locked_until: number | null;
+  /** Workload view capacity (hours/week). Default 40. */
+  weekly_capacity_hours?: number;
 };
+
+/** Ensure role_ids/role_names exist for single-role rows (seed + live DB). */
+export function normalizeLocalUserRoles<T extends LocalUser>(user: T): T {
+  const role_ids = collectRoleIds(user);
+  const role_names = collectRoleNames(user);
+  const primaryId = user.role_id || role_ids[0] || "";
+  const primaryName = user.role_name || role_names[0] || "";
+  const nextIds =
+    role_ids.length > 0 ? role_ids : primaryId ? [primaryId] : [];
+  const nextNames =
+    role_names.length > 0 ? role_names : primaryName ? [primaryName] : [];
+  if (
+    user.weekly_capacity_hours == null ||
+    !Number.isFinite(user.weekly_capacity_hours)
+  ) {
+    user.weekly_capacity_hours = 40;
+  }
+  if (
+    user.role_ids?.length === nextIds.length &&
+    user.role_names?.length === nextNames.length &&
+    nextIds.every((id, i) => user.role_ids?.[i] === id) &&
+    nextNames.every((n, i) => user.role_names?.[i] === n) &&
+    user.role_id === (user.role_id || primaryId) &&
+    user.role_name === (user.role_name || primaryName)
+  ) {
+    return user;
+  }
+  user.role_ids = nextIds;
+  user.role_names = nextNames;
+  if (!user.role_id && primaryId) user.role_id = primaryId;
+  if (!user.role_name && primaryName) user.role_name = primaryName;
+  return user;
+}
+
+function withRoles(user: Omit<LocalUser, "role_ids" | "role_names"> & {
+  role_ids?: string[];
+  role_names?: string[];
+}): LocalUser {
+  return normalizeLocalUserRoles({
+    ...user,
+    role_ids: user.role_ids ?? [user.role_id],
+    role_names: user.role_names ?? [user.role_name],
+  });
+}
 
 export { hashPassword };
 
@@ -29,7 +83,7 @@ const PASS = hashPassword(DEFAULT_LOCAL_PASSWORD);
 const PASS_D3SERV = hashPassword("Password1");
 
 export const LOCAL_USERS: LocalUser[] = [
-  {
+  withRoles({
     id: "00000000-0000-4000-8000-000000000101",
     org_id: DEMO_ORG_ID,
     email: "admin@pm-tu.local",
@@ -42,8 +96,8 @@ export const LOCAL_USERS: LocalUser[] = [
     mfa_secret: null,
     failed_login_count: 0,
     locked_until: null,
-  },
-  {
+  }),
+  withRoles({
     id: "00000000-0000-4000-8000-000000000105",
     org_id: DEMO_ORG_ID,
     email: "d3serv@outlook.com",
@@ -56,8 +110,8 @@ export const LOCAL_USERS: LocalUser[] = [
     mfa_secret: null,
     failed_login_count: 0,
     locked_until: null,
-  },
-  {
+  }),
+  withRoles({
     id: "00000000-0000-4000-8000-000000000102",
     org_id: DEMO_ORG_ID,
     email: "pm@pm-tu.local",
@@ -70,8 +124,8 @@ export const LOCAL_USERS: LocalUser[] = [
     mfa_secret: null,
     failed_login_count: 0,
     locked_until: null,
-  },
-  {
+  }),
+  withRoles({
     id: "00000000-0000-4000-8000-000000000103",
     org_id: DEMO_ORG_ID,
     email: "site@pm-tu.local",
@@ -84,8 +138,8 @@ export const LOCAL_USERS: LocalUser[] = [
     mfa_secret: null,
     failed_login_count: 0,
     locked_until: null,
-  },
-  {
+  }),
+  withRoles({
     id: "00000000-0000-4000-8000-000000000104",
     org_id: DEMO_ORG_ID,
     email: "viewer@pm-tu.local",
@@ -98,7 +152,7 @@ export const LOCAL_USERS: LocalUser[] = [
     mfa_secret: null,
     failed_login_count: 0,
     locked_until: null,
-  },
+  }),
 ];
 
 /** DB-backed `users` table (keyed by lower-cased email in memory). */
@@ -116,9 +170,16 @@ for (const u of LOCAL_USERS) {
   }
 }
 
+// Migrate single-role rows loaded from SQL / older in-memory snapshots.
+for (const user of runtimeUsers.values()) {
+  normalizeLocalUserRoles(user);
+}
+
 export function getLocalUser(email: string) {
   const user = runtimeUsers.get(email.toLowerCase()) ?? null;
-  if (user?.locked_until && user.locked_until <= Date.now()) {
+  if (!user) return null;
+  normalizeLocalUserRoles(user);
+  if (user.locked_until && user.locked_until <= Date.now()) {
     user.locked_until = null;
     user.failed_login_count = 0;
     if (user.status === "locked") user.status = "active";
@@ -128,6 +189,7 @@ export function getLocalUser(email: string) {
 }
 
 export function saveLocalUser(user: LocalUser) {
+  normalizeLocalUserRoles(user);
   runtimeUsers.set(user.email.toLowerCase(), user);
   touch("users");
 }
@@ -162,7 +224,7 @@ export function unlockAllLocalUsers() {
 }
 
 export function listLocalUsers() {
-  return Array.from(runtimeUsers.values());
+  return Array.from(runtimeUsers.values()).map((u) => normalizeLocalUserRoles(u));
 }
 
 export function isLocalAuthMode() {

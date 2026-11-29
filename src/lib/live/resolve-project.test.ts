@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   getProject: vi.fn(),
   reloadSqlCollections: vi.fn(),
+  flushPersistence: vi.fn(async () => undefined),
+  persistenceDb: vi.fn(() => null),
   notFound: vi.fn(() => {
     throw new Error("NEXT_NOT_FOUND");
   }),
@@ -17,6 +19,9 @@ vi.mock("@/modules/projects/store", () => ({
 vi.mock("@/lib/persistence/sync", () => ({
   reloadSqlCollections: (...args: unknown[]) =>
     mocks.reloadSqlCollections(...args),
+  flushPersistence: (...args: unknown[]) =>
+    mocks.flushPersistence(...(args as [])),
+  persistenceDb: () => mocks.persistenceDb(),
 }));
 vi.mock("next/navigation", () => ({
   notFound: () => mocks.notFound(),
@@ -27,6 +32,7 @@ vi.mock("next/server", () => ({
 
 import { ROLE_IDS } from "@/lib/permissions";
 import {
+  commitLiveProject,
   requireProjectOrNotFound,
   resolveLiveProject,
 } from "@/lib/live/resolve-project";
@@ -35,6 +41,10 @@ describe("resolveLiveProject", () => {
   beforeEach(() => {
     mocks.getProject.mockReset();
     mocks.reloadSqlCollections.mockReset();
+    mocks.flushPersistence.mockReset();
+    mocks.flushPersistence.mockResolvedValue(undefined);
+    mocks.persistenceDb.mockReset();
+    mocks.persistenceDb.mockReturnValue(null);
     mocks.notFound.mockClear();
     mocks.connection.mockClear();
   });
@@ -65,6 +75,27 @@ describe("resolveLiveProject", () => {
         (args) => (args[1] as { force?: boolean } | undefined)?.force === true
       )
     ).toBe(true);
+  });
+
+  it("commitLiveProject flushes then proves the row via SQL SELECT", async () => {
+    const project = { id: "p1", name: "Fresh" };
+    mocks.getProject.mockReturnValue(project);
+    mocks.persistenceDb.mockReturnValue({
+      kind: "pg",
+      query: async () => ({ rows: [{ ok: 1 }] }),
+    });
+    await expect(commitLiveProject("p1")).resolves.toBe(true);
+    expect(mocks.flushPersistence).toHaveBeenCalled();
+  });
+
+  it("commitLiveProject returns false when SQL never shows the project", async () => {
+    mocks.getProject.mockReturnValue(null);
+    mocks.persistenceDb.mockReturnValue({
+      kind: "pg",
+      query: async () => ({ rows: [] }),
+    });
+    await expect(commitLiveProject("missing")).resolves.toBe(false);
+    expect(mocks.flushPersistence.mock.calls.length).toBeGreaterThanOrEqual(1);
   });
 
   it("404s only after a forced reload still misses", async () => {

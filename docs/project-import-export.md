@@ -56,12 +56,13 @@ No breaking changes: new columns/tables only; existing tasks stay valid with nul
 ## 2. Format strategy
 
 ```
-.mpp     ──java -jar vendor/mpxj-convert.jar──►  MSPDI XML ──ParsedSchedule──►  same wizard
+.mpp/.mpt/.mpx/.pp/.ppx/.gan/.planner
+         ──java -jar vendor/mpxj-convert.jar──►  MSPDI XML ──ParsedSchedule──►  same wizard
 .xml     ──MSPDI──►  ParsedSchedule ──wizard──►  PM-TU tasks / calendars / resources
-P6 XML   ──separate mapper──►  same ParsedSchedule / wizard
-.xer     ──separate mapper──►  same ParsedSchedule / wizard  (Activity/WBS/rels/cals)
+P6 XML   ──Node mapper (keep; no JRE)──►  same wizard  (not MPXJ PrimaveraPMFileReader)
+.xer     ──Node mapper (keep; no JRE)──►  same wizard  (Activity/WBS/rels/cals)
 .csv/.xlsx ──columns──►  Name, dates, WBS, Parent, Predecessors (3FS+2d), %, Resource, Constraint
-PM-TU ──export──►  Microsoft Project XML 2007 (`http://schemas.microsoft.com/project`)
+PM-TU ──export──►  MSPDI XML  (+ optional XER via MPXJ --format xer; no .mpp write)
 ```
 
 ### 2.1 XML first (this slice)
@@ -298,7 +299,16 @@ Writes:
 
 Does not write PM-TU-only fields (ball-in-court, contract clause, FIDIC time-bar, procurement packages, comments, checklist) — listed on the export confirmation as “stays in PM-TU”. Native `.mpp` write is **not** offered: MPXJ 16.11 writers are MSPDI/MPX/XER/JSON/… — no `MPPWriter`.
 
-Permissions: `schedule.view` to export; `projects.edit` or `tasks.create` to import.
+Permissions (code SoT — Admin → Roles → Schedule module):
+
+| Key | Grants |
+|-----|--------|
+| `schedule.import` | Preview, remap, validation report, apply (append/match/replace), selective diff apply, undo, create-from-import (also needs `projects.create`), Scale queue/apply |
+| `schedule.export` | MSPDI Export XML |
+| `schedule.manage` | Calendars / resources editors (not import/export) |
+| `schedule.view` | View Gantt + last-import state (not sufficient to export) |
+
+Defaults: Admin (all); Project Manager (`import` + `export` + `manage`); Viewer (`export` only). Multi-role OR applies. Scale no longer uses `projects.edit` for schedule import.
 
 ---
 

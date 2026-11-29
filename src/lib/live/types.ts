@@ -29,6 +29,7 @@ const COLLECTION_TOPIC: Record<string, LiveTopic> = {
   task_checklist_items: "schedule",
   task_comments: "schedule",
   task_date_changes: "schedule",
+  task_status_events: "schedule",
   procurement_packages: "procurement",
   purchase_requests: "procurement",
   purchase_request_items: "procurement",
@@ -52,6 +53,8 @@ const COLLECTION_TOPIC: Record<string, LiveTopic> = {
   mentions: "my-work",
   in_record_alerts: "my-work",
   user_sessions: "my-work",
+  // Identity (name/roles) — LISTEN must refresh resident `users` on other workers.
+  users: "my-work",
 };
 
 export const TOPIC_COLLECTION_KEYS: Record<LiveTopic, readonly string[]> = {
@@ -61,6 +64,7 @@ export const TOPIC_COLLECTION_KEYS: Record<LiveTopic, readonly string[]> = {
     "task_dependencies",
     "task_checklist_items",
     "task_date_changes",
+    "task_status_events",
     "projects",
   ],
   procurement: [
@@ -101,6 +105,7 @@ export const TOPIC_COLLECTION_KEYS: Record<LiveTopic, readonly string[]> = {
     "mentions",
     "projects",
     "user_sessions",
+    "users",
   ],
   project: ["projects", "project_members"],
 };

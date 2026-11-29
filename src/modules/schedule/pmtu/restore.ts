@@ -1,0 +1,427 @@
+import { listLocalUsers } from "@/lib/auth/local-users";
+import { scheduleDateSpan } from "@/lib/schedule/progress";
+import {
+  addBaselineSnapshot,
+  createBaseline,
+} from "@/modules/schedule/baselines";
+import {
+  createProjectFromWizard,
+  getProject,
+  renameProject,
+  setProjectDates,
+  type Project,
+} from "@/modules/projects/store";
+import {
+  addAssignment,
+  addCalendar,
+  addImportBatch,
+  addResource,
+  listAssignments,
+  listCalendars,
+  listResources,
+  removeAssignments,
+  removeCalendars,
+  removeResources,
+  type ScheduleCalendar,
+  type ScheduleResource,
+} from "@/modules/schedule/import/store";
+import { REPLACE_CONFIRM_TEXT } from "@/modules/schedule/import/types";
+import {
+  pmtuAssignmentsArraySchema,
+  pmtuBaselinesArraySchema,
+  pmtuCalendarsArraySchema,
+  pmtuFilesIndexSchema,
+  pmtuProjectSchema,
+  pmtuResourcesArraySchema,
+  pmtuTasksArraySchema,
+} from "@/modules/schedule/pmtu/schemas";
+import { readPmtuJson, unpackPmtu } from "@/modules/schedule/pmtu/unpack";
+import {
+  createTask,
+  forceSoftDeleteImportedTask,
+  listTasks,
+  setTaskDependencies,
+  type Task,
+  type TaskDependency,
+  type TaskPriority,
+  type TaskStatus,
+} from "@/modules/tasks/store";
+
+export type PmtuRestoreMode = "create" | "update";
+
+export type PmtuRestoreResult = {
+  project: Project;
+  created: number;
+  calendars: number;
+  resources: number;
+  assignments: number;
+  baselines: number;
+  replaced: number;
+  warnings: string[];
+  batchId: string;
+};
+
+function matchUser(orgId: string, name: string | null | undefined) {
+  const n = (name ?? "").trim().toLowerCase();
+  if (!n) return null;
+  return (
+    listLocalUsers().find(
+      (u) => u.org_id === orgId && u.full_name.toLowerCase() === n
+    ) ?? null
+  );
+}
+
+function isReplaceable(t: Task) {
+  if (t.date_locked || t.is_time_bar || t.contract_id || t.auto_generated)
+    return false;
+  return true;
+}
+
+function asStatus(v: string): TaskStatus {
+  const allowed: TaskStatus[] = [
+    "todo",
+    "in_progress",
+    "blocked",
+    "done",
+    "cancelled",
+    "na",
+  ];
+  return (allowed.includes(v as TaskStatus) ? v : "todo") as TaskStatus;
+}
+
+function asPriority(v: string): TaskPriority {
+  const allowed: TaskPriority[] = ["low", "medium", "high", "critical"];
+  return (allowed.includes(v as TaskPriority) ? v : "medium") as TaskPriority;
+}
+
+function topoTasks<T extends { id: string; parent_id: string | null }>(
+  rows: T[]
+): T[] {
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const seen = new Set<string>();
+  const out: T[] = [];
+  function visit(id: string) {
+    if (seen.has(id)) return;
+    seen.add(id);
+    const row = byId.get(id);
+    if (!row) return;
+    if (row.parent_id && byId.has(row.parent_id)) visit(row.parent_id);
+    out.push(row);
+  }
+  for (const r of rows) visit(r.id);
+  return out;
+}
+
+/**
+ * Create a new project or replace the schedule on an existing project
+ * from a validated `.pmtu` package. Always rebinds org_id to the session org.
+ */
+export function restorePmtuPackage(input: {
+  archive: Uint8Array;
+  org_id: string;
+  actor: { id: string; name: string };
+  mode: PmtuRestoreMode;
+  projectId?: string;
+  replaceConfirm?: string;
+  filename?: string;
+}): PmtuRestoreResult {
+  const unpacked = unpackPmtu(input.archive);
+  const meta = readPmtuJson(
+    unpacked,
+    "schedule/project.json",
+    pmtuProjectSchema
+  );
+  const tasksIn = readPmtuJson(
+    unpacked,
+    "schedule/tasks.json",
+    pmtuTasksArraySchema
+  );
+  const calendarsIn = readPmtuJson(
+    unpacked,
+    "schedule/calendars.json",
+    pmtuCalendarsArraySchema
+  );
+  const resourcesIn = readPmtuJson(
+    unpacked,
+    "schedule/resources.json",
+    pmtuResourcesArraySchema
+  );
+  const assignmentsIn = readPmtuJson(
+    unpacked,
+    "schedule/assignments.json",
+    pmtuAssignmentsArraySchema
+  );
+  const baselinesIn = readPmtuJson(
+    unpacked,
+    "schedule/baselines.json",
+    pmtuBaselinesArraySchema
+  );
+  readPmtuJson(unpacked, "files/index.json", pmtuFilesIndexSchema);
+
+  const warnings: string[] = [];
+  const filename = input.filename ?? "restore.pmtu";
+
+  let project: Project;
+  let replaced = 0;
+
+  if (input.mode === "create") {
+    const created = createProjectFromWizard({
+      org_id: input.org_id,
+      name: meta.name,
+      code: meta.code || undefined,
+      description: meta.description,
+      start_date: meta.start_date,
+      end_date: meta.end_date,
+      procurement_enabled: meta.procurement_enabled,
+      custom_fields: meta.custom_fields,
+      site_address: meta.site_address ?? null,
+      site_lat: meta.site_lat ?? null,
+      site_lng: meta.site_lng ?? null,
+      creator: input.actor,
+      template_id: null,
+    });
+    project = created.project;
+    project.procurement_on_schedule = meta.procurement_on_schedule;
+    project.auto_wbs_numbering = meta.auto_wbs_numbering;
+    project.health = meta.health;
+  } else {
+    if (!input.projectId) {
+      throw new Error("projectId is required for update restore.");
+    }
+    if (input.replaceConfirm !== REPLACE_CONFIRM_TEXT) {
+      throw new Error(
+        `Restore into existing project requires typing ${REPLACE_CONFIRM_TEXT}.`
+      );
+    }
+    const existing = getProject(input.projectId);
+    if (!existing || existing.org_id !== input.org_id) {
+      throw new Error("Project not found.");
+    }
+    project = existing;
+    renameProject(project.id, meta.name);
+    setProjectDates(project.id, {
+      start_date: meta.start_date,
+      end_date: meta.end_date,
+    });
+
+    const live = listTasks(project.id);
+    if (live.length) {
+      createBaseline(
+        project.id,
+        `Pre-pmtu-restore · ${filename}`,
+        live
+      );
+    }
+    for (const t of live) {
+      if (!isReplaceable(t)) {
+        warnings.push(`Kept ${t.title} (contract / locked) during restore.`);
+        continue;
+      }
+      const res = forceSoftDeleteImportedTask(t.id);
+      if (res.ok) replaced += 1;
+    }
+
+    const calIds = listCalendars(project.id).map((c) => c.id);
+    const resIds = listResources(project.id).map((r) => r.id);
+    const asgIds = listAssignments(project.id).map((a) => a.id);
+    removeAssignments(asgIds);
+    removeResources(resIds);
+    removeCalendars(calIds);
+  }
+
+  const project_id = project.id;
+  const org_id = input.org_id;
+  const idMap = new Map<string, string>();
+  const calMap = new Map<string, string>();
+  const resMap = new Map<string, string>();
+
+  let calendars = 0;
+  for (const c of calendarsIn) {
+    const id = crypto.randomUUID();
+    calMap.set(c.id, id);
+    const row: ScheduleCalendar = {
+      id,
+      org_id,
+      project_id,
+      msp_uid: c.msp_uid,
+      name: c.name,
+      is_project_calendar: c.is_project_calendar,
+      hours_per_day: c.hours_per_day,
+      weekdays: c.weekdays,
+      exceptions: c.exceptions,
+    };
+    addCalendar(row);
+    calendars += 1;
+  }
+
+  let resources = 0;
+  for (const r of resourcesIn) {
+    const id = crypto.randomUUID();
+    resMap.set(r.id, id);
+    const row: ScheduleResource = {
+      id,
+      org_id,
+      project_id,
+      msp_uid: r.msp_uid,
+      name: r.name,
+      type: r.type,
+      user_id: null,
+      calendar_id: r.calendar_id ? (calMap.get(r.calendar_id) ?? null) : null,
+      max_units: r.max_units ?? null,
+      standard_rate: r.standard_rate ?? null,
+    };
+    addResource(row);
+    resources += 1;
+  }
+
+  let created = 0;
+  const ordered = topoTasks(tasksIn);
+  for (const t of ordered) {
+    const parentId = t.parent_id ? (idMap.get(t.parent_id) ?? null) : null;
+    if (t.parent_id && !parentId) {
+      warnings.push(`Task "${t.title}" parent missing; placed at root.`);
+    }
+    const user = matchUser(org_id, t.assignee_name);
+    const deps: TaskDependency[] = [];
+    const row = createTask({
+      org_id,
+      project_id,
+      title: t.title,
+      description: t.description,
+      status: asStatus(t.status),
+      priority: asPriority(t.priority),
+      parent_id: parentId,
+      start_date: t.start_date,
+      end_date: t.end_date,
+      progress: t.progress,
+      assignee_id: user?.id ?? null,
+      assignee_name: user?.full_name ?? t.assignee_name ?? null,
+      baseline_start: t.baseline_start ?? null,
+      baseline_due: t.baseline_due ?? null,
+      wbs_code: t.wbs_code ?? null,
+      auto_wbs: false,
+      milestone: t.milestone ?? false,
+      calendar_id: t.calendar_id ? (calMap.get(t.calendar_id) ?? null) : null,
+      constraint_type: t.constraint_type ?? "ASAP",
+      constraint_date: t.constraint_date ?? null,
+      cost_amount: t.cost_amount ?? null,
+      custom_fields: t.custom_fields ?? {},
+      actual_start: t.actual_start ?? null,
+      actual_finish: t.actual_finish ?? null,
+      import_uid: t.import_uid ?? null,
+      dependencies: deps,
+    });
+    idMap.set(t.id, row.id);
+    created += 1;
+  }
+
+  // Second pass: dependencies (preds must exist).
+  for (const t of tasksIn) {
+    const newId = idMap.get(t.id);
+    if (!newId) continue;
+    const deps: TaskDependency[] = [];
+    for (const d of t.dependencies ?? []) {
+      const pred = idMap.get(d.depends_on_task_id);
+      if (!pred) {
+        warnings.push(
+          `Dropped dependency on missing predecessor for "${t.title}".`
+        );
+        continue;
+      }
+      deps.push({
+        depends_on_task_id: pred,
+        type: d.type ?? "FS",
+        lag_days: d.lag_days ?? 0,
+      });
+    }
+    if (deps.length) {
+      setTaskDependencies(newId, deps);
+    }
+  }
+
+  let assignments = 0;
+  for (const a of assignmentsIn) {
+    const taskId = idMap.get(a.task_id);
+    const resourceId = resMap.get(a.resource_id);
+    if (!taskId || !resourceId) {
+      warnings.push("Skipped assignment with missing task/resource.");
+      continue;
+    }
+    addAssignment({
+      id: crypto.randomUUID(),
+      org_id,
+      project_id,
+      task_id: taskId,
+      resource_id: resourceId,
+      units: a.units,
+    });
+    assignments += 1;
+  }
+
+  let baselines = 0;
+  for (const b of baselinesIn) {
+    const mapped = b.tasks
+      .map((t) => {
+        const id = idMap.get(t.id);
+        if (!id) return null;
+        return {
+          id,
+          start_date: t.start_date,
+          end_date: t.end_date,
+        };
+      })
+      .filter((x): x is { id: string; start_date: string | null; end_date: string | null } =>
+        Boolean(x)
+      );
+    if (!mapped.length) continue;
+    addBaselineSnapshot({
+      project_id,
+      org_id,
+      name: b.name,
+      created_at: b.created_at,
+      kind: b.kind ?? "manual",
+      tasks: mapped,
+    });
+    baselines += 1;
+  }
+
+  const span = scheduleDateSpan(listTasks(project_id));
+  if (span.start || span.end) {
+    setProjectDates(project_id, {
+      start_date: project.start_date ?? span.start,
+      end_date: project.end_date ?? span.end,
+    });
+  }
+
+  const batchId = crypto.randomUUID();
+  addImportBatch({
+    id: batchId,
+    org_id,
+    project_id,
+    filename,
+    format: "pmtu",
+    created_at: new Date().toISOString(),
+    created_by: input.actor.id,
+    created_by_name: input.actor.name,
+    undone_at: null,
+    task_ids: [...idMap.values()],
+    calendar_ids: [...calMap.values()],
+    resource_ids: [...resMap.values()],
+    assignment_ids: [],
+    baseline_ids: [],
+    mode: input.mode === "update" ? "replace" : "append",
+    replaced_task_ids: [],
+  });
+
+  return {
+    project: getProject(project_id)!,
+    created,
+    calendars,
+    resources,
+    assignments,
+    baselines,
+    replaced,
+    warnings,
+    batchId,
+  };
+}

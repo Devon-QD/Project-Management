@@ -92,13 +92,37 @@ describe("resolveNotificationHref", () => {
     ).toBe(rfi);
   });
 
-  it("leaves other events on their stored href", () => {
+  it("opens task.updated on the task drawer when entity is set", () => {
     expect(
       resolveNotificationHref({
         event_key: "task.updated",
-        href: `/projects/${PROJECT}/tasks`,
+        href: null,
+        project_id: PROJECT,
+        entity_type: "task",
+        entity_id: TASK,
+      })
+    ).toBe(`/projects/${PROJECT}/tasks?task=${TASK}`);
+  });
+
+  it("keeps an existing task deep link for task.updated", () => {
+    expect(
+      resolveNotificationHref({
+        event_key: "task.updated",
+        href: `/projects/${PROJECT}/tasks?task=${TASK}`,
         project_id: PROJECT,
       })
-    ).toBe(`/projects/${PROJECT}/tasks`);
+    ).toBe(`/projects/${PROJECT}/tasks?task=${TASK}`);
+  });
+
+  it("opens overdue digests on the stored task entity", () => {
+    expect(
+      resolveNotificationHref({
+        event_key: "task.overdue_digest",
+        href: "/my-work?due=attention",
+        project_id: PROJECT,
+        entity_type: "task",
+        entity_id: TASK,
+      })
+    ).toBe(`/projects/${PROJECT}/tasks?task=${TASK}`);
   });
 });

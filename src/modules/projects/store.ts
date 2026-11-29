@@ -18,7 +18,6 @@ import {
   skipSampleQaProjectInsert,
   touch,
 } from "@/lib/persistence/state";
-
 function kickProjects() {
   touch("projects");
   touch("project_members");
@@ -26,6 +25,9 @@ function kickProjects() {
 
 export type ProjectStatus =
   "draft" | "active" | "on_hold" | "completed" | "cancelled";
+
+/** Roadmap view bucket (Monday-style now/next/later). Null = unset. */
+export type RoadmapHorizon = "now" | "next" | "later";
 
 export type ProjectTemplate = {
   id: string;
@@ -66,6 +68,9 @@ export type Project = {
   site_address?: string | null;
   site_lat?: number | null;
   site_lng?: number | null;
+  /** Roadmap view: now | next | later | null. */
+  roadmap_horizon?: RoadmapHorizon | null;
+  target_quarter?: string | null;
   /** User id of the creator — own-scope delete. */
   created_by: string;
   version: number;
@@ -329,6 +334,8 @@ export function createProjectFromWizard(input: {
     site_address: input.site_address ?? null,
     site_lat: input.site_lat ?? null,
     site_lng: input.site_lng ?? null,
+    roadmap_horizon: null,
+    target_quarter: null,
     created_by: input.creator.id,
     version: 1,
     deleted_at: null,
@@ -421,6 +428,37 @@ export function setAutoWbsNumbering(projectId: string, enabled: boolean) {
   project.version += 1;
   kickProjects();
   return project;
+}
+
+/** Roadmap placement — same project row (no copied roadmap entities). */
+export function setProjectRoadmap(
+  projectId: string,
+  patch: {
+    roadmap_horizon?: RoadmapHorizon | null;
+    target_quarter?: string | null;
+  },
+  expectedVersion?: number
+):
+  | { ok: true; project: Project }
+  | { ok: false; error: "not_found" | "conflict"; project?: Project } {
+  const project = getProject(projectId);
+  if (!project) return { ok: false, error: "not_found" };
+  if (
+    expectedVersion !== undefined &&
+    expectedVersion !== null &&
+    project.version !== expectedVersion
+  ) {
+    return { ok: false, error: "conflict", project };
+  }
+  if (patch.roadmap_horizon !== undefined) {
+    project.roadmap_horizon = patch.roadmap_horizon;
+  }
+  if (patch.target_quarter !== undefined) {
+    project.target_quarter = patch.target_quarter;
+  }
+  project.version += 1;
+  kickProjects();
+  return { ok: true, project };
 }
 
 export function setProjectSite(projectId: string, site: SiteLocation) {

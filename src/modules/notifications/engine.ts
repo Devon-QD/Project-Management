@@ -110,6 +110,13 @@ export async function notifyTaskUpdated(input: {
   for (const user of recipients) {
     if (!user) continue;
     const channels = resolveChannels("task.updated", user.id);
+    const href =
+      resolveNotificationHref({
+        event_key: "task.updated",
+        project_id: input.project_id,
+        entity_type: "task",
+        entity_id: input.task.id,
+      }) ?? `/projects/${input.project_id}/tasks?task=${input.task.id}`;
     pushNotification({
       org_id: input.org_id,
       user_id: user.id,
@@ -119,6 +126,7 @@ export async function notifyTaskUpdated(input: {
       project_id: input.project_id,
       entity_type: "task",
       entity_id: input.task.id,
+      href,
       channels,
     });
 

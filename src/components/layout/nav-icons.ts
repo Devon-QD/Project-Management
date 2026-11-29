@@ -3,6 +3,7 @@ import {
   Briefcase,
   ClipboardList,
   GanttChart,
+  Map,
   Megaphone,
   Package,
   Settings,
@@ -17,6 +18,7 @@ import {
  */
 export const LEFT_NAV_ICONS = [
   { href: "/projects", icon: Briefcase },
+  { href: "/roadmap", icon: Map },
   { href: "/masters", icon: GanttChart },
   { href: "/my-work", icon: ClipboardList },
   { href: "/procurement", icon: Package },

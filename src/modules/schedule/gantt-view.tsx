@@ -177,6 +177,8 @@ type Props = {
   packages: GanttPackage[];
   /** Imported project calendar; omitted = TT Mon–Fri. */
   workCalendar?: WorkCalendar | null;
+  /** From roadmap “Gantt · Quarter” or ?zoom=quarter. */
+  initialZoom?: GanttZoom;
   initialOverallocation?: OverallocResult;
   /** `popout` / `master-popout` = chart-only second-screen window. `master` = read-only multi-project. */
   variant?: GanttViewVariant;
@@ -258,7 +260,12 @@ const ZOOMS: { key: GanttZoom; label: string }[] = [
   { key: "day", label: "Day" },
   { key: "week", label: "Week" },
   { key: "month", label: "Month" },
+  { key: "quarter", label: "Quarter" },
 ];
+
+function isCoarseZoom(zoom: GanttZoom) {
+  return zoom === "month" || zoom === "quarter";
+}
 
 function phaseSpan(p: GanttPhase): Span | null {
   if (!p.start || !p.end) return null;
@@ -292,6 +299,7 @@ export function GanttView({
   today: todayIso,
   packages,
   workCalendar = null,
+  initialZoom,
   initialOverallocation,
   variant = "schedule",
   groups = [],
@@ -324,6 +332,7 @@ export function GanttView({
         todayIso={todayIso}
         packages={packages}
         workCalendar={workCalendar}
+        initialZoom={initialZoom}
         initialOverallocation={initialOverallocation}
         variant={variant}
         groups={groups}
@@ -350,6 +359,7 @@ function GanttViewInner({
   todayIso,
   packages,
   workCalendar,
+  initialZoom,
   initialOverallocation,
   variant,
   groups,
@@ -371,6 +381,7 @@ function GanttViewInner({
   todayIso: string;
   packages: GanttPackage[];
   workCalendar: WorkCalendar | null;
+  initialZoom?: GanttZoom;
   initialOverallocation?: OverallocResult;
   variant: GanttViewVariant;
   groups: GanttMemberGroup[];
@@ -387,7 +398,7 @@ function GanttViewInner({
   const [overallocation, setOverallocation] = useState(
     initialOverallocation ?? { cells: [], over: [] }
   );
-  const [zoom, setZoom] = useState<GanttZoom>("week");
+  const [zoom, setZoom] = useState<GanttZoom>(initialZoom ?? "week");
   const [horizon, setHorizon] = useState<GanttHorizon>("full");
   const savedZoomRef = useRef<GanttZoom>("week");
   const savedCollapsedRef = useRef<Set<string> | null>(null);
@@ -395,6 +406,7 @@ function GanttViewInner({
     () => new Set(defaultCollapsedParentIds(tasks))
   );
   const [showDeps, setShowDeps] = useState(true);
+  const [showCritical, setShowCritical] = useState(true);
   const [showBaseline, setShowBaseline] = useState(true);
   const [showOverlay, setShowOverlay] = useState(true);
   const [interfaceLinks, setInterfaceLinks] = useState(initialInterfaceLinks);
@@ -641,7 +653,7 @@ function GanttViewInner({
     [range, zoom, today, workCalendar]
   );
   const offDays = useMemo(
-    () => (zoom === "month" ? [] : nonWorkingDays(range, workCalendar)),
+    () => (isCoarseZoom(zoom) ? [] : nonWorkingDays(range, workCalendar)),
     [range, zoom, workCalendar]
   );
   const totalDays = range.end - range.start + 1;
@@ -1542,7 +1554,7 @@ function GanttViewInner({
       ) : null;
     const label = (
       <span className="text-muted-foreground pointer-events-none absolute top-1/2 ml-2 -translate-y-1/2 truncate text-[11px] whitespace-nowrap">
-        {zoom !== "month" ? t.title : null}
+        {!isCoarseZoom(zoom) ? t.title : null}
         {t.assignee_name ? (
           <span className="text-foreground/70"> · {t.assignee_name}</span>
         ) : null}
@@ -1563,7 +1575,7 @@ function GanttViewInner({
             className={cn(
               "border-foreground/40 focus-visible:ring-ring absolute top-1/2 z-10 size-3.5 -translate-x-1/2 -translate-y-1/2 rotate-45 cursor-pointer border focus-visible:ring-2 focus-visible:outline-none",
               TONE_FILL[tone],
-              meta?.critical && "ring-health-delayed ring-1",
+              showCritical && meta?.critical && "ring-health-delayed ring-1",
               isAtRisk(t) && "outline-health-at-risk outline outline-1"
             )}
             style={{ left: left + px / 2 }}
@@ -1609,7 +1621,7 @@ function GanttViewInner({
               <span className="pointer-events-none absolute top-1/2 ml-2 -translate-y-1/2 text-[11px] font-extrabold whitespace-nowrap tabular-nums">
                 {row.progress}%
                 <span className="text-muted-foreground font-normal">
-                  {zoom !== "month" ? ` · ${t.title}` : ""}
+                  {!isCoarseZoom(zoom) ? ` · ${t.title}` : ""}
                 </span>
               </span>
             </span>
@@ -1632,7 +1644,7 @@ function GanttViewInner({
             "border-border bg-muted absolute top-[7px] z-10 h-[20px] overflow-hidden rounded-none border",
             "soft-hover focus-visible:ring-ring hover:shadow-[var(--elevation-float-hover)] focus-visible:ring-2 focus-visible:outline-none",
             canEdit ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
-            meta?.critical && "border-health-delayed/70",
+            showCritical && meta?.critical && "border-health-delayed/70",
             isAtRisk(t) && "ring-health-at-risk ring-1",
             (tone === "cancelled" || tone === "na") && "opacity-50",
             live && styles.barPulse,
@@ -1669,7 +1681,7 @@ function GanttViewInner({
               <span className="pointer-events-none absolute top-1/2 ml-2 -translate-y-1/2 text-[11px] whitespace-nowrap">
                 <span className="font-extrabold tabular-nums">{pctLabel}</span>
                 <span className="text-muted-foreground">
-                  {zoom !== "month" ? ` · ${t.title}` : ""}
+                  {!isCoarseZoom(zoom) ? ` · ${t.title}` : ""}
                 </span>
                 {slipTag}
               </span>
@@ -1857,7 +1869,7 @@ function GanttViewInner({
             ) : null}
             {t.title}
           </button>
-          {critical ? (
+          {showCritical && critical ? (
             <span
               title="Critical path"
               className="text-health-delayed shrink-0 text-[10px] font-bold"
@@ -2406,6 +2418,16 @@ function GanttViewInner({
                   Select a task to see links
                 </span>
               ) : null}
+              <label className="flex items-center gap-1.5 text-xs">
+                <input
+                  type="checkbox"
+                  checked={showCritical}
+                  onChange={(e) => setShowCritical(e.target.checked)}
+                  className="accent-primary"
+                  data-testid="gantt-critical-toggle"
+                />
+                Show critical path
+              </label>
               {isMaster ? (
                 <label className="flex items-center gap-1.5 text-xs">
                   <input
@@ -2919,18 +2941,20 @@ function GanttViewInner({
                         />
                       </marker>
                     </defs>
-                    {depPaths.map((p) => (
+                    {depPaths.map((p) => {
+                      const crit = showCritical && p.critical;
+                      return (
                       <Fragment key={p.key}>
                         <path
                           d={p.d}
                           fill="none"
                           stroke={
-                            p.critical
+                            crit
                               ? "var(--health-delayed)"
                               : "var(--muted-foreground)"
                           }
-                          strokeOpacity={p.critical ? 0.85 : 0.55}
-                          strokeWidth={p.critical ? 1.75 : 1.25}
+                          strokeOpacity={crit ? 0.85 : 0.55}
+                          strokeWidth={crit ? 1.75 : 1.25}
                           strokeDasharray={
                             p.iface
                               ? "2 3"
@@ -2939,7 +2963,7 @@ function GanttViewInner({
                                 : undefined
                           }
                           data-interface={p.iface ? "true" : undefined}
-                          markerEnd={`url(#${p.critical ? "gantt-arrow-crit" : "gantt-arrow"})`}
+                          markerEnd={`url(#${crit ? "gantt-arrow-crit" : "gantt-arrow"})`}
                         />
                         {p.label ? (
                           <text
@@ -2948,7 +2972,7 @@ function GanttViewInner({
                             fontSize={9}
                             fontWeight={700}
                             fill={
-                              p.critical
+                              crit
                                 ? "var(--health-delayed)"
                                 : "var(--muted-foreground)"
                             }
@@ -2957,7 +2981,8 @@ function GanttViewInner({
                           </text>
                         ) : null}
                       </Fragment>
-                    ))}
+                      );
+                    })}
                   </svg>
                 ) : null}
 

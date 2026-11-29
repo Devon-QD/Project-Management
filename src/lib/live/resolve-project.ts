@@ -6,15 +6,20 @@ import { SESSION_COOKIE } from "@/lib/auth/constants";
 import type { SessionPayload } from "@/lib/auth/session";
 import { verifySession } from "@/lib/auth/session";
 import { canViewProject } from "@/lib/permissions/project-acl";
-import { reloadSqlCollections } from "@/lib/persistence/sync";
+import {
+  flushPersistence,
+  persistenceDb,
+  reloadSqlCollections,
+} from "@/lib/persistence/sync";
 import { getProject } from "@/modules/projects/store";
 
 const PROJECT_LOOKUP_KEYS = new Set(["projects", "project_members", "tasks"]);
-const MISS_RELOADS = 4;
+/** 8 workers: import flush → hard-nav can land on a cold worker before LISTEN. */
+const MISS_RELOADS = 8;
 
 /**
  * Never remember a miss. RAM-first for same-worker creates, then forced
- * SQL reloads so the other 5 workers see a project that just landed.
+ * SQL reloads so the other workers see a project that just landed.
  * A 404 is request-scoped only — the next GET always retries SQL.
  */
 export async function resolveLiveProject(id: string) {
@@ -26,10 +31,41 @@ export async function resolveLiveProject(id: string) {
     hit = getProject(id);
     if (hit) return hit;
     if (i < MISS_RELOADS - 1) {
-      await new Promise((r) => setTimeout(r, 40 * (i + 1)));
+      await new Promise((r) => setTimeout(r, 50 * (i + 1)));
     }
   }
   return null;
+}
+
+async function projectRowInSql(id: string): Promise<boolean> {
+  const db = persistenceDb();
+  if (!db || db.kind !== "pg") return getProject(id) != null;
+  const res = await db.query(
+    `SELECT 1 AS ok FROM projects WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
+    [id]
+  );
+  return res.rows.length > 0;
+}
+
+/**
+ * Flush RAM → Postgres, then prove the row is in SQL (direct SELECT — do not
+ * rely on reloadSqlCollections, which can race LISTEN and wipe unflushed
+ * creates). Call before returning a new project id used in location.assign.
+ */
+export async function commitLiveProject(id: string): Promise<boolean> {
+  for (let i = 0; i < 4; i++) {
+    await flushPersistence(null);
+    if (await projectRowInSql(id)) {
+      if (!getProject(id)) {
+        await reloadSqlCollections(PROJECT_LOOKUP_KEYS, { force: true });
+      }
+      return true;
+    }
+    if (i < 3) {
+      await new Promise((r) => setTimeout(r, 50 * (i + 1)));
+    }
+  }
+  return false;
 }
 
 export async function requireProjectOrNotFound(

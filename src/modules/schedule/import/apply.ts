@@ -14,6 +14,7 @@ import type {
   ImportMode,
 } from "@/modules/schedule/import/types";
 import { REPLACE_CONFIRM_TEXT } from "@/modules/schedule/import/types";
+import { isMspUnassignedResourceUid } from "@/modules/schedule/import/msp-xml";
 import { stashUnsupportedJson } from "@/modules/schedule/import/unsupported-stash";
 import {
   addAssignment,
@@ -33,6 +34,7 @@ import {
   type ScheduleCalendar,
   type ScheduleResource,
 } from "@/modules/schedule/import/store";
+import { wouldCreateCycle } from "@/modules/tasks/dependencies";
 import {
   createTask,
   forceSoftDeleteImportedTask,
@@ -141,7 +143,8 @@ function writeApplySnapshot(input: {
   }
 }
 
-function findMatch(
+/** Match live tasks by WBS first, then `import_uid`. Shared with match-mode diff. */
+export function findMatch(
   live: Task[],
   t: { uid: number; wbs: string },
   claimed: Set<string>
@@ -396,20 +399,35 @@ export function applyCanonical(input: {
     created.push(row);
   }
 
+  // Build deps with cycle skip (doc: circular_link never applies silently).
+  const depGraph = [...idByUid.entries()].map(([, id]) => ({
+    id,
+    dependencies: [] as TaskDependency[],
+  }));
+  const depNode = new Map(depGraph.map((g) => [g.id, g]));
   for (const t of parsed.tasks) {
     const id = idByUid.get(t.uid);
     if (!id) continue;
     const deps: TaskDependency[] = [];
     const seen = new Set<string>();
+    const node = depNode.get(id);
     for (const p of t.predecessors) {
       const predId = idByUid.get(p.uid);
       if (!predId || predId === id || seen.has(predId)) continue;
+      if (wouldCreateCycle(depGraph, id, predId)) {
+        warnings.push(
+          `Skipped circular link: UID ${p.uid} → UID ${t.uid} (“${t.name}”).`
+        );
+        continue;
+      }
       seen.add(predId);
-      deps.push({
+      const link: TaskDependency = {
         depends_on_task_id: predId,
         type: p.type,
         lag_days: p.lagDays,
-      });
+      };
+      deps.push(link);
+      node?.dependencies.push(link);
     }
     updateTask(id, { dependencies: deps });
   }
@@ -417,10 +435,17 @@ export function applyCanonical(input: {
   const assignmentIds: string[] = [];
   const firstWork = new Map<string, ScheduleResource>();
   const assignedTasks = new Set<string>();
+  let skippedMissingResource = 0;
+  const missingResourceUids = new Set<number>();
   for (const a of parsed.assignments) {
     const taskId = idByUid.get(a.taskUid);
     const resourceId = resIdByUid.get(a.resourceUid);
-    if (!taskId || !resourceId) continue;
+    if (!taskId) continue;
+    if (!resourceId) {
+      skippedMissingResource += 1;
+      if (missingResourceUids.size < 8) missingResourceUids.add(a.resourceUid);
+      continue;
+    }
     if (mode === "match" && !assignedTasks.has(taskId)) {
       setTaskAssignments(project_id, taskId, []);
       assignedTasks.add(taskId);
@@ -435,8 +460,19 @@ export function applyCanonical(input: {
     assignmentIds.push(row.id);
     assignedTasks.add(taskId);
     const res = resourceRows.find((r) => r.id === resourceId);
-    if (res?.type === "work" && !firstWork.has(taskId))
+    // MSP unassigned sentinel is a schedule placeholder — never invent a user assignee.
+    if (
+      res?.type === "work" &&
+      !firstWork.has(taskId) &&
+      !isMspUnassignedResourceUid(res.msp_uid ?? Number.NaN)
+    ) {
       firstWork.set(taskId, res);
+    }
+  }
+  if (skippedMissingResource > 0) {
+    warnings.push(
+      `Skipped ${skippedMissingResource} assignment(s) with missing resource UID(s): ${[...missingResourceUids].join(", ")}.`
+    );
   }
   for (const [taskId, res] of firstWork) {
     const user = res.user_id

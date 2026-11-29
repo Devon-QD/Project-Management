@@ -7,6 +7,7 @@ import {
   Building2,
   ClipboardList,
   GanttChart,
+  Map,
   Package,
   Search,
   Settings,
@@ -31,6 +32,12 @@ const ACTIONS = [
     label: "Go to projects",
     icon: Briefcase,
     keywords: "project portfolio home dashboard",
+  },
+  {
+    href: "/roadmap",
+    label: "Go to roadmap",
+    icon: Map,
+    keywords: "roadmap now next later quarterly horizons portfolio",
   },
   {
     href: "/masters",

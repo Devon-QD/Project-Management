@@ -2,6 +2,8 @@ import { isStaleVersion } from "@/lib/live/conflict";
 import { parseMentionIds } from "@/lib/mentions/tokens";
 import { memoryRepo } from "@/lib/persistence/repo";
 import {
+  isSeeded,
+  markSeeded,
   persistentArray,
   skipDemoSeed,
   touch,
@@ -17,6 +19,9 @@ export type TaskStatus =
   "todo" | "in_progress" | "blocked" | "done" | "cancelled" | "na";
 
 export type TaskPriority = "low" | "medium" | "high" | "critical";
+
+/** Roadmap view bucket (Monday-style now/next/later). Null = unset. */
+export type RoadmapHorizon = "now" | "next" | "later";
 
 /** Finish-to-start (default), start-to-start, finish-to-finish, start-to-finish. */
 export type DependencyType = "FS" | "SS" | "FF" | "SF";
@@ -103,6 +108,14 @@ export type Task = {
   /** Optional MSP ActualStart / ActualFinish (date-only). Not cost actuals. */
   actual_start?: string | null;
   actual_finish?: string | null;
+  /**
+   * Planned effort (hours only — no story points). Workload spreads this
+   * across working days; when null, falls back to duration × calendar hours_per_day.
+   */
+  estimate_hours?: number | null;
+  /** Roadmap bucket for milestones/summaries. */
+  roadmap_horizon?: RoadmapHorizon | null;
+  target_quarter?: string | null;
   custom_fields?: Record<string, string>;
   /** Read-model cache; write via task_dependencies. */
   dependencies: TaskDependency[];
@@ -148,12 +161,33 @@ export type TaskDateChange = {
   changed_at: string;
 };
 
+/**
+ * Append-only status transition (peer of TaskDateChange).
+ * Data first for CFD / throughput; Linear-like activity trail UI later.
+ */
+export type TaskStatusEvent = {
+  id: string;
+  org_id: string;
+  project_id: string;
+  task_id: string;
+  from_status: TaskStatus | null;
+  to_status: TaskStatus;
+  changed_at: string;
+  changed_by: string | null;
+  changed_by_name: string | null;
+};
+
+export type TaskStatusActor = { id: string; name: string };
+
+const STATUS_EVENTS_BACKFILL_FLAG = "backfill.task_status_events";
+
 /** Tasks + comments are DB-backed (see src/lib/persistence). */
 function tasksMemory() {
   return {
     tasks: persistentArray<Task>("tasks", () => []),
     comments: persistentArray<TaskComment>("task_comments", () => []),
     dateChanges: persistentArray<TaskDateChange>("task_date_changes", () => []),
+    statusEvents: persistentArray<TaskStatusEvent>("task_status_events", () => []),
     dependencies: persistentArray<TaskDependencyRow>("task_dependencies", () => []),
     checklist: persistentArray<TaskChecklistItem>("task_checklist_items", () => []),
   };
@@ -282,6 +316,8 @@ export function createTask(input: {
   source_type?: string | null;
   source_id?: string | null;
   import_uid?: string | null;
+  /** Who created the task (status event actor). */
+  actor?: TaskStatusActor | null;
 }) {
   const parentId = input.parent_id ?? null;
   if (parentId) {
@@ -344,6 +380,9 @@ export function createTask(input: {
     source_type: input.source_type ?? null,
     source_id: input.source_id ?? null,
     import_uid: input.import_uid ?? null,
+    estimate_hours: null,
+    roadmap_horizon: null,
+    target_quarter: null,
     dependencies: [],
     checklist: [],
     version: 1,
@@ -353,6 +392,13 @@ export function createTask(input: {
   tasksMemory().tasks.push(row);
   setTaskDependencies(row.id, input.dependencies ?? []);
   setTaskChecklist(row.id, []);
+  recordTaskStatusChange({
+    task: row,
+    from_status: null,
+    to_status: row.status,
+    actor: input.actor ?? null,
+    changed_at: row.updated_at,
+  });
   touch("tasks");
   return row;
 }
@@ -430,9 +476,17 @@ export function createTasksFromTemplate(input: {
       ]);
     }
     setTaskChecklist(row.id, []);
+    recordTaskStatusChange({
+      task: row,
+      from_status: null,
+      to_status: row.status,
+      actor: null,
+      changed_at: row.updated_at,
+    });
     created.push(row);
     cursor += t.duration_days;
   }
+  if (created.length) touch("tasks");
   return created;
 }
 
@@ -691,7 +745,8 @@ export function fillEmptyWbsCodes(projectId?: string): { updated: number } {
 export function updateTask(
   id: string,
   patch: Partial<Task>,
-  expectedVersion?: number
+  expectedVersion?: number,
+  meta?: { actor?: TaskStatusActor | null }
 ): { ok: true; task: Task } | { ok: false; error: string; task?: Task } {
   const task = getTask(id);
   if (!task) return { ok: false, error: "not_found" };
@@ -703,12 +758,24 @@ export function updateTask(
   ) as Partial<Task>;
   const withQty = applyQtyProgress(task, cleaned);
   const { dependencies, checklist, ...rest } = withQty;
+  const fromStatus = task.status;
+  const toStatus =
+    rest.status !== undefined ? (rest.status as TaskStatus) : fromStatus;
   Object.assign(task, rest, {
     version: task.version + 1,
     updated_at: new Date().toISOString(),
   });
   if (dependencies) setTaskDependencies(id, dependencies);
   if (checklist) setTaskChecklist(id, checklist);
+  if (toStatus !== fromStatus) {
+    recordTaskStatusChange({
+      task,
+      from_status: fromStatus,
+      to_status: toStatus,
+      actor: meta?.actor ?? null,
+      changed_at: task.updated_at,
+    });
+  }
   touch("tasks");
   return { ok: true, task };
 }
@@ -811,6 +878,96 @@ export function listDateChanges(taskId: string) {
     .sort((a, b) => b.changed_at.localeCompare(a.changed_at));
 }
 
+/** Record a real status transition. No-op when from === to. */
+export function recordTaskStatusChange(input: {
+  task: Pick<Task, "id" | "org_id" | "project_id">;
+  from_status: TaskStatus | null;
+  to_status: TaskStatus;
+  actor?: TaskStatusActor | null;
+  changed_at?: string;
+}): TaskStatusEvent | null {
+  if (input.from_status === input.to_status) return null;
+  const event: TaskStatusEvent = {
+    id: crypto.randomUUID(),
+    org_id: input.task.org_id,
+    project_id: input.task.project_id,
+    task_id: input.task.id,
+    from_status: input.from_status,
+    to_status: input.to_status,
+    changed_at: input.changed_at ?? new Date().toISOString(),
+    changed_by: input.actor?.id ?? null,
+    changed_by_name: input.actor?.name ?? null,
+  };
+  tasksMemory().statusEvents.push(event);
+  touch("task_status_events");
+  return event;
+}
+
+/** Oldest first (CFD / throughput). */
+export function listStatusEvents(taskId: string) {
+  return tasksMemory()
+    .statusEvents.filter((e) => e.task_id === taskId)
+    .sort((a, b) => a.changed_at.localeCompare(b.changed_at));
+}
+
+/** Newest first (drawer / activity). */
+export function listTaskStatusEvents(taskId: string) {
+  return listStatusEvents(taskId).slice().reverse();
+}
+
+/** Oldest first for a project (CFD / burnup). */
+export function listProjectStatusEvents(projectId: string) {
+  return tasksMemory()
+    .statusEvents.filter((e) => e.project_id === projectId)
+    .sort((a, b) => a.changed_at.localeCompare(b.changed_at));
+}
+
+export const listProjectTaskStatusEvents = listProjectStatusEvents;
+
+/** Best-effort timestamp for a single historical status event. */
+export function backfillStatusChangedAt(
+  task: Pick<Task, "status" | "actual_finish" | "updated_at">
+): string {
+  if (task.status === "done" && task.actual_finish) {
+    return `${task.actual_finish}T12:00:00.000Z`;
+  }
+  return task.updated_at;
+}
+
+/**
+ * Best-effort: one event per task that has none yet.
+ * Timestamp from actual_finish (done) else updated_at; from_status null.
+ */
+export function backfillTaskStatusEvents(opts?: {
+  force?: boolean;
+}): { inserted: number } {
+  if (!opts?.force && isSeeded(STATUS_EVENTS_BACKFILL_FLAG)) {
+    return { inserted: 0 };
+  }
+  const mem = tasksMemory();
+  const have = new Set(mem.statusEvents.map((e) => e.task_id));
+  let inserted = 0;
+  for (const task of mem.tasks) {
+    if (task.deleted_at) continue;
+    if (have.has(task.id)) continue;
+    mem.statusEvents.push({
+      id: crypto.randomUUID(),
+      org_id: task.org_id,
+      project_id: task.project_id,
+      task_id: task.id,
+      from_status: null,
+      to_status: task.status,
+      changed_at: backfillStatusChangedAt(task),
+      changed_by: null,
+      changed_by_name: null,
+    });
+    inserted += 1;
+  }
+  if (inserted) touch("task_status_events");
+  markSeeded(STATUS_EVENTS_BACKFILL_FLAG);
+  return { inserted };
+}
+
 export function addComment(input: {
   task_id: string;
   author_id: string;
@@ -845,21 +1002,24 @@ export function renameUserDisplayNamesInTasks(
   userId: string,
   full_name: string
 ) {
-  let updated = 0;
+  let tasksTouched = 0;
+  let commentsTouched = 0;
   const mem = tasksMemory();
   for (const task of mem.tasks) {
     if (task.assignee_id === userId && task.assignee_name !== full_name) {
       task.assignee_name = full_name;
-      updated += 1;
+      tasksTouched += 1;
     }
   }
   for (const comment of mem.comments) {
     if (comment.author_id === userId && comment.author_name !== full_name) {
       comment.author_name = full_name;
-      updated += 1;
+      commentsTouched += 1;
     }
   }
-  return updated;
+  if (tasksTouched) touch("tasks");
+  if (commentsTouched) touch("task_comments");
+  return tasksTouched + commentsTouched;
 }
 
 export function _seedTasks(rows: Task[]) {

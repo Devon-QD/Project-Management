@@ -1,0 +1,201 @@
+import type { Baseline } from "@/modules/schedule/baselines";
+import { listBaselines } from "@/modules/schedule/baselines";
+import {
+  listAssignments,
+  listCalendars,
+  listResources,
+  type ScheduleAssignment,
+  type ScheduleCalendar,
+  type ScheduleResource,
+} from "@/modules/schedule/import/store";
+import type { Project } from "@/modules/projects/store";
+import {
+  listTasks,
+  type Task,
+  type TaskDependency,
+} from "@/modules/tasks/store";
+
+/** Safe project metadata for the package (no org secrets / auth). */
+export type PmtuProjectMeta = {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  status: Project["status"];
+  start_date: string | null;
+  end_date: string | null;
+  health: Project["health"];
+  procurement_enabled: boolean;
+  procurement_on_schedule: boolean;
+  auto_wbs_numbering: boolean;
+  custom_fields: Record<string, string>;
+  site_address: string | null;
+  site_lat: number | null;
+  site_lng: number | null;
+};
+
+export type PmtuTaskRow = {
+  id: string;
+  title: string;
+  description: string;
+  status: Task["status"];
+  priority: Task["priority"];
+  at_risk: boolean | null;
+  assignee_name: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  baseline_start: string | null;
+  baseline_due: string | null;
+  progress: number;
+  parent_id: string | null;
+  wbs_code: string | null;
+  milestone: boolean | null;
+  calendar_id: string | null;
+  constraint_type: string | null;
+  constraint_date: string | null;
+  cost_amount: number | null;
+  actual_start: string | null;
+  actual_finish: string | null;
+  import_uid: string | null;
+  custom_fields: Record<string, string>;
+  dependencies: TaskDependency[];
+};
+
+export type PmtuCalendarRow = Omit<ScheduleCalendar, "org_id">;
+export type PmtuResourceRow = Omit<ScheduleResource, "org_id" | "user_id"> & {
+  /** Always null in packages — never export user linkage. */
+  user_id: null;
+};
+export type PmtuAssignmentRow = Omit<ScheduleAssignment, "org_id">;
+export type PmtuBaselineRow = {
+  id: string;
+  name: string;
+  created_at: string;
+  kind: Baseline["kind"];
+  tasks: Baseline["tasks"];
+};
+
+/** Attachment stub for later “export with attachments”. */
+export type PmtuFilesIndex = {
+  included: false;
+  mode: "schedule-only";
+  /** Reserved: file_objects metadata list when attachments ship. */
+  objects: [];
+  note: string;
+};
+
+export type PmtuScheduleSnapshot = {
+  project: PmtuProjectMeta;
+  tasks: PmtuTaskRow[];
+  calendars: PmtuCalendarRow[];
+  resources: PmtuResourceRow[];
+  assignments: PmtuAssignmentRow[];
+  baselines: PmtuBaselineRow[];
+  files: PmtuFilesIndex;
+};
+
+function projectMeta(project: Project): PmtuProjectMeta {
+  return {
+    id: project.id,
+    code: project.code,
+    name: project.name,
+    description: project.description,
+    status: project.status === "completed" ? "completed" : "active",
+    start_date: project.start_date,
+    end_date: project.end_date,
+    health: project.health,
+    procurement_enabled: project.procurement_enabled !== false,
+    procurement_on_schedule: project.procurement_on_schedule !== false,
+    auto_wbs_numbering: project.auto_wbs_numbering !== false,
+    custom_fields: { ...(project.custom_fields ?? {}) },
+    site_address: project.site_address ?? null,
+    site_lat: project.site_lat ?? null,
+    site_lng: project.site_lng ?? null,
+  };
+}
+
+function taskRow(t: Task): PmtuTaskRow {
+  return {
+    id: t.id,
+    title: t.title,
+    description: t.description,
+    status: t.status,
+    priority: t.priority,
+    at_risk: t.at_risk ?? null,
+    assignee_name: t.assignee_name,
+    start_date: t.start_date,
+    end_date: t.end_date,
+    baseline_start: t.baseline_start ?? null,
+    baseline_due: t.baseline_due ?? null,
+    progress: t.progress,
+    parent_id: t.parent_id,
+    wbs_code: t.wbs_code ?? null,
+    milestone: t.milestone ?? null,
+    calendar_id: t.calendar_id ?? null,
+    constraint_type: t.constraint_type ?? null,
+    constraint_date: t.constraint_date ?? null,
+    cost_amount: t.cost_amount ?? null,
+    actual_start: t.actual_start ?? null,
+    actual_finish: t.actual_finish ?? null,
+    import_uid: t.import_uid ?? null,
+    custom_fields: { ...(t.custom_fields ?? {}) },
+    dependencies: (t.dependencies ?? []).map((d) => ({
+      depends_on_task_id: d.depends_on_task_id,
+      type: d.type,
+      lag_days: d.lag_days ?? 0,
+    })),
+  };
+}
+
+export function collectScheduleSnapshot(project: Project): PmtuScheduleSnapshot {
+  const projectId = project.id;
+  return {
+    project: projectMeta(project),
+    tasks: listTasks(projectId).map(taskRow),
+    calendars: listCalendars(projectId).map((c) => ({
+      id: c.id,
+      project_id: c.project_id,
+      msp_uid: c.msp_uid,
+      name: c.name,
+      is_project_calendar: c.is_project_calendar,
+      hours_per_day: c.hours_per_day,
+      weekdays: c.weekdays,
+      exceptions: c.exceptions,
+    })),
+    resources: listResources(projectId).map((r) => ({
+      id: r.id,
+      project_id: r.project_id,
+      msp_uid: r.msp_uid,
+      name: r.name,
+      type: r.type,
+      user_id: null,
+      calendar_id: r.calendar_id,
+      max_units: r.max_units ?? null,
+      standard_rate: r.standard_rate ?? null,
+    })),
+    assignments: listAssignments(projectId).map((a) => ({
+      id: a.id,
+      project_id: a.project_id,
+      task_id: a.task_id,
+      resource_id: a.resource_id,
+      units: a.units,
+    })),
+    baselines: listBaselines(projectId).map((b) => ({
+      id: b.id,
+      name: b.name,
+      created_at: b.created_at,
+      kind: b.kind ?? "manual",
+      tasks: b.tasks.map((t) => ({
+        id: t.id,
+        start_date: t.start_date,
+        end_date: t.end_date,
+      })),
+    })),
+    files: {
+      included: false,
+      mode: "schedule-only",
+      objects: [],
+      note: "Attachments omitted in schedule-only v1; file_objects list reserved for later.",
+    },
+  };
+}

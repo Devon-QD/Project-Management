@@ -6,6 +6,7 @@ import {
   completeMatchingScheduleTasks,
   matchScheduleTasks,
   naMatchingScheduleTasks,
+  reopenMatchingScheduleTasks,
 } from "@/modules/procurement/packages/schedule-link";
 import { createPackage } from "@/modules/procurement/packages/store";
 import { createProjectFromWizard } from "@/modules/projects/store";
@@ -291,6 +292,40 @@ describe("completeMatchingScheduleTasks", () => {
     expect(listTasks(project.id)).toHaveLength(before);
     expect(listTasks(project.id).find((t) => t.id === leftover.id)?.progress).toBe(
       25
+    );
+  });
+});
+
+describe("reopenMatchingScheduleTasks", () => {
+  it("reopens Done leaves that were synced from Mark phase complete", () => {
+    const { project, pkg, named, wbs, other } = fixture();
+    completeMatchingScheduleTasks({
+      pkg,
+      doneStepKeys: ["c_issue", "c_tender", "c_addenda"],
+      includePhaseLevel: true,
+      includePackageLink: true,
+      asOf: "2026-02-10",
+    });
+    const res = reopenMatchingScheduleTasks({
+      pkg,
+      doneStepKeys: ["c_issue", "c_tender", "c_addenda"],
+      includePhaseLevel: true,
+      includePackageLink: true,
+    });
+    expect(res.reopened.map((r) => r.id).sort()).toEqual(
+      [named.id, wbs.id].sort()
+    );
+    expect(listTasks(project.id).find((t) => t.id === named.id)).toMatchObject({
+      status: "todo",
+      progress: 0,
+      actual_finish: null,
+    });
+    expect(listTasks(project.id).find((t) => t.id === wbs.id)).toMatchObject({
+      status: "todo",
+      progress: 0,
+    });
+    expect(listTasks(project.id).find((t) => t.id === other.id)?.status).toBe(
+      "todo"
     );
   });
 });

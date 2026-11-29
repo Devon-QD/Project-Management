@@ -2,6 +2,7 @@ import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { requireProjectOrNotFound } from "@/lib/live/resolve-project";
 
 import { PageShell } from "@/components/page-shell";
+import { hasPermission } from "@/lib/permissions/check";
 import { canWriteProject } from "@/lib/permissions/project-acl";
 import { roleHasPermission } from "@/lib/permissions/matrix";
 import { tzDateIso } from "@/lib/schedule/progress";
@@ -21,17 +22,33 @@ import {
   GanttView,
   type GanttPackage,
 } from "@/modules/schedule/gantt-view";
+import type { GanttZoom } from "@/modules/schedule/gantt-model";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const fetchCache = "force-no-store";
 
-type Props = { params: Promise<{ id: string }> };
+type Props = {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ zoom?: string }>;
+};
 
-export default async function ProjectSchedulePage({ params }: Props) {
+function parseZoom(raw: string | undefined): GanttZoom | undefined {
+  if (raw === "day" || raw === "week" || raw === "month" || raw === "quarter") {
+    return raw;
+  }
+  return undefined;
+}
+
+export default async function ProjectSchedulePage({
+  params,
+  searchParams,
+}: Props) {
   const session = await requireSession();
   await requirePermissionOrRedirect(session, "schedule.view");
   const { id } = await params;
+  const { zoom: zoomParam } = await searchParams;
+  const initialZoom = parseZoom(zoomParam);
   const project = await requireProjectOrNotFound(id);
   const data = await getGanttAction(id);
   const importState = await scheduleImportStateAction(id);
@@ -75,9 +92,16 @@ export default async function ProjectSchedulePage({ params }: Props) {
         </div>
         <ScheduleImportBar
           projectId={id}
+          canImport={
+            canWriteProject(session, id) &&
+            hasPermission(session, "schedule.import", { projectId: id })
+          }
+          canExport={hasPermission(session, "schedule.export", {
+            projectId: id,
+          })}
           canManage={
             canWriteProject(session, id) &&
-            roleHasPermission(session.role_name, "schedule.manage")
+            hasPermission(session, "schedule.manage", { projectId: id })
           }
           initialLast={importState.lastImport}
           initialCalendars={importState.calendars}
@@ -102,6 +126,7 @@ export default async function ProjectSchedulePage({ params }: Props) {
         today={tzDateIso()}
         packages={packages}
         workCalendar={data.workCalendar}
+        initialZoom={initialZoom}
         initialOverallocation={data.overallocation}
       />
     </PageShell>

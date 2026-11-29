@@ -45,6 +45,7 @@ import {
   getTaskIncludingDeleted,
   listComments,
   listDateChanges,
+  listTaskStatusEvents,
   listTasks,
   restoreTask,
   updateTask,
@@ -68,6 +69,7 @@ async function reloadTasksFromSql() {
       "task_dependencies",
       "task_checklist_items",
       "task_date_changes",
+      "task_status_events",
     ]),
     { force: true }
   );
@@ -90,6 +92,7 @@ export async function getTaskDrawerAction(taskId: string) {
     task,
     comments: listComments(taskId),
     dateChanges: listDateChanges(taskId),
+    statusEvents: listTaskStatusEvents(taskId),
     calendars: listCalendars(task.project_id),
     resources: listResources(task.project_id),
     assignments: listAssignments(task.project_id, task.id),
@@ -115,6 +118,9 @@ export async function updateTaskAction(input: {
   cost_amount?: number | null;
   actual_start?: string | null;
   actual_finish?: string | null;
+  estimate_hours?: number | null;
+  roadmap_horizon?: Task["roadmap_horizon"];
+  target_quarter?: string | null;
   custom_fields?: Record<string, string>;
   checklist?: { id: string; text: string; done: boolean }[];
   /** PM override when predecessors are not yet satisfied (requires tasks.manage). */
@@ -201,7 +207,9 @@ export async function updateTaskAction(input: {
       : patch;
   if (fullPatch !== patch) changed.push("overdue_flag_reason");
 
-  const result = updateTask(taskId, fullPatch, version);
+  const result = updateTask(taskId, fullPatch, version, {
+    actor: { id: session.sub, name: session.full_name },
+  });
 
   if (!result.ok) {
     if (result.error === "conflict") {
@@ -1001,6 +1009,7 @@ export async function createTaskAction(formData: FormData) {
     start_date: data.start_date,
     end_date: data.end_date,
     auto_wbs: autoWbsNumberingEnabled(project),
+    actor: { id: session.sub, name: session.full_name },
   });
 
   await logAudit({

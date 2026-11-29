@@ -1183,7 +1183,7 @@ export function ReportDocument({
           {d.cost.cashFlow?.length ? (
             <div className="rpt-block">
               <h3 className="rpt-h3">Cash-flow (budget + PO dates)</h3>
-              <CashFlowChart points={d.cost.cashFlow} />
+              <CashFlowChart points={d.cost.cashFlow} className="rpt-chart rpt-chart--animate" />
             </div>
           ) : null}
           {d.cost.changeOrders.length && !d.contract ? (

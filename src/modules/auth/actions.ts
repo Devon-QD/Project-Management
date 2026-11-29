@@ -75,8 +75,32 @@ const readSession = cache(
   }
 );
 
+/** Overlay live role_ids/names so Admin dual-role edits apply without re-login. */
+function withLiveRoles(session: SessionPayload): SessionPayload {
+  const live = getLocalUser(session.email);
+  if (!live) {
+    return {
+      ...session,
+      role_ids: session.role_ids?.length ? session.role_ids : [session.role_id],
+      role_names: session.role_names?.length
+        ? session.role_names
+        : [session.role_name],
+    };
+  }
+  return {
+    ...session,
+    full_name: live.full_name?.trim() || session.full_name,
+    role_id: live.role_id,
+    role_name: live.role_name,
+    role_ids: live.role_ids?.length ? live.role_ids : [live.role_id],
+    role_names: live.role_names?.length ? live.role_names : [live.role_name],
+    status: live.status,
+  };
+}
+
 export const getSession = cache(async (): Promise<SessionPayload | null> => {
-  return (await readSession()).session;
+  const session = (await readSession()).session;
+  return session ? withLiveRoles(session) : null;
 });
 
 
@@ -108,7 +132,7 @@ export async function requireSession(): Promise<SessionPayload> {
   if (revoked) redirect(SIGNED_OUT_PATH);
   if (!session) redirect("/login");
   if (session.mfa_required && !session.mfa_ok) redirect("/login/mfa");
-  return session;
+  return withLiveRoles(session);
 }
 
 export async function loginAction(formData: FormData): Promise<AuthResult> {

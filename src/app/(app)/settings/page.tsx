@@ -1,5 +1,6 @@
 import Link from "next/link";
 import {
+  ArrowLeftRight,
   Blocks,
   Hash,
   KeyRound,
@@ -79,6 +80,14 @@ const TILES: HubTile[] = [
     description: "SMTP or Resend. Secrets stay server-side.",
     icon: Mail,
     permission: "email_settings.manage",
+    group: "workspace",
+  },
+  {
+    href: "/settings/import-export",
+    label: "Import / Export",
+    description: "Schedule MSPDI, MPP, CSV/Excel, P6 — shared wizard + MSPDI export.",
+    icon: ArrowLeftRight,
+    permission: "schedule.view",
     group: "workspace",
   },
   {

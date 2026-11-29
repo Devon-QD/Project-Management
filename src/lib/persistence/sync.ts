@@ -1815,8 +1815,23 @@ export async function reloadSqlCollections(
 ) {
   const st = syncState();
   if (!st.db || st.db.kind !== "pg") return;
+  const g = persistGlobal();
+  // Unflushed RAM (create-from-import, rename, …) must not be replaced by a
+  // stale SQL snapshot — that wiped the new project before flush and 404'd
+  // the hard-nav on another of the 8 workers (audit could still land).
+  let reloadKeys = keys;
+  if (g.touched.size > 0) {
+    if (opts?.listen) {
+      const remaining = new Set([...keys].filter((k) => !g.touched.has(k)));
+      if (remaining.size === 0) return;
+      reloadKeys = remaining;
+    } else {
+      await flushPersistence(null);
+    }
+  }
   const onlyResident =
-    keys.size > 0 && [...keys].every((k) => SQL_SOT_RESIDENT_KEYS.has(k));
+    reloadKeys.size > 0 &&
+    [...reloadKeys].every((k) => SQL_SOT_RESIDENT_KEYS.has(k));
   // Idle LISTEN/NOTIFY must not materialise heavy SoT (RAM cap). A live
   // request (RSC / server action) must hydrate — layout may not re-run on
   // router.refresh(), and reading evicted [] blanks the portfolio.
@@ -1830,11 +1845,11 @@ export async function reloadSqlCollections(
   if (
     !opts?.force &&
     Date.now() < st.sotFreshUntil &&
-    [...keys].every((k) => SQL_SOT_KEYS.has(k))
+    [...reloadKeys].every((k) => SQL_SOT_KEYS.has(k))
   ) {
     return;
   }
-  const snapshot = await loadSnapshot(st.db, keys);
-  applyLoadedSnapshot(snapshot, keys);
+  const snapshot = await loadSnapshot(st.db, reloadKeys);
+  applyLoadedSnapshot(snapshot, reloadKeys);
   st.sotFreshUntil = Date.now() + 250;
 }

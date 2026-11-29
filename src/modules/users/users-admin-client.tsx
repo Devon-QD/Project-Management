@@ -1,6 +1,13 @@
 "use client";
 
-import { useId, useMemo, useState, useTransition, type FormEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+  useTransition,
+  type FormEvent,
+} from "react";
 import { useRouter } from "next/navigation";
 import {
   KeyRound,
@@ -38,7 +45,7 @@ import { formFieldClass } from "@/lib/control-styles";
 import { cn } from "@/lib/utils";
 import {
   bulkInviteAction,
-  changeRoleAction,
+  changeRolesAction,
   createUserAction,
   deleteUserAction,
   inviteUserAction,
@@ -47,6 +54,7 @@ import {
   setUserPasswordAction,
   updateUserNameAction,
 } from "@/modules/users/actions";
+import { formatRoleNames } from "@/lib/permissions/session-roles";
 
 /** Keep in sync with DEFAULT_AUTH_POLICY.password_min_length (server). */
 const PASSWORD_MIN_LENGTH = 12;
@@ -56,9 +64,30 @@ type UserRow = {
   email: string;
   full_name: string;
   role_name: string;
+  role_names: string[];
   status: string;
   mfa_required: boolean;
 };
+
+function rolesOf(user: {
+  role_name: string;
+  role_names?: string[] | null;
+}): string[] {
+  if (user.role_names?.length) return [...user.role_names];
+  return user.role_name ? [user.role_name] : [];
+}
+
+function sameRoles(a: string[], b: string[]) {
+  if (a.length !== b.length) return false;
+  const left = [...a].sort();
+  const right = [...b].sort();
+  return left.every((v, i) => v === right[i]);
+}
+
+function toggleRole(list: string[], role: string, on: boolean) {
+  if (on) return list.includes(role) ? list : [...list, role];
+  return list.filter((r) => r !== role);
+}
 
 type Props = {
   initialUsers: UserRow[];
@@ -77,14 +106,17 @@ function toRow(user: {
   email: string;
   full_name: string;
   role_name: string;
+  role_names?: string[] | null;
   status: string;
   mfa_required: boolean;
 }): UserRow {
+  const role_names = rolesOf(user);
   return {
     id: user.id,
     email: user.email,
     full_name: user.full_name,
     role_name: user.role_name,
+    role_names,
     status: user.status,
     mfa_required: user.mfa_required,
   };
@@ -116,7 +148,7 @@ export function UsersAdminClient({
   currentUserId,
 }: Props) {
   const router = useRouter();
-  const [users, setUsers] = useState(initialUsers);
+  const [users, setUsers] = useState(() => initialUsers.map(toRow));
   const [query, setQuery] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [csv, setCsv] = useState("email,full_name,role_name\n");
@@ -126,7 +158,7 @@ export function UsersAdminClient({
     canInvite ? null : (initialUsers[0]?.id ?? null)
   );
   const [editName, setEditName] = useState("");
-  const [editRole, setEditRole] = useState("");
+  const [editRoles, setEditRoles] = useState<string[]>([]);
   const [passwordUser, setPasswordUser] = useState<UserRow | null>(null);
   const [resetUser, setResetUser] = useState<UserRow | null>(null);
   const [deactivateUser, setDeactivateUser] = useState<UserRow | null>(null);
@@ -139,7 +171,7 @@ export function UsersAdminClient({
 
   const [createName, setCreateName] = useState("");
   const [createEmail, setCreateEmail] = useState("");
-  const [createRole, setCreateRole] = useState("Project Manager");
+  const [createRoles, setCreateRoles] = useState<string[]>(["Project Manager"]);
   const [createPassword, setCreatePassword] = useState("");
   const [createConfirm, setCreateConfirm] = useState("");
   const [sendInvite, setSendInvite] = useState(false);
@@ -148,6 +180,16 @@ export function UsersAdminClient({
   const [inviteName, setInviteName] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState("Viewer");
+
+  // Soft-nav / router.refresh must pick up SQL SoT names (not a stale mount snapshot).
+  const usersSoTKey = initialUsers
+    .map((u) => `${u.id}:${u.full_name}:${u.role_names?.join(",") ?? u.role_name}`)
+    .join("|");
+  useEffect(() => {
+    setUsers(initialUsers.map(toRow));
+    // intentionally keyed by usersSoTKey only — ignore new array identity on soft refresh
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- SoT signature
+  }, [usersSoTKey]);
 
   const selected = users.find((u) => u.id === selectedId) ?? null;
   const showActions = canEdit || canManage;
@@ -159,7 +201,8 @@ export function UsersAdminClient({
           (u) =>
             u.full_name.toLowerCase().includes(q) ||
             u.email.toLowerCase().includes(q) ||
-            u.role_name.toLowerCase().includes(q)
+            u.role_name.toLowerCase().includes(q) ||
+            u.role_names.some((r) => r.toLowerCase().includes(q))
         )
       : users;
     return [...list].sort((a, b) => {
@@ -182,7 +225,7 @@ export function UsersAdminClient({
     setMode("edit");
     setSelectedId(user.id);
     setEditName(user.full_name);
-    setEditRole(user.role_name);
+    setEditRoles(rolesOf(user));
     setMessage(null);
   }
 
@@ -191,12 +234,14 @@ export function UsersAdminClient({
     if (!current) return;
     const nextName = editName.trim();
     const nameDirty = nextName.length > 0 && nextName !== current.full_name;
-    const roleDirty = Boolean(editRole) && editRole !== current.role_name;
+    const nextRoles = editRoles.length ? editRoles : rolesOf(current);
+    const roleDirty = !sameRoles(nextRoles, rolesOf(current));
     if (!nameDirty && !roleDirty) return;
     start(async () => {
       const notes: string[] = [];
       let full_name = current.full_name;
       let role_name = current.role_name;
+      let role_names = rolesOf(current);
       if (nameDirty) {
         const res = await updateUserNameAction(userId, nextName);
         if (!res.ok) {
@@ -211,24 +256,27 @@ export function UsersAdminClient({
         );
       }
       if (roleDirty) {
-        const res = await changeRoleAction(userId, editRole);
+        const res = await changeRolesAction(userId, nextRoles);
         if (!res.ok) {
           setUsers((list) =>
             list.map((x) => (x.id === userId ? { ...x, full_name } : x))
           );
           setMessage(
             notes.length
-              ? `${notes.join(". ")}. ${res.error ?? "Could not update role."}`
-              : (res.error ?? "Could not update role.")
+              ? `${notes.join(". ")}. ${res.error ?? "Could not update roles."}`
+              : (res.error ?? "Could not update roles.")
           );
           return;
         }
         role_name = res.role_name;
-        setEditRole(role_name);
-        notes.push(`Role updated to ${role_name}`);
+        role_names = res.role_names;
+        setEditRoles(role_names);
+        notes.push(`Roles updated to ${formatRoleNames(role_names)}`);
       }
       setUsers((list) =>
-        list.map((x) => (x.id === userId ? { ...x, full_name, role_name } : x))
+        list.map((x) =>
+          x.id === userId ? { ...x, full_name, role_name, role_names } : x
+        )
       );
       setMessage(`${notes.join(". ")}.`);
       router.refresh();
@@ -239,11 +287,16 @@ export function UsersAdminClient({
   function submitCreate(e: FormEvent) {
     e.preventDefault();
     setCreateError(null);
+    if (createRoles.length === 0) {
+      setCreateError("Select at least one role.");
+      return;
+    }
     start(async () => {
       const res = await createUserAction({
         email: createEmail,
         full_name: createName,
-        role_name: createRole,
+        role_name: createRoles[0]!,
+        role_names: createRoles,
         password: createPassword,
         confirmPassword: createConfirm,
         sendInvite,
@@ -256,6 +309,7 @@ export function UsersAdminClient({
       setUsers((u) => [row, ...u.filter((x) => x.id !== row.id)]);
       setCreateName("");
       setCreateEmail("");
+      setCreateRoles(["Project Manager"]);
       setCreatePassword("");
       setCreateConfirm("");
       setSendInvite(false);
@@ -371,7 +425,7 @@ export function UsersAdminClient({
                       <span className="mt-0.5 flex items-center gap-1.5">
                         <RoleDot role={u.role_name} />
                         <span className="text-muted-foreground truncate text-xs">
-                          {u.role_name}
+                          {formatRoleNames(rolesOf(u))}
                         </span>
                         <span className="text-muted-foreground text-xs">·</span>
                         <StatusText status={u.status} />
@@ -409,7 +463,7 @@ export function UsersAdminClient({
             pending={pending}
             createName={createName}
             createEmail={createEmail}
-            createRole={createRole}
+            createRoles={createRoles}
             createPassword={createPassword}
             createConfirm={createConfirm}
             sendInvite={sendInvite}
@@ -420,7 +474,7 @@ export function UsersAdminClient({
             csv={csv}
             onCreateName={setCreateName}
             onCreateEmail={setCreateEmail}
-            onCreateRole={setCreateRole}
+            onCreateRoles={setCreateRoles}
             onCreatePassword={setCreatePassword}
             onCreateConfirm={setCreateConfirm}
             onSendInvite={setSendInvite}
@@ -447,9 +501,9 @@ export function UsersAdminClient({
             showActions={showActions}
             pending={pending}
             editName={editName}
-            editRole={editRole}
+            editRoles={editRoles}
             onEditName={setEditName}
-            onEditRole={setEditRole}
+            onEditRoles={setEditRoles}
             onSaveProfile={() => saveEditProfile(selected.id)}
             onUnlock={() =>
               start(async () => {
@@ -467,10 +521,9 @@ export function UsersAdminClient({
             canDelete={canDelete}
             isSelf={selected.id === currentUserId}
             isLastAdmin={
-              selected.role_name === "Admin" &&
+              rolesOf(selected).includes("Admin") &&
               !users.some(
-                (u) =>
-                  u.id !== selected.id && u.role_name === "Admin"
+                (u) => u.id !== selected.id && rolesOf(u).includes("Admin")
               )
             }
             onSetPassword={() => {
@@ -699,13 +752,70 @@ export function UsersAdminClient({
   );
 }
 
+function RoleChecklist({
+  id,
+  roles,
+  selected,
+  disabled,
+  onChange,
+}: {
+  id: string;
+  roles: string[];
+  selected: string[];
+  disabled?: boolean;
+  onChange: (next: string[]) => void;
+}) {
+  return (
+    <fieldset
+      className="border-border space-y-2 border p-3"
+      data-testid={id}
+      disabled={disabled}
+    >
+      <legend className="px-1 text-xs font-medium">Roles</legend>
+      <p className="text-muted-foreground text-xs">
+        Select one or more. Permissions are combined (OR). Admin stays special.
+      </p>
+      <ul className="grid gap-1.5">
+        {roles.map((r) => {
+          const checked = selected.includes(r);
+          return (
+            <li key={r}>
+              <label className="flex cursor-pointer items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="border-input size-4 shrink-0 rounded-none border"
+                  checked={checked}
+                  disabled={disabled}
+                  data-testid={`role-check-${r}`}
+                  onChange={(e) =>
+                    onChange(toggleRole(selected, r, e.target.checked))
+                  }
+                />
+                <RoleDot role={r} />
+                <span>{r}</span>
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+      {selected.length === 0 ? (
+        <p className="text-destructive text-xs">Select at least one role.</p>
+      ) : (
+        <p className="text-muted-foreground text-xs">
+          Assigned: {formatRoleNames(selected)}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
 function CreatePanel({
   formId,
   roles,
   pending,
   createName,
   createEmail,
-  createRole,
+  createRoles,
   createPassword,
   createConfirm,
   sendInvite,
@@ -716,7 +826,7 @@ function CreatePanel({
   csv,
   onCreateName,
   onCreateEmail,
-  onCreateRole,
+  onCreateRoles,
   onCreatePassword,
   onCreateConfirm,
   onSendInvite,
@@ -733,7 +843,7 @@ function CreatePanel({
   pending: boolean;
   createName: string;
   createEmail: string;
-  createRole: string;
+  createRoles: string[];
   createPassword: string;
   createConfirm: string;
   sendInvite: boolean;
@@ -744,7 +854,7 @@ function CreatePanel({
   csv: string;
   onCreateName: (v: string) => void;
   onCreateEmail: (v: string) => void;
-  onCreateRole: (v: string) => void;
+  onCreateRoles: (v: string[]) => void;
   onCreatePassword: (v: string) => void;
   onCreateConfirm: (v: string) => void;
   onSendInvite: (v: boolean) => void;
@@ -808,23 +918,13 @@ function CreatePanel({
             className="rounded-none"
           />
         </div>
-        <div className={formFieldClass}>
-          <Label htmlFor={`${formId}-role`}>Role</Label>
-          <Select
-            id={`${formId}-role`}
-            name="role_name"
-            value={createRole}
-            onChange={(e) => onCreateRole(e.target.value)}
-            disabled={pending}
-            className="rounded-none"
-          >
-            {roles.map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
-          </Select>
-        </div>
+        <RoleChecklist
+          id="create-user-roles"
+          roles={roles}
+          selected={createRoles}
+          disabled={pending}
+          onChange={onCreateRoles}
+        />
         <div className={formFieldClass}>
           <Label htmlFor={`${formId}-password`}>Password</Label>
           <Input
@@ -970,11 +1070,11 @@ function EditPanel({
   showActions,
   pending,
   editName,
-  editRole,
+  editRoles,
   isSelf,
   isLastAdmin,
   onEditName,
-  onEditRole,
+  onEditRoles,
   onSaveProfile,
   onUnlock,
   onDeactivate,
@@ -990,11 +1090,11 @@ function EditPanel({
   showActions: boolean;
   pending: boolean;
   editName: string;
-  editRole: string;
+  editRoles: string[];
   isSelf: boolean;
   isLastAdmin: boolean;
   onEditName: (v: string) => void;
-  onEditRole: (v: string) => void;
+  onEditRoles: (v: string[]) => void;
   onSaveProfile: () => void;
   onUnlock: () => void;
   onDeactivate: () => void;
@@ -1006,11 +1106,14 @@ function EditPanel({
   const inactive = user.status !== "active";
   const nameDirty =
     Boolean(editName.trim()) && editName.trim() !== user.full_name;
-  const roleDirty = Boolean(editRole) && editRole !== user.role_name;
+  const roleDirty = !sameRoles(editRoles, rolesOf(user));
   const lastAdminBlocked =
-    isLastAdmin && roleDirty && editRole !== "Admin";
+    isLastAdmin && roleDirty && !editRoles.includes("Admin");
   const saveDisabled =
-    pending || (!nameDirty && !roleDirty) || lastAdminBlocked;
+    pending ||
+    (!nameDirty && !roleDirty) ||
+    lastAdminBlocked ||
+    editRoles.length === 0;
 
   return (
     <div className="flex flex-col gap-5">
@@ -1027,7 +1130,7 @@ function EditPanel({
           <p className="text-muted-foreground truncate text-xs">{user.email}</p>
           <p className="mt-1 flex items-center gap-1.5">
             <RoleDot role={user.role_name} />
-            <span className="text-xs">{user.role_name}</span>
+            <span className="text-xs">{formatRoleNames(rolesOf(user))}</span>
             <span className="text-muted-foreground text-xs">·</span>
             <StatusText status={user.status} />
             {user.mfa_required ? (
@@ -1069,23 +1172,14 @@ function EditPanel({
 
       {canEdit ? (
         <div className={formFieldClass}>
-          <Label htmlFor={`${nameId}-role`}>Role</Label>
-          <Select
-            id={`${nameId}-role`}
-            data-testid="user-role-select"
-            value={editRole}
+          <RoleChecklist
+            id="user-role-select"
+            roles={roles}
+            selected={editRoles}
             disabled={pending}
-            className="rounded-none"
-            aria-label={`Edit role for ${user.email}`}
-            onChange={(e) => onEditRole(e.target.value)}
-          >
-            {roles.map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
-          </Select>
-          {isLastAdmin && editRole !== "Admin" ? (
+            onChange={onEditRoles}
+          />
+          {isLastAdmin && !editRoles.includes("Admin") ? (
             <p className="text-muted-foreground text-xs">
               Cannot remove the last admin role.
             </p>
@@ -1094,7 +1188,7 @@ function EditPanel({
       ) : (
         <p className="flex items-center gap-1.5 text-sm">
           <RoleDot role={user.role_name} />
-          {user.role_name}
+          {formatRoleNames(rolesOf(user))}
         </p>
       )}
 

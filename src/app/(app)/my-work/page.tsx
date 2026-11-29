@@ -57,6 +57,7 @@ export default async function MyWorkPage({ searchParams }: Props) {
       id: session.sub,
       full_name: session.full_name,
       role_name: session.role_name,
+      role_names: session.role_names,
     },
     today,
     filter,

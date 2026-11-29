@@ -303,6 +303,64 @@ function num(raw: string | null, fallback = 0) {
   return Number.isFinite(n) ? n : fallback;
 }
 
+/**
+ * Microsoft Project null/unassigned ResourceUID (MSPDI / VBA / MPXJ).
+ * Assignments with this UID mean “no named resource”, not a missing labour row.
+ */
+export const MSP_UNASSIGNED_RESOURCE_UID = -65535;
+
+/** Other known MSP “no resource” UIDs (rare; keep explicit — do not invent labour). */
+const MSP_NULL_RESOURCE_UIDS = new Set<number>([
+  MSP_UNASSIGNED_RESOURCE_UID,
+]);
+
+export function isMspUnassignedResourceUid(uid: number): boolean {
+  return MSP_NULL_RESOURCE_UIDS.has(uid);
+}
+
+const MSP_UNASSIGNED_RESOURCE_NAME = "Unassigned";
+
+/** MSP Type: 0 material, 1 work, 2 cost. */
+function mspResourceTypeLabel(typeNum: number): string {
+  if (typeNum === 0) return "Material";
+  if (typeNum === 2) return "Cost";
+  return "Work";
+}
+
+/**
+ * Display name when MSP Resource/Name is blank — Initials, then Type label,
+ * then `Resource {uid}`. UID 0 placeholders are skipped before this runs.
+ * Sentinel unassigned UID always maps to “Unassigned”.
+ */
+function mspResourceDisplayName(
+  name: string | null,
+  initials: string | null,
+  typeRaw: string | null,
+  typeNum: number,
+  uid: number
+): string {
+  if (isMspUnassignedResourceUid(uid)) return MSP_UNASSIGNED_RESOURCE_NAME;
+  const fromName = (name ?? "").trim();
+  if (fromName) return fromName.slice(0, 120);
+  const fromInitials = (initials ?? "").trim();
+  if (fromInitials) return fromInitials.slice(0, 120);
+  if (typeRaw != null && typeRaw !== "") {
+    return mspResourceTypeLabel(typeNum);
+  }
+  return `Resource ${uid}`;
+}
+
+function makeUnassignedResource(): CanonicalSchedule["resources"][number] {
+  return {
+    uid: MSP_UNASSIGNED_RESOURCE_UID,
+    name: MSP_UNASSIGNED_RESOURCE_NAME,
+    type: "work",
+    calendarUid: null,
+    maxUnits: null,
+    standardRate: null,
+  };
+}
+
 function priorityFromMsp(raw: string | null): TaskPriority {
   const n = num(raw, 500);
   if (n <= 200) return "low";
@@ -575,15 +633,38 @@ export function parseMspProject(text: string): CanonicalSchedule {
   }
 
   const resources = blocks(xml, "Resource").flatMap((b) => {
-    collectUnsupported(b, MAPPED_RESOURCE, "resource", unsupported, "Resource");
     const uid = num(tag(b, "UID"));
-    const rName = (tag(b, "Name") ?? "").trim();
-    if (uid === 0 || !rName) return [];
-    const typeNum = num(tag(b, "Type"), 1);
+    const isNull = tag(b, "IsNull") === "1";
+    // UID 0 / IsNull stubs are MSP chrome — do not inflate unsupported appendix.
+    // Keep the unassigned sentinel (−65535) even when IsNull=1.
+    const skipStub =
+      uid === 0 || (isNull && !isMspUnassignedResourceUid(uid));
+    if (!skipStub) {
+      collectUnsupported(
+        b,
+        MAPPED_RESOURCE,
+        "resource",
+        unsupported,
+        "Resource"
+      );
+    }
+    if (skipStub) return [];
+    if (isMspUnassignedResourceUid(uid)) {
+      return [makeUnassignedResource()];
+    }
+    const typeRaw = tag(b, "Type");
+    const typeNum = num(typeRaw, 1);
+    const rName = mspResourceDisplayName(
+      tag(b, "Name"),
+      tag(b, "Initials"),
+      typeRaw,
+      typeNum,
+      uid
+    );
     return [
       {
         uid,
-        name: rName.slice(0, 120),
+        name: rName,
         type: (typeNum === 0
           ? "material"
           : typeNum === 2
@@ -598,6 +679,10 @@ export function parseMspProject(text: string): CanonicalSchedule {
     ];
   });
 
+  const resourceUids = new Set(resources.map((r) => r.uid));
+  let droppedMissingResource = 0;
+  const missingResourceSamples = new Set<number>();
+  let unassignedAssignmentCount = 0;
   const assignments = blocks(xml, "Assignment").flatMap((b) => {
     collectUnsupported(
       b,
@@ -608,9 +693,42 @@ export function parseMspProject(text: string): CanonicalSchedule {
     );
     const taskUid = num(tag(b, "TaskUID"));
     const resourceUid = num(tag(b, "ResourceUID"));
-    if (!taskUid || !resourceUid) return [];
+    // ResourceUID 0 is junk; −65535 is the unassigned sentinel (truthy — keep).
+    if (!taskUid || resourceUid === 0) return [];
+    if (isMspUnassignedResourceUid(resourceUid)) {
+      unassignedAssignmentCount += 1;
+      if (!resourceUids.has(MSP_UNASSIGNED_RESOURCE_UID)) {
+        resources.push(makeUnassignedResource());
+        resourceUids.add(MSP_UNASSIGNED_RESOURCE_UID);
+      }
+      return [
+        {
+          taskUid,
+          resourceUid: MSP_UNASSIGNED_RESOURCE_UID,
+          units: num(tag(b, "Units"), 1) || 1,
+        },
+      ];
+    }
+    if (!resourceUids.has(resourceUid)) {
+      droppedMissingResource += 1;
+      if (missingResourceSamples.size < 8) {
+        missingResourceSamples.add(resourceUid);
+      }
+      return [];
+    }
     return [{ taskUid, resourceUid, units: num(tag(b, "Units"), 1) || 1 }];
   });
+  if (unassignedAssignmentCount > 0) {
+    warnings.push(
+      `${unassignedAssignmentCount} assignment(s) use Microsoft Project’s unassigned resource (ResourceUID ${MSP_UNASSIGNED_RESOURCE_UID}); imported as schedule resource “${MSP_UNASSIGNED_RESOURCE_NAME}” (units kept; no user assignee).`
+    );
+  }
+  if (droppedMissingResource > 0) {
+    const sample = [...missingResourceSamples].join(", ");
+    warnings.push(
+      `${droppedMissingResource} assignment(s) reference missing resource UID(s): ${sample}. Those assignments were skipped (not the MSP unassigned sentinel ${MSP_UNASSIGNED_RESOURCE_UID}).`
+    );
+  }
 
   tasks.sort((a, b) => a.id - b.id || a.uid - b.uid);
   const name =

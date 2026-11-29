@@ -158,6 +158,8 @@ export async function authenticateLocalLogin(opts: {
     org_id: user.org_id,
     role_id: user.role_id,
     role_name: user.role_name,
+    role_ids: user.role_ids?.length ? [...user.role_ids] : [user.role_id],
+    role_names: user.role_names?.length ? [...user.role_names] : [user.role_name],
     status: user.status,
     mfa_required: mfaRequired,
     mfa_ok: !mfaRequired,

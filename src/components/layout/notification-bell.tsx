@@ -66,6 +66,8 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
     null
   );
   const buttonRef = useRef<HTMLButtonElement>(null);
+  /** Locally opened as read; keep badge correct until feed confirms. */
+  const pendingReadIds = useRef(new Set<string>());
   const panelId = "notifications-panel";
   const storageKey = `pm-tu:mention-toasted:${viewerId ?? "anon"}`;
 
@@ -73,6 +75,7 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
     (item: FeedItem) => {
       setOpen(false);
       if (!item.read_at) {
+        pendingReadIds.current.add(item.id);
         setItems((list) =>
           list.map((n) =>
             n.id === item.id ? { ...n, read_at: new Date().toISOString() } : n
@@ -107,8 +110,23 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
     } catch {
       return;
     }
-    setItems(data.items);
-    setUnread(data.unread);
+    const pending = pendingReadIds.current;
+    let unconfirmed = 0;
+    for (const id of [...pending]) {
+      const row = data.items.find((n) => n.id === id);
+      if (row?.read_at) {
+        pending.delete(id);
+      } else {
+        unconfirmed += 1;
+      }
+    }
+    const merged = data.items.map((n) =>
+      pending.has(n.id) && !n.read_at
+        ? { ...n, read_at: n.read_at ?? new Date().toISOString() }
+        : n
+    );
+    setItems(merged);
+    setUnread(Math.max(0, data.unread - unconfirmed));
 
     // First visit on this browser: only surface the last day's backlog.
     const since =
@@ -286,6 +304,7 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
                   className="h-7 rounded-none text-xs"
                   disabled={unread === 0}
                   onClick={async () => {
+                    pendingReadIds.current.clear();
                     await markAllNotificationsReadAction();
                     const now = new Date().toISOString();
                     setItems((list) =>

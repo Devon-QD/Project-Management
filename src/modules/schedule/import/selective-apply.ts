@@ -1,0 +1,615 @@
+/**
+ * Selective match-mode apply: accept all / reject all / accept selected change IDs.
+ * Write path: zod validate → (permission in actions) → write → audit event → flushPersistence in actions.
+ */
+
+import { z } from "zod";
+
+import { listLocalUsers } from "@/lib/auth/local-users";
+import { persistGlobal } from "@/lib/persistence/state";
+import { scheduleDateSpan } from "@/lib/schedule/progress";
+import {
+  getProject,
+  renameProject,
+  setProjectDates,
+} from "@/modules/projects/store";
+import { createBaseline } from "@/modules/schedule/baselines";
+import { constraintFromMsp } from "@/modules/schedule/constraints";
+import { findMatch, type ApplyResult } from "@/modules/schedule/import/apply";
+import {
+  changeIdFor,
+  diffScheduleImport,
+  type ScheduleDiffChange,
+  type ScheduleImportDiff,
+} from "@/modules/schedule/import/diff";
+import { canApplyRemoval } from "@/modules/schedule/import/protection";
+import { isMspUnassignedResourceUid } from "@/modules/schedule/import/msp-xml";
+import { stashUnsupportedJson } from "@/modules/schedule/import/unsupported-stash";
+import {
+  addAssignment,
+  addCalendar,
+  addImportBatch,
+  addResource,
+  listCalendars,
+  listResources,
+  setTaskAssignments,
+  updateCalendar,
+  type ScheduleCalendar,
+  type ScheduleResource,
+} from "@/modules/schedule/import/store";
+import type { CanonicalSchedule } from "@/modules/schedule/import/types";
+import { outlineCodesFromLevels } from "@/modules/tasks/wbs";
+import {
+  createTask,
+  forceSoftDeleteImportedTask,
+  listTasks,
+  updateTask,
+  type Task,
+  type TaskDependency,
+} from "@/modules/tasks/store";
+
+export const DIFF_SELECTION_MODES = [
+  "accept_all",
+  "reject_all",
+  "accept_selected",
+] as const;
+export type DiffSelectionMode = (typeof DIFF_SELECTION_MODES)[number];
+
+export const scheduleDiffSelectionSchema = z.discriminatedUnion("mode", [
+  z.object({
+    mode: z.literal("accept_all"),
+    confirmRemovals: z.boolean().optional(),
+  }),
+  z.object({
+    mode: z.literal("reject_all"),
+  }),
+  z.object({
+    mode: z.literal("accept_selected"),
+    changeIds: z.array(z.string().min(1)).min(1),
+    confirmRemovals: z.boolean().optional(),
+  }),
+]);
+
+export type ScheduleDiffSelection = z.infer<typeof scheduleDiffSelectionSchema>;
+
+export type SelectiveApplyResult = ApplyResult & {
+  skipped: number;
+  removed: number;
+  rejected: boolean;
+  appliedChangeIds: string[];
+  skippedChangeIds: string[];
+  warnings: string[];
+};
+
+function snapshotTask(t: Task): Record<string, unknown> {
+  return {
+    title: t.title,
+    description: t.description,
+    progress: t.progress,
+    status: t.status,
+    start_date: t.start_date,
+    end_date: t.end_date,
+    wbs_code: t.wbs_code ?? null,
+    parent_id: t.parent_id,
+    milestone: t.milestone ?? false,
+    calendar_id: t.calendar_id ?? null,
+    constraint_type: t.constraint_type ?? null,
+    constraint_date: t.constraint_date ?? null,
+    cost_amount: t.cost_amount ?? null,
+    custom_fields: t.custom_fields ?? {},
+    dependencies: t.dependencies ?? [],
+    assignee_id: t.assignee_id,
+    assignee_name: t.assignee_name,
+    import_uid: t.import_uid ?? null,
+    baseline_start: t.baseline_start ?? null,
+    baseline_due: t.baseline_due ?? null,
+    actual_start: t.actual_start ?? null,
+    actual_finish: t.actual_finish ?? null,
+  };
+}
+
+function emptyResult(extra?: Partial<SelectiveApplyResult>): SelectiveApplyResult {
+  return {
+    created: 0,
+    updated: 0,
+    replaced: 0,
+    calendars: 0,
+    resources: 0,
+    assignments: 0,
+    baseline: false,
+    backup: false,
+    batchId: "",
+    warnings: [],
+    skipped: 0,
+    removed: 0,
+    rejected: false,
+    appliedChangeIds: [],
+    skippedChangeIds: [],
+    ...extra,
+  };
+}
+
+function selectedSet(
+  selection: ScheduleDiffSelection,
+  diff: ScheduleImportDiff
+): Set<string> | "all" | "none" {
+  if (selection.mode === "reject_all") return "none";
+  if (selection.mode === "accept_all") return "all";
+  return new Set(selection.changeIds);
+}
+
+function isSelected(
+  change: ScheduleDiffChange,
+  sel: Set<string> | "all" | "none"
+): boolean {
+  if (sel === "none") return false;
+  if (sel === "all") return true;
+  return sel.has(change.id);
+}
+
+function upsertCalendarsAndResources(input: {
+  org_id: string;
+  project_id: string;
+  parsed: CanonicalSchedule;
+}): {
+  calIdByUid: Map<number, string>;
+  resIdByUid: Map<number, string>;
+  resourceRows: ScheduleResource[];
+  calendarIds: string[];
+  resourceIds: string[];
+} {
+  const { parsed, project_id, org_id } = input;
+  const calIdByUid = new Map<number, string>();
+  const calendarIds: string[] = [];
+  const existingCals = listCalendars(project_id);
+  for (const c of parsed.calendars) {
+    const hit =
+      existingCals.find((x) => x.msp_uid === c.uid) ??
+      existingCals.find((x) => x.name.toLowerCase() === c.name.toLowerCase());
+    const weekdays = c.weekdays.map((working, day) => ({ day, working }));
+    if (hit) {
+      updateCalendar(hit.id, {
+        name: c.name,
+        weekdays,
+        exceptions: c.exceptions,
+        hours_per_day: c.hoursPerDay,
+      });
+      calIdByUid.set(c.uid, hit.id);
+      continue;
+    }
+    const id = crypto.randomUUID();
+    const isProject =
+      parsed.projectCalendarUid != null
+        ? c.uid === parsed.projectCalendarUid
+        : c.isBase && calendarIds.length === 0;
+    const row: ScheduleCalendar = {
+      id,
+      project_id,
+      msp_uid: c.uid,
+      name: c.name,
+      is_project_calendar: isProject,
+      hours_per_day: c.hoursPerDay,
+      weekdays,
+      exceptions: c.exceptions,
+    };
+    addCalendar(row);
+    calIdByUid.set(c.uid, id);
+    calendarIds.push(id);
+  }
+
+  const resIdByUid = new Map<number, string>();
+  const resourceIds: string[] = [];
+  const resourceRows: ScheduleResource[] = [];
+  const existingRes = listResources(project_id);
+  for (const r of parsed.resources) {
+    const user = listLocalUsers().find(
+      (u) =>
+        u.org_id === org_id &&
+        u.full_name.toLowerCase() === r.name.trim().toLowerCase()
+    );
+    const hit =
+      existingRes.find((x) => x.msp_uid === r.uid) ??
+      existingRes.find((x) => x.name.toLowerCase() === r.name.toLowerCase());
+    if (hit) {
+      resIdByUid.set(r.uid, hit.id);
+      resourceRows.push(hit);
+      continue;
+    }
+    const id = crypto.randomUUID();
+    const row: ScheduleResource = {
+      id,
+      project_id,
+      msp_uid: r.uid,
+      name: r.name,
+      type: r.type,
+      user_id: user?.id ?? null,
+      calendar_id:
+        r.calendarUid != null ? (calIdByUid.get(r.calendarUid) ?? null) : null,
+      max_units: r.maxUnits,
+      standard_rate: r.standardRate,
+    };
+    addResource(row);
+    resIdByUid.set(r.uid, id);
+    resourceIds.push(id);
+    resourceRows.push(row);
+  }
+
+  return { calIdByUid, resIdByUid, resourceRows, calendarIds, resourceIds };
+}
+
+/**
+ * Apply a subset (or all) of match-mode diff changes.
+ * Does not flush persistence or check permissions — callers (server actions) do.
+ */
+export function applyScheduleDiffSelection(input: {
+  org_id: string;
+  project_id: string;
+  filename: string;
+  actor: { id: string; name: string };
+  parsed: CanonicalSchedule;
+  selection: ScheduleDiffSelection;
+  assignOutlineNumbers?: boolean;
+  /** Optional precomputed diff; recomputed when omitted. */
+  diff?: ScheduleImportDiff;
+}): SelectiveApplyResult {
+  const parsedSelection = scheduleDiffSelectionSchema.safeParse(input.selection);
+  if (!parsedSelection.success) {
+    throw new Error(
+      parsedSelection.error.issues[0]?.message ?? "Invalid diff selection."
+    );
+  }
+  const selection = parsedSelection.data;
+  const confirmRemovals =
+    selection.mode === "reject_all"
+      ? false
+      : Boolean(selection.confirmRemovals);
+
+  const diff =
+    input.diff ??
+    diffScheduleImport({
+      projectId: input.project_id,
+      parsed: input.parsed,
+      assignOutlineNumbers: input.assignOutlineNumbers,
+    });
+
+  const sel = selectedSet(selection, diff);
+  if (sel === "none") {
+    return emptyResult({ rejected: true, batchId: "" });
+  }
+
+  const warnings: string[] = [...input.parsed.warnings];
+  const appliedChangeIds: string[] = [];
+  const skippedChangeIds: string[] = [];
+
+  const toApply = diff.changes.filter((c) => isSelected(c, sel));
+  const skippedUnselected = diff.changes.filter(
+    (c) =>
+      c.kind !== "unchanged" &&
+      !isSelected(c, sel) &&
+      selection.mode === "accept_selected"
+  );
+  for (const c of skippedUnselected) skippedChangeIds.push(c.id);
+
+  const applyAdds = toApply.filter((c) => c.kind === "added");
+  const applyMods = toApply.filter((c) => c.kind === "modified");
+  const applyRemovals = toApply.filter((c) => c.kind === "removed");
+
+  // Hard-skip protected schedule updates
+  const mods: ScheduleDiffChange[] = [];
+  for (const c of applyMods) {
+    if (c.skipScheduleUpdate) {
+      skippedChangeIds.push(c.id);
+      warnings.push(
+        `Skipped update for ${c.name} (${c.protection.join(", ") || "protected"}).`
+      );
+      continue;
+    }
+    // notes-only change against rich live text: still apply other fields; notes preserved in write
+    mods.push(c);
+  }
+
+  const batchId = crypto.randomUUID();
+  const { calIdByUid, resIdByUid, resourceRows, calendarIds, resourceIds } =
+    upsertCalendarsAndResources({
+      org_id: input.org_id,
+      project_id: input.project_id,
+      parsed: input.parsed,
+    });
+
+  const matchLive = listTasks(input.project_id);
+  const claimed = new Set<string>();
+  const idByUid = new Map<number, string>();
+  // Seed uid map from all live matches so deps resolve for selective subsets.
+  const seedTasks = input.parsed.tasks.map((t) => ({ ...t }));
+  if (input.assignOutlineNumbers) {
+    const codes = outlineCodesFromLevels(seedTasks);
+    seedTasks.forEach((t, i) => {
+      if (!t.wbs.trim()) t.wbs = codes[i] ?? t.wbs;
+    });
+  }
+  for (const t of seedTasks) {
+    const match = findMatch(matchLive, t, claimed);
+    if (match) {
+      claimed.add(match.id);
+      idByUid.set(t.uid, match.id);
+    }
+  }
+
+  const created: Task[] = [];
+  const updated: Task[] = [];
+  const updatedSnapshots: Record<string, Record<string, unknown>> = {};
+  const stack: { level: number; id: string }[] = [];
+  const selectedAddUids = new Set(
+    applyAdds.map((c) => c.importUid).filter((u): u is number => u != null)
+  );
+  const selectedModIds = new Set(
+    mods.map((c) => c.liveTaskId).filter((id): id is string => Boolean(id))
+  );
+
+  const importTasks = seedTasks;
+  for (const t of importTasks) {
+    while (stack.length && stack[stack.length - 1]!.level >= t.outlineLevel)
+      stack.pop();
+    const parentId = stack.length ? stack[stack.length - 1]!.id : null;
+    const start = t.start;
+    const finish = t.milestone && start && !t.finish ? start : t.finish;
+    const calendar_id =
+      t.calendarUid != null ? (calIdByUid.get(t.calendarUid) ?? null) : null;
+
+    const existingId = idByUid.get(t.uid);
+    if (existingId && selectedModIds.has(existingId)) {
+      const match = matchLive.find((x) => x.id === existingId)!;
+      updatedSnapshots[match.id] = snapshotTask(match);
+      const description =
+        !match.description || match.description.startsWith("Imported from")
+          ? t.notes || match.description
+          : match.description;
+      const progress = t.percent;
+      const status =
+        progress >= 100 ? "done" : progress > 0 ? "in_progress" : match.status;
+      updateTask(match.id, {
+        title: t.name,
+        description,
+        progress,
+        status,
+        parent_id: parentId ?? match.parent_id,
+        start_date: start,
+        end_date: finish,
+        wbs_code: t.wbs || match.wbs_code,
+        milestone: t.milestone,
+        calendar_id,
+        constraint_type: constraintFromMsp(t.constraintType),
+        constraint_date: t.constraintDate,
+        cost_amount: t.cost,
+        custom_fields: { ...(match.custom_fields ?? {}), ...t.customFields },
+        actual_start: t.actualStart ?? match.actual_start ?? null,
+        actual_finish: t.actualFinish ?? match.actual_finish ?? null,
+        baseline_start: t.baselineStart ?? start ?? match.baseline_start,
+        baseline_due: t.baselineFinish ?? finish ?? match.baseline_due,
+        import_uid: String(t.uid),
+        source_type: input.parsed.format,
+        source_id: batchId,
+      });
+      stack.push({ level: t.outlineLevel, id: match.id });
+      updated.push(match);
+      const changeId = changeIdFor("modified", {
+        liveTaskId: match.id,
+        uid: t.uid,
+      });
+      appliedChangeIds.push(changeId);
+      continue;
+    }
+
+    if (existingId) {
+      // Matched but not selected for update — keep for hierarchy / deps.
+      stack.push({ level: t.outlineLevel, id: existingId });
+      continue;
+    }
+
+    if (!selectedAddUids.has(t.uid)) {
+      continue;
+    }
+
+    const row = createTask({
+      org_id: input.org_id,
+      project_id: input.project_id,
+      title: t.name,
+      description: t.notes || `Imported from ${input.filename}`,
+      priority: t.priority,
+      parent_id: parentId,
+      start_date: start,
+      end_date: finish,
+      progress: t.percent,
+      wbs_code: t.wbs || null,
+      milestone: t.milestone,
+      calendar_id,
+      constraint_type: constraintFromMsp(t.constraintType),
+      constraint_date: t.constraintDate,
+      cost_amount: t.cost,
+      custom_fields: t.customFields,
+      actual_start: t.actualStart ?? null,
+      actual_finish: t.actualFinish ?? null,
+      baseline_start: t.baselineStart ?? start,
+      baseline_due: t.baselineFinish ?? finish,
+      source_type: input.parsed.format,
+      source_id: batchId,
+      import_uid: String(t.uid),
+    });
+    idByUid.set(t.uid, row.id);
+    stack.push({ level: t.outlineLevel, id: row.id });
+    created.push(row);
+    appliedChangeIds.push(changeIdFor("added", { uid: t.uid }));
+  }
+
+  // Dependencies for created + updated only
+  const touchDepIds = new Set([
+    ...created.map((t) => t.id),
+    ...updated.map((t) => t.id),
+  ]);
+  for (const t of input.parsed.tasks) {
+    const id = idByUid.get(t.uid);
+    if (!id || !touchDepIds.has(id)) continue;
+    const deps: TaskDependency[] = [];
+    const seen = new Set<string>();
+    for (const p of t.predecessors) {
+      const predId = idByUid.get(p.uid);
+      if (!predId || predId === id || seen.has(predId)) continue;
+      seen.add(predId);
+      deps.push({
+        depends_on_task_id: predId,
+        type: p.type,
+        lag_days: p.lagDays,
+      });
+    }
+    updateTask(id, { dependencies: deps });
+  }
+
+  // Assignments for touched tasks
+  const assignmentIds: string[] = [];
+  const firstWork = new Map<string, ScheduleResource>();
+  const assignedTasks = new Set<string>();
+  for (const a of input.parsed.assignments) {
+    const taskId = idByUid.get(a.taskUid);
+    const resourceId = resIdByUid.get(a.resourceUid);
+    if (!taskId || !resourceId || !touchDepIds.has(taskId)) continue;
+    if (!assignedTasks.has(taskId)) {
+      setTaskAssignments(input.project_id, taskId, []);
+      assignedTasks.add(taskId);
+    }
+    const row = addAssignment({
+      id: crypto.randomUUID(),
+      project_id: input.project_id,
+      task_id: taskId,
+      resource_id: resourceId,
+      units: a.units,
+    });
+    assignmentIds.push(row.id);
+    const res = resourceRows.find((r) => r.id === resourceId);
+    if (
+      res?.type === "work" &&
+      !firstWork.has(taskId) &&
+      !isMspUnassignedResourceUid(res.msp_uid ?? Number.NaN)
+    ) {
+      firstWork.set(taskId, res);
+    }
+  }
+  for (const [taskId, res] of firstWork) {
+    const user = res.user_id
+      ? listLocalUsers().find((u) => u.id === res.user_id)
+      : null;
+    updateTask(taskId, {
+      assignee_id: user?.id ?? null,
+      assignee_name: user?.full_name ?? res.name,
+    });
+  }
+
+  // Removals
+  let removed = 0;
+  const replacedIds: string[] = [];
+  for (const c of applyRemovals) {
+    if (!c.liveTaskId) {
+      skippedChangeIds.push(c.id);
+      continue;
+    }
+    const task = listTasks(input.project_id).find((t) => t.id === c.liveTaskId);
+    if (!task) {
+      skippedChangeIds.push(c.id);
+      continue;
+    }
+    const gate = canApplyRemoval(
+      {
+        reasons: c.protection,
+        skipScheduleUpdate: c.skipScheduleUpdate,
+        blockRemoval: c.blockRemoval,
+        confirmRemoval: c.confirmRemoval,
+      },
+      confirmRemovals
+    );
+    if (!gate.ok) {
+      skippedChangeIds.push(c.id);
+      warnings.push(`${c.name}: ${gate.reason}`);
+      continue;
+    }
+    const res = forceSoftDeleteImportedTask(c.liveTaskId);
+    if (res.ok) {
+      removed += 1;
+      replacedIds.push(c.liveTaskId);
+      appliedChangeIds.push(c.id);
+    } else {
+      skippedChangeIds.push(c.id);
+      warnings.push(`Could not remove ${c.name}: ${res.error}`);
+    }
+  }
+
+  const liveTouched = listTasks(input.project_id).filter(
+    (t) =>
+      created.some((c) => c.id === t.id) || updated.some((u) => u.id === t.id)
+  );
+  let baseline = false;
+  const baselineIds: string[] = [];
+  if (liveTouched.some((t) => t.baseline_start || t.baseline_due)) {
+    const snap = createBaseline(
+      input.project_id,
+      `Imported · ${input.filename}`,
+      liveTouched
+    );
+    baseline = true;
+    baselineIds.push(snap.id);
+  }
+
+  addImportBatch({
+    id: batchId,
+    org_id: input.org_id,
+    project_id: input.project_id,
+    filename: input.filename,
+    format: input.parsed.format,
+    created_at: new Date().toISOString(),
+    created_by: input.actor.id,
+    created_by_name: input.actor.name,
+    undone_at: null,
+    task_ids: created.map((t) => t.id),
+    calendar_ids: calendarIds,
+    resource_ids: resourceIds,
+    assignment_ids: assignmentIds,
+    baseline_ids: baselineIds,
+    mode: "match",
+    backup_file_id: null,
+    replaced_task_ids: replacedIds,
+    updated_task_ids: updated.map((t) => t.id),
+    updated_snapshots: updatedSnapshots,
+    unsupported_stash: stashUnsupportedJson(input.parsed.unsupported),
+  });
+
+  const msp =
+    input.parsed.format === "msp_xml" || input.parsed.format === "mpp";
+  if (msp && input.parsed.name.trim() && (created.length || updated.length)) {
+    renameProject(input.project_id, input.parsed.name);
+  }
+  const project = getProject(input.project_id);
+  if (project) {
+    const span = scheduleDateSpan(listTasks(input.project_id));
+    setProjectDates(input.project_id, {
+      start_date: project.start_date ?? span.start,
+      end_date: project.end_date ?? span.end,
+    });
+  }
+  persistGlobal().kick?.();
+
+  return {
+    created: created.length,
+    updated: updated.length,
+    replaced: replacedIds.length,
+    calendars: calendarIds.length,
+    resources: resourceIds.length,
+    assignments: assignmentIds.length,
+    baseline,
+    backup: false,
+    batchId,
+    warnings,
+    skipped: skippedChangeIds.length,
+    removed,
+    rejected: false,
+    appliedChangeIds,
+    skippedChangeIds,
+  };
+}

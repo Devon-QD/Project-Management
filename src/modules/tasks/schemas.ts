@@ -76,6 +76,10 @@ export const updateTaskSchema = z.object({
   cost_amount: z.number().min(0).nullable().optional(),
   actual_start: isoDate.nullable().optional(),
   actual_finish: isoDate.nullable().optional(),
+  /** Hours only — no story points. */
+  estimate_hours: z.number().min(0).nullable().optional(),
+  roadmap_horizon: z.enum(["now", "next", "later"]).nullable().optional(),
+  target_quarter: z.string().trim().max(32).nullable().optional(),
   custom_fields: z.record(z.string(), z.string()).optional(),
   checklist: z
     .array(
@@ -178,6 +182,9 @@ export type TaskPatch = Pick<
   | "cost_amount"
   | "actual_start"
   | "actual_finish"
+  | "estimate_hours"
+  | "roadmap_horizon"
+  | "target_quarter"
   | "custom_fields"
 >;
 
