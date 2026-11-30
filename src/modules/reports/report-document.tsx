@@ -970,6 +970,107 @@ export function ReportDocument({
               />
             </div>
           ) : null}
+          {d.schedule.completedInPeriod?.length ? (
+            <div className="rpt-block" data-testid="report-completed-in-period">
+              <h3 className="rpt-h3">Completed / closed in period</h3>
+              <p className="rpt-fine">
+                Tasks marked done or cancelled with completion date between{" "}
+                {formatIsoDate(d.period.from)} and {formatIsoDate(d.period.to)}.
+              </p>
+              <table className="rpt-table">
+                <thead>
+                  <tr>
+                    <th>WBS</th>
+                    <th>Task</th>
+                    <th>Completed</th>
+                    <th>Status</th>
+                    <th>Finish</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {d.schedule.completedInPeriod.map((t, i) => (
+                    <tr key={i}>
+                      <td className="tabular-nums">{t.wbs || "—"}</td>
+                      <td>{t.title}</td>
+                      <td>{formatIsoDate(t.completedOn)}</td>
+                      <td>{taskStatus(t.status)}</td>
+                      <td>{formatIsoDate(t.end)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+          {d.schedule.peopleWorkload?.length ? (
+            <div className="rpt-block" data-testid="report-people-workload">
+              <h3 className="rpt-h3">People workload</h3>
+              <p className="rpt-fine">
+                Estimate hours vs weekly capacity for the report period. Distinct
+                from MSP resource overallocation.
+              </p>
+              <table className="rpt-table">
+                <thead>
+                  <tr>
+                    <th>Person</th>
+                    <th className="rpt-num">Load (h)</th>
+                    <th className="rpt-num">Capacity (h)</th>
+                    <th className="rpt-num">Load %</th>
+                    <th>Band</th>
+                    <th className="rpt-num">Tasks</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {d.schedule.peopleWorkload.map((p, i) => (
+                    <tr key={i}>
+                      <td>{p.personName}</td>
+                      <td className="rpt-num">{p.loadHours}</td>
+                      <td className="rpt-num">
+                        {p.capacityHours == null ? "—" : p.capacityHours}
+                      </td>
+                      <td
+                        className={`rpt-num ${p.band === "over" ? "rpt-neg" : ""}`}
+                      >
+                        {p.pct == null ? "—" : `${p.pct}%`}
+                      </td>
+                      <td>{p.band}</td>
+                      <td className="rpt-num">{p.taskCount}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+          {d.schedule.finishBand ? (
+            <div className="rpt-block" data-testid="report-finish-band">
+              <h3 className="rpt-h3">Insights finish band</h3>
+              <p className="rpt-fine">
+                Throughput forecast for {d.schedule.finishBand.remaining}{" "}
+                remaining task
+                {d.schedule.finishBand.remaining === 1 ? "" : "s"} (not schedule
+                duration / CPM).
+              </p>
+              <div className="rpt-kpis">
+                <div className="rpt-kpi">
+                  <div className="rpt-kpi-label">P50</div>
+                  <div className="rpt-kpi-value">
+                    {d.schedule.finishBand.p50Weeks} wk
+                  </div>
+                  <div className="rpt-kpi-sub">
+                    by {formatIsoDate(d.schedule.finishBand.p50Date)}
+                  </div>
+                </div>
+                <div className="rpt-kpi">
+                  <div className="rpt-kpi-label">P85</div>
+                  <div className="rpt-kpi-value">
+                    {d.schedule.finishBand.p85Weeks} wk
+                  </div>
+                  <div className="rpt-kpi-sub">
+                    by {formatIsoDate(d.schedule.finishBand.p85Date)}
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : null}
           {d.schedule.whatIf?.count ? (
             <div className="rpt-block" data-testid="report-whatif">
               <h3 className="rpt-h3">What-if overlay</h3>

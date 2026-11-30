@@ -298,6 +298,31 @@ const DATA_FIXUPS: { name: string; sql: string }[] = [
         AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = d.depends_on_task_id)`,
   },
   {
+    name: "task_status_events orphan task_id dropped",
+    sql: `DELETE FROM task_status_events e
+      WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = e.task_id)`,
+  },
+  {
+    name: "task_date_changes orphan task_id dropped",
+    sql: `DELETE FROM task_date_changes e
+      WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = e.task_id)`,
+  },
+  {
+    name: "task_comments orphan task_id dropped",
+    sql: `DELETE FROM task_comments c
+      WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = c.task_id)`,
+  },
+  {
+    name: "task_checklist_items orphan task_id dropped",
+    sql: `DELETE FROM task_checklist_items c
+      WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = c.task_id)`,
+  },
+  {
+    name: "task_dependencies orphan task_id dropped",
+    sql: `DELETE FROM task_dependencies d
+      WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = d.task_id)`,
+  },
+  {
     name: "org_id project_members from projects",
     sql: `UPDATE project_members t SET org_id = p.org_id FROM projects p WHERE t.project_id = p.id AND t.org_id IS NULL AND p.org_id IS NOT NULL`,
   },
@@ -795,6 +820,96 @@ function entriesOf(
   return out;
 }
 
+function containerIds(key: string): Set<string> {
+  const spec = SPEC_BY_KEY.get(key);
+  const c = persistGlobal().containers.get(key);
+  if (!spec || !c) return new Set();
+  return new Set(entriesOf(c, spec).map(([id]) => id));
+}
+
+/** Remove a row from a persisted container (array/map). No-op if missing. */
+function dropContainerRow(key: string, id: string): boolean {
+  const spec = SPEC_BY_KEY.get(key);
+  const c = persistGlobal().containers.get(key);
+  if (!spec || !c) return false;
+  if (c.kind === "array") {
+    const idx = c.value.findIndex((r) => String(r?.[spec.pk]) === id);
+    if (idx < 0) return false;
+    c.value.splice(idx, 1);
+    return true;
+  }
+  if (c.kind === "map") {
+    if (!c.value.has(id)) return false;
+    c.value.delete(id);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Drop RAM child rows whose task_id is not in the live tasks container.
+ * Returns how many rows were removed. When tasks are SQL-evicted, returns -1
+ * (caller must not flush task children — parents are not in RAM to validate).
+ */
+export function pruneOrphanTaskChildren(): number {
+  const g = persistGlobal();
+  if (g.sotEvicted.has("tasks") || !shouldDiffCollection("tasks")) return -1;
+  const taskIds = containerIds("tasks");
+  let dropped = 0;
+  for (const key of TASK_CHILD_KEYS) {
+    const spec = SPEC_BY_KEY.get(key);
+    const c = g.containers.get(key);
+    if (!spec || !c || c.kind !== "array") continue;
+    const before = c.value.length;
+    // Keep rows with no task_id (should not happen) out of this sweep.
+    const kept = c.value.filter((row) => {
+      const tid = row.task_id;
+      if (tid === undefined || tid === null || tid === "") return true;
+      return taskIds.has(String(tid));
+    });
+    if (kept.length === before) continue;
+    c.value.splice(0, c.value.length, ...kept);
+    const removed = before - kept.length;
+    dropped += removed;
+    // Drop synced entries for removed ids so we do not emit SQL deletes for
+    // rows that never landed (or were already cascade-removed with the task).
+    const synced = syncState().synced.get(key);
+    if (synced) {
+      const keepIds = new Set(kept.map((r) => String(r[spec.pk])));
+      for (const id of [...synced.keys()]) {
+        if (!keepIds.has(id)) synced.delete(id);
+      }
+    }
+    for (const failKey of [...syncState().failures.keys()]) {
+      if (failKey.startsWith(`${key}:`)) syncState().failures.delete(failKey);
+    }
+  }
+  if (dropped > 0) {
+    console.warn(
+      `[persistence] pruned ${dropped} orphan task-child row(s) (missing parent task in RAM)`
+    );
+  }
+  return dropped;
+}
+
+/**
+ * FK poison pill: drop the upsert from RAM and clear failure tracking so the
+ * 750ms flush timer does not retry forever.
+ */
+function quarantineFkPoison(op: Op, msg: string): boolean {
+  if (op.kind !== "upsert") return false;
+  if (!FK_POISON_RE.test(msg)) return false;
+  dropContainerRow(op.spec.key, op.id);
+  const st = syncState();
+  const map = st.synced.get(op.spec.key);
+  map?.delete(op.id);
+  st.failures.delete(`${op.spec.key}:${op.id}`);
+  console.warn(
+    `[persistence] quarantined FK poison ${op.spec.key}:${op.id} — ${msg}`
+  );
+  return true;
+}
+
 function changedFields(before: Row, after: Row) {
   const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
   const out: string[] = [];
@@ -1228,6 +1343,8 @@ function computeOps() {
   const limitToTouched = touched.size > 0 && !st.diffAll;
   const idleSkip =
     !limitToTouched && !st.diffAll && g.initialized.size > 0;
+  const tasksEvicted =
+    g.sotEvicted.has("tasks") || !shouldDiffCollection("tasks");
   const order = ENTITY_SPECS.map((s) => s.key);
   const containers = Array.from(g.containers.values()).sort(
     (a, b) => order.indexOf(a.key) - order.indexOf(b.key)
@@ -1237,6 +1354,12 @@ function computeOps() {
     const spec = SPEC_BY_KEY.get(c.key);
     if (!spec) continue;
     if (!shouldDiffCollection(c.key)) continue;
+    // Never flush task children while parent tasks SoT is evicted — upserts
+    // would FK-fail and poison the retry loop.
+    if (tasksEvicted && TASK_CHILD_KEYS.has(c.key)) {
+      g.touched.delete(c.key);
+      continue;
+    }
     if (limitToTouched && !touched.has(c.key) && g.initialized.has(c.key)) {
       continue;
     }
@@ -1324,6 +1447,8 @@ async function runSync(actor: RequestActor | null) {
   if (!db) return;
   const g = persistGlobal();
   const touchedSnapshot = [...g.touched];
+  // Drop RAM orphans before diffing so FK poison never enters the batch.
+  pruneOrphanTaskChildren();
   const { ops, seeded } = computeOps();
   const annotations = g.pendingAudit.splice(0, g.pendingAudit.length);
   if (!ops.length && !annotations.length && !seeded.length) {
@@ -1363,26 +1488,39 @@ async function runSync(actor: RequestActor | null) {
       "[persistence] batch write failed, retrying row by row:",
       (err as Error).message
     );
-    const okIds = new Set<string>();
+    const resolvedIds = new Set<string>();
+    const writtenIds = new Set<string>();
+    let quarantined = 0;
     for (const op of ops) {
       try {
         await db.transaction(async (tx) => applyOp(tx, op), {
           orgId: actor?.org_id,
         });
         markSynced(op);
-        okIds.add(op.id);
+        resolvedIds.add(op.id);
+        writtenIds.add(op.id);
         st.failures.delete(`${op.spec.key}:${op.id}`);
       } catch (rowErr) {
         const k = `${op.spec.key}:${op.id}`;
         const msg = (rowErr as Error).message;
+        if (quarantineFkPoison(op, msg)) {
+          quarantined += 1;
+          resolvedIds.add(op.id); // resolved — do not keep dirty for this id
+          continue;
+        }
         if (st.failures.get(k) !== msg) {
           console.error(`[persistence] ${op.kind} ${k} failed:`, msg);
           st.failures.set(k, msg);
         }
       }
     }
+    if (quarantined > 0) {
+      console.warn(
+        `[persistence] quarantined ${quarantined} FK poison row(s) after batch failure`
+      );
+    }
     const failedKeys = new Set(
-      ops.filter((o) => !okIds.has(o.id)).map((o) => o.spec.key)
+      ops.filter((o) => !resolvedIds.has(o.id)).map((o) => o.spec.key)
     );
     try {
       await markInitialized(
@@ -1390,7 +1528,7 @@ async function runSync(actor: RequestActor | null) {
         seeded.filter((k) => !failedKeys.has(k))
       );
       const keep = audit.filter(
-        (r) => r.source !== "change" || okIds.has(r.entity_id ?? "")
+        (r) => r.source !== "change" || writtenIds.has(r.entity_id ?? "")
       );
       st.lastHash = await db.transaction(
         (tx) => insertAudit(tx, keep, st.lastHash),
@@ -1403,12 +1541,29 @@ async function runSync(actor: RequestActor | null) {
       );
       g.pendingAudit.unshift(...annotations);
     }
-    st.dirtySince = Date.now();
-    const okOps = ops.filter((o) => okIds.has(o.id));
-    clearFlushedTouched(okOps.map((o) => o.spec.key));
-    if (liveOpsShouldNotify(okOps, st.publishLive)) {
-      await publishLiveFromOps(okOps, actor?.actor_id ?? null).catch((pubErr) =>
-        console.warn("[live] publish failed:", (pubErr as Error).message)
+    const stillFailing = ops.some((o) => !resolvedIds.has(o.id));
+    if (stillFailing) st.dirtySince = Date.now();
+    else if (!g.touched.size && !g.pendingAudit.length) {
+      st.dirtySince = null;
+      st.diffAll = false;
+    }
+    const writtenOps = ops.filter((o) => writtenIds.has(o.id));
+    clearFlushedTouched([
+      ...writtenOps.map((o) => o.spec.key),
+      ...ops
+        .filter((o) => resolvedIds.has(o.id) && !writtenIds.has(o.id))
+        .map((o) => o.spec.key),
+    ]);
+    // Re-clear child touches resolved by quarantine.
+    for (const key of TASK_CHILD_KEYS) {
+      if (![...st.failures.keys()].some((k) => k.startsWith(`${key}:`))) {
+        g.touched.delete(key);
+      }
+    }
+    if (liveOpsShouldNotify(writtenOps, st.publishLive)) {
+      await publishLiveFromOps(writtenOps, actor?.actor_id ?? null).catch(
+        (pubErr) =>
+          console.warn("[live] publish failed:", (pubErr as Error).message)
       );
     }
   }
@@ -1498,6 +1653,10 @@ export const SQL_SOT_KEYS = new Set([
   "task_dependencies",
   "task_checklist_items",
   "task_comments",
+  // Must hydrate/evict with tasks — orphan events left in RAM while tasks
+  // were SQL-SoT-only caused infinite FK retry storms on flush.
+  "task_status_events",
+  "task_date_changes",
   "purchase_requests",
   "purchase_request_items",
   "purchase_orders",
@@ -1535,6 +1694,17 @@ export const SQL_SOT_KEYS = new Set([
   "master_schedule_members",
   "master_interface_links",
 ]);
+
+/** Child collections that require a parent row in `tasks` (FK task_id). */
+export const TASK_CHILD_KEYS = new Set([
+  "task_status_events",
+  "task_date_changes",
+  "task_comments",
+  "task_checklist_items",
+  "task_dependencies",
+]);
+
+const FK_POISON_RE = /foreign key constraint|violates foreign key/i;
 
 /** Auth maps that `getSession` / login read before a page hydrates SoT. */
 export const SQL_SOT_RESIDENT_KEYS = new Set(["users", "user_sessions"]);

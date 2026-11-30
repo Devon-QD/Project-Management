@@ -218,10 +218,10 @@ type HoverTarget =
 type Hover = HoverTarget & { x: number; y: number };
 
 const ROW_H = 36;
-const LEFT_MIN_W = 712;
+const LEFT_MIN_W = 740;
 const PROC_GROUP = "__procurement";
 const EMPTY_MASTER_GROUPS: GanttMemberGroup[] = [];
-const LEFT_COLS = "minmax(200px,1fr) 88px 72px 44px 34px 70px 70px 44px";
+const LEFT_COLS = "minmax(200px,1fr) 88px 100px 44px 34px 70px 70px 44px";
 
 const TONE_FILL: Record<BarTone, string> = {
   done: "bg-health-on-track",
@@ -1751,12 +1751,12 @@ function GanttViewInner({
           <span className="text-muted-foreground capitalize">
             {line.pkg.status}
           </span>
-          <div className="pr-2">
+          <div className="min-w-0 overflow-hidden pr-2">
             <ProgressFill
               value={line.pct}
               layout="inline"
+              compact
               label={`${line.pkg.title} progress`}
-              className="gap-1"
             />
           </div>
           <span className="text-muted-foreground">{line.pkg.method}</span>
@@ -1791,12 +1791,12 @@ function GanttViewInner({
           <span className="text-muted-foreground capitalize">
             {line.phase.status.replace("_", " ")}
           </span>
-          <div className="pr-2">
+          <div className="min-w-0 overflow-hidden pr-2">
             <ProgressFill
               value={line.phase.pct}
               layout="inline"
+              compact
               label={`${line.phase.name} progress`}
-              className="gap-1"
             />
           </div>
           <span />
@@ -1892,7 +1892,7 @@ function GanttViewInner({
           )}
           {isAtRisk(t) ? <AtRiskBadge compact className="px-1 text-[10px]" /> : null}
         </span>
-        <div className="pr-2" data-testid={`gantt-pct-${t.id}`}>
+        <div className="min-w-0 overflow-hidden pr-2" data-testid={`gantt-pct-${t.id}`}>
           {t.status === "na" ? (
             <span className="text-muted-foreground text-[11px]">N/A</span>
           ) : (
@@ -1900,8 +1900,8 @@ function GanttViewInner({
               value={row.progress}
               tone={TONE_PROGRESS[tone]}
               layout="inline"
+              compact
               label={`${t.title} progress`}
-              className="gap-1"
             />
           )}
         </div>

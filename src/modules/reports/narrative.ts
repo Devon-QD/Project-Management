@@ -64,6 +64,24 @@ export function generateNarrative(d: ProjectReportData): string {
       sched.push(
         `${plural(d.schedule.lookahead.length, "task")} in the next three weeks`
       );
+    if (d.schedule.completedInPeriod?.length)
+      sched.push(
+        `${plural(d.schedule.completedInPeriod.length, "task")} completed or closed in the period`
+      );
+    if (d.schedule.peopleWorkload?.length) {
+      const over = d.schedule.peopleWorkload.filter((p) => p.band === "over");
+      sched.push(
+        over.length
+          ? `people workload: ${plural(over.length, "person", "people")} over capacity`
+          : `people workload tracked for ${plural(d.schedule.peopleWorkload.length, "person", "people")}`
+      );
+    }
+    if (d.schedule.finishBand) {
+      const fb = d.schedule.finishBand;
+      sched.push(
+        `throughput finish band P50 ≈ ${fb.p50Weeks} week${fb.p50Weeks === 1 ? "" : "s"} (${formatIsoDate(fb.p50Date)}), P85 ≈ ${fb.p85Weeks} week${fb.p85Weeks === 1 ? "" : "s"} (${formatIsoDate(fb.p85Date)}) for ${plural(fb.remaining, "remaining task")}`
+      );
+    }
     if (d.schedule.interfaces?.length)
       sched.push(
         `${plural(d.schedule.interfaces.length, "interface link")} on a master (${d.schedule.interfaces

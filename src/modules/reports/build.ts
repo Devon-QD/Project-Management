@@ -66,22 +66,41 @@ import {
 } from "@/modules/schedule/master-store";
 import { resourceOverallocation } from "@/lib/schedule/overallocation";
 import {
+  getCalendar,
   listAssignments,
+  listCalendars,
   listResources,
   taskWorkCalendar,
+  workCalendarOf,
 } from "@/modules/schedule/import/store";
 import {
   getDraftScenario,
   overlayForScenario,
 } from "@/modules/schedule/scenario-store";
+import { buildProjectInsights } from "@/modules/insights/build";
 import { isAtRisk } from "@/modules/tasks/at-risk";
 import { varianceDays } from "@/modules/tasks/overdue";
-import { getTask, listTasks, type Task } from "@/modules/tasks/store";
+import {
+  getTask,
+  listProjectStatusEvents,
+  listTasks,
+  type Task,
+  type TaskStatusEvent,
+} from "@/modules/tasks/store";
+import {
+  aggregateWorkload,
+  buildWorkloadPeople,
+  DEFAULT_HOURS_PER_DAY,
+  type WorkloadTaskInput,
+} from "@/modules/tasks/workload";
 import type {
+  CompletedInPeriodSnap,
   ContractReportSnap,
+  FinishBandSnap,
   ProjectReportData,
   StatusCount,
   TaskSnap,
+  WorkloadPersonSnap,
 } from "@/modules/reports/types";
 import {
   addCalendarDays,
@@ -170,6 +189,154 @@ function inPeriod(date: string | null | undefined, from: string, to: string) {
   if (!date) return false;
   const d = date.slice(0, 10);
   return d >= from && d <= to;
+}
+
+/** Done / cancelled completion calendar date from live fields (not copied rows). */
+export function taskCompletedOn(
+  task: Pick<Task, "id" | "status" | "actual_finish" | "updated_at">,
+  events: TaskStatusEvent[]
+): string | null {
+  if (task.status !== "done" && task.status !== "cancelled") return null;
+  if (task.actual_finish) return task.actual_finish.slice(0, 10);
+  let last: string | null = null;
+  for (const e of events) {
+    if (e.task_id !== task.id) continue;
+    if (e.to_status !== task.status) continue;
+    last = e.changed_at.slice(0, 10);
+  }
+  if (last) return last;
+  return task.updated_at.slice(0, 10);
+}
+
+function peopleWorkloadForPeriod(input: {
+  projectId: string;
+  orgId: string;
+  tasks: Task[];
+  members: { user_id: string; user_name: string }[];
+  from: string;
+  to: string;
+}): WorkloadPersonSnap[] {
+  const users = listLocalUsers().filter((u) => u.org_id === input.orgId);
+  const capacities = new Map<string, number | null | undefined>();
+  for (const u of users) {
+    capacities.set(u.id, u.weekly_capacity_hours ?? null);
+  }
+  const workloadTasks: WorkloadTaskInput[] = input.tasks
+    .filter((t) => !t.deleted_at)
+    .map((t) => ({
+      id: t.id,
+      title: t.title,
+      assignee_id: t.assignee_id,
+      assignee_name: t.assignee_name,
+      start_date: t.start_date,
+      end_date: t.end_date,
+      estimate_hours: t.estimate_hours ?? null,
+      status: t.status,
+      calendar_id: t.calendar_id ?? null,
+      wbs_code: t.wbs_code ?? null,
+      at_risk: t.at_risk ?? null,
+    }));
+  const people = buildWorkloadPeople(input.members, workloadTasks, capacities);
+  const calendars = listCalendars(input.projectId);
+  const projectCal =
+    calendars.find((c) => c.is_project_calendar) ?? calendars[0] ?? null;
+  const defaultHpd = projectCal?.hours_per_day ?? DEFAULT_HOURS_PER_DAY;
+  const capacityCalendar = projectCal ? workCalendarOf(projectCal) : null;
+  const matrix = aggregateWorkload({
+    tasks: workloadTasks,
+    people,
+    periods: [
+      {
+        id: "report",
+        label: "Report period",
+        start: input.from,
+        end: input.to,
+      },
+    ],
+    hoursPerDayFor: (task) => {
+      if (task.calendar_id) {
+        const row = getCalendar(task.calendar_id);
+        if (row) return row.hours_per_day || DEFAULT_HOURS_PER_DAY;
+      }
+      return defaultHpd;
+    },
+    calendarFor: (task) =>
+      taskWorkCalendar(input.projectId, task.calendar_id),
+    capacityCalendar,
+  });
+  const periodId = "report";
+  const rows: WorkloadPersonSnap[] = [];
+  for (const person of matrix.people) {
+    const cell = matrix.byKey.get(`${person.id}::${periodId}`);
+    if (!cell || cell.loadHours <= 0) continue;
+    rows.push({
+      personName: person.name,
+      loadHours: cell.loadHours,
+      capacityHours: cell.capacityHours,
+      pct: cell.pct,
+      band: cell.band,
+      taskCount: cell.tasks.length,
+    });
+  }
+  rows.sort(
+    (a, b) =>
+      (b.pct ?? 0) - (a.pct ?? 0) ||
+      b.loadHours - a.loadHours ||
+      a.personName.localeCompare(b.personName)
+  );
+  return rows;
+}
+
+function completedInPeriodRows(
+  tasks: Task[],
+  events: TaskStatusEvent[],
+  from: string,
+  to: string,
+  asOfDay: number,
+  critical: Set<string>
+): CompletedInPeriodSnap[] {
+  const live = tasks.filter((t) => !t.deleted_at);
+  const parents = new Set(
+    live.map((t) => t.parent_id).filter((id): id is string => Boolean(id))
+  );
+  const rows: CompletedInPeriodSnap[] = [];
+  for (const t of live) {
+    if (parents.has(t.id)) continue;
+    if (t.status !== "done" && t.status !== "cancelled") continue;
+    const completedOn = taskCompletedOn(t, events);
+    if (!completedOn || !inPeriod(completedOn, from, to)) continue;
+    rows.push({ ...snap(t, asOfDay, critical), completedOn });
+  }
+  rows.sort(
+    (a, b) =>
+      a.completedOn.localeCompare(b.completedOn) ||
+      a.title.localeCompare(b.title)
+  );
+  return rows;
+}
+
+function finishBandSnap(
+  projectId: string,
+  asOf: string,
+  tasks: Task[],
+  events: TaskStatusEvent[]
+): FinishBandSnap | null {
+  const insights = buildProjectInsights(projectId, {
+    asOf,
+    tasks,
+    events,
+  });
+  if (!insights.historyOk || !insights.monteCarlo || insights.remaining <= 0) {
+    return null;
+  }
+  const mc = insights.monteCarlo;
+  return {
+    remaining: insights.remaining,
+    p50Weeks: mc.percentiles.p50,
+    p85Weeks: mc.percentiles.p85,
+    p50Date: mc.finishDates.p50,
+    p85Date: mc.finishDates.p85,
+  };
 }
 
 /** Only render photos whose URL is safe and resolvable; others show a tile. */
@@ -346,6 +513,25 @@ export function buildProjectReport(input: {
       b.start_date ?? b.end_date ?? ""
     )
   );
+
+  const statusEvents = listProjectStatusEvents(pid);
+  const peopleWorkload = peopleWorkloadForPeriod({
+    projectId: pid,
+    orgId: project.org_id,
+    tasks,
+    members,
+    from,
+    to,
+  });
+  const completedInPeriod = completedInPeriodRows(
+    tasks,
+    statusEvents,
+    from,
+    to,
+    asOfDay,
+    critical
+  );
+  const finishBand = finishBandSnap(pid, asOf, tasks, statusEvents);
 
   // ---- cost ----
   const pvCurve = curve.map((p) => ({
@@ -758,6 +944,11 @@ export function buildProjectReport(input: {
         units: c.units,
         maxUnits: c.maxUnits,
       })),
+      peopleWorkload: peopleWorkload.length ? peopleWorkload : undefined,
+      completedInPeriod: completedInPeriod.length
+        ? completedInPeriod
+        : undefined,
+      finishBand,
       whatIf: (() => {
         const draft = getDraftScenario({
           org_id: project.org_id,

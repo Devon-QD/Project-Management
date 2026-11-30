@@ -5,17 +5,13 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useMemo,
   useState,
-  useTransition,
   type Dispatch,
   type SetStateAction,
 } from "react";
 
 import { Can } from "@/components/can";
 import { ProgressFill } from "@/components/progress-fill";
-import { ConfirmDialog } from "@/components/confirm-dialog";
-import { LineItemMenu } from "@/components/line-item-menu";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { roleHasPermission } from "@/lib/permissions/matrix";
 import { canEditTaskAs } from "@/lib/permissions/ui-scope";
 import { useProjectAcl } from "@/modules/projects/project-acl-context";
 import { cn } from "@/lib/utils";
@@ -42,7 +38,6 @@ import {
   TaskUndoProvider,
   applyTaskUndoResult,
 } from "@/modules/tasks/task-undo";
-import { deleteTaskAction } from "@/modules/tasks/actions";
 import { orderTasksTree, type Task } from "@/modules/tasks/store";
 import { useLiveTaskList } from "@/modules/tasks/use-live-task-list";
 
@@ -113,12 +108,7 @@ function TaskTableInner({
   const [editingDates, setEditingDates] = useState<string | null>(null);
   const [editingDeps, setEditingDeps] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [confirmId, setConfirmId] = useState<string | null>(null);
-  const [blockReason, setBlockReason] = useState<string | null>(null);
-  const [pending, start] = useTransition();
   const { canWrite } = useProjectAcl();
-  const canDeleteTasks = canWrite && roleHasPermission(role, "tasks.delete");
-  const confirmTask = tasks.find((t) => t.id === confirmId) ?? null;
 
   const filter = parseDueFilter(searchParams.get("due"));
   const sort = (SORTS.find((s) => s.key === searchParams.get("sort"))?.key ??
@@ -260,28 +250,37 @@ function TaskTableInner({
       ) : null}
       {message ? <p className="text-sm">{message}</p> : null}
       <div className="overflow-x-auto">
-        <table className="w-full text-left text-sm">
+        <table className="w-full table-fixed text-left text-sm">
+          <colgroup>
+            <col className="w-[4.5rem]" />
+            <col />
+            <col className="w-[7.5rem]" />
+            <col className="w-[11rem]" />
+            <col className="w-[11rem]" />
+            <col className="w-[12rem]" />
+            <col className="w-[6.5rem]" />
+            <col className="w-[3.5rem]" />
+            <col className="w-[7rem]" />
+            <col className="w-[8.5rem]" />
+          </colgroup>
           <thead>
             <tr className="border-b">
-              <th className="py-2 pr-3">WBS</th>
-              <th className="py-2 pr-3">Task</th>
-              <th className="py-2 pr-3">Status</th>
-              <th className="py-2 pr-3">Due state</th>
-              <th className="py-2 pr-3">Dates</th>
-              <th className="py-2 pr-3">Predecessors</th>
-              <th className="py-2 pr-3">Baseline due</th>
-              <th className="py-2 pr-3">Var.</th>
-              <th className="py-2 pr-3">Ball in court</th>
-              <th className="py-2 pr-3">%</th>
-              <th className="py-2 pr-3">
-                <span className="sr-only">Actions</span>
-              </th>
+              <th className="py-3 pr-3">WBS</th>
+              <th className="py-3 pr-3">Task</th>
+              <th className="py-3 pr-3">Status</th>
+              <th className="py-3 pr-3">Due state</th>
+              <th className="py-3 pr-3">Dates</th>
+              <th className="py-3 pr-3">Predecessors</th>
+              <th className="py-3 pr-3">Baseline due</th>
+              <th className="py-3 pr-3">Var.</th>
+              <th className="py-3 pr-3">Ball in court</th>
+              <th className="py-3 pr-4 whitespace-nowrap">%</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={11} className="text-muted-foreground py-4">
+                <td colSpan={10} className="text-muted-foreground py-4">
                   {tasks.length === 0
                     ? "No tasks yet. Use “New task” to add the first one."
                     : "No tasks match this filter."}
@@ -293,37 +292,42 @@ function TaskTableInner({
                 key={t.id}
                 data-due-state={due.state}
                 data-at-risk={isAtRisk(t) ? "1" : undefined}
-                className={cn("border-b align-top", dueRowClass(due))}
+                className={cn("border-b align-middle", dueRowClass(due))}
               >
                 <td
-                  className="text-muted-foreground py-2 pr-3 font-mono text-xs"
+                  className="text-muted-foreground py-3 pr-3 font-mono text-xs"
                   data-wbs={t.wbs_code ?? ""}
                 >
                   {t.wbs_code || "—"}
                 </td>
                 <td
                   className={cn(
-                    "py-2 pr-3",
+                    "py-3 pr-3",
                     due.state !== "none" && due.state !== "due_soon" && "border-l-destructive border-l-4 pl-2"
                   )}
                   style={depth ? { paddingLeft: depth * 16 } : undefined}
                 >
-                  <Link href={taskHref(t.id)} scroll={false} className="hover:underline">
+                  <Link
+                    href={taskHref(t.id)}
+                    scroll={false}
+                    className="hover:underline line-clamp-2 break-words"
+                    title={t.title}
+                  >
                     {depth > 0 ? "↳ " : ""}
                     {t.title}
                   </Link>
                 </td>
-                <td className="py-2 pr-3">
+                <td className="py-3 pr-3">
                   <span className="inline-flex flex-wrap items-center gap-1">
                     {t.status}
                     {isAtRisk(t) ? <AtRiskBadge compact /> : null}
                   </span>
                   <WaitingOnText task={t} tasks={tasks} today={today} className="block max-w-48" />
                 </td>
-                <td className="py-2 pr-3">
+                <td className="py-3 pr-3">
                   <DueBadge info={due} />
                 </td>
-                <td className="py-2 pr-3 text-xs">
+                <td className="py-3 pr-3 text-xs">
                   {editingDates === t.id ? (
                     <TaskDateEditor
                       task={t}
@@ -357,7 +361,7 @@ function TaskTableInner({
                     </span>
                   )}
                 </td>
-                <td className="py-2 pr-3 text-xs">
+                <td className="py-3 pr-3 text-xs">
                   {editingDeps === t.id ? (
                     <div className="grid gap-1">
                       <DependenciesEditor
@@ -381,19 +385,27 @@ function TaskTableInner({
                       </button>
                     </div>
                   ) : (
-                    <span className="inline-flex flex-wrap items-center gap-x-2">
+                    <span className="flex max-w-full flex-col gap-0.5">
                       {(t.dependencies ?? []).length
-                        ? t.dependencies.map((d) => (
-                            <span key={d.depends_on_task_id} className="whitespace-nowrap">
-                              {tasks.find((x) => x.id === d.depends_on_task_id)?.title ?? "?"}{" "}
-                              <span className="text-muted-foreground">{formatLink(d)}</span>
-                            </span>
-                          ))
+                        ? t.dependencies.map((d) => {
+                            const title =
+                              tasks.find((x) => x.id === d.depends_on_task_id)?.title ?? "?";
+                            return (
+                              <span
+                                key={d.depends_on_task_id}
+                                className="truncate"
+                                title={`${title} ${formatLink(d)}`}
+                              >
+                                {title}{" "}
+                                <span className="text-muted-foreground">{formatLink(d)}</span>
+                              </span>
+                            );
+                          })
                         : <span className="text-muted-foreground">—</span>}
                       {canWrite && canEditTaskAs(role, actorId, t) ? (
                         <button
                           type="button"
-                          className="text-muted-foreground hover:text-foreground underline"
+                          className="text-muted-foreground hover:text-foreground w-fit underline"
                           onClick={() => setEditingDeps(t.id)}
                         >
                           Edit
@@ -402,19 +414,24 @@ function TaskTableInner({
                     </span>
                   )}
                 </td>
-                <td className="py-2 pr-3 text-xs whitespace-nowrap">
+                <td className="py-3 pr-3 text-xs whitespace-nowrap">
                   {t.baseline_due ?? "—"}
                 </td>
-                <td className="py-2 pr-3 text-xs">
+                <td className="py-3 pr-3 text-xs">
                   <VarianceText days={variance} />
                 </td>
-                <td className="py-2 pr-3 text-xs">
-                  <BallInCourtText task={t} />
+                <td className="max-w-0 py-3 pr-3 text-xs">
+                  <div className="truncate">
+                    <BallInCourtText task={t} />
+                  </div>
                 </td>
-                <td className="py-2 pr-3 min-w-28">
+                <td className="py-3 pr-4 whitespace-nowrap">
                   <ProgressFill
                     value={t.progress}
                     layout="inline"
+                    breathe={
+                      due.state === "overdue" || due.state === "seriously_overdue"
+                    }
                     label={
                       t.qty_planned && t.qty_planned > 0
                         ? `${t.qty_measured ?? 0}/${t.qty_planned} ${t.qty_unit ?? ""}`.trim()
@@ -422,76 +439,11 @@ function TaskTableInner({
                     }
                   />
                 </td>
-                <td className="py-2 pr-3" data-row-action>
-                  <LineItemMenu
-                    label={t.title}
-                    testId="task-row-menu"
-                    canEdit={canWrite && canEditTaskAs(role, actorId, t)}
-                    onEdit={() => setParam("task", t.id)}
-                    canDelete={canDeleteTasks}
-                    deleteDisabled={pending}
-                    onDelete={() => {
-                      const blocked = tasks.some((x) => x.parent_id === t.id)
-                        ? "Remove subtasks first."
-                        : t.date_locked || t.is_time_bar
-                          ? "Locked or time-bar tasks cannot be deleted."
-                          : t.contract_id || t.auto_generated
-                            ? "Contract-generated tasks cannot be deleted from here."
-                            : null;
-                      if (blocked) setBlockReason(blocked);
-                      else setConfirmId(t.id);
-                    }}
-                  />
-                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <ConfirmDialog
-        open={Boolean(confirmTask)}
-        onOpenChange={(open) => {
-          if (!open) setConfirmId(null);
-        }}
-        title="Delete task?"
-        description={
-          confirmTask
-            ? `“${confirmTask.title}” will be removed from the schedule. This cannot be undone from the UI.`
-            : undefined
-        }
-        confirmLabel={pending ? "Deleting…" : "Delete"}
-        destructive
-        loading={pending}
-        onConfirm={() => {
-          if (!confirmTask) return;
-          const snapshot = confirmTask;
-          start(async () => {
-            const res = await deleteTaskAction({
-              taskId: snapshot.id,
-              version: snapshot.version,
-            });
-            if (!res.ok) {
-              setConfirmId(null);
-              setBlockReason(res.message ?? res.error);
-              return;
-            }
-            setConfirmId(null);
-            setTasks((list) => list.filter((t) => t.id !== snapshot.id));
-            if (selectedId === snapshot.id) setParam("task", null);
-            setMessage(`Deleted ${snapshot.title}`);
-          });
-        }}
-      />
-      <ConfirmDialog
-        open={Boolean(blockReason)}
-        onOpenChange={(open) => {
-          if (!open) setBlockReason(null);
-        }}
-        title="Can't delete"
-        description={blockReason ?? undefined}
-        confirmLabel="OK"
-        onConfirm={() => setBlockReason(null)}
-      />
       {selected ? (
         <TaskDrawer
           key={selected}

@@ -365,6 +365,21 @@ button:not(.pm-sidebar-collapse) {
   animation: procurement-step-saved-flash 4s ease-out forwards;
 }
 
+/* Overdue progress fill — soft breathe (barely noticeable opacity pulse) */
+@keyframes progress-fill-breathe {
+  0%,
+  100% {
+    opacity: 0.78;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.progress-fill-breathe {
+  animation: progress-fill-breathe 3.6s ease-in-out infinite;
+  will-change: opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mention-highlight {
     animation-duration: 0.01s;
@@ -374,5 +389,9 @@ button:not(.pm-sidebar-collapse) {
   .procurement-phase-complete-flash {
     animation-duration: 0.01s;
     animation-delay: 4s;
+  }
+  .progress-fill-breathe {
+    animation: none;
+    opacity: 1;
   }
 }

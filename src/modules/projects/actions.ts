@@ -299,7 +299,7 @@ export async function createProjectAction(formData: FormData) {
     return {
       ok: false as const,
       error:
-        "Project was created but not yet visible in the database. Open Projects and try again.",
+        "Project was saved but peers are still catching up. Open Projects and click it — do not create it again.",
     };
   }
 

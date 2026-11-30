@@ -23,6 +23,13 @@ type ProgressFillProps = {
   /** stack = label above bar (KPI); inline = bar + % in one row (tables / cards). */
   layout?: "stack" | "inline";
   label?: string;
+  /**
+   * Soft opacity breathe on the fill only (overdue rows). Honors
+   * prefers-reduced-motion via globals.
+   */
+  breathe?: boolean;
+  /** Narrow cells (Gantt %): smaller label, fits beside a short bar. */
+  compact?: boolean;
 };
 
 const TONE_CLASS: Record<ProgressFillTone, string> = {
@@ -49,6 +56,8 @@ export function ProgressFill({
   showLabel = true,
   layout = "stack",
   label,
+  breathe = false,
+  compact = false,
 }: ProgressFillProps) {
   const pct = clampPct(value);
   const barName = label ?? `Progress ${pct}%`;
@@ -62,17 +71,24 @@ export function ProgressFill({
       aria-valuemax={100}
     >
       <div
-        className={cn(PROGRESS_FILL_CLASS, TONE_CLASS[tone])}
+        className={cn(
+          PROGRESS_FILL_CLASS,
+          TONE_CLASS[tone],
+          breathe && "progress-fill-breathe"
+        )}
         style={{ width: `${pct}%` }}
       />
     </div>
   );
 
+  // Explicit % after the meter — never rely on flex leftover space.
   const pctLabel = (
     <span
       className={cn(
-        "text-foreground min-w-0 shrink-0 text-right tabular-nums",
-        PROGRESS_LABEL
+        "text-foreground shrink-0 whitespace-nowrap tabular-nums",
+        compact
+          ? "text-[11px] font-bold leading-none"
+          : PROGRESS_LABEL
       )}
     >
       {pct}%
@@ -80,16 +96,20 @@ export function ProgressFill({
   );
 
   if (layout === "inline") {
+    // Stay inside the parent cell — never spill into the next column.
     return (
       <div
         className={cn(
-          "flex max-w-full min-w-0 items-center gap-2.5 overflow-hidden",
+          "flex w-full min-w-0 max-w-full items-center overflow-hidden",
+          compact ? "gap-1" : "gap-2",
           className
         )}
         role="group"
         aria-label={label ?? `Progress ${pct}%`}
       >
-        <div className="min-w-0 flex-1">{bar}</div>
+        <div className={cn("min-w-0 flex-1", compact ? "max-w-[2.75rem]" : "max-w-[3.5rem]")}>
+          {bar}
+        </div>
         {showLabel ? pctLabel : null}
       </div>
     );
@@ -97,10 +117,7 @@ export function ProgressFill({
 
   return (
     <div
-      className={cn(
-        "flex max-w-full min-w-0 flex-col gap-1.5 overflow-hidden",
-        className
-      )}
+      className={cn("flex max-w-full min-w-0 flex-col gap-1.5", className)}
       role="group"
       aria-label={label ?? `Progress ${pct}%`}
     >

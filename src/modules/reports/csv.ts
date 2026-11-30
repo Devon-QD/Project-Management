@@ -21,6 +21,8 @@ export const REPORT_CSV_TABLES = [
   "claims",
   "interfaces",
   "overallocation",
+  "people_workload",
+  "completed_in_period",
   "taking_over",
 ] as const satisfies readonly ReportCsvTable[];
 
@@ -261,6 +263,31 @@ export function reportTableCsv(d: ProjectReportData, table: ReportCsvTable): str
           c.date,
           c.units,
           c.maxUnits,
+        ])
+      );
+    case "people_workload":
+      return toCsv(
+        ["Person", "Load hours", "Capacity hours", "Load %", "Band", "Tasks"],
+        (d.schedule.peopleWorkload ?? []).map((p) => [
+          p.personName,
+          p.loadHours,
+          p.capacityHours ?? "",
+          p.pct ?? "",
+          p.band,
+          p.taskCount,
+        ])
+      );
+    case "completed_in_period":
+      return toCsv(
+        ["WBS", "Task", "Completed on", "Status", "Start", "Finish", "Progress %"],
+        (d.schedule.completedInPeriod ?? []).map((t) => [
+          t.wbs ?? "",
+          t.title,
+          t.completedOn,
+          t.status,
+          t.start,
+          t.end,
+          t.progress,
         ])
       );
     case "taking_over":

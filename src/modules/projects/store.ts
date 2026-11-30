@@ -159,6 +159,15 @@ export function isBlankTemplate(id: string | null | undefined) {
   return id === BLANK_TEMPLATE_ID;
 }
 
+/** Picker hint for Custom / blank — not a real project description. */
+export function isBlankTemplateHintDescription(
+  description: string | null | undefined
+) {
+  const hint = getTemplate(BLANK_TEMPLATE_ID)?.description;
+  if (!hint) return false;
+  return (description ?? "").trim() === hint;
+}
+
 const FIELD_DEFS: CustomFieldDef[] = persistentArray<CustomFieldDef>(
   "custom_field_defs",
   () => [
@@ -309,12 +318,18 @@ export function createProjectFromWizard(input: {
   if (skipSampleQaProjectInsert(code)) {
     throw new SampleQaProjectError(code);
   }
+  // Blank template description is a picker hint ("No preset WBS…"), not a
+  // project description — never copy it onto imports / blank projects.
+  const description =
+    input.description?.trim() ||
+    (template && !isBlankTemplate(template.id) ? template.description : "") ||
+    "";
   const project: Project = {
     id: crypto.randomUUID(),
     org_id: input.org_id,
     code,
     name: input.name.trim(),
-    description: input.description?.trim() || template?.description || "",
+    description,
     status: "active",
     client_company_id: input.client_company_id ?? null,
     template_id: template?.id ?? null,

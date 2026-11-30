@@ -6,7 +6,10 @@ import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { requireSession } from "@/modules/auth/actions";
 import { getProjectWorkspaceAction } from "@/modules/projects/actions";
 import { procurementEnabled } from "@/modules/projects/procurement-module";
-import { isBlankTemplate } from "@/modules/projects/store";
+import {
+  isBlankTemplate,
+  isBlankTemplateHintDescription,
+} from "@/modules/projects/store";
 import { tzDateIso } from "@/lib/schedule/progress";
 import { dueCounts } from "@/modules/tasks/overdue";
 import { OverdueTile } from "@/modules/tasks/overdue-tile";
@@ -26,13 +29,17 @@ export default async function ProjectOverviewPage({ params }: Props) {
   if (!data) notFound();
   const { project, members, fieldDefs } = data;
   const tasks = listTasks(id);
+  // Blank-template picker hint was historically copied onto imports — hide it.
+  const description = isBlankTemplateHintDescription(project.description)
+    ? ""
+    : project.description;
 
   return (
     <PageShell className="grid gap-6 lg:grid-cols-2">
       <section className="space-y-3">
         <h2 className="text-lg font-semibold">Details</h2>
         <p className="text-muted-foreground text-sm">
-          {project.description || "No description."}
+          {description || "No description."}
         </p>
         <dl className="grid gap-2 text-sm">
           <div className="flex justify-between gap-4">
@@ -61,7 +68,9 @@ export default async function ProjectOverviewPage({ params }: Props) {
           <li>
             {tasks.length} task{tasks.length === 1 ? "" : "s"}
             {isBlankTemplate(project.template_id)
-              ? " (custom / blank)"
+              ? tasks.length === 0
+                ? " (no preset WBS — add your own)"
+                : " (imported or custom)"
               : " (from template or added)"}
           </li>
           <li>{members.length} team member(s)</li>

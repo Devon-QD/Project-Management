@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -43,7 +42,6 @@ export function MasterForm({
   initialMembers = [],
   projects,
 }: Props) {
-  const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [name, setName] = useState(initialName);
   const [description, setDescription] = useState(initialDescription);
@@ -79,20 +77,37 @@ export function MasterForm({
     e.preventDefault();
     setError(null);
     startTransition(async () => {
-      const result = masterId
-        ? await updateMasterAction({
-            id: masterId,
-            name,
-            description,
-            members,
-          })
-        : await createMasterAction({ name, description, members });
-      if (!result.ok) {
-        setError(result.error);
-        return;
+      try {
+        const result = masterId
+          ? await updateMasterAction({
+              id: masterId,
+              name,
+              description,
+              members,
+            })
+          : await createMasterAction({ name, description, members });
+        if (!result.ok) {
+          if (
+            "openMastersList" in result &&
+            result.openMastersList &&
+            result.master?.id
+          ) {
+            window.location.assign(`/masters/${result.master.id}`);
+            return;
+          }
+          setError(result.error);
+          return;
+        }
+        // Hard nav — soft router.push can 404 on another of the 8 workers.
+        window.location.assign(`/masters/${result.master.id}`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setError(
+          /Failed to find Server Action|older or newer deployment/i.test(msg)
+            ? "The app was updated. Hard-refresh this page (Ctrl+Shift+R), then save again."
+            : msg || "Could not save master."
+        );
       }
-      router.push(`/masters/${result.master.id}`);
-      router.refresh();
     });
   }
 

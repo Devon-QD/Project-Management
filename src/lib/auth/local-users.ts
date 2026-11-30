@@ -1,6 +1,6 @@
 import { hashPassword } from "@/lib/auth/password";
 import { DEMO_ORG_ID } from "@/lib/permissions";
-import { persistentMap, touch } from "@/lib/persistence/state";
+import { allowDemoSeed, persistentMap, touch } from "@/lib/persistence/state";
 import {
   collectRoleIds,
   collectRoleNames,
@@ -77,11 +77,15 @@ export { hashPassword };
  * Local users when AUTH_MODE=local (no Docker/Supabase).
  * Seeded accounts keep their existing hashes; the login page does not print them.
  * d3serv@outlook.com uses Password1 (QA only — not shown in the UI).
+ *
+ * Sample / QA accounts are inserted only on a first-empty database (same gate
+ * as CHAG-01). Live Postgres must never re-create @pm-tu.local demo users.
  */
 export const DEFAULT_LOCAL_PASSWORD = "Password123!";
 const PASS = hashPassword(DEFAULT_LOCAL_PASSWORD);
 const PASS_D3SERV = hashPassword("Password1");
 
+/** Fixed UUIDs for first-empty / unit / e2e seeds — not for live office DBs. */
 export const LOCAL_USERS: LocalUser[] = [
   withRoles({
     id: "00000000-0000-4000-8000-000000000101",
@@ -155,18 +159,30 @@ export const LOCAL_USERS: LocalUser[] = [
   }),
 ];
 
+function seedLocalUsersMap(): Map<string, LocalUser> {
+  // Evaluated at init()/applyStoredInit time — live mode stays empty.
+  if (!allowDemoSeed()) return new Map();
+  return new Map(LOCAL_USERS.map((u) => [u.email.toLowerCase(), { ...u }]));
+}
+
 /** DB-backed `users` table (keyed by lower-cased email in memory). */
 const runtimeUsers = persistentMap<LocalUser>(
   "users",
-  () => new Map(LOCAL_USERS.map((u) => [u.email.toLowerCase(), { ...u }])),
+  seedLocalUsersMap,
   (u) => u.email.toLowerCase()
 );
 
-// Seed accounts added to LOCAL_USERS later are inserted; existing rows win.
-for (const u of LOCAL_USERS) {
-  const key = u.email.toLowerCase();
-  if (!runtimeUsers.has(key) && !Array.from(runtimeUsers.values()).some((x) => x.id === u.id)) {
-    runtimeUsers.set(key, { ...u });
+// First-empty / tests only: fill any LOCAL_USERS rows still missing after init.
+// Never run on a live DB — that re-created Anya/Sara/Vince after deletes.
+if (allowDemoSeed()) {
+  for (const u of LOCAL_USERS) {
+    const key = u.email.toLowerCase();
+    if (
+      !runtimeUsers.has(key) &&
+      !Array.from(runtimeUsers.values()).some((x) => x.id === u.id)
+    ) {
+      runtimeUsers.set(key, { ...u });
+    }
   }
 }
 

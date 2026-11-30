@@ -42,6 +42,8 @@ export type ReportCsvTable =
   | "claims"
   | "interfaces"
   | "overallocation"
+  | "people_workload"
+  | "completed_in_period"
   | "taking_over";
 
 export type CoverageRow = {
@@ -179,6 +181,9 @@ export const REPORT_COVERAGE: CoverageRow[] = [
       d.schedule.gantt.rows.length > 0 ||
       (d.schedule.interfaces?.length ?? 0) > 0 ||
       (d.schedule.overallocation?.length ?? 0) > 0 ||
+      (d.schedule.peopleWorkload?.length ?? 0) > 0 ||
+      (d.schedule.completedInPeriod?.length ?? 0) > 0 ||
+      Boolean(d.schedule.finishBand) ||
       Boolean(d.schedule.whatIf?.count),
   },
   {
@@ -277,6 +282,16 @@ export const EXTRA_CSV: { csv: ReportCsvTable; csvLabel: string; relevant: (d: P
     csv: "overallocation",
     csvLabel: "Resource overallocation",
     relevant: (d) => (d.schedule.overallocation?.length ?? 0) > 0,
+  },
+  {
+    csv: "people_workload",
+    csvLabel: "People workload",
+    relevant: (d) => (d.schedule.peopleWorkload?.length ?? 0) > 0,
+  },
+  {
+    csv: "completed_in_period",
+    csvLabel: "Completed / closed in period",
+    relevant: (d) => (d.schedule.completedInPeriod?.length ?? 0) > 0,
   },
 ];
 

@@ -339,9 +339,47 @@ export function ScheduleImportBar({
     setOpen(true);
     beginLoad(needsConvert ? "convert" : "parse", true);
     start(async () => {
-      const res = await previewScheduleImportAction(fd);
-      if (cancelledRef.current) return;
-      if (!res.ok) {
+      try {
+        const res = await previewScheduleImportAction(fd);
+        if (cancelledRef.current) return;
+        if (!res.ok) {
+          setLoad({
+            open: false,
+            phase: "parse",
+            pct: 0,
+            status: "",
+            canCancel: true,
+          });
+          setError(res.error);
+          setPreview(null);
+          return;
+        }
+        const n = res.preview.tasks.length;
+        setLoad({
+          open: true,
+          phase: "preview",
+          pct: 96,
+          status: `Parsed ${n} of ${n} tasks`,
+          canCancel: true,
+        });
+        setError(null);
+        setPreview(res.preview);
+        previewRef.current = res.preview;
+        const detected = res.preview.csvRemap ?? {};
+        csvRemapRef.current = detected;
+        setCsvRemap(detected);
+        setStep(1);
+        await new Promise((r) => setTimeout(r, 280));
+        if (cancelledRef.current) return;
+        setLoad({
+          open: false,
+          phase: "preview",
+          pct: 100,
+          status: `Parsed ${n} of ${n} tasks`,
+          canCancel: true,
+        });
+      } catch (err) {
+        if (cancelledRef.current) return;
         setLoad({
           open: false,
           phase: "parse",
@@ -349,34 +387,14 @@ export function ScheduleImportBar({
           status: "",
           canCancel: true,
         });
-        setError(res.error);
         setPreview(null);
-        return;
+        const msg = err instanceof Error ? err.message : String(err);
+        setError(
+          /Failed to find Server Action|older or newer deployment/i.test(msg)
+            ? "The app was updated. Hard-refresh this page (Ctrl+Shift+R), then choose the file again."
+            : msg || "Import preview failed."
+        );
       }
-      const n = res.preview.tasks.length;
-      setLoad({
-        open: true,
-        phase: "preview",
-        pct: 96,
-        status: `Parsed ${n} of ${n} tasks`,
-        canCancel: true,
-      });
-      setError(null);
-      setPreview(res.preview);
-      previewRef.current = res.preview;
-      const detected = res.preview.csvRemap ?? {};
-      csvRemapRef.current = detected;
-      setCsvRemap(detected);
-      setStep(1);
-      await new Promise((r) => setTimeout(r, 280));
-      if (cancelledRef.current) return;
-      setLoad({
-        open: false,
-        phase: "preview",
-        pct: 100,
-        status: `Parsed ${n} of ${n} tasks`,
-        canCancel: true,
-      });
     });
   }
 
@@ -1175,6 +1193,16 @@ export function ScheduleImportBar({
                           status: "",
                           canCancel: true,
                         });
+                        // Commit lag: project exists — go to list, never re-import.
+                        if (
+                          "openProjectsList" in res &&
+                          res.openProjectsList &&
+                          res.project?.id
+                        ) {
+                          setOpen(false);
+                          window.location.assign("/projects");
+                          return;
+                        }
                         setError(res.error);
                         return;
                       }

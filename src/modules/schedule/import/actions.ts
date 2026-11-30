@@ -579,11 +579,13 @@ export async function createProjectFromImportAction(input: {
   // location.assign to /projects/{id}/schedule; that GET often lands on
   // another of the 8 workers and notFound()s if the row is still RAM-only.
   if (!(await commitLiveProject(project.id))) {
+    // Do not invite a second import — the project likely exists; open list.
     return {
       ok: false as const,
       error:
-        "Project was created but not yet visible in the database. Wait a moment and open it from Projects, or try the import again.",
+        "Project was saved but peers are still catching up. Open Projects and click it — do not import the same file again.",
       project,
+      openProjectsList: true as const,
     };
   }
   return { ok: true as const, project: getProject(project.id) ?? project, ...result };

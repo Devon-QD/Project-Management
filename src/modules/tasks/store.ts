@@ -887,6 +887,9 @@ export function recordTaskStatusChange(input: {
   changed_at?: string;
 }): TaskStatusEvent | null {
   if (input.from_status === input.to_status) return null;
+  // Never enqueue events for tasks not in RAM — upsert would FK-poison flush.
+  const parent = tasksMemory().tasks.find((t) => t.id === input.task.id);
+  if (!parent || parent.deleted_at) return null;
   const event: TaskStatusEvent = {
     id: crypto.randomUUID(),
     org_id: input.task.org_id,

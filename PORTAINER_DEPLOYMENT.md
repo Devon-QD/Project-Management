@@ -4,6 +4,8 @@ Dedicated host: Ubuntu Server 26.04, **10.1.1.40**, 16 vCPU / 16 GB. Docker Engi
 
 Office URL (TLS off until launch): **http://10.1.1.40:3001**
 
+**Host firewall:** UFW default deny incoming; TCP `22` / `3001` / `9443` allowed from RFC1918 only (`10/8`, `172.16/12`, `192.168/16`), plus `DOCKER-USER` rules for published Docker ports. See [`docs/host-firewall.md`](docs/host-firewall.md) for verify steps, VPN CIDR add-on, lockout recovery, and URL/login notes when the host moves sites.
+
 This is Next.js + Postgres 16 SQL source of truth + a Node cluster (`AUTH_MODE=local`). **Two containers only:** `app` and `postgres:16`. There is no Caddy in this stack, no Supabase service, no Inngest container, and no MPXJ sidecar (Java runs **inside** the app image). LISTEN/NOTIFY, digest timers, uploads, and notifications all run in the app process.
 
 Local Cursor / Mac compose stays `docker-compose.yml` (host :3000). Do not deploy that file in Portainer, and do not `docker compose up` it on the Mac while the office app is running.
@@ -187,14 +189,120 @@ Row counts to match after restore (Mac inspect 28 Nov 2026 ~1:15 PM America/Port
 
 ## 6. Ongoing backup (Ubuntu)
 
+**On-box only as primary.** This host moves between sites; dumps must live on the server disk at `/var/backups/pm-tu`. When a USB disk or NAS is available, copy off-box (secondary). Never rely on a Mac or a remote machine that is offline when the server is at the other location.
+
+`npm run db:backup` / `db:restore` and `backups/*.tar.gz` are **PGlite** — they cannot restore this Docker Postgres database.
+
+### 6a. Daily cron script
+
+Script (repo): `scripts/ops/pm-tu-pg-backup.sh`  
+Installed on host: `/usr/local/sbin/pm-tu-pg-backup.sh`
+
+Behaviour:
+
+- `docker exec` into `pm-tu-postgres`; reads `POSTGRES_USER` / `POSTGRES_DB` from the container env (no password on argv; local socket is trust).
+- Writes custom-format dump: `/var/backups/pm-tu/pmtu-YYYYMMDDTHHMMSSZ.dump`
+- Verifies with `pg_restore -l` (does not restore into the live DB)
+- Retention: **14 days** (`PM_TU_BACKUP_RETENTION_DAYS`)
+- Optional uploads volume tar: set `PM_TU_BACKUP_UPLOADS=1` (volume `pm-tu-data` → `pm-tu-data-*.tar.gz`)
+- Log: `/var/log/pm-tu-backup.log`
+
+One-shot / manual:
+
 ```bash
-sudo mkdir -p /var/backups/pm-tu && sudo chmod 700 /var/backups/pm-tu
-docker exec pm-tu-postgres pg_dump -U pmtu -d pmtu --no-owner --format=custom --compress=6 \
-  -f /tmp/pmtu.dump
-docker cp pm-tu-postgres:/tmp/pmtu.dump "/var/backups/pm-tu/pmtu-$(date -u +%Y%m%dT%H%M%SZ).dump"
+sudo /usr/local/sbin/pm-tu-pg-backup.sh
+# or from the repo (same script):
+sudo ./scripts/ops/pm-tu-pg-backup.sh
 ```
 
-`npm run db:backup` / `db:restore` and `backups/*.tar.gz` are **PGlite** — they cannot restore this database.
+Cron (root, daily 02:15 UTC — adjust if needed):
+
+```cron
+15 2 * * * /usr/local/sbin/pm-tu-pg-backup.sh >>/var/log/pm-tu-backup.log 2>&1
+```
+
+Install / refresh the installed copy after editing the repo script:
+
+```bash
+sudo install -m 750 -o root -g root scripts/ops/pm-tu-pg-backup.sh /usr/local/sbin/pm-tu-pg-backup.sh
+sudo mkdir -p /var/backups/pm-tu && sudo chmod 700 /var/backups/pm-tu
+sudo touch /var/log/pm-tu-backup.log && sudo chmod 640 /var/log/pm-tu-backup.log
+```
+
+Devon can run the same script if in the `docker` group and permitted to write `/var/backups/pm-tu` (root cron is the default).
+
+### 6b. Off-box copy (when USB / NAS is plugged in)
+
+Primary stays on `/var/backups/pm-tu`. When travelling or docked:
+
+```bash
+# USB example (mount first)
+sudo rsync -a --delete /var/backups/pm-tu/ /media/$USER/pm-tu-backups/
+
+# NAS example
+rsync -a --delete /var/backups/pm-tu/ nas::pm-tu-backups/
+```
+
+Uploads alone (without enabling daily tar):
+
+```bash
+docker run --rm -v pm-tu-data:/data:ro -v /var/backups/pm-tu:/out alpine:3.20 \
+  tar -czf /out/pm-tu-data-$(date -u +%Y%m%dT%H%M%SZ).tar.gz -C /data .
+```
+
+### 6c. Restore (production — destructive to current DB rows)
+
+**Never** `docker compose down -v` or delete `pm-tu-pgdata` / `pm-tu-data`. Restore into the existing Postgres volume with `pg_restore --clean --if-exists`.
+
+```bash
+DUMP=/var/backups/pm-tu/pmtu-YYYYMMDDTHHMMSSZ.dump   # pick a real file
+sudo docker stop pm-tu-app
+
+sudo docker cp "$DUMP" pm-tu-postgres:/tmp/pmtu-restore.dump
+sudo docker exec -t pm-tu-postgres pg_restore \
+  -U pmtu -d pmtu \
+  --clean --if-exists --no-owner --no-acl \
+  /tmp/pmtu-restore.dump
+sudo docker exec pm-tu-postgres rm -f /tmp/pmtu-restore.dump
+
+# Optional: restore uploads from a volume tar (overwrites files in pm-tu-data)
+# TAR=/var/backups/pm-tu/pm-tu-data-YYYYMMDDTHHMMSSZ.tar.gz
+# sudo docker run --rm -v pm-tu-data:/data -v "$(dirname "$TAR"):/in:ro" alpine:3.20 \
+#   sh -c 'cd /data && tar -xzf /in/'"$(basename "$TAR")"
+
+sudo docker start pm-tu-app
+curl -fsS http://127.0.0.1:3001/api/ready
+```
+
+`--clean` drops objects then recreates from the dump. Role password stays the volume’s first-init password.
+
+### 6d. Safe restore drill (throwaway — does not touch live volumes)
+
+Verify a dump file without touching `pm-tu-pgdata`:
+
+```bash
+DUMP=/var/backups/pm-tu/pmtu-….dump
+sudo docker exec -i pm-tu-postgres pg_restore -l <"$DUMP" | head
+```
+
+Full restore into a **temporary** Postgres container (anonymous volume; removed with the container):
+
+```bash
+DUMP=/var/backups/pm-tu/pmtu-….dump
+sudo docker run -d --name pm-tu-restore-drill \
+  -e POSTGRES_USER=pmtu -e POSTGRES_PASSWORD=drill -e POSTGRES_DB=pmtu \
+  postgres:16
+# wait until ready:
+until sudo docker exec pm-tu-restore-drill pg_isready -U pmtu -d pmtu; do sleep 1; done
+sudo docker cp "$DUMP" pm-tu-restore-drill:/tmp/pmtu.dump
+sudo docker exec -t pm-tu-restore-drill pg_restore \
+  -U pmtu -d pmtu --no-owner --no-acl /tmp/pmtu.dump
+sudo docker exec pm-tu-restore-drill psql -U pmtu -d pmtu -c \
+  "select count(*) as users from users; select count(*) as projects from projects;"
+sudo docker rm -f pm-tu-restore-drill   # drops only the drill container + its anon volume
+```
+
+Do **not** attach `pm-tu-pgdata` or `pm-tu-data` to the drill container.
 
 ## 7. Git-build vs prebuilt
 
@@ -207,5 +315,5 @@ docker cp pm-tu-postgres:/tmp/pmtu.dump "/var/backups/pm-tu/pmtu-$(date -u +%Y%m
 - Image build is **not** run on the Mac (disk ~89%). Portainer on Ubuntu must build linux/amd64.
 - **16 workers on 16 GiB will OOM** (idle RSS ~620–974 MiB each). Stack default is **8** workers / pool **20** / `max_connections` **200**. Do not raise workers to 16.
 - Report PDF needs Playwright Chromium in the image. If `npx playwright install` is skipped, `/api/reports/.../pdf` returns **503**; browser Print still works.
-- First-empty demo users exist only on an empty DB. After Mac restore they should not appear. Rotate any leftover QA passwords before office use.
+- First-empty demo users (`@pm-tu.local`) exist only on an empty DB. Live Postgres never re-inserts them (`allowDemoSeed` gate in `local-users.ts`). Rotate any leftover QA passwords before office use.
 - TLS/Caddy stays off. Do not set `COMPOSE_PROFILES`.

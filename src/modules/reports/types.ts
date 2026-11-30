@@ -198,6 +198,21 @@ export type ProjectReportData = {
       units: number;
       maxUnits: number;
     }[];
+    /**
+     * People workload for the report period (estimate_hours vs weekly capacity).
+     * Distinct from MSP resource overallocation. Absent when empty / legacy runs.
+     */
+    peopleWorkload?: WorkloadPersonSnap[];
+    /**
+     * Tasks completed (done) or closed (cancelled) with completion date in the
+     * report period. Complements look-ahead. Absent when empty / legacy runs.
+     */
+    completedInPeriod?: CompletedInPeriodSnap[];
+    /**
+     * Compact Insights throughput finish band (P50/P85). Absent when history
+     * is insufficient or backlog is empty. Never raw status-event history.
+     */
+    finishBand?: FinishBandSnap | null;
     /** Active what-if overlay. Absent when none. Stored dates unchanged. */
     whatIf?: { name: string; count: number } | null;
   };
@@ -382,6 +397,31 @@ export type TaskSnap = {
   critical?: boolean;
   /** Live task.at_risk; legacy runs lack it. */
   atRisk?: boolean;
+};
+
+/** Assignee load vs capacity for the report period (live workload SoT). */
+export type WorkloadPersonSnap = {
+  personName: string;
+  loadHours: number;
+  capacityHours: number | null;
+  pct: number | null;
+  band: "under" | "ok" | "over" | "empty" | "uncapped";
+  taskCount: number;
+};
+
+/** Task finished in the report period (done / cancelled). */
+export type CompletedInPeriodSnap = TaskSnap & {
+  /** Calendar date of completion/close (YYYY-MM-DD). */
+  completedOn: string;
+};
+
+/** Compact Monte Carlo finish forecast from Insights throughput. */
+export type FinishBandSnap = {
+  remaining: number;
+  p50Weeks: number;
+  p85Weeks: number;
+  p50Date: string;
+  p85Date: string;
 };
 
 export type GanttRowSnap = {

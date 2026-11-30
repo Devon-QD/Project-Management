@@ -361,6 +361,8 @@ describe("SQL SoT leftover caches", () => {
       "notifications",
       "mentions",
       "task_comments",
+      "task_status_events",
+      "task_date_changes",
       "procurement_packages",
       "deliveries",
       "approvals",

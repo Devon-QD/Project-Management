@@ -5,6 +5,10 @@ import { z } from "zod";
 
 import { logAudit } from "@/lib/audit/log";
 import { projectKpis } from "@/lib/dashboard/kpis";
+import {
+  commitLiveMaster,
+  resolveLiveMaster,
+} from "@/lib/live/resolve-project";
 import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
 import { requirePermission } from "@/lib/permissions/check";
 import {
@@ -67,8 +71,8 @@ function revalidateMasters(id?: string) {
   }
 }
 
-async function hydrateMasters() {
-  await reloadSqlCollections(MASTER_SOT);
+async function hydrateMasters(opts?: { force?: boolean }) {
+  await reloadSqlCollections(MASTER_SOT, { force: opts?.force ?? true });
 }
 
 const memberSchema = z.object({
@@ -126,7 +130,7 @@ export async function listMastersAction() {
 export async function getMasterFormAction(id?: string) {
   const session = await requireSession();
   await requirePermission(session, "schedule.view");
-  await hydrateMasters();
+  await hydrateMasters({ force: true });
   const projects = filterVisibleProjects(
     session,
     listEligibleProjects(session.org_id)
@@ -139,7 +143,7 @@ export async function getMasterFormAction(id?: string) {
   if (!id) {
     return { master: null, members: [], projects };
   }
-  const master = getMaster(id);
+  const master = await resolveLiveMaster(id);
   if (!master || master.org_id !== session.org_id) return null;
   if (!canSeeMaster(session, id)) return null;
   return {
@@ -157,7 +161,9 @@ export async function getMasterFormAction(id?: string) {
 export async function getMasterGanttAction(id: string) {
   const session = await requireSession();
   await requirePermission(session, "schedule.view");
-  await hydrateMasters();
+  const resolved = await resolveLiveMaster(id);
+  if (!resolved) return null;
+  await hydrateMasters({ force: true });
   const master = getMaster(id);
   if (!master || master.org_id !== session.org_id) return null;
   if (!canSeeMaster(session, id)) return null;
@@ -289,8 +295,16 @@ export async function createMasterAction(input: {
     },
   });
   revalidateMasters(master.id);
-  await flushPersistence(null);
-  return { ok: true as const, master };
+  if (!(await commitLiveMaster(master.id))) {
+    return {
+      ok: false as const,
+      error:
+        "Master was saved but peers are still catching up. Open Masters and click it — do not create it again.",
+      master,
+      openMastersList: true as const,
+    };
+  }
+  return { ok: true as const, master: getMaster(master.id) ?? master };
 }
 
 export async function updateMasterAction(input: {
@@ -344,8 +358,16 @@ export async function updateMasterAction(input: {
     },
   });
   revalidateMasters(master.id);
-  await flushPersistence(null);
-  return { ok: true as const, master };
+  if (!(await commitLiveMaster(master.id))) {
+    return {
+      ok: false as const,
+      error:
+        "Membership was saved but peers are still catching up. Open Masters and open this master — do not add the same projects again.",
+      master,
+      openMastersList: true as const,
+    };
+  }
+  return { ok: true as const, master: getMaster(master.id) ?? master };
 }
 
 export async function addMasterMemberAction(input: {
