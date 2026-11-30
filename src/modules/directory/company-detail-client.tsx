@@ -105,6 +105,7 @@ export function CompanyDetailClient({
     start(async () => {
       const res = await updateCompanyAction({
         id: company.id,
+        expected: { name: company.name, company_type: company.company_type, email: company.email, phone: company.phone, city: company.city },
         name: name.trim(),
         company_type: companyType,
         email,
@@ -112,7 +113,7 @@ export function CompanyDetailClient({
         city,
       });
       if (!res.ok) {
-        setMessage(res.error);
+        setMessage("message" in res && res.message ? res.message : res.error);
         return;
       }
       const next: DirectoryCompany = {
@@ -138,13 +139,14 @@ export function CompanyDetailClient({
     start(async () => {
       const res = await updateContactAction({
         id: selectedContact.id,
+        expected: { full_name: selectedContact.full_name, email: selectedContact.email, phone: selectedContact.phone, job_title: selectedContact.job_title },
         full_name: contactName.trim(),
         email: contactEmail,
         phone: contactPhone,
         job_title: contactTitle,
       });
       if (!res.ok) {
-        setMessage(res.error);
+        setMessage("message" in res && res.message ? res.message : res.error);
         return;
       }
       const next: DirectoryContact = {

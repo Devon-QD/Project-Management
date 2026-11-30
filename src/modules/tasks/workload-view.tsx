@@ -20,7 +20,7 @@ import { useProjectAcl } from "@/modules/projects/project-acl-context";
 import { setAssigneeAction } from "@/modules/tasks/actions";
 import { AtRiskBadge } from "@/modules/tasks/at-risk-badge";
 import { isAtRisk } from "@/modules/tasks/at-risk";
-import { TaskDrawer } from "@/modules/tasks/task-drawer";
+import { TaskDrawer } from "@/modules/tasks/task-drawer-lazy";
 import {
   TaskUndoControls,
   TaskUndoProvider,

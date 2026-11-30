@@ -1,4 +1,9 @@
-import { hashPassword } from "@/lib/auth/password";
+import {
+  hashPassword,
+  needsRehash,
+  verifyPassword,
+  verifyPasswordSync,
+} from "@/lib/auth/password";
 import { DEMO_ORG_ID } from "@/lib/permissions";
 import { allowDemoSeed, persistentMap, touch } from "@/lib/persistence/state";
 import {
@@ -23,6 +28,8 @@ export type LocalUser = {
   mfa_secret: string | null;
   failed_login_count: number;
   locked_until: number | null;
+  /** Set by admin create/reset: the next login must choose a new password. */
+  must_change_password?: boolean;
   /** Workload view capacity (hours/week). Default 40. */
   weekly_capacity_hours?: number;
 };
@@ -71,7 +78,7 @@ function withRoles(user: Omit<LocalUser, "role_ids" | "role_names"> & {
   });
 }
 
-export { hashPassword };
+export { hashPassword, needsRehash, verifyPassword, verifyPasswordSync };
 
 /**
  * Local users when AUTH_MODE=local (no Docker/Supabase).

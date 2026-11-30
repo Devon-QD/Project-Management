@@ -3,9 +3,9 @@ description: Project rules for PM-TU
 alwaysApply: true
 ---
 - Source of truth is docs/SPEC.md. Build only the step requested.
-- Next.js 15 App Router, TypeScript strict, Tailwind, shadcn/ui, Supabase, TanStack Query.
+- Next.js 15 App Router, TypeScript strict, Tailwind, shadcn/ui, TanStack Query. Data: in-memory stores + sync engine to Postgres (src/lib/persistence) — not Supabase. See README "Data layer".
 - Feature modules live in src/modules/<module>/ (components, server, schemas, permissions, events).
-- All DB changes as SQL migrations in supabase/migrations. Every table: id, org_id, audit columns, deleted_at, version, RLS enabled, audit trigger attached.
+- Schema lives in src/lib/persistence/schema.ts (created at boot); supabase/migrations is reference only. Every table: id, org_id, audit columns, deleted_at, version, RLS enabled, audit trigger attached.
 - Write path: zod validate → permission check → write → emit domain event → typed result.
 - Never expose the service-role key or SMTP secrets to the client.
 - Money = numeric(16,2) + currency; store UTC; display America/Port_of_Spain, DD/MM/YYYY.

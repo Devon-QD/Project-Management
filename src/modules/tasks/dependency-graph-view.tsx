@@ -39,7 +39,7 @@ import {
   layoutDependencyGraph,
 } from "@/modules/tasks/dependency-graph-layout";
 import { initials, STATUS_LABEL } from "@/modules/schedule/gantt-model";
-import { TaskDrawer } from "@/modules/tasks/task-drawer";
+import { TaskDrawer } from "@/modules/tasks/task-drawer-lazy";
 import { useLiveTaskList } from "@/modules/tasks/use-live-task-list";
 import type { DependencyType, Task } from "@/modules/tasks/store";
 

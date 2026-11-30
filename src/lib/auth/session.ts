@@ -14,6 +14,8 @@ export type SessionPayload = {
   status: string;
   mfa_required: boolean;
   mfa_ok: boolean;
+  /** Admin-issued or default password: only /account/password is reachable. */
+  pwd_change?: boolean;
   sid: string;
   iat: number;
   exp: number;

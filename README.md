@@ -4,60 +4,63 @@ Construction project management platform (Trinidad & Tobago).
 
 Base currency **TTD** · Timezone `America/Port_of_Spain` · Spec: [`docs/SPEC.md`](docs/SPEC.md)
 
-## Stack so far
+## How it runs
 
-| Phase                                                                          | Status |
-| ------------------------------------------------------------------------------ | ------ |
-| **0.1** Foundation (Next.js 15, TS strict, Tailwind, shadcn, ESLint, Prettier) | Done   |
-| **0.2** Supabase local CLI, env, clients, IP/UA forwarding                     | Done   |
-| **0.3** Design system, AppShell, §6.5 components, branded errors               | Done   |
-| **0.4** CI, Sentry, TanStack Query, Inngest, preview/Vercel config             | Done   |
+| Piece        | What it is                                                                                                                                                        |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App          | Next.js 15 (App Router, React 19, TypeScript strict, Tailwind, shadcn/ui)                                                                                         |
+| Server       | `scripts/pm-tu-serve.mjs` — Node cluster, one Next server per worker (`PM_TU_WORKERS`)                                                                            |
+| Database     | Postgres 16 (Docker). PGlite under `.data/` only for tests / solo dev                                                                                             |
+| Auth         | Local accounts (`AUTH_MODE=local`): scrypt-hashed passwords, HMAC-signed session cookie, server-side session revocation, lockout + rate limits, optional TOTP 2FA |
+| Live updates | Postgres `LISTEN/NOTIFY` between workers → one Server-Sent Events stream per **browser** (shared across tabs)                                                     |
+| Deploy       | Portainer stack `docker-compose.production.yml` — see [`PORTAINER_DEPLOYMENT.md`](PORTAINER_DEPLOYMENT.md)                                                        |
 
-Phase 0 ✅ _Done when (local):_ branded empty app runs; CI workflow ready; Lighthouse budgets configured (run when Chrome available).
+Supabase files (`supabase/`, `src/lib/supabase/`) are leftovers from the first phase. Production does not use Supabase; the SQL migrations in `supabase/migrations` are reference only.
+
+### Data layer (read before changing stores)
+
+Feature stores in `src/modules/*/store.ts` keep rows in process memory (`persistentArray` / `persistentMap` in `src/lib/persistence/state.ts`). The sync engine (`src/lib/persistence/sync.ts`) diffs memory against Postgres and writes changes in one transaction per flush.
+
+With several workers, each one has its own memory copy:
+
+- Every committed write bumps a per-collection counter in `collection_generations`.
+- Before a save (`preparePgRequest`) and on each page render (`ensureSqlSotHydrated`), a worker reads those counters and reloads **only** the collections another worker changed.
+- Heavy collections (`SQL_SOT_KEYS`) are dropped from an idle worker after `PM_TU_SOT_IDLE_MS` (default 60 s) to save RAM.
+- Edit forms send the version / `updated_at` / original values they loaded; actions return `conflict` if someone else saved first (`src/lib/live/conflict.ts`).
+
+Tables are created from `src/lib/persistence/schema.ts` at boot (`ensureSchema`).
 
 ## Local development
 
 ```bash
 npm install
 cp .env.example .env.local
-npm run supabase:start   # needs Docker/Podman
-npm run dev
+npm run dev            # http://127.0.0.1:3001, PGlite in .data-dev/
 ```
 
-Optional Inngest Dev Server: `npm run inngest:dev` (with `npm run dev` already running).
+No Node on the host? Run the checks in Docker:
+
+```bash
+docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD":/app -w /app node:22-bookworm sh -c "npx tsc --noEmit && npx vitest run"
+```
 
 ### Scripts
 
-| Script                                        | Purpose                      |
-| --------------------------------------------- | ---------------------------- |
-| `npm run dev` / `build` / `start`             | App                          |
-| `npm run lint` / `typecheck` / `format:check` | Quality                      |
-| `npm run test`                                | Vitest unit tests            |
-| `npm run test:e2e`                            | Playwright + axe smoke       |
-| `npm run test:lighthouse`                     | Lighthouse CI (≥ 90 budgets) |
-| `npm run supabase:*`                          | Local Supabase               |
-| `npm run inngest:dev`                         | Inngest Dev Server           |
+| Script                                        | Purpose                                                             |
+| --------------------------------------------- | ------------------------------------------------------------------- |
+| `npm run dev` / `build` / `prod:serve`        | App                                                                 |
+| `npm run lint` / `typecheck` / `format:check` | Quality                                                             |
+| `npm run test`                                | Vitest unit tests (MPXJ tests need Java)                            |
+| `npm run test:e2e`                            | Playwright + axe smoke                                              |
+| `npm run qa:capacity`                         | Multi-user LAN / VPN capacity probe                                 |
+| `scripts/ops/pm-tu-pg-backup.sh`              | Daily Postgres + uploads backup (cron on the server)                |
+| `scripts/ops/pm-tu-restore-test.sh`           | Restores the newest backup into a throwaway container and checks it |
 
-## Phase 0.4 how to test
+## Security notes
 
-```bash
-npm run typecheck && npm run lint && npm run test && npm run build
-npx playwright install chromium
-npm run test:e2e
-# Optional (needs Chrome):
-npm run test:lighthouse
-```
-
-## Key paths
-
-| Path                                             | Role                                          |
-| ------------------------------------------------ | --------------------------------------------- |
-| `.github/workflows/ci.yml`                       | CI (§19.2)                                    |
-| `.github/dependabot.yml`                         | Dependency updates                            |
-| `vercel.json`                                    | Preview/prod region `iad1` + security headers |
-| `docs/deploy.md`                                 | Preview deployment notes                      |
-| `src/components/query-provider.tsx`              | TanStack Query                                |
-| `src/inngest/` + `src/app/api/inngest`           | Inngest skeleton                              |
-| `src/instrumentation*.ts` + `sentry.*.config.ts` | Sentry (env-gated)                            |
-| `src/app/api/health`                             | Health probe                                  |
-| `lighthouserc.cjs`                               | Lighthouse ≥ 90                               |
+- Passwords: scrypt (`src/lib/auth/password.ts`). Legacy SHA-256 hashes are upgraded on the next successful login.
+- Admin-created or reset passwords are one-time on live databases (`PM_TU_REQUIRE_PG=1`): the user must choose a new one at `/account/password`.
+- 2FA on live databases requires a real authenticator; the `123456` QA code only works on dev / test benches or with `PM_TU_LOCAL_MFA_BYPASS=1`.
+- Login and 2FA attempts are rate-limited per worker (`src/lib/rate-limit.ts`) on top of account lockout.
+- Server Action origins come from `NEXT_PUBLIC_APP_URL` and `PM_TU_ACTION_ORIGINS` (comma-separated). Add every hostname/IP users type in the browser.
+- HTTPS: enable the `tls` compose profile (Caddy) and set `PM_TU_TLS=1` — see `PORTAINER_DEPLOYMENT.md`.

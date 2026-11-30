@@ -29,8 +29,12 @@ const MPP_CONVERT_QA_PASSED = true;
 
 export type MpxjOutFormat = "mspdi" | "xer" | "pmxml";
 
+/** vendor/mpxj-convert.jar is compiled with maven.compiler.release 21. */
+export const MPXJ_MIN_JAVA = 21;
+
 const JAVA_CANDIDATES = [
   process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, "bin", "java") : "",
+  "/opt/java/openjdk/bin/java",
   "/usr/lib/jvm/default-java/bin/java",
   "/opt/homebrew/opt/openjdk/bin/java",
   "/opt/homebrew/bin/java",
@@ -51,6 +55,14 @@ function javaDetailFrom(result: ReturnType<typeof spawnSync>) {
   return text.trim().split("\n")[0]?.slice(0, 240) || "java not runnable";
 }
 
+/** `openjdk version "17.0.2"` → 17, `java version "1.8.0_x"` → 8. */
+export function javaMajorVersion(versionLine: string): number | null {
+  const m = versionLine.match(/version "(\d+)(?:\.(\d+))?/);
+  if (!m) return null;
+  const first = Number(m[1]);
+  return first === 1 && m[2] ? Number(m[2]) : first;
+}
+
 function probeJava(bin: string): { ok: boolean; detail: string } {
   try {
     if (bin !== "java" && !fs.existsSync(bin)) {
@@ -58,8 +70,18 @@ function probeJava(bin: string): { ok: boolean; detail: string } {
     }
     const result = spawnSync(bin, ["-version"], { encoding: "utf8", timeout: 8000 });
     const detail = javaDetailFrom(result);
-    const ok = result.status === 0 && !/unable to locate a java runtime/i.test(detail);
-    return { ok, detail };
+    if (result.status !== 0 || /unable to locate a java runtime/i.test(detail)) {
+      return { ok: false, detail };
+    }
+    // An older JRE starts fine but cannot load the jar (UnsupportedClassVersionError).
+    const major = javaMajorVersion(detail);
+    if (major != null && major < MPXJ_MIN_JAVA) {
+      return {
+        ok: false,
+        detail: `${detail} — schedule converter needs Java ${MPXJ_MIN_JAVA}+`,
+      };
+    }
+    return { ok: true, detail };
   } catch (err) {
     return { ok: false, detail: (err as Error).message.slice(0, 240) };
   }

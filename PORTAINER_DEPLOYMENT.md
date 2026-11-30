@@ -317,3 +317,22 @@ Do **not** attach `pm-tu-pgdata` or `pm-tu-data` to the drill container.
 - Report PDF needs Playwright Chromium in the image. If `npx playwright install` is skipped, `/api/reports/.../pdf` returns **503**; browser Print still works.
 - First-empty demo users (`@pm-tu.local`) exist only on an empty DB. Live Postgres never re-inserts them (`allowDemoSeed` gate in `local-users.ts`). Rotate any leftover QA passwords before office use.
 - TLS/Caddy stays off. Do not set `COMPOSE_PROFILES`.
+
+## 9. Upgrade notes — reliability / multi-user release
+
+Nothing to migrate by hand; new columns/tables are created on boot.
+
+- **Passwords** are now scrypt. Existing users keep signing in with their current password; the hash upgrades on their next login.
+- **Admin resets** issue a random one-time password (shown once to the admin). The user must set their own at `/account/password`. Anyone who signs in with `Password123!` on this server is forced to change it.
+- **2FA**: when org 2FA is on, the `123456` QA code no longer works here. Users without an authenticator are walked through setup on their next sign-in.
+- **Server Action origins**: `next.config.ts` no longer hard-codes `10.1.5.37`, `Mac.local`, etc. Put every address people use in `PM_TU_ACTION_ORIGINS`.
+- **Live updates**: one stream per browser (shared by all tabs) instead of two per tab, so many open tabs no longer stall page loads.
+- **Workers stay in sync**: `collection_generations` tracks writes; each worker reloads only what changed. `PM_TU_SOT_IDLE_MS` (default 60 s) controls how long an idle worker keeps shared tables in RAM.
+- **Backups**: `pm-tu-pg-backup.sh` now includes the uploads volume by default (`PM_TU_BACKUP_UPLOADS=0` to skip) and copies to `PM_TU_BACKUP_OFFSITE_DIR` when that disk is mounted. Check a backup monthly with:
+
+  ```bash
+  sudo ./scripts/ops/pm-tu-restore-test.sh
+  ```
+
+- **HTTPS (optional)**: add `COMPOSE_PROFILES=tls`, place `certs/lan.pem` + `certs/lan-key.pem` (mkcert for 10.1.1.40) next to the compose file, install the mkcert root CA on each device, then set `PM_TU_TLS=1` and `NEXT_PUBLIC_APP_URL=https://10.1.1.40` and rebuild.
+

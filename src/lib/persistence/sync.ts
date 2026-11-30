@@ -81,6 +81,10 @@ END $$;
 DROP TRIGGER IF EXISTS audit_log_no_update ON audit_log;
 CREATE TRIGGER audit_log_no_update BEFORE UPDATE OR DELETE ON audit_log
   FOR EACH ROW EXECUTE FUNCTION audit_log_append_only();
+CREATE TABLE IF NOT EXISTS collection_generations (
+  key text PRIMARY KEY,
+  gen bigint NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS persisted_collections (
   key text PRIMARY KEY,
   initialized_at timestamptz NOT NULL DEFAULT now()
@@ -419,6 +423,8 @@ async function migrate(db: Db) {
 
 async function migrateExclusive(cx: Exclusive) {
   await cx.exec(AUDIT_DDL);
+  // Boot DDL / backfills may rewrite rows: every worker reloads once.
+  await cx.exec(`UPDATE collection_generations SET gen = gen + 1`);
   await cx.exec(LIVE_EVENTS_DDL);
   await cx.exec(
     "ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS session_id text"
@@ -602,6 +608,135 @@ async function mapPool<T, R>(
   return out;
 }
 
+// ------------------------------------------------- collection generations
+//
+// Every committed write bumps a per-collection counter in the same
+// transaction. Before a request reloads SQL SoT from Postgres it reads the
+// counters (one tiny query) and reloads only collections that another worker
+// changed — instead of SELECT * on every SoT table for every save.
+
+function specsForKeys(keys: Set<string>) {
+  return ENTITY_SPECS.filter((spec) => specInKeys(spec, keys));
+}
+
+function specCollectionKeys(spec: EntitySpec): string[] {
+  return [
+    spec.key,
+    ...(spec.children ?? [])
+      .map((c) => c.collectionKey)
+      .filter((k): k is string => Boolean(k)),
+  ];
+}
+
+async function readGenerations(db: Queryable, specKeys: string[]) {
+  const out = new Map<string, number>();
+  if (!specKeys.length) return out;
+  const res = await db.query<{ key: string; gen: string | number }>(
+    "SELECT key, gen FROM collection_generations WHERE key = ANY($1)",
+    [specKeys]
+  );
+  for (const r of res.rows) out.set(r.key, Number(r.gen));
+  return out;
+}
+
+async function bumpGenerations(tx: Queryable, specKeys: string[]) {
+  const out = new Map<string, number>();
+  for (const key of [...new Set(specKeys)].sort()) {
+    const res = await tx.query<{ gen: string | number }>(
+      `INSERT INTO collection_generations (key, gen) VALUES ($1, 1)
+       ON CONFLICT (key) DO UPDATE SET gen = collection_generations.gen + 1
+       RETURNING gen`,
+      [key]
+    );
+    out.set(key, Number(res.rows[0]?.gen ?? 0));
+  }
+  return out;
+}
+
+/**
+ * After our own commit: if nobody else wrote since our load (gen moved by
+ * exactly one), RAM still equals Postgres. Otherwise forget the gen so the
+ * next request reloads that collection.
+ */
+function noteOwnWrite(bumped: Map<string, number>) {
+  const st = syncState();
+  for (const [key, gen] of bumped) {
+    if (st.loadedGen.get(key) === gen - 1) st.loadedGen.set(key, gen);
+    else st.loadedGen.delete(key);
+  }
+}
+
+function specHydrated(spec: EntitySpec) {
+  const g = persistGlobal();
+  return specCollectionKeys(spec).every((k) => !g.sotEvicted.has(k));
+}
+
+/**
+ * Reload only the requested collections whose generation changed (or that
+ * this worker evicted). Returns the number of specs reloaded.
+ */
+async function reloadChanged(db: Db, keys: Set<string>): Promise<number> {
+  const st = syncState();
+  const specs = specsForKeys(keys);
+  const gens = await readGenerations(
+    db,
+    specs.map((s) => s.key)
+  );
+  const stale = specs.filter(
+    (spec) =>
+      !specHydrated(spec) ||
+      !st.loadedGen.has(spec.key) ||
+      st.loadedGen.get(spec.key) !== (gens.get(spec.key) ?? 0)
+  );
+  if (!stale.length) return 0;
+  const reloadKeys = new Set(stale.flatMap((spec) => specCollectionKeys(spec)));
+  const snapshot = await loadSnapshot(db, reloadKeys);
+  applyLoadedSnapshot(snapshot, reloadKeys);
+  for (const spec of stale) st.loadedGen.set(spec.key, gens.get(spec.key) ?? 0);
+  return stale.length;
+}
+
+let staleCheck: Promise<number> | null = null;
+let staleCheckedAt = 0;
+const STALE_CHECK_MIN_MS = 300;
+
+/**
+ * Bring every collection this worker holds in RAM up to date with other
+ * workers' commits: one small query on collection_generations, then reload
+ * only what changed. Non-SoT collections (contracts, directory, settings…)
+ * were previously loaded once at boot and never refreshed on other workers.
+ */
+export async function refreshStaleCollections(): Promise<number> {
+  const st = syncState();
+  const db = st.db;
+  if (!db || db.kind !== "pg") return 0;
+  if (staleCheck) return staleCheck;
+  if (Date.now() - staleCheckedAt < STALE_CHECK_MIN_MS) return 0;
+  staleCheck = (async () => {
+    const g = persistGlobal();
+    const held = new Set<string>();
+    for (const spec of ENTITY_SPECS) {
+      if (!specHydrated(spec)) continue;
+      // Unflushed local edits must not be replaced by the DB copy.
+      if (specCollectionKeys(spec).some((k) => g.touched.has(k))) continue;
+      // A missing loadedGen (concurrent write raced ours) means "stale":
+      // reloadChanged reloads it and records the current generation.
+      for (const k of specCollectionKeys(spec)) held.add(k);
+    }
+    if (!held.size) return 0;
+    return reloadChanged(db, held);
+  })();
+  try {
+    return await staleCheck;
+  } catch (err) {
+    console.warn("[persistence] stale check failed:", (err as Error).message);
+    return 0;
+  } finally {
+    staleCheck = null;
+    staleCheckedAt = Date.now();
+  }
+}
+
 async function loadSnapshot(db: Db, only?: Set<string>) {
   const snapshot = new Map<string, Row[]>();
   const specs = ENTITY_SPECS.filter((spec) => !only || specInKeys(spec, only));
@@ -727,6 +862,11 @@ type SyncState = {
   publishLive: boolean;
   /** kick() without touch() — persist the whole RAM diff once, not on idle ticks. */
   diffAll: boolean;
+  /**
+   * collection_generations value (per entity spec key) this worker's RAM
+   * matches. A reload is skipped when Postgres still has the same value.
+   */
+  loadedGen: Map<string, number>;
 };
 
 const SYNC_KEY = Symbol.for("pm-tu.persistence.sync");
@@ -750,8 +890,10 @@ function syncState(): SyncState {
       lastActiveAt: 0,
       publishLive: false,
       diffAll: false,
+      loadedGen: new Map(),
     };
   }
+  if (!g[SYNC_KEY]!.loadedGen) g[SYNC_KEY]!.loadedGen = new Map();
   return g[SYNC_KEY]!;
 }
 
@@ -1461,12 +1603,15 @@ async function runSync(actor: RequestActor | null) {
   }
   const audit = buildAuditRows(ops, annotations, actor, seeded);
   try {
+    let bumped = new Map<string, number>();
     const lastHash = await db.transaction(async (tx) => {
       for (const op of ops) await applyOp(tx, op);
+      bumped = await bumpGenerations(tx, ops.map((o) => o.spec.key));
       await markInitialized(tx, seeded);
       return insertAudit(tx, audit, st.lastHash);
     }, { orgId: actor?.org_id });
     st.lastHash = lastHash;
+    noteOwnWrite(bumped);
     for (const op of ops) {
       markSynced(op);
       st.failures.delete(`${op.spec.key}:${op.id}`);
@@ -1493,9 +1638,15 @@ async function runSync(actor: RequestActor | null) {
     let quarantined = 0;
     for (const op of ops) {
       try {
-        await db.transaction(async (tx) => applyOp(tx, op), {
-          orgId: actor?.org_id,
-        });
+        let bumped = new Map<string, number>();
+        await db.transaction(
+          async (tx) => {
+            await applyOp(tx, op);
+            bumped = await bumpGenerations(tx, [op.spec.key]);
+          },
+          { orgId: actor?.org_id }
+        );
+        noteOwnWrite(bumped);
         markSynced(op);
         resolvedIds.add(op.id);
         writtenIds.add(op.id);
@@ -1710,7 +1861,12 @@ const FK_POISON_RE = /foreign key constraint|violates foreign key/i;
 export const SQL_SOT_RESIDENT_KEYS = new Set(["users", "user_sessions"]);
 
 /** Drop heavy SoT this long after the last request so idle workers free RAM. */
-const IDLE_SQL_SOT_MS = 10_000;
+const IDLE_SQL_SOT_MS = (() => {
+  // With generation-checked reloads an idle worker keeping RAM is cheap to
+  // revalidate; evicting forces a full SELECT * on the next request.
+  const n = Number(process.env.PM_TU_SOT_IDLE_MS);
+  return Number.isFinite(n) && n >= 1000 ? n : 60_000;
+})();
 
 export function shouldDiffCollection(key: string) {
   return !persistGlobal().sotEvicted.has(key);
@@ -1774,6 +1930,9 @@ export function evictIdleSqlSot(opts?: { force?: boolean }) {
     g.hydrated.delete(key);
     g.sotEvicted.add(key);
   }
+  for (const spec of specsForKeys(new Set(evictableSqlSotKeys()))) {
+    st.loadedGen.delete(spec.key);
+  }
   st.sotFreshUntil = 0;
   return true;
 }
@@ -1836,9 +1995,12 @@ export async function preparePgRequest(
   const st = syncState();
   if (!st.db || st.db.kind !== "pg") return;
   if (hasPendingPersistence()) await flushPersistence(actor);
-  if (st.inFlight > 0 && !opts?.forceReload) return;
-  const snapshot = await loadSnapshot(st.db, SQL_SOT_KEYS);
-  applyLoadedSnapshot(snapshot, SQL_SOT_KEYS);
+  if (st.inFlight > 0 && !opts?.forceReload) {
+    await refreshStaleCollections();
+    return;
+  }
+  await reloadChanged(st.db, SQL_SOT_KEYS);
+  await refreshStaleCollections();
   st.lastActiveAt = Date.now();
   st.sotFreshUntil = Date.now() + 250;
 }
@@ -1851,9 +2013,12 @@ export async function ensureSqlSotHydrated() {
   const st = syncState();
   if (!st.db || st.db.kind !== "pg") return;
   st.lastActiveAt = Date.now();
-  if (sqlSotContainersHydrated()) return;
-  const snapshot = await loadSnapshot(st.db, SQL_SOT_KEYS);
-  applyLoadedSnapshot(snapshot, SQL_SOT_KEYS);
+  if (sqlSotContainersHydrated()) {
+    await refreshStaleCollections();
+    return;
+  }
+  await reloadChanged(st.db, SQL_SOT_KEYS);
+  await refreshStaleCollections();
   st.sotFreshUntil = Date.now() + 250;
 }
 
@@ -1911,7 +2076,14 @@ export async function bootPersistence(opts?: {
       await db.query<{ key: string }>("SELECT key FROM persisted_collections")
     ).rows.map((r) => r.key);
     g.initialized = new Set(initialized);
+    const bootGens = await readGenerations(
+      db,
+      ENTITY_SPECS.map((spec) => spec.key)
+    );
     const snapshot = await loadSnapshot(db);
+    for (const spec of ENTITY_SPECS) {
+      st.loadedGen.set(spec.key, bootGens.get(spec.key) ?? 0);
+    }
     g.snapshot = snapshot;
     for (const key of PROMOTED_COLLECTION_KEYS) {
       if (!g.snapshot.has(key)) g.snapshot.set(key, []);
@@ -2019,7 +2191,6 @@ export async function reloadSqlCollections(
   ) {
     return;
   }
-  const snapshot = await loadSnapshot(st.db, reloadKeys);
-  applyLoadedSnapshot(snapshot, reloadKeys);
+  await reloadChanged(st.db, reloadKeys);
   st.sotFreshUntil = Date.now() + 250;
 }

@@ -3,6 +3,8 @@ import type { LiveEvent } from "@/lib/live/types";
 type SseClient = {
   enqueue: (chunk: string) => void;
   close: () => void;
+  /** Per-connection filter (org + project ACL). Omitted = receive all. */
+  accepts?: (event: LiveEvent) => boolean;
 };
 
 const globalRef = globalThis as typeof globalThis & {
@@ -41,6 +43,7 @@ export function fanoutLiveEvent(event: LiveEvent) {
   const payload = `event: change\ndata: ${JSON.stringify(event)}\n\n`;
   for (const client of [...subscribers()]) {
     try {
+      if (client.accepts && !client.accepts(event)) continue;
       client.enqueue(payload);
     } catch {
       client.close();

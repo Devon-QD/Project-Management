@@ -6,6 +6,7 @@ import { z } from "zod";
 import { logAudit } from "@/lib/audit/log";
 import { listLocalUsers } from "@/lib/auth/local-users";
 import { emitEvent } from "@/lib/events/emit";
+import { conflictResult } from "@/lib/live/conflict";
 import { flushPersistence, preparePgRequest } from "@/lib/persistence/sync";
 import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
@@ -105,6 +106,34 @@ const companyUpdateSchema = z.object({
   city: z.string().optional(),
 });
 
+type CompanyFields = {
+  name: string;
+  company_type: CompanyType;
+  email?: string | null;
+  phone?: string | null;
+  city?: string | null;
+};
+
+type ContactFields = {
+  full_name: string;
+  email?: string | null;
+  phone?: string | null;
+  job_title?: string | null;
+};
+
+/**
+ * Compare-and-set without an updated_at column: the form sends the values it
+ * loaded; if the stored row no longer matches, someone else saved first.
+ */
+function changedSince<T extends Record<string, unknown>>(
+  current: T,
+  expected: Partial<T> | undefined
+): boolean {
+  if (!expected) return false;
+  const norm = (v: unknown) => (v == null ? "" : String(v));
+  return Object.entries(expected).some(([k, v]) => norm(current[k]) !== norm(v));
+}
+
 export async function updateCompanyAction(input: {
   id: string;
   name: string;
@@ -112,6 +141,8 @@ export async function updateCompanyAction(input: {
   email?: string;
   phone?: string;
   city?: string;
+  /** Values the editor loaded — enables the "changed by someone else" check. */
+  expected?: Partial<CompanyFields>;
 }) {
   const session = await requireSession();
   await requirePermission(session, "directory.edit", {
@@ -128,6 +159,9 @@ export async function updateCompanyAction(input: {
   const existing = getCompany(parsed.data.id);
   if (!existing || existing.org_id !== session.org_id) {
     return { ok: false as const, error: "Company not found." };
+  }
+  if (changedSince(existing as unknown as Record<string, unknown>, input.expected)) {
+    return conflictResult({ company: existing });
   }
   const before = { ...existing };
   const company = updateCompany(parsed.data.id, {
@@ -229,6 +263,7 @@ export async function updateContactAction(input: {
   email?: string;
   phone?: string;
   job_title?: string;
+  expected?: Partial<ContactFields>;
 }) {
   const session = await requireSession();
   await requirePermission(session, "directory.edit", {
@@ -241,9 +276,14 @@ export async function updateContactAction(input: {
     return { ok: false as const, error: parsed.error.issues[0]?.message ?? "Invalid" };
   }
 
+  // Another worker may hold the newer row — read Postgres, not stale RAM.
+  await preparePgRequest(null, { forceReload: true });
   const existing = getContact(parsed.data.id);
   if (!existing || existing.org_id !== session.org_id) {
     return { ok: false as const, error: "Contact not found." };
+  }
+  if (changedSince(existing as unknown as Record<string, unknown>, input.expected)) {
+    return conflictResult({ contact: existing });
   }
   const before = { ...existing };
   const contact = updateContact(parsed.data.id, {

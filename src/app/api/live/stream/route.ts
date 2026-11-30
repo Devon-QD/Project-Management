@@ -1,6 +1,8 @@
 import { getSession } from "@/modules/auth/actions";
 import { subscribeLiveSse } from "@/lib/live/hub";
 import { latestLiveSeq } from "@/lib/live/publish";
+import { liveEventVisible } from "@/lib/live/visibility";
+import { subscribeNotificationSse } from "@/modules/notifications/sse-hub";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -15,6 +17,7 @@ export async function GET(request: Request) {
   }
 
   let unsubscribe: (() => void) | undefined;
+  let unsubscribeNotify: (() => void) | undefined;
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   let closed = false;
 
@@ -36,6 +39,8 @@ export async function GET(request: Request) {
         heartbeat = undefined;
         unsubscribe?.();
         unsubscribe = undefined;
+        unsubscribeNotify?.();
+        unsubscribeNotify = undefined;
         try {
           controller.close();
         } catch {
@@ -53,6 +58,14 @@ export async function GET(request: Request) {
       unsubscribe = subscribeLiveSse({
         enqueue: send,
         close: shutdown,
+        accepts: (event) => liveEventVisible(session, event),
+      });
+      // One connection per browser: the bell's "refresh" nudges ride here too
+      // (the separate /api/notifications/stream used a second HTTP/1.1 slot).
+      unsubscribeNotify = subscribeNotificationSse(session.sub, {
+        enqueue: (chunk) =>
+          send(chunk.replace(/^event: refresh/, "event: notify")),
+        close: shutdown,
       });
       heartbeat = setInterval(() => send(": ping\n\n"), HEARTBEAT_MS);
       heartbeat.unref?.();
@@ -62,6 +75,7 @@ export async function GET(request: Request) {
       closed = true;
       if (heartbeat) clearInterval(heartbeat);
       unsubscribe?.();
+      unsubscribeNotify?.();
     },
   });
 

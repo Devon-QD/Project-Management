@@ -66,7 +66,7 @@ services:
       PORT: "3000"
       PM_TU_DATA_DIR: /app/.data
       PM_TU_BACKUP_DIR: /app/.data/backups
-      JAVA_HOME: /usr/lib/jvm/default-java
+      JAVA_HOME: /opt/java/openjdk
       # 16 GiB host: live idle RSS ~620–974 MiB/worker. Cap 8, not 16.
       # Pool×workers + LISTEN(one/client) + 20 reserved < max_connections.
       # 8×20 + 8 + 20 = 188 < 200.
@@ -90,6 +90,28 @@ services:
       timeout: 5s
       retries: 10
       start_period: 120s
+
+  # Optional HTTPS front door (off unless the `tls` profile is enabled).
+  # Needs ./certs/lan.pem + lan-key.pem (mkcert for the LAN IP) and the mkcert
+  # root CA installed on each device. Then set PM_TU_TLS=1 and
+  # NEXT_PUBLIC_APP_URL=https://10.1.1.40 so session cookies are Secure.
+  # Portainer: add COMPOSE_PROFILES=tls to the stack env to turn it on.
+  caddy:
+    image: caddy:2
+    container_name: pm-tu-caddy
+    profiles:
+      - tls
+    restart: unless-stopped
+    ports:
+      - "443:443"
+      - "80:80"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs/lan.pem:/certs/lan.pem:ro
+      - ./certs/lan-key.pem:/certs/lan-key.pem:ro
+    depends_on:
+      app:
+        condition: service_healthy
 
 volumes:
   pm-tu-pgdata:

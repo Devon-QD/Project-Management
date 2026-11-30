@@ -27,12 +27,11 @@ import { renameUserDisplayNamesInTasks } from "@/modules/tasks/store";
 import {
   bulkInvite,
   createUser,
-  DEFAULT_LOCAL_PASSWORD,
   deleteUser,
   inviteUser,
   listRolesWithPermissions,
   listUsers,
-  resetUserPasswordToDefault,
+  resetUserPasswordToTemporary,
   setUserPassword,
   setUserStatus,
   unlockUserByEmail,
@@ -382,7 +381,7 @@ export async function setUserPasswordAction(
 export async function resetUserPasswordAction(userId: string) {
   const session = await requireSession();
   await requirePermission(session, "users.manage");
-  const result = resetUserPasswordToDefault(userId);
+  const result = resetUserPasswordToTemporary(userId);
   if ("error" in result) return { ok: false as const, error: result.error };
 
   await logAudit({
@@ -392,12 +391,12 @@ export async function resetUserPasswordAction(userId: string) {
     entity_type: "user",
     entity_id: userId,
     entity_label: result.user.email,
-    after_data: { to_default: true },
+    after_data: { temporary: true, must_change: true },
   });
   return {
     ok: true as const,
     email: result.user.email,
-    defaultPassword: DEFAULT_LOCAL_PASSWORD,
+    temporaryPassword: result.temporaryPassword,
   };
 }
 

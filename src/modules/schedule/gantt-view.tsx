@@ -124,7 +124,7 @@ import type {
 import { formatLink, linkLag, linkType } from "@/modules/tasks/dependencies";
 import { DueBadge } from "@/modules/tasks/due-badge";
 import { dueInfo } from "@/modules/tasks/overdue";
-import { TaskDrawer } from "@/modules/tasks/task-drawer";
+import { TaskDrawer } from "@/modules/tasks/task-drawer-lazy";
 import {
   TaskUndoControls,
   TaskUndoProvider,

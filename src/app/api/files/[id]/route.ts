@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { getFileObject, isImageMime, readFileBytes } from "@/lib/files/store";
-import { roleHasPermission } from "@/lib/permissions/matrix";
+import { hasPermission } from "@/lib/permissions/check";
 import { canViewProject } from "@/lib/permissions/project-acl";
 import { getSession } from "@/modules/auth/actions";
 
@@ -27,7 +27,8 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
   if (file.project_id && !canViewProject(session, file.project_id)) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
-  if (!roleHasPermission(session.role_name, PERMISSION[file.purpose] ?? "projects.view")) {
+  // Any of the user's roles may grant access (multi-role profiles).
+  if (!hasPermission(session, PERMISSION[file.purpose] ?? "projects.view")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
   const bytes = readFileBytes(file);

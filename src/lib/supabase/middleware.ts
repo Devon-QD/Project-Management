@@ -13,6 +13,8 @@ import {
   supabaseForwardHeaders,
 } from "@/lib/request-context";
 
+const PASSWORD_CHANGE_PATH = "/account/password";
+
 const PUBLIC_PREFIXES = [
   "/login",
   "/api/auth/login",
@@ -95,6 +97,15 @@ export async function updateSession(request: NextRequest) {
     }
     if (session.mfa_required && !session.mfa_ok && !pathname.startsWith("/login/mfa")) {
       const url = requestOriginUrl(request, "/login/mfa");
+      return applyNoStore(NextResponse.redirect(url));
+    }
+    if (
+      session.pwd_change &&
+      !pathname.startsWith("/api/") &&
+      pathname !== PASSWORD_CHANGE_PATH &&
+      !pathname.startsWith("/login")
+    ) {
+      const url = requestOriginUrl(request, PASSWORD_CHANGE_PATH);
       return applyNoStore(NextResponse.redirect(url));
     }
   } else if (

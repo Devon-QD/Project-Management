@@ -17,7 +17,7 @@ import { roleHasPermission } from "@/lib/permissions/matrix";
 import { canEditTaskAs } from "@/lib/permissions/ui-scope";
 import { TaskDateEditor } from "@/modules/tasks/task-date-editor";
 import { NewTaskForm } from "@/modules/tasks/new-task-form";
-import { TaskDrawer } from "@/modules/tasks/task-drawer";
+import { TaskDrawer } from "@/modules/tasks/task-drawer-lazy";
 import {
   TaskUndoControls,
   TaskUndoProvider,

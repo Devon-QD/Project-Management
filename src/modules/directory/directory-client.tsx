@@ -114,6 +114,7 @@ export function DirectoryClient({
     start(async () => {
       const res = await updateCompanyAction({
         id: selected.id,
+        expected: { name: selected.name, company_type: selected.company_type, email: selected.email, phone: selected.phone, city: selected.city },
         name: name.trim(),
         company_type: companyType,
         email,
@@ -121,7 +122,7 @@ export function DirectoryClient({
         city,
       });
       if (!res.ok) {
-        setMessage(res.error);
+        setMessage("message" in res && res.message ? res.message : res.error);
         return;
       }
       const row = toRow(res.company);

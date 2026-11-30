@@ -44,12 +44,16 @@ ENV NODE_ENV=production \
     PM_TU_TLS=0 \
     PM_TU_DATA_DIR=/app/.data \
     PM_TU_BACKUP_DIR=/app/.data/backups \
-    JAVA_HOME=/usr/lib/jvm/default-java
+    JAVA_HOME=/opt/java/openjdk \
+    PATH=/opt/java/openjdk/bin:$PATH
 # JRE is in-process MPXJ (.mpp → MSPDI), not a separate compose service.
+# vendor/mpxj-convert.jar needs Java 21; Bookworm's default-jre is only 17
+# (UnsupportedClassVersionError), so copy the Temurin 21 JRE instead.
+COPY --from=eclipse-temurin:21-jre /opt/java/openjdk /opt/java/openjdk
 # Playwright Chromium is the report PDF engine. If this RUN fails, PDF
 # /api/reports/.../pdf returns 503 (browser Print still works).
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates default-jre-headless \
+  && apt-get install -y --no-install-recommends ca-certificates \
   && rm -rf /var/lib/apt/lists/* \
   && mkdir -p /app/.data/files /app/.data/backups /ms-playwright \
   && chown -R node:node /app/.data /ms-playwright

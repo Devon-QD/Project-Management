@@ -7,7 +7,9 @@ set -euo pipefail
 CONTAINER="${PM_TU_PG_CONTAINER:-pm-tu-postgres}"
 BACKUP_DIR="${PM_TU_BACKUP_DIR:-/var/backups/pm-tu}"
 RETENTION_DAYS="${PM_TU_BACKUP_RETENTION_DAYS:-14}"
-KEEP_UPLOADS="${PM_TU_BACKUP_UPLOADS:-0}"
+KEEP_UPLOADS="${PM_TU_BACKUP_UPLOADS:-1}"
+# Optional second copy (USB disk / NAS mount). Skipped when unset or not mounted.
+OFFSITE_DIR="${PM_TU_BACKUP_OFFSITE_DIR:-}"
 UPLOADS_VOLUME="${PM_TU_DATA_VOLUME:-pm-tu-data}"
 LOG_FILE="${PM_TU_BACKUP_LOG:-/var/log/pm-tu-backup.log}"
 TMP_IN_CONTAINER="/tmp/pmtu-backup-$$.dump"
@@ -80,7 +82,8 @@ docker exec -i "$CONTAINER" pg_restore -l >/dev/null <"$OUT_FILE" \
 
 log "ok dump bytes=$BYTES file=$OUT_FILE"
 
-# Optional: snapshot uploads volume (files/, secrets.key). Off by default.
+# Uploads volume (files/, secrets.key). On by default: without secrets.key
+# encrypted settings in the dump cannot be read. PM_TU_BACKUP_UPLOADS=0 skips.
 if [[ "$KEEP_UPLOADS" == "1" ]]; then
   UP_OUT="${BACKUP_DIR}/pm-tu-data-${STAMP}.tar.gz"
   log "copying uploads volume=$UPLOADS_VOLUME → $UP_OUT"
@@ -92,6 +95,22 @@ if [[ "$KEEP_UPLOADS" == "1" ]]; then
     || die "uploads volume tar failed"
   chmod 600 "$UP_OUT"
   log "ok uploads bytes=$(wc -c <"$UP_OUT" | tr -d ' ') file=$UP_OUT"
+fi
+
+# Off-box copy: the server moves between sites, so a disk failure must not
+# take the only backups with it.
+if [[ -n "$OFFSITE_DIR" ]]; then
+  if [[ -d "$OFFSITE_DIR" && -w "$OFFSITE_DIR" ]]; then
+    cp -p "$OUT_FILE" "$OFFSITE_DIR/" || log "WARN: offsite copy of dump failed"
+    if [[ "$KEEP_UPLOADS" == "1" && -n "${UP_OUT:-}" ]]; then
+      cp -p "$UP_OUT" "$OFFSITE_DIR/" || log "WARN: offsite copy of uploads failed"
+    fi
+    find "$OFFSITE_DIR" -maxdepth 1 -type f \( -name 'pmtu-*.dump' -o -name 'pm-tu-data-*.tar.gz' \) \
+      -mtime "+${RETENTION_DAYS}" -delete || true
+    log "ok offsite copy → $OFFSITE_DIR"
+  else
+    log "WARN: PM_TU_BACKUP_OFFSITE_DIR=$OFFSITE_DIR not mounted/writable — offsite copy skipped"
+  fi
 fi
 
 # Retention: delete dumps older than RETENTION_DAYS (keep 7–14 typically).

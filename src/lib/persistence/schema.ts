@@ -294,6 +294,7 @@ export const ENTITY_SPECS: EntitySpec[] = [
       mfa_secret: "text",
       failed_login_count: "int",
       locked_until: "bigint",
+      must_change_password: "bool",
       /** Workload view: hours/week; default 40 in SQL. */
       weekly_capacity_hours: "float",
     },

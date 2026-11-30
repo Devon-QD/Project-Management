@@ -23,16 +23,9 @@ function actionOrigins(): string[] {
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-  return [
-    "10.1.5.37",
-    "10.1.1.40",
-    "127.0.0.1",
-    "localhost",
-    "Mac.local",
-    "Devons-MacBook-Pro.local",
-    ...fromUrl,
-    ...fromEnv,
-  ];
+  // Site hosts / LAN IPs come from NEXT_PUBLIC_APP_URL and
+  // PM_TU_ACTION_ORIGINS (comma-separated) — never hard-coded here.
+  return [...new Set(["127.0.0.1", "localhost", ...fromUrl, ...fromEnv])];
 }
 
 const nextConfig: NextConfig = {

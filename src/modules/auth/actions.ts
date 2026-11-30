@@ -13,11 +13,13 @@ import {
 } from "@/lib/auth/constants";
 import { authenticateLocalLogin } from "@/lib/auth/local-login";
 import {
+  DEFAULT_LOCAL_PASSWORD,
   getLocalUser,
-  hashPassword,
   isLocalAuthMode,
   saveLocalUser,
+  verifyPassword,
 } from "@/lib/auth/local-users";
+import { hashPasswordAsync } from "@/lib/auth/password";
 import {
   signSession,
   verifySession,
@@ -33,10 +35,16 @@ import { trackRequestForPersistence } from "@/lib/persistence/request";
 import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
 import { extractClientIp, extractUserAgent } from "@/lib/request-context";
 import {
+  formatTotpSecret,
+  generateTotpSecret,
   isLocalMfaBypassEnabled,
   LOCAL_MFA_FALLBACK_CODE,
+  otpauthUri,
   verifyTotp,
 } from "@/lib/auth/totp";
+import { orgDisplayName } from "@/lib/org/settings-store";
+import { mfaRateLimit, rateLimitMessage } from "@/lib/rate-limit";
+import { setUserTotpSecret } from "@/modules/users/store";
 import { portalHomeForEmail } from "@/lib/auth/portal-home";
 
 export type AuthResult =
@@ -153,12 +161,86 @@ export async function loginAction(formData: FormData): Promise<AuthResult> {
   return { ok: true, next: result.next };
 }
 
-function localMfaAccepted(user: { mfa_secret: string | null } | null, code: string) {
+/**
+ * Live office databases never accept the fixed QA code: a user without an
+ * authenticator must enrol one on /login/mfa first. Dev / test benches keep
+ * the d3serv / Password1 / 123456 shortcut.
+ */
+export async function mfaFallbackAllowed() {
+  return isLocalMfaBypassEnabled() || process.env.PM_TU_REQUIRE_PG !== "1";
+}
+
+async function localMfaAccepted(user: { mfa_secret: string | null } | null, code: string) {
   if (isLocalMfaBypassEnabled() && code === LOCAL_MFA_FALLBACK_CODE) return true;
   if (user?.mfa_secret) return verifyTotp(user.mfa_secret, code);
-  // Seeded local accounts have no TOTP secret yet — accept the well-known
-  // fallback so QA (d3serv / Password1 / 123456) still works.
-  return code === LOCAL_MFA_FALLBACK_CODE;
+  return (await mfaFallbackAllowed()) && code === LOCAL_MFA_FALLBACK_CODE;
+}
+
+/** /login/mfa: does this pending session need to enrol an authenticator? */
+export async function mfaEnrollmentNeededAction(): Promise<boolean> {
+  const session = await getSession();
+  if (!session || !session.mfa_required || session.mfa_ok) return false;
+  if (await mfaFallbackAllowed()) return false;
+  await reloadSqlCollections(LOGIN_SQL_KEYS, { force: true });
+  return !getLocalUser(session.email)?.mfa_secret;
+}
+
+/** First-login enrolment: the secret round-trips through the client (any worker can confirm). */
+export async function beginLoginMfaEnrollmentAction() {
+  const session = await getSession();
+  if (!session || !session.mfa_required || session.mfa_ok) {
+    return { ok: false as const, error: "Session expired. Sign in again." };
+  }
+  await reloadSqlCollections(LOGIN_SQL_KEYS, { force: true });
+  const user = getLocalUser(session.email);
+  if (!user) return { ok: false as const, error: "Account not found." };
+  if (user.mfa_secret) return { ok: false as const, error: "Authenticator is already set up." };
+  const secret = generateTotpSecret();
+  return {
+    ok: true as const,
+    secret,
+    formatted: formatTotpSecret(secret),
+    otpauth: otpauthUri({ secret, account: session.email, issuer: orgDisplayName(session.org_id) }),
+  };
+}
+
+export async function confirmLoginMfaEnrollmentAction(
+  code: string,
+  secret: string
+): Promise<AuthResult> {
+  const session = await getSession();
+  if (!session || !session.mfa_required || session.mfa_ok) {
+    return { ok: false, error: "Session expired. Sign in again." };
+  }
+  const limited = mfaRateLimit(session.sid);
+  if (!limited.ok) return { ok: false, error: rateLimitMessage(limited) };
+  const cleaned = String(secret ?? "").replace(/[\s=-]/g, "").toUpperCase();
+  if (!/^[A-Z2-7]{32}$/.test(cleaned)) return { ok: false, error: "Setup expired. Start again." };
+  if (!verifyTotp(cleaned, String(code ?? "").trim())) {
+    return { ok: false, error: "Invalid authenticator code." };
+  }
+  await reloadSqlCollections(LOGIN_SQL_KEYS, { force: true });
+  const user = getLocalUser(session.email);
+  if (!user) return { ok: false, error: "Account not found." };
+  if (user.mfa_secret) return { ok: false, error: "Authenticator is already set up." };
+  const result = setUserTotpSecret(session.sub, cleaned);
+  if ("error" in result && result.error) return { ok: false, error: result.error };
+  await flushPersistence(null);
+  await setSessionCookie({ ...session, mfa_ok: true });
+  const headerMap = await headers();
+  await logAuthEvent({
+    org_id: session.org_id,
+    event_type: "mfa_success",
+    user_id: session.sub,
+    email_attempted: session.email,
+    ip: extractClientIp(headerMap),
+    user_agent: extractUserAgent(headerMap),
+    session_id: session.sid,
+  });
+  return {
+    ok: true,
+    next: session.pwd_change ? "/account/password" : (portalHomeForEmail(session.email) ?? "/projects"),
+  };
 }
 
 export async function completeMfaAction(formData: FormData): Promise<AuthResult> {
@@ -166,10 +248,13 @@ export async function completeMfaAction(formData: FormData): Promise<AuthResult>
   const session = await getSession();
   if (!session) return { ok: false, error: "Session expired. Sign in again." };
 
+  const limited = mfaRateLimit(session.sid);
+  if (!limited.ok) return { ok: false, error: rateLimitMessage(limited) };
+
   await reloadSqlCollections(LOGIN_SQL_KEYS, { force: true });
   const headerMap = await headers();
   const user = getLocalUser(session.email);
-  if (!localMfaAccepted(user, code)) {
+  if (!(await localMfaAccepted(user, code))) {
     await logAuthEvent({
       org_id: session.org_id,
       event_type: "mfa_failed",
@@ -193,7 +278,10 @@ export async function completeMfaAction(formData: FormData): Promise<AuthResult>
     user_agent: extractUserAgent(headerMap),
     session_id: session.sid,
   });
-  return { ok: true, next: portalHomeForEmail(session.email) ?? "/projects" };
+  return {
+    ok: true,
+    next: session.pwd_change ? "/account/password" : (portalHomeForEmail(session.email) ?? "/projects"),
+  };
 }
 
 export async function logoutAction() {
@@ -283,7 +371,7 @@ export async function changePasswordAction(
     return { status: "error", message: "Account not found." };
   }
 
-  if (user.password_hash !== hashPassword(currentPassword)) {
+  if (!(await verifyPassword(currentPassword, user.password_hash))) {
     return {
       status: "error",
       message: "Current password is incorrect.",
@@ -291,9 +379,19 @@ export async function changePasswordAction(
     };
   }
 
-  user.password_hash = hashPassword(newPassword);
+  if (newPassword === DEFAULT_LOCAL_PASSWORD) {
+    return {
+      status: "error",
+      message: "Choose a password other than the shared default.",
+      fieldErrors: { newPassword: "The shared default password is not allowed." },
+    };
+  }
+
+  user.password_hash = await hashPasswordAsync(newPassword);
+  user.must_change_password = false;
   saveLocalUser(user);
   await flushPersistence(null);
+  if (session.pwd_change) await setSessionCookie({ ...session, pwd_change: false });
   for (const other of listUserSessions({ orgId: session.org_id, userId: user.id })) {
     if (other.sid !== session.sid) revokeUserSession(other.sid, session.full_name, "password_change");
   }

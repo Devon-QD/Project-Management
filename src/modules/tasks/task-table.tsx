@@ -32,7 +32,7 @@ import {
 import { DependenciesEditor, WaitingOnText } from "@/modules/tasks/dependency-ui";
 import { formatLink } from "@/modules/tasks/dependencies";
 import { TaskDateEditor } from "@/modules/tasks/task-date-editor";
-import { TaskDrawer } from "@/modules/tasks/task-drawer";
+import { TaskDrawer } from "@/modules/tasks/task-drawer-lazy";
 import {
   TaskUndoControls,
   TaskUndoProvider,

@@ -667,7 +667,7 @@ export function UsersAdminClient({
             }
             setResetUser(null);
             setMessage(
-              `Password for ${res.email} reset to default (${res.defaultPassword}).`
+              `Temporary password for ${res.email}: ${res.temporaryPassword} — share it privately. They must choose a new one when they sign in.`
             );
           });
         }}

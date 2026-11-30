@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { LIVE_TOPICS, type LiveTopic } from "@/lib/live/types";
 import { listLiveEventsSince } from "@/lib/live/publish";
+import { liveEventVisible } from "@/lib/live/visibility";
 import { getSession } from "@/modules/auth/actions";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +25,11 @@ export async function GET(request: Request) {
     projectId,
     topics: topics.length ? topics : undefined,
   });
-  return NextResponse.json(payload, {
+  const visible = {
+    ...payload,
+    events: payload.events.filter((e) => liveEventVisible(session, e)),
+  };
+  return NextResponse.json(visible, {
     headers: { "Cache-Control": "no-store" },
   });
 }

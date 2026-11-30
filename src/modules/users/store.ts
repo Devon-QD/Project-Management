@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { dismissLinkedNotices } from "@/modules/notifications/dismiss";
 
 import { DEFAULT_AUTH_POLICY } from "@/lib/auth/constants";
@@ -89,6 +89,8 @@ export function createUser(input: CreateUserInput): LocalUser | { error: string 
     org_id: DEMO_ORG_ID,
     email,
     password_hash: hashPassword(password ?? DEFAULT_LOCAL_PASSWORD),
+    // Admin-chosen or default passwords are temporary in live databases.
+    must_change_password: forcePasswordChangeByDefault(),
     full_name: input.full_name.trim() || email.split("@")[0] || "User",
     role_id: primary.id,
     role_name,
@@ -191,7 +193,11 @@ export function updateUserFullName(userId: string, full_name: string) {
   return { ok: true as const, user };
 }
 
-export function setUserPassword(userId: string, password: string) {
+export function setUserPassword(
+  userId: string,
+  password: string,
+  opts: { mustChange?: boolean } = {}
+) {
   if (!isLocalAuthMode()) {
     return {
       error: "Password changes require local auth (AUTH_MODE=local)." as const,
@@ -200,6 +206,7 @@ export function setUserPassword(userId: string, password: string) {
   const user = listLocalUsers().find((u) => u.id === userId);
   if (!user) return { error: "Not found" as const };
   user.password_hash = hashPassword(password);
+  user.must_change_password = opts.mustChange ?? forcePasswordChangeByDefault();
   user.failed_login_count = 0;
   user.locked_until = null;
   if (user.status === "locked") user.status = "active";
@@ -207,8 +214,38 @@ export function setUserPassword(userId: string, password: string) {
   return { ok: true as const, user };
 }
 
+/**
+ * Live office databases (PM_TU_REQUIRE_PG=1) force a change after any
+ * admin-set password. Dev / test benches keep seed logins usable.
+ */
+function forcePasswordChangeByDefault() {
+  return process.env.PM_TU_REQUIRE_PG === "1";
+}
+
+/** Readable one-time password (no 0/O/1/l) the admin passes on once. */
+export function generateTemporaryPassword(length = 14) {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+  const bytes = randomBytes(length);
+  let out = "";
+  for (let i = 0; i < length; i++) out += alphabet[bytes[i]! % alphabet.length];
+  return out;
+}
+
+/**
+ * Admin reset: a fresh random password per reset (never the shared default),
+ * and the user must replace it at next login.
+ */
+export function resetUserPasswordToTemporary(userId: string) {
+  const temporaryPassword = generateTemporaryPassword();
+  const result = setUserPassword(userId, temporaryPassword, { mustChange: true });
+  if ("error" in result && result.error) return { error: result.error };
+  if (!("user" in result) || !result.user) return { error: "Not found" as const };
+  return { ok: true as const, user: result.user, temporaryPassword };
+}
+
+/** Tests / seeds only. */
 export function resetUserPasswordToDefault(userId: string) {
-  return setUserPassword(userId, DEFAULT_LOCAL_PASSWORD);
+  return setUserPassword(userId, DEFAULT_LOCAL_PASSWORD, { mustChange: true });
 }
 
 export function setUserStatus(

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { usePathname, useRouter } from "next/navigation";
 
+import { liveLastSeq, subscribeLive } from "@/components/live/live-connection";
 import { LIVE_CLIENT_REFRESH_DEBOUNCE_MS } from "@/lib/live/coalesce";
 import {
   LIVE_TOPICS,
@@ -11,8 +12,9 @@ import {
   type LiveTopic,
 } from "@/lib/live/types";
 
-const FALLBACK_POLL_MS = 2500;
 export const LIVE_EVENT_NAME = "pm-tu:live";
+/** Bell nudge relayed from the shared live stream. */
+export const LIVE_NOTIFY_EVENT_NAME = "pm-tu:live-notify";
 
 export function projectIdFromPath(pathname: string): string | null {
   const m = pathname.match(/^\/(?:projects|masters)\/([^/]+)/);
@@ -90,6 +92,7 @@ export function useLiveRefresh(opts?: {
   const pathname = usePathname();
   const projectId = opts?.projectId ?? projectIdFromPath(pathname);
   const topics = opts?.topics ?? topicsForPath(pathname);
+  const topicsKey = topics.join(",");
   const enabled = opts?.enabled !== false;
   const lastSeq = useRef(0);
   const onEventRef = useRef(opts?.onEvent);
@@ -97,118 +100,64 @@ export function useLiveRefresh(opts?: {
   const skipRef = useRef(opts?.skipRefresh);
   skipRef.current = opts?.skipRefresh;
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** A matching change arrived while this tab was hidden. */
+  const staleWhileHidden = useRef(false);
+
+  const scheduleRefresh = useCallback(() => {
+    if (document.visibilityState !== "visible") {
+      // Hidden tabs do not re-render on every save; one refresh on return.
+      staleWhileHidden.current = true;
+      return;
+    }
+    if (skipRef.current?.()) return;
+    if (document.documentElement.dataset.liveHold === "1") return;
+    if (refreshTimer.current) clearTimeout(refreshTimer.current);
+    refreshTimer.current = setTimeout(() => {
+      refreshTimer.current = null;
+      if (skipRef.current?.()) return;
+      if (document.documentElement.dataset.liveHold === "1") return;
+      router.refresh();
+    }, LIVE_CLIENT_REFRESH_DEBOUNCE_MS);
+  }, [router]);
 
   const apply = useCallback(
     (event: LiveEvent) => {
       if (event.seq <= lastSeq.current) return;
       lastSeq.current = event.seq;
-      if (!eventMatches(event, projectId, topics)) return;
+      if (!eventMatches(event, projectId, topicsKey ? (topicsKey.split(",") as LiveTopic[]) : [])) {
+        return;
+      }
       window.dispatchEvent(new CustomEvent(LIVE_EVENT_NAME, { detail: event }));
       onEventRef.current?.(event);
-      if (skipRef.current?.()) return;
-      if (document.documentElement.dataset.liveHold === "1") return;
-      if (refreshTimer.current) clearTimeout(refreshTimer.current);
-      refreshTimer.current = setTimeout(() => {
-        refreshTimer.current = null;
-        if (skipRef.current?.()) return;
-        if (document.documentElement.dataset.liveHold === "1") return;
-        router.refresh();
-      }, LIVE_CLIENT_REFRESH_DEBOUNCE_MS);
+      scheduleRefresh();
     },
-    [projectId, router, topics]
+    [projectId, topicsKey, scheduleRefresh]
   );
 
   useEffect(() => {
     if (!enabled) return;
-    let es: EventSource | null = null;
-    let fallback: ReturnType<typeof setInterval> | null = null;
-    let stopped = false;
-
-    const poll = async () => {
-      if (document.visibilityState !== "visible") return;
-      const params = new URLSearchParams({
-        since: String(lastSeq.current),
-      });
-      if (projectId) params.set("projectId", projectId);
-      if (topics.length) params.set("topics", topics.join(","));
-      const res = await fetch(`/api/live/poll?${params}`, {
-        cache: "no-store",
-      });
-      if (!res.ok) return;
-      const body = (await res.json()) as { seq?: number; events?: unknown[] };
-      const caught = pollLiveEvents(lastSeq.current, body);
-      lastSeq.current = Math.max(lastSeq.current, caught.lastSeq);
-      for (const event of caught.events) apply(event);
-    };
-
-    const startFallback = () => {
-      if (fallback) return;
-      fallback = setInterval(() => {
-        void poll();
-      }, FALLBACK_POLL_MS);
-    };
-
-    const stopFallback = () => {
-      if (fallback) {
-        clearInterval(fallback);
-        fallback = null;
+    lastSeq.current = Math.max(lastSeq.current, liveLastSeq());
+    const unsubscribe = subscribeLive((msg) => {
+      if (msg.type === "change") apply(msg.event);
+      else if (msg.type === "hello") lastSeq.current = Math.max(lastSeq.current, msg.seq);
+      else if (msg.type === "notify") {
+        window.dispatchEvent(new CustomEvent(LIVE_NOTIFY_EVENT_NAME));
       }
-    };
-
-    document.documentElement.dataset.liveStatus = "poll";
-    startFallback();
-    try {
-      const params = new URLSearchParams();
-      if (projectId) params.set("projectId", projectId);
-      es = new EventSource(`/api/live/stream?${params}`);
-      es.addEventListener("hello", (ev) => {
-        try {
-          const data = JSON.parse((ev as MessageEvent).data) as { seq?: number };
-          if (typeof data.seq === "number") lastSeq.current = Math.max(lastSeq.current, data.seq);
-        } catch {
-          /* ignore */
-        }
-        document.documentElement.dataset.liveStatus = "sse";
-        stopFallback();
-      });
-      es.addEventListener("change", (ev) => {
-        try {
-          const event = parseLiveEvent(JSON.parse((ev as MessageEvent).data));
-          if (event) apply(event);
-        } catch {
-          /* ignore */
-        }
-      });
-      es.onopen = () => {
-        document.documentElement.dataset.liveStatus = "sse";
-        stopFallback();
-      };
-      es.onerror = () => {
-        es?.close();
-        es = null;
-        if (!stopped) {
-          document.documentElement.dataset.liveStatus = "poll";
-          startFallback();
-        }
-      };
-    } catch {
-      document.documentElement.dataset.liveStatus = "poll";
-      startFallback();
-    }
-
+    });
     const onVis = () => {
-      if (document.visibilityState === "visible") void poll();
+      if (document.visibilityState === "visible" && staleWhileHidden.current) {
+        staleWhileHidden.current = false;
+        scheduleRefresh();
+      }
     };
     document.addEventListener("visibilitychange", onVis);
     return () => {
-      stopped = true;
-      es?.close();
-      stopFallback();
+      unsubscribe();
       if (refreshTimer.current) {
         clearTimeout(refreshTimer.current);
         refreshTimer.current = null;
       }
       document.removeEventListener("visibilitychange", onVis);
     };
-  }, [apply, enabled, projectId, topics]);
+  }, [apply, enabled, scheduleRefresh]);
 }

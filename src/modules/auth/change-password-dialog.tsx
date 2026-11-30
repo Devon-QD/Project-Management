@@ -30,7 +30,14 @@ const initialState: ChangePasswordFormState = {
 
 const minLen = DEFAULT_AUTH_POLICY.password_min_length;
 
-function ChangePasswordDialogForm({ onSuccess }: { onSuccess: () => void }) {
+export function ChangePasswordDialogForm({
+  onSuccess,
+  inPage = false,
+}: {
+  onSuccess: () => void;
+  /** Standalone page (forced change): no dialog footer / cancel button. */
+  inPage?: boolean;
+}) {
   const formRef = useRef<HTMLFormElement>(null);
   const formId = useId();
   const [state, action, pending] = useActionState(
@@ -116,15 +123,24 @@ function ChangePasswordDialogForm({ onSuccess }: { onSuccess: () => void }) {
         ) : null}
       </div>
 
-      <DialogFooter className="-mx-4 -mb-4 mt-1">
-        <DialogClose render={<Button type="button" variant="outline" />}>
-          Cancel
-        </DialogClose>
-        <Button type="submit" form={formId} disabled={pending}>
-          <KeyRound />
-          {pending ? "Saving…" : "Save new password"}
-        </Button>
-      </DialogFooter>
+      {inPage ? (
+        <div className="flex justify-end">
+          <Button type="submit" form={formId} disabled={pending}>
+            <KeyRound />
+            {pending ? "Saving…" : "Save new password"}
+          </Button>
+        </div>
+      ) : (
+        <DialogFooter className="-mx-4 -mb-4 mt-1">
+          <DialogClose render={<Button type="button" variant="outline" />}>
+            Cancel
+          </DialogClose>
+          <Button type="submit" form={formId} disabled={pending}>
+            <KeyRound />
+            {pending ? "Saving…" : "Save new password"}
+          </Button>
+        </DialogFooter>
+      )}
     </form>
   );
 }

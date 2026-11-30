@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
+import { subscribeLive } from "@/components/live/live-connection";
 import { LIVE_EVENT_NAME } from "@/components/live/use-live-refresh";
 import { MentionText } from "@/components/mentions/mention-text";
 import { useMentionDirectory } from "@/components/mentions/mention-directory";
@@ -174,7 +175,6 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
 
   useEffect(() => {
     void poll();
-    let es: EventSource | null = null;
     let fallback: ReturnType<typeof setInterval> | null = null;
 
     const startFallback = () => {
@@ -191,20 +191,15 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
       }
     };
 
-    try {
-      es = new EventSource("/api/notifications/stream");
-      es.addEventListener("refresh", () => {
+    // Shared per-browser live stream (no second EventSource per tab).
+    const unsubscribeLive = subscribeLive((msg) => {
+      if (msg.type === "notify") {
         if (document.visibilityState === "visible") void poll();
-      });
-      es.onopen = () => stopFallback();
-      es.onerror = () => {
-        es?.close();
-        es = null;
-        startFallback();
-      };
-    } catch {
-      startFallback();
-    }
+      } else if (msg.type === "status") {
+        if (msg.status === "sse") stopFallback();
+        else startFallback();
+      }
+    });
 
     const onFocus = () => void poll();
     const onVis = () => {
@@ -217,7 +212,7 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
     document.addEventListener("visibilitychange", onVis);
     window.addEventListener(LIVE_EVENT_NAME, onLive);
     return () => {
-      es?.close();
+      unsubscribeLive();
       stopFallback();
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVis);
