@@ -11,7 +11,12 @@ import {
   unlockLocalUser,
 } from "@/lib/auth/local-users";
 import { hashPasswordAsync } from "@/lib/auth/password";
-import { loginRateLimit, rateLimitMessage } from "@/lib/rate-limit";
+import {
+  loginRateLimit,
+  noteLoginFailure,
+  noteLoginSuccess,
+  rateLimitMessage,
+} from "@/lib/rate-limit";
 import { portalHomeForEmail } from "@/lib/auth/portal-home";
 import { safeNextPath } from "@/lib/auth/request-url";
 import { newSessionId, type SessionPayload } from "@/lib/auth/session";
@@ -87,6 +92,7 @@ export async function authenticateLocalLogin(opts: {
       user_agent: ua,
       failure_reason: "unknown_user",
     });
+    noteLoginFailure(ip, email);
     return { ok: false, error: "Invalid email or password." };
   }
 
@@ -125,6 +131,7 @@ export async function authenticateLocalLogin(opts: {
   }
 
   if (!(await verifyPassword(password, user.password_hash))) {
+    noteLoginFailure(ip, email);
     if (isLockoutEnabled()) {
       user.failed_login_count += 1;
       if (user.failed_login_count >= DEFAULT_AUTH_POLICY.lockout_attempts) {
@@ -161,6 +168,7 @@ export async function authenticateLocalLogin(opts: {
     return { ok: false, error: "Invalid email or password." };
   }
 
+  noteLoginSuccess(email);
   unlockLocalUser(user.email);
   // Upgrade legacy unsalted SHA-256 rows to scrypt on the first good login.
   if (needsRehash(user.password_hash)) {

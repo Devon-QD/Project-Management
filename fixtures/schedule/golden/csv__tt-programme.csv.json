@@ -1,0 +1,95 @@
+{
+  "format": "csv",
+  "taskCount": 9,
+  "linkCount": 7,
+  "calendars": 0,
+  "resources": [],
+  "tasks": [
+    {
+      "name": "Substructure",
+      "wbs": "1",
+      "outline": 1,
+      "start": "2026-03-02",
+      "finish": "2026-04-08",
+      "summary": true
+    },
+    {
+      "name": "Site clearance",
+      "wbs": "1.1",
+      "outline": 2,
+      "start": "2026-03-02",
+      "finish": "2026-03-06",
+      "percent": 100
+    },
+    {
+      "name": "Excavate foundations",
+      "wbs": "1.2",
+      "outline": 2,
+      "start": "2026-03-09",
+      "finish": "2026-03-18",
+      "percent": 60,
+      "preds": [
+        "Site clearance FS"
+      ]
+    },
+    {
+      "name": "Pour blinding",
+      "wbs": "1.3",
+      "outline": 2,
+      "start": "2026-03-19",
+      "finish": "2026-03-20",
+      "preds": [
+        "Excavate foundations FS+1"
+      ]
+    },
+    {
+      "name": "Fix reinforcement",
+      "wbs": "1.4",
+      "outline": 2,
+      "start": "2026-03-19",
+      "finish": "2026-03-25",
+      "preds": [
+        "Excavate foundations SS+3"
+      ]
+    },
+    {
+      "name": "Pour footings",
+      "wbs": "1.5",
+      "outline": 2,
+      "start": "2026-03-30",
+      "finish": "2026-04-01",
+      "preds": [
+        "Pour blinding FS",
+        "Fix reinforcement FS+2"
+      ]
+    },
+    {
+      "name": "Superstructure",
+      "wbs": "2",
+      "outline": 1,
+      "start": "2026-04-13",
+      "finish": "2026-05-29",
+      "summary": true
+    },
+    {
+      "name": "Columns ground floor",
+      "wbs": "2.1",
+      "outline": 2,
+      "start": "2026-04-13",
+      "finish": "2026-04-24",
+      "preds": [
+        "Pour footings FS+5"
+      ]
+    },
+    {
+      "name": "Slab ground floor",
+      "wbs": "2.2",
+      "outline": 2,
+      "start": "2026-04-27",
+      "finish": "2026-05-08",
+      "preds": [
+        "Columns ground floor FS"
+      ]
+    }
+  ]
+}

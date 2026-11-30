@@ -16,6 +16,7 @@ import { publishLiveFromOps } from "@/lib/live/publish";
 import { topicFromCollection } from "@/lib/live/types";
 import {
   attachPromotedChildren,
+  isTouchKick,
   lockDemoSeedMode,
   persistGlobal,
   rehydrateContainersFromSnapshot,
@@ -1583,6 +1584,48 @@ function clearFlushedTouched(keys: Iterable<string>) {
   for (const key of keys) g.touched.delete(key);
 }
 
+let fkRankCache: Map<string, number> | null = null;
+
+/**
+ * Spec key → depth in the FK graph (parents 0, children deeper). Self
+ * references (tasks.parent_id) are ignored; cycles fall back to spec order.
+ */
+function fkRanks(): Map<string, number> {
+  if (fkRankCache) return fkRankCache;
+  const byTable = new Map(ENTITY_SPECS.map((sp) => [sp.table, sp]));
+  const rank = new Map<string, number>();
+  const visiting = new Set<string>();
+  const depth = (spec: EntitySpec): number => {
+    const known = rank.get(spec.key);
+    if (known != null) return known;
+    if (visiting.has(spec.key)) return 0;
+    visiting.add(spec.key);
+    let d = 0;
+    for (const fk of spec.fks ?? []) {
+      const parent = byTable.get(fk.ref);
+      if (parent && parent.key !== spec.key) d = Math.max(d, depth(parent) + 1);
+    }
+    visiting.delete(spec.key);
+    rank.set(spec.key, d);
+    return d;
+  };
+  for (const spec of ENTITY_SPECS) depth(spec);
+  fkRankCache = rank;
+  return rank;
+}
+
+/** Parents before children for writes; children before parents for deletes. */
+export function orderOpsForForeignKeys(ops: Op[]): Op[] {
+  const rank = fkRanks();
+  const r = (op: Op) => rank.get(op.spec.key) ?? 0;
+  const writes = ops.filter((o) => o.kind !== "delete");
+  const deletes = ops.filter((o) => o.kind === "delete");
+  // Array.prototype.sort is stable: same-table order (tasks parent→child) holds.
+  writes.sort((a, b) => r(a) - r(b));
+  deletes.sort((a, b) => r(b) - r(a));
+  return [...writes, ...deletes];
+}
+
 async function runSync(actor: RequestActor | null) {
   const st = syncState();
   const db = st.db;
@@ -1591,7 +1634,8 @@ async function runSync(actor: RequestActor | null) {
   const touchedSnapshot = [...g.touched];
   // Drop RAM orphans before diffing so FK poison never enters the batch.
   pruneOrphanTaskChildren();
-  const { ops, seeded } = computeOps();
+  const { ops: rawOps, seeded } = computeOps();
+  const ops = orderOpsForForeignKeys(rawOps);
   const annotations = g.pendingAudit.splice(0, g.pendingAudit.length);
   if (!ops.length && !annotations.length && !seeded.length) {
     clearFlushedTouched(touchedSnapshot);
@@ -1636,34 +1680,55 @@ async function runSync(actor: RequestActor | null) {
     const resolvedIds = new Set<string>();
     const writtenIds = new Set<string>();
     let quarantined = 0;
-    for (const op of ops) {
-      try {
-        let bumped = new Map<string, number>();
-        await db.transaction(
-          async (tx) => {
-            await applyOp(tx, op);
-            bumped = await bumpGenerations(tx, [op.spec.key]);
-          },
-          { orgId: actor?.org_id }
-        );
-        noteOwnWrite(bumped);
-        markSynced(op);
-        resolvedIds.add(op.id);
-        writtenIds.add(op.id);
-        st.failures.delete(`${op.spec.key}:${op.id}`);
-      } catch (rowErr) {
-        const k = `${op.spec.key}:${op.id}`;
-        const msg = (rowErr as Error).message;
+    // Multi-pass: a row whose parent (calendar, project, task…) is later in
+    // the batch fails its FK on the first pass. Retry FK failures while each
+    // pass still makes progress; only rows that can never land are
+    // quarantined. (Single-pass quarantine silently dropped every imported
+    // task that referenced a working calendar.)
+    let pending = ops;
+    for (let pass = 0; pending.length; pass++) {
+      const fkRetry: { op: Op; msg: string }[] = [];
+      for (const op of pending) {
+        try {
+          let bumped = new Map<string, number>();
+          await db.transaction(
+            async (tx) => {
+              await applyOp(tx, op);
+              bumped = await bumpGenerations(tx, [op.spec.key]);
+            },
+            { orgId: actor?.org_id }
+          );
+          noteOwnWrite(bumped);
+          markSynced(op);
+          resolvedIds.add(op.id);
+          writtenIds.add(op.id);
+          st.failures.delete(`${op.spec.key}:${op.id}`);
+        } catch (rowErr) {
+          const k = `${op.spec.key}:${op.id}`;
+          const msg = (rowErr as Error).message;
+          if (op.kind === "upsert" && FK_POISON_RE.test(msg)) {
+            fkRetry.push({ op, msg });
+            continue;
+          }
+          if (st.failures.get(k) !== msg) {
+            console.error(`[persistence] ${op.kind} ${k} failed:`, msg);
+            st.failures.set(k, msg);
+          }
+        }
+      }
+      const progressed = fkRetry.length < pending.length;
+      if (!fkRetry.length) break;
+      if (progressed && pass < 20) {
+        pending = fkRetry.map((r) => r.op);
+        continue;
+      }
+      for (const { op, msg } of fkRetry) {
         if (quarantineFkPoison(op, msg)) {
           quarantined += 1;
           resolvedIds.add(op.id); // resolved — do not keep dirty for this id
-          continue;
-        }
-        if (st.failures.get(k) !== msg) {
-          console.error(`[persistence] ${op.kind} ${k} failed:`, msg);
-          st.failures.set(k, msg);
         }
       }
+      break;
     }
     if (quarantined > 0) {
       console.warn(
@@ -1826,6 +1891,7 @@ export const SQL_SOT_KEYS = new Set([
   "documents",
   "document_task_links",
   "daily_logs",
+  "timesheet_entries",
   "site_photos",
   "rfis",
   "submittals",
@@ -2128,7 +2194,7 @@ export async function bootPersistence(opts?: {
       // Mark dirty only. Persist ticks must not flush+NOTIFY; the user save
       // (flushPersistence default live:true) writes SQL and notifies others.
       st.dirtySince ??= Date.now();
-      if (persistGlobal().touched.size === 0) st.diffAll = true;
+      if (!isTouchKick() || persistGlobal().touched.size === 0) st.diffAll = true;
     };
     await opts?.onHydrated?.();
     attachPromotedChildren();

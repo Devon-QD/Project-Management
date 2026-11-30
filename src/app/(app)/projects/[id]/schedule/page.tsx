@@ -14,6 +14,8 @@ import { procurementOnSchedule } from "@/modules/projects/store";
 import { getGanttAction } from "@/modules/schedule/actions";
 import { scheduleImportStateAction } from "@/modules/schedule/import/actions";
 import { ScheduleImportBar } from "@/modules/schedule/import/wizard";
+import { ImportHistory } from "@/modules/schedule/import/import-history";
+import { listImportBatches } from "@/modules/schedule/import/store";
 import { contractMilestones } from "@/modules/contracts/gantt-milestones";
 import { getPrimaryContract } from "@/modules/contracts/store";
 import { packagePhases } from "@/modules/schedule/gantt-model";
@@ -107,6 +109,7 @@ export default async function ProjectSchedulePage({
           initialCalendars={importState.calendars}
           initialResources={importState.resources}
         />
+        <ImportHistory projectId={id} count={listImportBatches(id).length} />
       </GanttDockHide>
       <GanttView
         key={importState.lastImport?.id ?? "gantt"}

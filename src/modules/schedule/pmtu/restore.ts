@@ -1,3 +1,4 @@
+import { snapshotForChange, summarizeImportChange } from "@/modules/schedule/import/change-summary";
 import { listLocalUsers } from "@/lib/auth/local-users";
 import { scheduleDateSpan } from "@/lib/schedule/progress";
 import {
@@ -125,6 +126,7 @@ export function restorePmtuPackage(input: {
   replaceConfirm?: string;
   filename?: string;
 }): PmtuRestoreResult {
+  let tasksBefore: ReturnType<typeof snapshotForChange> = [];
   const unpacked = unpackPmtu(input.archive);
   const meta = readPmtuJson(
     unpacked,
@@ -205,6 +207,7 @@ export function restorePmtuPackage(input: {
     });
 
     const live = listTasks(project.id);
+    tasksBefore = snapshotForChange(live);
     if (live.length) {
       createBaseline(
         project.id,
@@ -411,6 +414,9 @@ export function restorePmtuPackage(input: {
     baseline_ids: [],
     mode: input.mode === "update" ? "replace" : "append",
     replaced_task_ids: [],
+    change_summary: JSON.stringify(
+      summarizeImportChange(tasksBefore, listTasks(project_id))
+    ),
   });
 
   return {

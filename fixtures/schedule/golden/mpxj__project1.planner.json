@@ -1,0 +1,244 @@
+{
+  "format": "planner",
+  "taskCount": 30,
+  "linkCount": 5,
+  "calendars": 2,
+  "resources": [
+    "Resource One",
+    "Resource Two",
+    "Unassigned"
+  ],
+  "tasks": [
+    {
+      "name": "Task One",
+      "wbs": "1",
+      "outline": 1,
+      "start": "2007-02-23",
+      "finish": "2007-02-23"
+    },
+    {
+      "name": "Task Two",
+      "wbs": "2",
+      "outline": 1,
+      "start": "2007-02-23",
+      "finish": "2007-02-23"
+    },
+    {
+      "name": "Task Three",
+      "wbs": "3",
+      "outline": 1,
+      "start": "2007-02-23",
+      "finish": "2007-02-26"
+    },
+    {
+      "name": "Task Four",
+      "wbs": "4",
+      "outline": 1,
+      "start": "2007-02-23",
+      "finish": "2007-03-08",
+      "summary": true
+    },
+    {
+      "name": "Task Five",
+      "wbs": "4.1",
+      "outline": 2,
+      "start": "2007-02-23",
+      "finish": "2007-03-08"
+    },
+    {
+      "name": "Task Five",
+      "wbs": "5",
+      "outline": 1,
+      "start": "2007-02-23",
+      "finish": "2007-03-14"
+    },
+    {
+      "name": "Task Six",
+      "wbs": "6",
+      "outline": 1,
+      "start": "2007-02-23",
+      "finish": "2007-03-01"
+    },
+    {
+      "name": "Task Seven",
+      "wbs": "7",
+      "outline": 1,
+      "start": "2007-02-23",
+      "finish": "2007-03-08",
+      "percent": 26
+    },
+    {
+      "name": "Task Eight",
+      "wbs": "8",
+      "outline": 1,
+      "start": "2007-02-23",
+      "finish": "2007-02-23"
+    },
+    {
+      "name": "Task Nine",
+      "wbs": "9",
+      "outline": 1,
+      "start": "2007-02-23",
+      "finish": "2007-02-23",
+      "milestone": true
+    },
+    {
+      "name": "Task Ten",
+      "wbs": "10",
+      "outline": 1,
+      "start": "2007-02-23",
+      "finish": "2007-03-07"
+    },
+    {
+      "name": "Task Eleven",
+      "wbs": "11",
+      "outline": 1,
+      "start": "2007-02-23",
+      "finish": "2007-02-23"
+    },
+    {
+      "name": "Task Twelve",
+      "wbs": "12",
+      "outline": 1,
+      "start": "2007-02-26",
+      "finish": "2007-02-26"
+    },
+    {
+      "name": "Task Thirteen",
+      "wbs": "13",
+      "outline": 1,
+      "start": "2007-02-23",
+      "finish": "2007-03-08"
+    },
+    {
+      "name": "Task Fourteen",
+      "wbs": "14",
+      "outline": 1,
+      "start": "2007-03-09",
+      "finish": "2007-03-22",
+      "preds": [
+        "Task Thirteen FS"
+      ]
+    },
+    {
+      "name": "Task Fifteen",
+      "wbs": "15",
+      "outline": 1,
+      "start": "2007-02-23",
+      "finish": "2007-03-08"
+    },
+    {
+      "name": "Task Sixteen",
+      "wbs": "16",
+      "outline": 1,
+      "start": "2007-03-12",
+      "finish": "2007-03-23",
+      "preds": [
+        "Task Fifteen FS+1"
+      ]
+    },
+    {
+      "name": "Task Seventeen",
+      "wbs": "17",
+      "outline": 1,
+      "start": "2007-02-23",
+      "finish": "2007-03-08"
+    },
+    {
+      "name": "Task Eighteen",
+      "wbs": "18",
+      "outline": 1,
+      "start": "2007-02-23",
+      "finish": "2007-03-08",
+      "preds": [
+        "Task Seventeen FF"
+      ]
+    },
+    {
+      "name": "Task Nineteen",
+      "wbs": "19",
+      "outline": 1,
+      "start": "2007-02-23",
+      "finish": "2007-03-08"
+    },
+    {
+      "name": "Task Twenty",
+      "wbs": "20",
+      "outline": 1,
+      "start": "2007-02-23",
+      "finish": "2007-03-08",
+      "preds": [
+        "Task Nineteen SS"
+      ]
+    },
+    {
+      "name": "Task Twenty One",
+      "wbs": "21",
+      "outline": 1,
+      "start": "2007-03-15",
+      "finish": "2007-03-28"
+    },
+    {
+      "name": "Task Twenty Two",
+      "wbs": "22",
+      "outline": 1,
+      "start": "2007-03-01",
+      "finish": "2007-03-14",
+      "preds": [
+        "Task Twenty One SF"
+      ]
+    },
+    {
+      "name": "Task Twenty Three",
+      "wbs": "23",
+      "outline": 1,
+      "start": "2007-02-23",
+      "finish": "2007-02-23"
+    },
+    {
+      "name": "Task Twenty Four",
+      "wbs": "24",
+      "outline": 1,
+      "start": "2007-02-28",
+      "finish": "2007-03-06"
+    },
+    {
+      "name": "Task Twenty Five",
+      "wbs": "25",
+      "outline": 1,
+      "start": "2007-03-01",
+      "finish": "2007-03-07"
+    },
+    {
+      "name": "Task 26",
+      "wbs": "26",
+      "outline": 1,
+      "start": "2007-02-23",
+      "finish": "2007-03-08",
+      "percent": 45
+    },
+    {
+      "name": "Task 27",
+      "wbs": "27",
+      "outline": 1,
+      "start": "2007-02-23",
+      "finish": "2007-03-08",
+      "percent": 45
+    },
+    {
+      "name": "Task 28",
+      "wbs": "28",
+      "outline": 1,
+      "start": "2007-02-23",
+      "finish": "2007-03-27",
+      "percent": 45
+    },
+    {
+      "name": "Task 29",
+      "wbs": "29",
+      "outline": 1,
+      "start": "2007-02-23",
+      "finish": "2007-03-15"
+    }
+  ]
+}

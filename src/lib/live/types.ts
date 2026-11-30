@@ -42,6 +42,7 @@ const COLLECTION_TOPIC: Record<string, LiveTopic> = {
   cost_entries: "budget",
   forecast_lines: "budget",
   daily_logs: "field",
+  timesheet_entries: "field",
   site_photos: "field",
   rfis: "field",
   submittals: "field",
@@ -80,6 +81,7 @@ export const TOPIC_COLLECTION_KEYS: Record<LiveTopic, readonly string[]> = {
   ],
   field: [
     "daily_logs",
+    "timesheet_entries",
     "site_photos",
     "rfis",
     "submittals",

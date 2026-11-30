@@ -28,6 +28,11 @@ export default async function FieldHubPage({ params }: Props) {
       hint: "Weather and photos for the day",
     },
     {
+      href: `/projects/${id}/field/timesheets`,
+      label: "Timesheets",
+      hint: "Labour & plant hours, cost, approval",
+    },
+    {
       href: `/projects/${id}/field/photos`,
       label: "Photos",
       hint: "Camera, GPS, Site Mode",
@@ -53,7 +58,7 @@ export default async function FieldHubPage({ params }: Props) {
     <PageShell>
       <PageHeader
         title="Field"
-        description="Diary, photos, punch, and look-ahead."
+        description="Diary, timesheets, photos, punch, and look-ahead."
       />
       <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" data-testid="field-hub">
         {links.map((l) => (

@@ -328,6 +328,18 @@ export type ProjectReportData = {
       photoCount: number;
     }[];
     lastLogDate: string | null;
+    /** Timesheets in the period (labour & plant). Absent on older runs. */
+    labour?: {
+      labourHours: number;
+      overtimeHours: number;
+      plantHours: number;
+      cost: number;
+      unpriced: number;
+      entries: number;
+      approved: number;
+      peakHeadcount: number;
+      byTrade: { trade: string; hours: number; cost: number }[];
+    } | null;
     photos: {
       caption: string;
       takenAt: string;

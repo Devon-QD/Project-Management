@@ -1,3 +1,4 @@
+import { differenceImpactOf } from "@/modules/schedule/import/differences";
 import {
   computeCpm,
   cpmDurationDays,
@@ -74,8 +75,9 @@ export function severityForUnsupported(
   ) {
     return "info";
   }
-  // truncation / parser-skipped duplicates / real dropped fields → warning
-  return "warning";
+  // Only data that changes what the Gantt shows needs an acknowledgement;
+  // cost/work/flag fields PM-TU never uses are info (see differences.ts).
+  return differenceImpactOf(field) === "visible" ? "warning" : "info";
 }
 
 export function findDuplicateUids(tasks: CanonicalTask[]): number[] {
@@ -347,7 +349,9 @@ export function collapseUnsupportedIssues(
     });
     const bits = formatUnsupportedFieldBits(fieldRows, topN);
     const verb =
-      severity === "info" ? "noted (format gaps / not mapped)" : "not imported";
+      severity === "info"
+        ? "not used by PM-TU (no effect on dates or links)"
+        : "not imported";
     collapsed.push({
       severity,
       code: `unsupported_fields:${area}`,

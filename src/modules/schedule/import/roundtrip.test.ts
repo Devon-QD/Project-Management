@@ -1,0 +1,108 @@
+/**
+ * Round trip: import a sample → export it as MS Project XML (the same
+ * exporter the Schedule page uses) → import that XML again. Anything the
+ * export loses or shifts (dates, links, lags, outline, milestones, progress)
+ * shows up as a diff here. One sample also goes on through MPXJ to Primavera
+ * XER and back.
+ */
+import fs from "node:fs";
+import path from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import { convertMspdiToFormat } from "@/modules/schedule/import/mpp-sidecar";
+import { exportMspXml } from "@/modules/schedule/import/msp-xml";
+import { parseSchedule } from "@/modules/schedule/import/parse";
+import { parseP6Xer } from "@/modules/schedule/import/p6-xer";
+import type { CanonicalSchedule } from "@/modules/schedule/import/types";
+
+const ROOT = path.join(process.cwd(), "fixtures/schedule");
+
+function load(rel: string) {
+  const res = parseSchedule(path.basename(rel), new Uint8Array(fs.readFileSync(path.join(ROOT, rel))));
+  if (!res.ok) throw new Error(`${rel}: ${res.error}`);
+  return res.parsed;
+}
+
+/** Canonical schedule → the exporter's input (as tasksToExportShape builds it). */
+function toExport(parsed: CanonicalSchedule): Parameters<typeof exportMspXml>[0] {
+  return {
+    projectName: parsed.name || "Round trip",
+    minutesPerDay: parsed.minutesPerDay,
+    calendars: parsed.calendars,
+    resources: parsed.resources.map((r) => ({ uid: r.uid, name: r.name, type: r.type })),
+    assignments: parsed.assignments,
+    tasks: parsed.tasks.map((t) => ({
+      id: String(t.uid),
+      uid: t.uid,
+      title: t.name,
+      description: t.notes,
+      start_date: t.start,
+      end_date: t.finish,
+      progress: t.percent,
+      priority: t.priority,
+      parent_id: null,
+      wbs: t.wbs,
+      outlineLevel: t.outlineLevel,
+      milestone: t.milestone,
+      summary: t.summary,
+      calendarUid: t.calendarUid ?? undefined,
+      dependencies: t.predecessors.map((p) => ({ predUid: p.uid, type: p.type, lag_days: p.lagDays })),
+      baseline_start: t.baselineStart,
+      baseline_due: t.baselineFinish,
+      constraint_date: t.constraintDate,
+      cost_amount: t.cost,
+      actual_start: t.actualStart ?? null,
+      actual_finish: t.actualFinish ?? null,
+    })),
+  };
+}
+
+/** What a user sees on the Gantt for each task. */
+function view(parsed: CanonicalSchedule) {
+  const nameOf = new Map(parsed.tasks.map((t) => [t.uid, t.name]));
+  return parsed.tasks.map((t) => ({
+    name: t.name,
+    outline: t.outlineLevel,
+    start: t.start,
+    finish: t.finish,
+    milestone: t.milestone,
+    percent: t.percent,
+    preds: t.predecessors
+      .map((p) => `${nameOf.get(p.uid)} ${p.type}${p.lagDays ? (p.lagDays > 0 ? "+" : "") + p.lagDays : ""}`)
+      .sort(),
+  }));
+}
+
+const SAMPLES = [
+  "mpxj/task-links-project2019-mspdi.xml",
+  "mpxj/task-links-project2007-mpp12.mpp",
+  "mpxj/project1.planner",
+  "mpxj/HouseBuildingSample.gan",
+  "mpxj/percent-complete-8.4.xer",
+  "csv/tt-programme.csv",
+  "csv/us-msproject-export.csv",
+  "csv/programme-two-sheets.xlsx",
+];
+
+describe("export → re-import keeps what the Gantt shows", () => {
+  for (const rel of SAMPLES) {
+    it(rel, () => {
+      const first = load(rel);
+      const xml = exportMspXml(toExport(first));
+      const again = parseSchedule("roundtrip.xml", new TextEncoder().encode(xml));
+      if (!again.ok) throw new Error(again.error);
+      expect(view(again.parsed)).toEqual(view(first));
+    });
+  }
+
+  it("MS Project XML → Primavera XER (MPXJ) → back keeps tasks and links", () => {
+    const first = load("mpxj/task-links-project2019-mspdi.xml");
+    const xer = convertMspdiToFormat(exportMspXml(toExport(first)), "xer");
+    if (!xer.ok) throw new Error(xer.error);
+    const back = parseP6Xer(new TextDecoder("latin1").decode(xer.bytes));
+    const pick = (p: CanonicalSchedule) =>
+      view(p).map(({ name, start, finish, preds }) => ({ name, start, finish, preds }));
+    expect(pick(back)).toEqual(pick(first));
+  });
+});

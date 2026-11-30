@@ -45,6 +45,12 @@ export function detectP6Xml(text: string) {
 }
 
 /** Cheap P6 XML mapper (Activity / WBS / Relationship / Calendar). Separate from MSP XML. */
+function p6XmlPercent(raw: string | null): number {
+  const n = num(raw);
+  const pct = n <= 1 ? n * 100 : n;
+  return Math.min(100, Math.max(0, Math.round(pct)));
+}
+
 export function parseP6Xml(text: string): CanonicalSchedule {
   const xml = stripXmlNs(text);
   const warnings: string[] = [];
@@ -105,10 +111,8 @@ export function parseP6Xml(text: string): CanonicalSchedule {
       outlineLevel: wbs ? 2 : 1,
       start: toIsoDate(tag(b, "StartDate") ?? tag(b, "PlannedStartDate")),
       finish: toIsoDate(tag(b, "FinishDate") ?? tag(b, "PlannedFinishDate")),
-      percent: Math.min(
-        100,
-        Math.max(0, Math.round(num(tag(b, "PercentComplete") ?? tag(b, "PhysicalPercentComplete"))))
-      ),
+      // P6 XML stores percent as a fraction (0.75), XER as a number (75).
+      percent: p6XmlPercent(tag(b, "PercentComplete") ?? tag(b, "PhysicalPercentComplete")),
       priority: "medium",
       milestone: /mile/i.test(tag(b, "Type") ?? ""),
       summary: false,

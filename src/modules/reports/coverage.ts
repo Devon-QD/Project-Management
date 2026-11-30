@@ -218,6 +218,7 @@ export const REPORT_COVERAGE: CoverageRow[] = [
       "punch_items",
       "inspections",
       "daily_logs",
+      "timesheet_entries",
       "site_photos",
       "documents",
       "document_task_links",
@@ -231,6 +232,7 @@ export const REPORT_COVERAGE: CoverageRow[] = [
       return (
         counted ||
         f.logs.length > 0 ||
+        Boolean(f.labour?.entries) ||
         f.photos.length > 0 ||
         len(f.incidents) > 0 ||
         (f.drawings?.length ?? 0) > 0

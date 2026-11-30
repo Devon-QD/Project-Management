@@ -39,3 +39,16 @@ describe("password hashing", () => {
     expect(await verifyPassword("x", "")).toBe(false);
   });
 });
+
+describe("login rate limit", () => {
+  it("counts only failures and clears on success", async () => {
+    const rl = await import("@/lib/rate-limit");
+    rl.resetRateLimits();
+    for (let i = 0; i < 30; i++) expect(rl.loginRateLimit("10.0.0.1", `user${i}@x`).ok).toBe(true);
+    for (let i = 0; i < 10; i++) rl.noteLoginFailure("10.0.0.2", "a@x");
+    expect(rl.loginRateLimit("10.0.0.2", "a@x").ok).toBe(false);
+    expect(rl.loginRateLimit("10.0.0.2", "b@x").ok).toBe(true);
+    rl.noteLoginSuccess("a@x");
+    expect(rl.loginRateLimit("10.0.0.2", "a@x").ok).toBe(true);
+  });
+});

@@ -71,7 +71,13 @@ export const CSV_REMAP_KEYS = [
 ] as const;
 export type CsvRemapKey = (typeof CSV_REMAP_KEYS)[number];
 /** Header names as they appear in the file (not lowercased). */
-export type CsvRemap = Partial<Record<CsvRemapKey, string>>;
+export type CsvDateOrder = "dmy" | "mdy";
+export type CsvRemap = Partial<Record<CsvRemapKey, string>> & {
+  /** Slash dates like 04/02/2026: day/month (default, T&T) or month/day. */
+  dateOrder?: CsvDateOrder;
+  /** Excel worksheet name to read (default: first visible schedule-like sheet). */
+  sheet?: string;
+};
 
 export type FieldMapRow = {
   source: string;
@@ -158,6 +164,10 @@ export type CanonicalPredecessor = {
   uid: number;
   type: DependencyType;
   lagDays: number;
+  /** Percent-of-predecessor lag, resolved to days by resolveLagNotes. */
+  lagPercent?: number;
+  /** Lag was converted (elapsed / hours / weeks / percent) — not exact. */
+  lagApprox?: boolean;
 };
 
 export type CanonicalTask = {
@@ -226,6 +236,10 @@ export type CanonicalSchedule = {
   /** Present for CSV/Excel so the Mapping step can remap headers. */
   csvHeaders?: string[];
   csvRemap?: CsvRemap;
+  /** Excel: visible worksheet names in workbook order. */
+  csvSheets?: string[];
+  /** True when every slash date fits both day/month and month/day. */
+  csvDateOrderAmbiguous?: boolean;
 };
 
 export const CSV_FIELD_MAP: FieldMapRow[] = [

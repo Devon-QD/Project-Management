@@ -3,6 +3,7 @@ import {
   parseXlsxSchedule,
 } from "@/modules/schedule/import/csv-schedule";
 import { detectImportFormat } from "@/modules/schedule/import/detect";
+import { restoreGanttProjectLinks } from "@/modules/schedule/import/ganttproject-links";
 import { convertMppBytes } from "@/modules/schedule/import/mpp-sidecar";
 import { parseMspProject } from "@/modules/schedule/import/msp-xml";
 import { parseP6Xer } from "@/modules/schedule/import/p6-xer";
@@ -46,6 +47,14 @@ function parseViaMpxj(
   const converted = convertMppBytes(bytes, ext);
   if (!converted.ok) return converted;
   let parsed = parseMspProject(converted.xml);
+  if (format === "ganttproject") {
+    const restored = restoreGanttProjectLinks(parsed, decode(bytes));
+    if (restored) {
+      parsed.warnings.push(
+        `Restored ${restored} GanttProject link(s) the converter skipped on nested tasks.`
+      );
+    }
+  }
   parsed = {
     ...parsed,
     format,

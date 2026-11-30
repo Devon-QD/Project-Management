@@ -48,15 +48,41 @@ export function rateLimit(
   return { ok: true };
 }
 
-/** Login: 10 tries per IP and 10 per email per 5 minutes (per worker). */
-export function loginRateLimit(
-  ip: string | null,
-  email: string
-): RateLimitResult {
-  const window = 5 * 60_000;
-  const byIp = rateLimit(`login:ip:${ip ?? "unknown"}`, 30, window);
-  if (!byIp.ok) return byIp;
-  return rateLimit(`login:email:${email.trim().toLowerCase()}`, 10, window);
+const LOGIN_WINDOW_MS = 5 * 60_000;
+const LOGIN_FAILS_PER_EMAIL = 10;
+/** Offices share one NAT address — only *failed* attempts count here. */
+const LOGIN_FAILS_PER_IP = 50;
+
+function peek(key: string, now = Date.now()) {
+  const b = buckets().get(key);
+  return b && b.resetAt > now ? b : null;
+}
+
+/**
+ * Login guard. Only failed attempts count (a busy office signing in at 8am
+ * must never trip it); a successful login clears that email's counter.
+ */
+export function loginRateLimit(ip: string | null, email: string): RateLimitResult {
+  const now = Date.now();
+  for (const [key, limit] of [
+    [`login:ip:${ip ?? "unknown"}`, LOGIN_FAILS_PER_IP],
+    [`login:email:${email.trim().toLowerCase()}`, LOGIN_FAILS_PER_EMAIL],
+  ] as const) {
+    const b = peek(key, now);
+    if (b && b.count >= limit) {
+      return { ok: false, retryAfterSec: Math.ceil((b.resetAt - now) / 1000) };
+    }
+  }
+  return { ok: true };
+}
+
+export function noteLoginFailure(ip: string | null, email: string) {
+  rateLimit(`login:ip:${ip ?? "unknown"}`, Number.MAX_SAFE_INTEGER, LOGIN_WINDOW_MS);
+  rateLimit(`login:email:${email.trim().toLowerCase()}`, Number.MAX_SAFE_INTEGER, LOGIN_WINDOW_MS);
+}
+
+export function noteLoginSuccess(email: string) {
+  buckets().delete(`login:email:${email.trim().toLowerCase()}`);
 }
 
 /** 2FA codes: 6 digits, so keep guesses tight — 5 per session per 5 minutes. */

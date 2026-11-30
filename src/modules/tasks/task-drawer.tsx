@@ -2,6 +2,8 @@
 
 import { useEffect, useState, useTransition } from "react";
 
+import { PresenceAvatars, usePresence } from "@/components/live/presence";
+
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ConflictDialog } from "@/components/live/conflict-dialog";
 import { ProgressFill } from "@/components/progress-fill";
@@ -111,6 +113,11 @@ export function TaskDrawer({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [conflictOpen, setConflictOpen] = useState(false);
   const recordUndo = useRecordTaskUndo();
+  const viewers = usePresence(
+    "task",
+    taskId,
+    editingTitle || editingDescription || editingDates || flagging
+  );
 
   function noteSaveError(res: {
     error?: string;
@@ -221,6 +228,7 @@ export function TaskDrawer({
     >
       <div className="flex items-start justify-between border-b p-4">
         <div className="min-w-0 flex-1">
+          <PresenceAvatars viewers={viewers} className="mb-1.5" />
           {editingTitle && canEdit ? (
             <form
               className="flex gap-2"

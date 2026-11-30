@@ -1,3 +1,4 @@
+import { lagFromMspdi, resolveLagNotes } from "@/modules/schedule/import/lag";
 import {
   CONSTRAINT_TO_MSP,
   constraintOf,
@@ -70,6 +71,10 @@ const MAPPED_TASK = new Set([
   "CreateDate",
   "Active",
   "Manual",
+  // Reported in plain language by noteMspTaskQuirks instead of as raw tags.
+  "Deadline",
+  "DurationFormat",
+  "Recurring",
 ]);
 
 const MAPPED_RESOURCE = new Set([
@@ -373,10 +378,13 @@ function priorityToMsp(p: TaskPriority) {
   return { low: 200, medium: 500, high: 700, critical: 900 }[p];
 }
 
-function lagDays(linkLag: string | null, minutesPerDay: number) {
-  const tenths = num(linkLag, 0);
-  const perDay = Math.max(1, minutesPerDay) * 10;
-  return Math.round(tenths / perDay);
+function lagOf(
+  linkLag: string | null,
+  lagFormat: string | null,
+  minutesPerDay: number
+) {
+  const fmt = lagFormat == null || lagFormat === "" ? null : Number(lagFormat);
+  return lagFromMspdi(num(linkLag, 0), Number.isFinite(fmt) ? fmt : null, minutesPerDay);
 }
 
 function bump(
@@ -397,6 +405,46 @@ function bump(
     count: 1,
     sample: sample ? sample.slice(0, 80) : null,
   });
+}
+
+/** MSPDI duration/lag formats that count calendar (24h) time. */
+const ELAPSED_FORMATS = new Set([4, 6, 8, 10, 12, 20, 36, 38, 40, 42, 44, 52]);
+
+/**
+ * MS Project features PM-TU cannot show the same way. Each becomes one
+ * plain-language "will look different" row instead of being dropped silently.
+ */
+function noteMspTaskQuirks(
+  block: string,
+  name: string,
+  into: UnsupportedField[]
+) {
+  if (tag(block, "Active") === "0") {
+    bump(into, "task", "Inactive tasks (imported as normal tasks)", name);
+  }
+  if (tag(block, "Manual") === "1") {
+    bump(into, "task", "Manually scheduled tasks (file dates kept; our schedule may move them)", name);
+  }
+  const deadline = tag(block, "Deadline");
+  if (deadline) {
+    bump(into, "task", "Deadlines (not shown on the Gantt)", `${name}: ${deadline.slice(0, 10)}`);
+  }
+  if (tag(block, "Recurring") === "1") {
+    bump(into, "task", "Recurring tasks (imported as one task)", name);
+  }
+  const fmt = Number(tag(block, "DurationFormat"));
+  if (ELAPSED_FORMATS.has(fmt)) {
+    bump(into, "task", "Elapsed (24h) durations (shown on working days)", name);
+  }
+  const extra = blocks(block, "Baseline").filter((b) => num(tag(b, "Number")) > 0);
+  if (extra.length) {
+    bump(
+      into,
+      "task",
+      "Baselines 1–10 (only Baseline 0 is kept)",
+      `${name}: Baseline ${extra.map((b) => tag(b, "Number")).join(", ")}`
+    );
+  }
 }
 
 function collectUnsupported(
@@ -474,11 +522,16 @@ function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
     100,
     Math.max(0, Math.round(num(tag(block, "PercentComplete"))))
   );
-  const predecessors = blocks(block, "PredecessorLink").map((p) => ({
-    uid: num(tag(p, "PredecessorUID")),
-    type: PRED_FROM_MSP[tag(p, "Type") ?? "1"] ?? "FS",
-    lagDays: lagDays(tag(p, "LinkLag"), minutesPerDay),
-  }));
+  const predecessors = blocks(block, "PredecessorLink").map((p) => {
+    const lag = lagOf(tag(p, "LinkLag"), tag(p, "LagFormat"), minutesPerDay);
+    return {
+      uid: num(tag(p, "PredecessorUID")),
+      type: PRED_FROM_MSP[tag(p, "Type") ?? "1"] ?? "FS",
+      lagDays: lag.days,
+      ...(lag.percent != null ? { lagPercent: lag.percent } : {}),
+      ...(lag.approx && lag.days !== 0 || lag.percent != null ? { lagApprox: true } : {}),
+    };
+  });
   const baselineBlock = blocks(block, "Baseline")[0];
   const costRaw = tag(block, "Cost") ?? tag(block, "FixedCost");
   const customFields: Record<string, string> = {};
@@ -595,6 +648,7 @@ export function parseMspProject(text: string): CanonicalSchedule {
     collectUnsupported(b, MAPPED_TASK, "task", unsupported, "Task");
     const t = parseTask(b, minutesPerDay);
     if (!t) continue;
+    noteMspTaskQuirks(b, t.name, unsupported);
     if (
       t.constraintType != null &&
       t.constraintType !== 0 &&
@@ -738,6 +792,8 @@ export function parseMspProject(text: string): CanonicalSchedule {
       mspOutlineDisplayName(tasks)
     ) ?? "";
 
+  resolveLagNotes(tasks, unsupported);
+
   return {
     format: "msp_xml",
     name,
@@ -850,7 +906,10 @@ ${days}
     .join("\n");
 
   const taskXml = input.tasks
-    .map((t) => {
+    // <ID> is the row number MS Project sorts by; UIDs are not in outline
+    // order (GanttProject ids, tasks added later), so writing UID as ID made
+    // exported files open scrambled.
+    .map((t, rowIndex) => {
       const preds = t.dependencies
         .map((d) => {
           const lag = Math.round((d.lag_days ?? 0) * minutes * 10);
@@ -895,13 +954,23 @@ ${days}
           : "";
       return `      <Task>
         <UID>${t.uid}</UID>
-        <ID>${t.uid}</ID>
+        <ID>${rowIndex + 1}</ID>
         <Name>${esc(t.title)}</Name>
         <OutlineLevel>${t.outlineLevel}</OutlineLevel>
         <WBS>${esc(t.wbs ?? String(t.outlineLevel))}</WBS>
         <Priority>${priorityToMsp(t.priority)}</Priority>
         <Start>${isoDateTime(t.start_date)}</Start>
-        <Finish>${isoDateTime(t.end_date, "17:00:00")}</Finish>
+        <Finish>${isoDateTime(t.end_date, "17:00:00")}</Finish>${
+          // Primavera (XER/PMXML via MPXJ) takes activity dates from the early
+          // dates; without them every exported activity arrived dateless.
+          t.start_date
+            ? `\n        <EarlyStart>${isoDateTime(t.start_date)}</EarlyStart>`
+            : ""
+        }${
+          t.end_date
+            ? `\n        <EarlyFinish>${isoDateTime(t.end_date, "17:00:00")}</EarlyFinish>`
+            : ""
+        }
         <Duration>${durationTag(t.start_date, t.end_date, hours)}</Duration>
         <PercentComplete>${Math.round(t.progress)}</PercentComplete>
         <Summary>${t.summary ? 1 : 0}</Summary>

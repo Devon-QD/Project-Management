@@ -1,3 +1,4 @@
+import { snapshotForChange, summarizeImportChange } from "@/modules/schedule/import/change-summary";
 /**
  * Selective match-mode apply: accept all / reject all / accept selected change IDs.
  * Write path: zod validate → (permission in actions) → write → audit event → flushPersistence in actions.
@@ -259,6 +260,7 @@ export function applyScheduleDiffSelection(input: {
     );
   }
   const selection = parsedSelection.data;
+  const tasksBefore = snapshotForChange(listTasks(input.project_id));
   const confirmRemovals =
     selection.mode === "reject_all"
       ? false
@@ -578,6 +580,9 @@ export function applyScheduleDiffSelection(input: {
     updated_task_ids: updated.map((t) => t.id),
     updated_snapshots: updatedSnapshots,
     unsupported_stash: stashUnsupportedJson(input.parsed.unsupported),
+    change_summary: JSON.stringify(
+      summarizeImportChange(tasksBefore, listTasks(input.project_id))
+    ),
   });
 
   const msp =

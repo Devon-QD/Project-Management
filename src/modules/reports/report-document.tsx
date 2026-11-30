@@ -1564,6 +1564,37 @@ export function ReportDocument({
               </table>
             </div>
           ) : null}
+          {d.field.labour?.entries ? (
+            <div className="rpt-block" data-report-labour>
+              <h3 className="rpt-h3">Labour &amp; plant this period</h3>
+              <p className="rpt-fine">
+                {d.field.labour.labourHours} labour h
+                {d.field.labour.overtimeHours ? ` + ${d.field.labour.overtimeHours} overtime` : ""} ·{" "}
+                {d.field.labour.plantHours} plant h · peak {d.field.labour.peakHeadcount} on site ·{" "}
+                TTD {d.field.labour.cost.toLocaleString("en-TT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                {d.field.labour.unpriced ? ` (${d.field.labour.unpriced} entries without a rate)` : ""} ·{" "}
+                {d.field.labour.approved}/{d.field.labour.entries} approved
+              </p>
+              <table className="rpt-table">
+                <thead>
+                  <tr>
+                    <th>Trade / plant</th>
+                    <th className="rpt-num">Hours</th>
+                    <th className="rpt-num">Cost (TTD)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {d.field.labour.byTrade.map((t) => (
+                    <tr key={t.trade}>
+                      <td>{t.trade}</td>
+                      <td className="rpt-num">{t.hours}</td>
+                      <td className="rpt-num">{t.cost.toLocaleString("en-TT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
           {d.field.drawings?.length ? (
             <div className="rpt-block">
               <h3 className="rpt-h3">Drawing register</h3>

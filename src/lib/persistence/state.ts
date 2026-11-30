@@ -115,7 +115,24 @@ export function persistGlobal(): PersistGlobal {
 export function touch(key: string) {
   const g = persistGlobal();
   g.touched.add(key);
-  g.kick?.();
+  touchKick = true;
+  try {
+    g.kick?.();
+  } finally {
+    touchKick = false;
+  }
+}
+
+let touchKick = false;
+
+/**
+ * True while kick() is called from touch(key). A bare kick() (stores that do
+ * not name their collection) must diff every collection; otherwise a
+ * touch("tasks") in the same request limited the flush to tasks and silently
+ * skipped the kicked rows (imported calendars → tasks FK-failed → dropped).
+ */
+export function isTouchKick() {
+  return touchKick;
 }
 
 function hasLivePersistedData(): boolean {

@@ -1,0 +1,42 @@
+{
+  "format": "excel",
+  "taskCount": 4,
+  "linkCount": 3,
+  "calendars": 0,
+  "resources": [],
+  "tasks": [
+    {
+      "name": "Mobilise",
+      "outline": 1,
+      "start": "2026-03-02",
+      "finish": "2026-03-06"
+    },
+    {
+      "name": "Piling",
+      "outline": 1,
+      "start": "2026-03-09",
+      "finish": "2026-03-27",
+      "preds": [
+        "Mobilise FS"
+      ]
+    },
+    {
+      "name": "Pile caps",
+      "outline": 1,
+      "start": "2026-03-23",
+      "finish": "2026-04-03",
+      "preds": [
+        "Piling SS+10"
+      ]
+    },
+    {
+      "name": "Ground beams",
+      "outline": 1,
+      "start": "2026-04-06",
+      "finish": "2026-04-17",
+      "preds": [
+        "Pile caps FS"
+      ]
+    }
+  ]
+}

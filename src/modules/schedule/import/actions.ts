@@ -1,5 +1,9 @@
 "use server";
 
+import { describeDifferences } from "@/modules/schedule/import/differences";
+import { parseChangeSummary } from "@/modules/schedule/import/change-summary";
+import { canViewProject } from "@/lib/permissions/project-acl";
+import { preparePgRequest } from "@/lib/persistence/sync";
 import { revalidatePath } from "next/cache";
 import { logAudit } from "@/lib/audit/log";
 import { commitLiveProject } from "@/lib/live/resolve-project";
@@ -65,6 +69,7 @@ import {
 } from "@/modules/schedule/import/msp-xml";
 import {
   lastImportBatch,
+  listImportBatches,
   listAssignments,
   listCalendars,
   listResources,
@@ -99,6 +104,10 @@ function parseCsvRemap(raw: unknown): CsvRemap | undefined {
     const v = (obj as Record<string, unknown>)[key];
     if (typeof v === "string" && v.trim()) out[key] = v.trim();
   }
+  const order = (obj as Record<string, unknown>).dateOrder;
+  if (order === "dmy" || order === "mdy") out.dateOrder = order;
+  const sheet = (obj as Record<string, unknown>).sheet;
+  if (typeof sheet === "string" && sheet.trim()) out.sheet = sheet.trim().slice(0, 120);
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -108,6 +117,7 @@ function previewFrom(
   payloadB64: string
 ) {
   const cpmDeltas = compareCanonicalToCpm(parsed);
+  const deltaByUid = new Map(cpmDeltas.map((d) => [d.uid, d]));
   const moved = cpmDeltas.filter(cpmWouldMove);
   const warnings = [...parsed.warnings];
   if (moved.length) {
@@ -136,9 +146,13 @@ function previewFrom(
     mapping: parsed.mapping,
     csvHeaders: parsed.csvHeaders ?? [],
     csvRemap: parsed.csvRemap ?? {},
+    csvSheets: parsed.csvSheets ?? [],
+    differences: describeDifferences(parsed),
+    csvDateOrderAmbiguous: parsed.csvDateOrderAmbiguous ?? false,
     cpmDeltas,
     tasks: parsed.tasks.map((t) => {
-      const delta = cpmDeltas.find((d) => d.uid === t.uid);
+      // Map lookup: .find() per task was O(n²) on 5k-task schedules.
+      const delta = deltaByUid.get(t.uid);
       return {
         uid: t.uid,
         wbs: t.wbs,
@@ -662,13 +676,11 @@ export async function exportScheduleXmlAction(projectId: string) {
     if (!taskUid || !resourceUid) return [];
     return [{ taskUid, resourceUid, units: a.units }];
   });
-  const exportTasks = tasksToExportShape(tasks, idToUid).map((t) => ({
-    ...t,
-    calendarUid: (() => {
-      const task = tasks.find((x) => x.id === t.id);
-      return task?.calendar_id ? calUidById.get(task.calendar_id) : undefined;
-    })(),
-  }));
+  const taskById = new Map(tasks.map((x) => [x.id, x]));
+  const exportTasks = tasksToExportShape(tasks, idToUid).map((t) => {
+    const calendarId = taskById.get(t.id)?.calendar_id;
+    return { ...t, calendarUid: calendarId ? calUidById.get(calendarId) : undefined };
+  });
   const xml = exportMspXml({
     projectName: project.code
       ? `${project.code} · ${project.name}`
@@ -837,4 +849,27 @@ export async function setTaskParentAction(input: {
   revalidatePath(`/projects/${result.task.project_id}/tasks`);
   revalidatePath(`/projects/${result.task.project_id}/schedule`);
   return { ok: true as const, task: result.task };
+}
+
+/** Import history for the Schedule page (loaded when the panel opens). */
+export async function importHistoryAction(projectId: string) {
+  const session = await requireSession();
+  await requirePermission(session, "schedule.view");
+  if (!canViewProject(session, projectId)) return [];
+  await preparePgRequest(null);
+  return listImportBatches(projectId)
+    .slice()
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .slice(0, 25)
+    .map((b) => ({
+      id: b.id,
+      created_at: b.created_at,
+      created_by_name: b.created_by_name,
+      filename: b.filename,
+      format: b.format,
+      mode: b.mode ?? "append",
+      undone_at: b.undone_at,
+      created_count: b.task_ids.length,
+      summary: parseChangeSummary(b.change_summary),
+    }));
 }

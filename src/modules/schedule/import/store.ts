@@ -57,6 +57,8 @@ export type ScheduleImportBatch = {
   updated_snapshots?: Record<string, Record<string, unknown>>;
   /** Size-capped JSON of unsupported fields/samples from the source file. */
   unsupported_stash?: string | null;
+  /** JSON ImportChangeSummary: what this import added/moved/removed. */
+  change_summary?: string | null;
 };
 
 const calendars: ScheduleCalendar[] = persistentArray<ScheduleCalendar>(

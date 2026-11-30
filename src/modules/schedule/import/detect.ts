@@ -44,6 +44,10 @@ export function detectImportFormat(filename: string, bytes: Uint8Array): DetectR
   if (ext === "xer") {
     return { ok: true, format: "p6_xer" };
   }
+  if (ext === "pmxml") {
+    // Primavera P6 XML export saved with its own extension.
+    return { ok: true, format: "p6_xml" };
+  }
   if (ext === "xml") {
     const text = new TextDecoder().decode(bytes);
     if (detectP6Xml(text)) {

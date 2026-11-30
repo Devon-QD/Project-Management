@@ -347,6 +347,48 @@ describe("flushPersistence drain", () => {
   }, 60_000);
 });
 
+describe("foreign-key write order", () => {
+  it("saves imported tasks that use a calendar created in the same flush", async () => {
+    await restart();
+    const { flush } = await boot();
+    const projects = await import("@/modules/projects/store");
+    const tasks = await import("@/modules/tasks/store");
+    const sched = await import("@/modules/schedule/import/store");
+    const project = projects.createProjectFromWizard({
+      org_id: "org",
+      name: "FK order",
+      creator: { id: "u1", name: "Tester" },
+    }).project;
+    await flush(null);
+    // Calendar is created AFTER the tasks spec in schema order — the old
+    // single-pass write quarantined (deleted) every task that used it.
+    const calendarId = crypto.randomUUID();
+    sched.addCalendar({
+      id: calendarId,
+      project_id: project.id,
+      msp_uid: 1,
+      name: "Site 6-day",
+      is_project_calendar: true,
+      hours_per_day: 8,
+      weekdays: [0, 1, 2, 3, 4, 5, 6].map((day) => ({ day, working: day !== 0 })),
+      exceptions: [],
+    });
+    const task = tasks.createTask({
+      org_id: "org",
+      project_id: project.id,
+      title: "Uses site calendar",
+      start_date: "2026-03-02",
+      end_date: "2026-03-06",
+      calendar_id: calendarId,
+    });
+    await flush(null);
+    await restart();
+    await boot();
+    const after = await import("@/modules/tasks/store");
+    expect(after.listTasks(project.id).find((t) => t.id === task.id)?.calendar_id).toBe(calendarId);
+  }, 60_000);
+});
+
 describe("SQL SoT leftover caches", () => {
   it("reloads documents, field, and notifications from SQL", async () => {
     const { SQL_SOT_KEYS } = await import("@/lib/persistence/sync");

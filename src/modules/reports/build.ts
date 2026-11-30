@@ -1,3 +1,4 @@
+import { listTimesheetEntries, timesheetTotals } from "@/modules/field/timesheets";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -1030,6 +1031,22 @@ export function buildProjectReport(input: {
       })),
       logs,
       lastLogDate: allLogs[0]?.log_date ?? null,
+      labour: (() => {
+        const rows = listTimesheetEntries(pid, { from, to });
+        if (!rows.length) return null;
+        const t = timesheetTotals(rows);
+        return {
+          labourHours: t.labourHours,
+          overtimeHours: t.overtimeHours,
+          plantHours: t.equipmentHours,
+          cost: t.cost,
+          unpriced: t.unpriced,
+          entries: rows.length,
+          approved: rows.filter((r) => r.status === "approved").length,
+          peakHeadcount: Math.max(0, ...Object.values(t.headcountByDay)),
+          byTrade: t.byTrade.slice(0, 12),
+        };
+      })(),
       photos,
       photosInPeriod: periodPhotos.length > 0,
       drawings: listDocuments(pid)

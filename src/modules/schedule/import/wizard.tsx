@@ -43,6 +43,7 @@ import {
   type CsvRemapKey,
   type ImportMode,
 } from "@/modules/schedule/import/types";
+import { DifferencesPanel } from "@/modules/schedule/import/differences-panel";
 import { ValidationIssuesPanel } from "@/modules/schedule/import/validation-issues-panel";
 import { PmtuControls } from "@/modules/schedule/pmtu/pmtu-controls";
 import { outlineCodesFromLevels } from "@/modules/tasks/wbs";
@@ -182,6 +183,8 @@ export function ScheduleImportBar({
   const cancelledRef = useRef(false);
   const createFlow = !projectId;
   const csvLike = preview?.format === "csv" || preview?.format === "excel";
+  // Only differences that change what the Gantt shows need an acknowledgement.
+  const visibleDiffs = (preview?.differences ?? []).filter((d) => d.impact === "visible");
   const fileHasNoWbs = Boolean(preview && !preview.hasFileWbs);
   const previewOutline =
     preview && fileHasNoWbs && assignOutline
@@ -417,10 +420,22 @@ export function ScheduleImportBar({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- consume each Centre seed once
   }, [seedFile]);
 
-  function applyRemap(key: CsvRemapKey, header: string) {
+  function applyRemap(
+    key: CsvRemapKey | "dateOrder" | "sheet",
+    header: string
+  ) {
     const next: CsvRemap = { ...csvRemapRef.current };
-    if (header) next[key] = header;
+    if (key === "dateOrder") {
+      if (header === "dmy" || header === "mdy") next.dateOrder = header;
+      else delete next.dateOrder;
+    } else if (header) next[key] = header;
     else delete next[key];
+    // A different worksheet has different headers: let them re-detect.
+    if (key === "sheet") {
+      for (const k of Object.keys(next)) {
+        if (k !== "sheet" && k !== "dateOrder") delete next[k as CsvRemapKey];
+      }
+    }
     csvRemapRef.current = next;
     setCsvRemap(next);
     const current = previewRef.current;
@@ -743,6 +758,50 @@ export function ScheduleImportBar({
                     re-uploading.
                   </p>
                 ) : null}
+                {csvLike ? (
+                  <div className="flex flex-wrap gap-3 text-xs" data-csv-options>
+                    {(preview.csvSheets?.length ?? 0) > 1 ? (
+                      <label className="flex items-center gap-1.5">
+                        Worksheet
+                        <select
+                          aria-label="Worksheet"
+                          data-csv-sheet
+                          className="border-input bg-background h-7 rounded-none border px-1"
+                          value={csvRemap.sheet ?? ""}
+                          onChange={(e) => applyRemap("sheet", e.target.value)}
+                        >
+                          {preview.csvSheets!.map((name) => (
+                            <option key={name} value={name}>
+                              {name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : null}
+                    <label className="flex items-center gap-1.5">
+                      Date order
+                      <select
+                        aria-label="Date order"
+                        data-csv-date-order
+                        className="border-input bg-background h-7 rounded-none border px-1"
+                        value={csvRemap.dateOrder ?? "dmy"}
+                        onChange={(e) => applyRemap("dateOrder", e.target.value)}
+                      >
+                        <option value="dmy">Day/Month (15/03/2026)</option>
+                        <option value="mdy">Month/Day — US (03/15/2026)</option>
+                      </select>
+                    </label>
+                    {preview.csvDateOrderAmbiguous ? (
+                      <span
+                        className="text-amber-700 dark:text-amber-400"
+                        data-csv-date-ambiguous
+                      >
+                        Every date in this file fits both orders — check one
+                        you know.
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
                 <table
                   className="w-full text-left text-xs"
                   data-csv-remap={csvLike ? "true" : undefined}
@@ -820,6 +879,9 @@ export function ScheduleImportBar({
                   {preview.validationSummary ??
                     `${preview.tasks.length} tasks · ${preview.calendars.length} calendars · ${preview.resources.length} resources · ${preview.assignments} assignments${preview.tasks.length >= 500 ? " · cap 500" : ""}`}
                 </p>
+                {preview.differences ? (
+                  <DifferencesPanel items={preview.differences} />
+                ) : null}
                 <ValidationIssuesPanel
                   filename={preview.filename}
                   format={preview.format}
@@ -1057,11 +1119,16 @@ export function ScheduleImportBar({
                     File WBS codes are kept as stored.
                   </p>
                 )}
-                <p>
-                  {preview.unsupported.length} unsupported field
-                  {preview.unsupported.length === 1 ? "" : "s"} listed on the
-                  previous step will not be written. Nothing is dropped
-                  silently. Cap is 500 tasks.
+                <p data-import-summary-differences>
+                  {visibleDiffs.length
+                    ? `Will look different from the file: ${visibleDiffs
+                        .map((d) => d.title.toLowerCase())
+                        .join("; ")} (details on Preview).`
+                    : "Dates, links, outline and progress import as they are in the file."}{" "}
+                  {preview.unsupported.length
+                    ? "Source data PM-TU does not use (cost, work, flags) is skipped."
+                    : ""}{" "}
+                  Cap is 500 tasks.
                 </p>
                 {mode === "replace" && !createFlow ? (
                   <div
@@ -1084,7 +1151,7 @@ export function ScheduleImportBar({
                     />
                   </div>
                 ) : null}
-                {preview.unsupported.length ? (
+                {visibleDiffs.length ? (
                   <label className="flex items-start gap-2 text-xs">
                     <input
                       type="checkbox"
@@ -1092,7 +1159,7 @@ export function ScheduleImportBar({
                       onChange={(e) => setAckUnsupported(e.target.checked)}
                       aria-label="Acknowledge unsupported fields"
                     />
-                    I understand those fields will not be imported.
+                    I understand these will look different from the file.
                   </label>
                 ) : null}
               </div>
@@ -1153,7 +1220,7 @@ export function ScheduleImportBar({
                   !preview ||
                   pending ||
                   preview.canApply === false ||
-                  (Boolean(preview.unsupported.length) && !ackUnsupported) ||
+                  (visibleDiffs.length > 0 && !ackUnsupported) ||
                   (mode === "replace" &&
                     !createFlow &&
                     replaceConfirm !== REPLACE_CONFIRM_TEXT) ||

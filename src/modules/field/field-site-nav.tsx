@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 
 const ITEMS = [
   { key: "diary", suffix: "daily-logs?site=1", label: "Diary" },
+  { key: "hours", suffix: "timesheets", label: "Hours" },
   { key: "punch", suffix: "punch", label: "Punch" },
   { key: "photos", suffix: "photos", label: "Photos" },
 ] as const;

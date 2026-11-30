@@ -1,3 +1,4 @@
+import { snapshotForChange, summarizeImportChange } from "@/modules/schedule/import/change-summary";
 import { saveBuffer } from "@/lib/files/store";
 import { listLocalUsers } from "@/lib/auth/local-users";
 import { persistGlobal } from "@/lib/persistence/state";
@@ -174,6 +175,7 @@ export function applyCanonical(input: {
   const mode: ImportMode = input.mode ?? "append";
   const warnings = [...parsed.warnings];
   const batchId = crypto.randomUUID();
+  const tasksBefore = snapshotForChange(listTasks(project_id));
 
   if (mode === "replace") {
     if (input.replaceConfirm !== REPLACE_CONFIRM_TEXT) {
@@ -520,6 +522,7 @@ export function applyCanonical(input: {
     updated_task_ids: updated.map((t) => t.id),
     updated_snapshots: updatedSnapshots,
     unsupported_stash: stashUnsupportedJson(parsed.unsupported),
+    change_summary: JSON.stringify(summarizeImportChange(tasksBefore, listTasks(project_id))),
   });
   const msp = parsed.format === "msp_xml" || parsed.format === "mpp";
   if (msp && parsed.name.trim() && (mode === "replace" || mode === "match")) {

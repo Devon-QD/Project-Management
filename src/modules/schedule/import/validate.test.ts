@@ -94,7 +94,9 @@ describe("severityForUnsupported", () => {
       "info"
     );
     expect(severityForUnsupported("truncated", "task")).toBe("warning");
-    expect(severityForUnsupported("Work", "task")).toBe("warning");
+    // Cost/work fields never change the Gantt → info, no acknowledgement.
+    expect(severityForUnsupported("Work", "task")).toBe("info");
+    expect(severityForUnsupported("Deadlines (not shown on the Gantt)", "task")).toBe("warning");
     expect(severityForUnsupported("duplicate_task_id", "task")).toBe("warning");
   });
 });
@@ -229,11 +231,12 @@ describe("formatUnsupportedFieldBits / collapseUnsupportedIssues", () => {
       i.code.startsWith("unsupported_fields:")
     );
     expect(summaries).toHaveLength(1);
-    expect(summaries[0]!.message).toMatch(/^41 task fields not imported/);
+    expect(summaries[0]!.message).toMatch(/^41 task fields not used by PM-TU/);
     expect(summaries[0]!.message).toContain("ActualCost×374");
     expect(summaries[0]!.children).toHaveLength(41);
     expect(issues.some((i) => i.code === "unsupported:truncated")).toBe(true);
-    expect(issues.filter((i) => i.severity === "warning")).toHaveLength(2);
+    // Only truncation changes what the Gantt shows.
+    expect(issues.filter((i) => i.severity === "warning")).toHaveLength(1);
   });
 });
 
@@ -308,12 +311,10 @@ describe("validateCanonicalSchedule", () => {
     expect(report.stats.costTotal).toBe(150.5);
     expect(report.stats.milestoneCount).toBe(1);
     expect(report.stats.truncated).toBe(true);
-    expect(
-      report.issues.find((i) => i.code === "unsupported:Work")?.severity
-    ).toBe("warning");
-    expect(
-      report.issues.find((i) => i.code === "unsupported:Calendars")?.severity
-    ).toBe("info");
+    // Work + Calendars are both info now, so they collapse into one summary.
+    const flat = report.issues.flatMap((i) => [i, ...(i.children ?? [])]);
+    expect(flat.find((i) => i.code === "unsupported:Work")?.severity).toBe("info");
+    expect(flat.find((i) => i.code === "unsupported:Calendars")?.severity).toBe("info");
     expect(
       report.issues.find((i) => i.code === "unsupported:truncated")?.severity
     ).toBe("warning");
@@ -346,9 +347,9 @@ describe("validateCanonicalSchedule", () => {
       true
     );
     expect(report.issues.some((i) => i.code === "parser_warning")).toBe(true);
-    // 1 collapsed field summary + truncation + parser baseline warning = 3 warnings
-    // (Baselines is info)
-    expect(report.stats.warningCount).toBe(3);
+    // truncation + parser baseline warning = 2 warnings; cost/work fields and
+    // the missing Baselines column collapse into one info summary.
+    expect(report.stats.warningCount).toBe(2);
     expect(report.stats.infoCount).toBe(1);
   });
 });
@@ -400,7 +401,7 @@ describe("validation-report", () => {
     };
     const text = formatValidationReportText(payload);
     expect(text).toContain("unsupported_fields:task");
-    expect(text).toContain("3 task fields not imported");
+    expect(text).toContain("3 task fields not used by PM-TU");
     expect(text).toContain("UNSUPPORTED FIELDS APPENDIX (3)");
     expect(text).toContain("[unsupported:ActualCost]");
     expect(text).toContain("[unsupported:Work]");
@@ -409,6 +410,6 @@ describe("validation-report", () => {
     const json = JSON.parse(formatValidationReportJson(payload));
     expect(json.unsupportedAppendix).toHaveLength(3);
     expect(json.issues).toHaveLength(1);
-    expect(json.stats.warningCount).toBe(1);
+    expect(json.stats.warningCount).toBe(0);
   });
 });
