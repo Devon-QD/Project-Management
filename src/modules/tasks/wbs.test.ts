@@ -231,7 +231,7 @@ describe("create / reparent WBS", () => {
     });
     const listed = listTasks(p.id);
     expect(listed.find((t) => t.id === b.id)?.dependencies).toEqual([
-      { depends_on_task_id: a.id, type: "FS", lag_days: 1 },
+      expect.objectContaining({ depends_on_task_id: a.id, type: "FS", lag_days: 1 }),
     ]);
     expect(listed.find((t) => t.id === a.id)?.dependencies).toEqual([]);
   });

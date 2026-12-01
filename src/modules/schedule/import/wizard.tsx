@@ -58,6 +58,7 @@ import {
 } from "@/modules/schedule/import/match-diff-types";
 import {
   EXPORT_STAYS_IN_PMTU,
+  MAX_IMPORT_TASKS,
   REPLACE_CONFIRM_TEXT,
   type CsvRemap,
   type CsvRemapKey,
@@ -90,6 +91,8 @@ type LastImport = {
 };
 
 const STEPS = ["File", "Mapping", "Preview", "Summary"] as const;
+/** Preview table rows; the full file is still imported. Keeps the wizard snappy. */
+const PREVIEW_ROWS = 300;
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 type LoadPhase = "convert" | "parse" | "preview" | "apply";
 type ImportLoad = {
@@ -1005,7 +1008,7 @@ export function ScheduleImportBar({
                 )}
                 <p className="text-sm" data-msp-preview-stats>
                   {preview.validationSummary ??
-                    `${preview.tasks.length} tasks · ${preview.calendars.length} calendars · ${preview.resources.length} resources · ${preview.assignments} assignments${preview.tasks.length >= 500 ? " · cap 500" : ""}`}
+                    `${preview.tasks.length} tasks · ${preview.calendars.length} calendars · ${preview.resources.length} resources · ${preview.assignments} assignments${preview.tasks.length >= MAX_IMPORT_TASKS ? ` · cap ${MAX_IMPORT_TASKS}` : ""}`}
                 </p>
                 {preview.differences ? (
                   <DifferencesPanel items={preview.differences} />
@@ -1076,7 +1079,7 @@ export function ScheduleImportBar({
                       </tr>
                     </thead>
                     <tbody>
-                      {preview.tasks.map((t, i) => (
+                      {preview.tasks.slice(0, PREVIEW_ROWS).map((t, i) => (
                         <tr key={t.uid} className="border-b">
                           <td className="p-1 tabular-nums">
                             {previewOutline?.[i] || t.wbs || t.outlineLevel}
@@ -1119,6 +1122,12 @@ export function ScheduleImportBar({
                     </tbody>
                   </table>
                 </div>
+                {preview.tasks.length > PREVIEW_ROWS ? (
+                  <p className="text-muted-foreground text-xs" data-testid="preview-more">
+                    Showing the first {PREVIEW_ROWS} of {preview.tasks.length} tasks. All{" "}
+                    {preview.tasks.length} will be imported.
+                  </p>
+                ) : null}
                 {fileHasNoWbs ? (
                   <label
                     className="flex cursor-pointer items-center gap-2 text-sm"

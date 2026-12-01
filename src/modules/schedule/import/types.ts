@@ -462,7 +462,8 @@ export const MSP_FIELD_MAP: FieldMapRow[] = [
   },
 ];
 
-export const MAX_IMPORT_TASKS = 500;
+/** Large programmes (800–3,000 lines) are normal; the Gantt is virtualised. */
+export const MAX_IMPORT_TASKS = 5000;
 export const MAX_IMPORT_BYTES = 8 * 1024 * 1024;
 
 /** Fields that stay in PM-TU on XML export (shown on the confirmation dialog). */

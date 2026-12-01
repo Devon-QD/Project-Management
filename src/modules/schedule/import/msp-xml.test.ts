@@ -14,6 +14,7 @@ import {
   sampleMspXml,
 } from "@/modules/schedule/import/msp-xml";
 import { parseSchedule } from "@/modules/schedule/import/parse";
+import { MAX_IMPORT_TASKS } from "@/modules/schedule/import/types";
 import { mppSidecarStatus } from "@/modules/schedule/import/mpp-sidecar";
 
 const MPP_FIXTURE = path.join(process.cwd(), "fixtures/schedule/mpp9task.mpp");
@@ -348,17 +349,17 @@ describe("MSP XML parse/export", () => {
     ).toBe(true);
   });
 
-  it("lists truncation at 500 as unsupported", () => {
-    const tasks = Array.from({ length: 502 }, (_, i) => {
+  it("lists truncation at the task cap as unsupported", () => {
+    const tasks = Array.from({ length: MAX_IMPORT_TASKS + 2 }, (_, i) => {
       const n = i + 1;
       return `<Task><UID>${n}</UID><ID>${n}</ID><Name>T${n}</Name><OutlineLevel>1</OutlineLevel></Task>`;
     }).join("");
     const parsed = parseMspProject(
       `<Project><Name>Cap</Name><Tasks>${tasks}</Tasks></Project>`
     );
-    expect(parsed.tasks).toHaveLength(500);
+    expect(parsed.tasks).toHaveLength(MAX_IMPORT_TASKS);
     expect(parsed.unsupported.some((u) => u.field === "truncated")).toBe(true);
-    expect(parsed.warnings.some((w) => /500/.test(w))).toBe(true);
+    expect(parsed.warnings.some((w) => w.includes(String(MAX_IMPORT_TASKS)))).toBe(true);
   });
 
   it("exports constraint type and cost", () => {

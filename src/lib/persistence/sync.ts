@@ -683,11 +683,19 @@ async function reloadChanged(db: Db, keys: Set<string>): Promise<number> {
     db,
     specs.map((s) => s.key)
   );
+  const g = persistGlobal();
   const stale = specs.filter(
     (spec) =>
-      !specHydrated(spec) ||
-      !st.loadedGen.has(spec.key) ||
-      st.loadedGen.get(spec.key) !== (gens.get(spec.key) ?? 0)
+      // Never replace a collection holding unsaved edits with the SQL copy.
+      // A concurrent request's reload used to wipe a just-created import
+      // project + tasks before its flush; only the calendar / baseline / batch
+      // rows were then written and quarantined as FK orphans.
+      specHydrated(spec) &&
+      specCollectionKeys(spec).some((k) => g.touched.has(k))
+        ? false
+        : !specHydrated(spec) ||
+          !st.loadedGen.has(spec.key) ||
+          st.loadedGen.get(spec.key) !== (gens.get(spec.key) ?? 0)
   );
   if (!stale.length) return 0;
   const reloadKeys = new Set(stale.flatMap((spec) => specCollectionKeys(spec)));

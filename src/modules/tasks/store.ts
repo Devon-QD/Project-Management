@@ -27,6 +27,8 @@ export type RoadmapHorizon = "now" | "next" | "later";
 export type DependencyType = "FS" | "SS" | "FF" | "SF";
 
 export type TaskDependency = {
+  /** Row id. Kept on the read model so it matches what was loaded from SQL. */
+  id?: string;
   depends_on_task_id: string;
   /** NULL on rows written before link types existed = FS. */
   type: DependencyType | null;
@@ -210,14 +212,25 @@ function replaceForParent<T>(
   rows.push(...next);
 }
 
+/**
+ * Same shape and key order as persistence's attachPromotedChildren
+ * ({ id, depends_on_task_id, type, lag_days }). Dropping `id` here made every
+ * task read look like an edit, so each full flush rewrote and audited every
+ * task in the project.
+ */
+function depView(d: TaskDependencyRow): TaskDependency {
+  return {
+    id: d.id,
+    depends_on_task_id: d.depends_on_task_id,
+    type: d.type ?? null,
+    lag_days: d.lag_days ?? null,
+  };
+}
+
 export function listTaskDependencies(taskId: string): TaskDependency[] {
   return tasksMemory()
     .dependencies.filter((d) => d.task_id === taskId)
-    .map(({ depends_on_task_id, type, lag_days }) => ({
-      depends_on_task_id,
-      type,
-      lag_days,
-    }));
+    .map(depView);
 }
 
 export function listTaskChecklist(taskId: string) {
@@ -512,13 +525,7 @@ function attachTaskChildrenBatched(tasks: Task[]): Task[] {
   const deps = groupByTaskId(mem.dependencies);
   const checks = groupByTaskId(mem.checklist);
   for (const task of tasks) {
-    task.dependencies = (deps.get(task.id) ?? []).map(
-      ({ depends_on_task_id, type, lag_days }) => ({
-        depends_on_task_id,
-        type,
-        lag_days,
-      })
-    );
+    task.dependencies = (deps.get(task.id) ?? []).map(depView);
     task.checklist = (checks.get(task.id) ?? []).map((c) => ({
       id: c.id,
       text: c.text,

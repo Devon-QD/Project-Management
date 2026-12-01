@@ -136,7 +136,7 @@ describe("DB persistence", () => {
     expect(projects.getProject(project.id)?.name).toBe("Persisted tower");
     expect(tasks.getTask(task.id)?.progress).toBe(40);
     expect(tasks.getTask(task.id)?.dependencies).toEqual([
-      { depends_on_task_id: pred.id, type: "FS", lag_days: 0 },
+      expect.objectContaining({ depends_on_task_id: pred.id, type: "FS", lag_days: 0 }),
     ]);
     expect(tasks.getTask(task.id)?.checklist).toEqual([
       { id: "chk-1", text: "Vibrate", done: false },
@@ -386,6 +386,37 @@ describe("foreign-key write order", () => {
     await boot();
     const after = await import("@/modules/tasks/store");
     expect(after.listTasks(project.id).find((t) => t.id === task.id)?.calendar_id).toBe(calendarId);
+  }, 60_000);
+});
+
+describe("task reads do not look like edits", () => {
+  it("listTasks keeps dependency rows exactly as loaded (no phantom rewrite)", async () => {
+    await restart();
+    const { flush } = await boot();
+    const projects = await import("@/modules/projects/store");
+    const tasks = await import("@/modules/tasks/store");
+    const project = projects.createProjectFromWizard({
+      org_id: "org",
+      name: "Phantom deps",
+      creator: { id: "u1", name: "Tester" },
+    }).project;
+    const a = tasks.createTask({ org_id: "org", project_id: project.id, title: "A", start_date: "2026-03-02", end_date: "2026-03-04" });
+    const b = tasks.createTask({ org_id: "org", project_id: project.id, title: "B", start_date: "2026-03-05", end_date: "2026-03-06" });
+    const c = tasks.createTask({ org_id: "org", project_id: project.id, title: "C", start_date: "2026-03-07", end_date: "2026-03-09" });
+    tasks.setTaskDependencies(b.id, [{ depends_on_task_id: a.id, type: "FS", lag_days: 0 }]);
+    tasks.setTaskDependencies(c.id, [{ depends_on_task_id: b.id, type: "FS", lag_days: 1 }]);
+    await flush(null);
+    await restart();
+    await boot();
+    const after = await import("@/modules/tasks/store");
+    const { persistGlobal } = await import("@/lib/persistence/state");
+    const raw = persistGlobal().containers.get("tasks")!.value as unknown as { id: string; dependencies: unknown }[];
+    const loaded = JSON.stringify(raw.filter((t) => t.id === b.id || t.id === c.id).map((t) => t.dependencies));
+    after.listTasks(project.id); // batched path
+    after.getTask(b.id); // single path
+    const read = JSON.stringify(raw.filter((t) => t.id === b.id || t.id === c.id).map((t) => t.dependencies));
+    expect(read).toBe(loaded);
+    expect(loaded).toContain('"id"');
   }, 60_000);
 });
 
