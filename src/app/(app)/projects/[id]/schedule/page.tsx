@@ -88,7 +88,7 @@ export default async function ProjectSchedulePage({
             roleHasPermission(session.role_name, "tasks.edit", {
               scopeNeeded: "project",
             })
-              ? ", drag a bar to reschedule (duration preserved; asks for a reason). Grey underline = baseline; red +Nd = slip."
+              ? ", drag a bar to move it (duration kept) or drag its left / right end to change only the start or finish — each asks for a reason. Grey underline = baseline; red +Nd = slip."
               : "."}
           </p>
         </div>

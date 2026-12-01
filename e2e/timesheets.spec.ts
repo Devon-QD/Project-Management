@@ -5,7 +5,14 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
 const PROJECT = "00000000-0000-4000-8000-000000000501";
-const WEEK = "2026-03-02";
+// A fresh Monday per run so totals and "copy previous day" start empty.
+const addDaysIso = (iso: string, n: number) => {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+const WEEK = addDaysIso("2030-01-07", 7 * (Math.floor(Date.now() / 1000) % 2000));
+const DAY_LABEL = new Date(`${WEEK}T12:00:00Z`).toLocaleDateString("en-GB", { day: "2-digit", month: "short", timeZone: "UTC" });
 
 async function login(page: Page, email: string, password: string) {
   await page.goto("/login");
@@ -26,7 +33,7 @@ test("log hours, approve, export, and see who else is on the sheet", async ({ br
   const admin = await asUser(browser, "d3serv@outlook.com", "Password1");
   const page = admin.page;
   await page.goto(`/projects/${PROJECT}/field/timesheets?week=${WEEK}`);
-  await expect(page.getByTestId("timesheet-week")).toContainText("02 Mar");
+  await expect(page.getByTestId("timesheet-week")).toContainText(DAY_LABEL);
 
   const stamp = `Crew ${Date.now().toString().slice(-5)}`;
   const form = page.getByTestId("timesheet-add");
@@ -44,8 +51,8 @@ test("log hours, approve, export, and see who else is on the sheet", async ({ br
   await expect(row).toContainText("draft");
 
   // Copy previous day onto Tuesday.
-  await page.locator(`[data-timesheet-day="2026-03-03"]`).getByRole("button", { name: "Copy previous day" }).click();
-  await expect(page.locator(`[data-timesheet-day="2026-03-03"] tr`, { hasText: stamp })).toBeVisible();
+  await page.locator(`[data-timesheet-day="${addDaysIso(WEEK, 1)}"]`).getByRole("button", { name: "Copy previous day" }).click();
+  await expect(page.locator(`[data-timesheet-day="${addDaysIso(WEEK, 1)}"] tr`, { hasText: stamp })).toBeVisible();
 
   await page.getByRole("button", { name: /Submit week/ }).click();
   await expect(row).toContainText("submitted");

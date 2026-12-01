@@ -40,6 +40,7 @@ import { cn } from "@/lib/utils";
 import {
   getGanttAction,
   rescheduleTaskAction,
+  resizeTaskDatesAction,
   saveBaselineAction,
 } from "@/modules/schedule/actions";
 import { getMasterGanttAction } from "@/modules/schedule/master-actions";
@@ -287,6 +288,33 @@ function packageSummary(pkg: GanttPackage) {
   return { span, pct };
 }
 
+type DragMode = "move" | "start" | "end";
+
+/**
+ * New stored dates for a bar drag. move: both shift; start/end: one edge
+ * moves and may not cross the other (a 1-day task stays ≥ 1 day).
+ * null when nothing would change.
+ */
+function draggedDates(
+  task: Pick<Task, "start_date" | "end_date">,
+  delta: number,
+  mode: DragMode
+): { start: string; end: string | null } | null {
+  if (!task.start_date || !delta) return null;
+  const s = isoToDay(task.start_date);
+  const e = task.end_date ? isoToDay(task.end_date) : null;
+  if (mode === "move") {
+    return { start: dayToIso(s + delta), end: e == null ? null : dayToIso(e + delta) };
+  }
+  if (e == null) return null;
+  if (mode === "start") {
+    const ns = Math.min(s + delta, e);
+    return ns === s ? null : { start: dayToIso(ns), end: task.end_date };
+  }
+  const ne = Math.max(e + delta, s);
+  return ne === e ? null : { start: task.start_date, end: dayToIso(ne) };
+}
+
 export function GanttView({
   projectId,
   initialTasks,
@@ -418,14 +446,17 @@ function GanttViewInner({
   const [whatIfOverlay, setWhatIfOverlay] = useState<ScenarioOverlay[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [hover, setHover] = useState<Hover | null>(null);
+  /** move = whole bar; start / end = edge handles (change one date). */
   const [drag, setDrag] = useState<{
     id: string;
     originX: number;
     delta: number;
+    mode: DragMode;
   } | null>(null);
   const [pendingMove, setPendingMove] = useState<{
     task: Task;
     delta: number;
+    mode: DragMode;
   } | null>(null);
   const [shiftOffer, setShiftOffer] = useState<{
     taskId: string;
@@ -1021,13 +1052,13 @@ function GanttViewInner({
     });
   }
 
-  function overlayShift(task: Task, deltaDays: number) {
+  function overlayShift(task: Task, deltaDays: number, mode: DragMode = "move") {
     const scenarioId = whatIfIdRef.current ?? whatIfId;
     if (!scenarioId || !task.start_date || !deltaDays) return;
-    const startDate = dayToIso(isoToDay(task.start_date) + deltaDays);
-    const endDate = task.end_date
-      ? dayToIso(isoToDay(task.end_date) + deltaDays)
-      : null;
+    const next = draggedDates(task, deltaDays, mode);
+    if (!next) return;
+    const startDate = next.start;
+    const endDate = next.end;
     start(async () => {
       const res = await setWhatIfDateAction({
         scenarioId,
@@ -1043,6 +1074,46 @@ function GanttViewInner({
       } else {
         setNotice(`Could not overlay “${task.title}”`);
       }
+    });
+  }
+
+  /** Edge drag: new start or new finish only, same reason/undo/shift flow. */
+  function resizeDates(task: Task, deltaDays: number, mode: "start" | "end", reason: string) {
+    const next = draggedDates(task, deltaDays, mode);
+    if (!next || !task.start_date || !task.end_date) return;
+    setTasks((list) =>
+      list.map((t) =>
+        t.id === task.id ? { ...t, start_date: next.start, end_date: next.end } : t
+      )
+    );
+    start(async () => {
+      const res = await resizeTaskDatesAction({
+        taskId: task.id,
+        start_date: next.start,
+        end_date: next.end!,
+        version: task.version,
+        reason,
+      });
+      if (res.ok) {
+        recordUndo({
+          kind: "dates",
+          label: `Dates · ${task.title}`,
+          source: "gantt",
+          items: [{ taskId: task.id, start_date: task.start_date, end_date: task.end_date }],
+        });
+      } else if (isConflictResult(res)) {
+        setConflictLabel(task.title);
+        setConflictOpen(true);
+      }
+      setNotice(
+        res.ok
+          ? `${mode === "start" ? "Start" : "Finish"} of “${task.title}” → ${formatDay(isoToDay(mode === "start" ? next.start : next.end!))}`
+          : `Could not change “${task.title}” (${res.message})`
+      );
+      if (res.ok && res.successorShifts.length) {
+        setShiftOffer({ taskId: task.id, title: task.title, reason, shifts: res.successorShifts });
+      }
+      refresh();
     });
   }
 
@@ -1108,8 +1179,13 @@ function GanttViewInner({
       !!row.task.start_date &&
       !row.task.date_locked;
     if (!draggable) return;
+    const handle = (e.target as HTMLElement)
+      .closest("[data-gantt-handle]")
+      ?.getAttribute("data-gantt-handle");
+    const mode: DragMode =
+      (handle === "start" || handle === "end") && row.task.end_date ? handle : "move";
     e.currentTarget.setPointerCapture(e.pointerId);
-    setDrag({ id: row.task.id, originX: e.clientX, delta: 0 });
+    setDrag({ id: row.task.id, originX: e.clientX, delta: 0, mode });
   }
 
   function onBarPointerMove(e: ReactPointerEvent<HTMLElement>) {
@@ -1123,11 +1199,12 @@ function GanttViewInner({
     if (drag && drag.id === row.task.id) {
       const moved = Math.abs(e.clientX - drag.originX) > 3;
       const delta = drag.delta;
+      const mode = drag.mode;
       setDrag(null);
       if (moved) {
-        if (delta) {
+        if (delta && draggedDates(row.task, delta, mode)) {
           setMoveReason("");
-          setPendingMove({ task: row.task, delta });
+          setPendingMove({ task: row.task, delta, mode });
         }
         return;
       }
@@ -1365,7 +1442,7 @@ function GanttViewInner({
           />
           <p className="text-muted-foreground text-[10px]">
             Click to open
-            {canEdit && !row.hasChildren ? " · drag to reschedule" : ""}
+            {canEdit && !row.hasChildren ? " · drag to move · drag an end to change start or finish" : ""}
           </p>
         </>
       );
@@ -1460,14 +1537,25 @@ function GanttViewInner({
     const t = row.task;
     const meta = cpmMap.get(t.id);
     const tone = barTone(t.status, row.span, row.progress, today);
-    const dragDelta =
+    const dragging =
       drag?.id === t.id
-        ? drag.delta
+        ? { delta: drag.delta, mode: drag.mode }
         : pendingMove?.task.id === t.id
-          ? pendingMove.delta
-          : 0;
-    const left = x(row.span.start + dragDelta);
-    const width = Math.max(px, (row.span.end - row.span.start + 1) * px);
+          ? { delta: pendingMove.delta, mode: pendingMove.mode }
+          : null;
+    const dragDelta = dragging?.delta ?? 0;
+    let barStart = row.span.start;
+    let barEnd = row.span.end;
+    if (dragging?.mode === "start") barStart = Math.min(barStart + dragDelta, barEnd);
+    else if (dragging?.mode === "end") barEnd = Math.max(barEnd + dragDelta, barStart);
+    else {
+      barStart += dragDelta;
+      barEnd += dragDelta;
+    }
+    const left = x(barStart);
+    const width = Math.max(px, (barEnd - barStart + 1) * px);
+    const resizable =
+      canEdit && !row.hasChildren && !!t.start_date && !!t.end_date && !t.date_locked;
     const live = t.status === "in_progress";
     const handlers = {
       onMouseMove: (e: ReactMouseEvent) =>
@@ -1667,6 +1755,22 @@ function GanttViewInner({
             )}
             style={{ width: `${t.status === "na" ? 100 : row.progress}%` }}
           />
+          {resizable ? (
+            <>
+              <span
+                data-gantt-handle="start"
+                data-testid={`gantt-handle-start-${t.id}`}
+                title="Drag to change the start date"
+                className="hover:bg-primary/50 absolute inset-y-0 left-0 z-20 w-2 cursor-ew-resize"
+              />
+              <span
+                data-gantt-handle="end"
+                data-testid={`gantt-handle-end-${t.id}`}
+                title="Drag to change the finish date"
+                className="hover:bg-primary/50 absolute inset-y-0 right-0 z-20 w-2 cursor-ew-resize"
+              />
+            </>
+          ) : null}
           {labelInside ? (
             <span className="text-foreground pointer-events-none absolute inset-y-0 left-1.5 flex items-center text-[11px] font-extrabold tracking-tight tabular-nums [text-shadow:0_1px_1px_rgba(0,0,0,0.35)]">
               {pctLabel}
@@ -2538,16 +2642,21 @@ function GanttViewInner({
               e.preventDefault();
               if (!pendingMove) return;
               if (whatIfOn) {
-                overlayShift(pendingMove.task, pendingMove.delta);
+                overlayShift(pendingMove.task, pendingMove.delta, pendingMove.mode);
                 setPendingMove(null);
                 return;
               }
               if (!moveReason.trim()) return;
-              reschedule(
-                pendingMove.task,
-                pendingMove.delta,
-                moveReason.trim()
-              );
+              if (pendingMove.mode === "move") {
+                reschedule(pendingMove.task, pendingMove.delta, moveReason.trim());
+              } else {
+                resizeDates(
+                  pendingMove.task,
+                  pendingMove.delta,
+                  pendingMove.mode,
+                  moveReason.trim()
+                );
+              }
               setPendingMove(null);
             }}
           >
@@ -2559,7 +2668,14 @@ function GanttViewInner({
                 {pendingMove
                   ? whatIfOn
                     ? `Overlay “${pendingMove.task.title}” ${pendingMove.delta > 0 ? "later" : "earlier"} by ${Math.abs(pendingMove.delta)} day(s). Stored dates stay until Promote.`
-                    : `Move “${pendingMove.task.title}” ${pendingMove.delta > 0 ? "later" : "earlier"} by ${Math.abs(pendingMove.delta)} day(s). The baseline is kept.`
+                    : pendingMove.mode === "move"
+                      ? `Move “${pendingMove.task.title}” ${pendingMove.delta > 0 ? "later" : "earlier"} by ${Math.abs(pendingMove.delta)} day(s). The baseline is kept.`
+                      : (() => {
+                          const next = draggedDates(pendingMove.task, pendingMove.delta, pendingMove.mode);
+                          const which = pendingMove.mode === "start" ? "start" : "finish";
+                          const day = pendingMove.mode === "start" ? next?.start : next?.end;
+                          return `Change the ${which} of “${pendingMove.task.title}” to ${day ? formatDay(isoToDay(day)) : "—"}. The other date stays; the baseline is kept.`;
+                        })()
                   : null}
               </DialogDescription>
             </DialogHeader>
@@ -2592,7 +2708,13 @@ function GanttViewInner({
                 className="rounded-none"
                 disabled={pending || (!whatIfOn && !moveReason.trim())}
               >
-                {whatIfOn ? "Overlay dates" : "Move task"}
+                {whatIfOn
+                  ? "Overlay dates"
+                  : pendingMove?.mode === "start"
+                    ? "Change start"
+                    : pendingMove?.mode === "end"
+                      ? "Change finish"
+                      : "Move task"}
               </Button>
             </DialogFooter>
           </form>

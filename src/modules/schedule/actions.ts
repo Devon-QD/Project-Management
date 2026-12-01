@@ -94,6 +94,31 @@ export async function rescheduleTaskAction(input: {
   });
 }
 
+/** Gantt edge drag: change only the start or only the finish. */
+export async function resizeTaskDatesAction(input: {
+  taskId: string;
+  start_date: string;
+  end_date: string;
+  version: number;
+  reason: string;
+}) {
+  if (input.end_date < input.start_date) {
+    return {
+      ok: false as const,
+      error: "invalid",
+      message: "Finish cannot be before start.",
+    };
+  }
+  return changeTaskDatesAction({
+    taskId: input.taskId,
+    version: input.version,
+    start_date: input.start_date,
+    end_date: input.end_date,
+    reason: input.reason,
+    source: "gantt",
+  });
+}
+
 export async function saveBaselineAction(projectId: string, name: string) {
   const session = await requireSession();
   await requirePermission(session, "schedule.manage", { projectId });

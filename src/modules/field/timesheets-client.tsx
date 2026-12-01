@@ -72,12 +72,32 @@ export function TimesheetsClient(props: {
   const [pending, start] = useTransition();
   const nameRef = useRef<HTMLInputElement>(null);
 
-  // New props after router.refresh() (live update from another user).
+  // New props after router.refresh() (live update from another user). Merge,
+  // don't replace: a refresh rendered just before our own save would
+  // otherwise wipe the row we just added or roll back an edit.
+  const localRef = useRef(new Map<string, TimesheetRow>());
   const [seen, setSeen] = useState(props.rows);
   if (seen !== props.rows) {
     setSeen(props.rows);
-    setRows(props.rows);
+    const local = localRef.current;
+    const merged = props.rows.map((r) => {
+      const mine = local.get(r.id);
+      if (!mine) return r;
+      if (mine.updated_at <= r.updated_at) {
+        local.delete(r.id); // server caught up
+        return r;
+      }
+      return mine;
+    });
+    const serverIds = new Set(props.rows.map((r) => r.id));
+    for (const [id, mine] of local) {
+      if (!serverIds.has(id) && Date.now() - Date.parse(mine.updated_at) < 60_000) merged.push(mine);
+    }
+    setRows(merged);
   }
+  const remember = (list: TimesheetRow[]) => {
+    for (const r of list) localRef.current.set(r.id, r);
+  };
   // Hold live refresh while a row is being edited so typing is never lost.
   useLiveRefresh({ projectId, topics: ["field"], skipRefresh: () => editing !== null });
   const viewers = usePresence("timesheet_week", `${projectId}:${from}`, editing !== null);
@@ -103,6 +123,7 @@ export function TimesheetsClient(props: {
         toast.error(res.error);
         return;
       }
+      remember(res.rows);
       setRows((cur) => [...cur, ...res.rows]);
       toast.success(inputs.length === 1 ? "Entry added" : `${inputs.length} entries added`);
       setDraft((d) => ({ ...blank(d.work_date, d.kind), trade: d.trade, rate: d.rate, task_id: d.task_id }));
@@ -140,6 +161,7 @@ export function TimesheetsClient(props: {
         toast.error(res.error);
         return;
       }
+      remember(res.rows);
       const byId = new Map(res.rows.map((r) => [r.id, r]));
       setRows((cur) => cur.map((r) => byId.get(r.id) ?? r));
       setSelected(new Set());
@@ -156,6 +178,7 @@ export function TimesheetsClient(props: {
         toast.error("message" in res && res.message ? res.message : res.error);
         return;
       }
+      remember([res.row]);
       setRows((cur) => cur.map((r) => (r.id === id ? res.row : r)));
       setEditing(null);
       setEditDraft(null);
@@ -163,6 +186,7 @@ export function TimesheetsClient(props: {
   }
 
   function remove(id: string) {
+    localRef.current.delete(id);
     const before = rows;
     setRows((cur) => cur.filter((r) => r.id !== id));
     start(async () => {
