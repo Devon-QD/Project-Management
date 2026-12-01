@@ -449,6 +449,10 @@ export function isSeeded(name: string) {
   return seedFlags().has(name);
 }
 
+export function clearSeeded(name: string) {
+  if (seedFlags().delete(name)) touch("seed_flags");
+}
+
 export function markSeeded(name: string) {
   seedFlags().set(name, { name, seeded_at: new Date().toISOString() });
   touch("seed_flags");

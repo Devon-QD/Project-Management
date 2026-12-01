@@ -1,4 +1,4 @@
-import { isSeeded, markSeeded, persistentArray } from "@/lib/persistence/state";
+import { clearSeeded, isSeeded, markSeeded, persistentArray } from "@/lib/persistence/state";
 import type {
   ContractClauseRef,
   ContractEdition,
@@ -149,7 +149,28 @@ const EDITIONS: EditionPack[] = [
   },
 ];
 
+/** Push only rows whose id is not already present (library re-seed is a repair). */
+function addOnce<T extends { id: string }>(arr: T[], ...rows: T[]) {
+  const have = new Set(arr.map((r) => r.id));
+  for (const r of rows) {
+    if (!have.has(r.id)) {
+      arr.push(r);
+      have.add(r.id);
+    }
+  }
+}
+
 export function ensureContractLibrary() {
+  // Repair: an old save-order bug FK-quarantined every seeded rule on some
+  // live databases while the library flag stayed set, so time bars never
+  // generated. No rules at all → re-run every (idempotent) seed phase.
+  const existingRules = persistentArray<ContractRule>("contract_rules", () => []);
+  const repair = existingRules.length === 0;
+  if (repair) {
+    clearSeeded(LIBRARY_FLAG);
+    clearSeeded("contract-library-v2");
+    clearSeeded("contract-library-v3");
+  }
   if (isSeeded(LIBRARY_FLAG)) {
     ensureContractLibraryPhase2();
     ensureContractLibraryPhase3();
@@ -157,7 +178,7 @@ export function ensureContractLibrary() {
   }
 
   const families = persistentArray<ContractFamily>("contract_families", () => []);
-  if (families.length > 0) {
+  if (families.length > 0 && !repair) {
     markSeeded(LIBRARY_FLAG);
     return;
   }
@@ -170,7 +191,7 @@ export function ensureContractLibrary() {
   const formRoles = persistentArray<ContractFormRole>("contract_form_roles", () => []);
   const taskTemplates = persistentArray<ContractTaskTemplate>("contract_task_templates", () => []);
 
-  families.push({
+  addOnce(families, {
     id: IDS.family,
     org_id: null,
     code: "FIDIC",
@@ -211,7 +232,7 @@ export function ensureContractLibrary() {
       is_system: true,
     },
   ];
-  forms.push(...formDefs);
+  addOnce(forms, ...formDefs);
 
   const roleRows: ContractRole[] = [
     { id: "c0f01001-0000-4000-8000-000000000001", key: "employer", label: "Employer", side: "employer" },
@@ -235,13 +256,13 @@ export function ensureContractLibrary() {
       side: "employer",
     },
   ];
-  roles.push(...roleRows);
+  addOnce(roles, ...roleRows);
 
   let formRoleN = 0;
   for (const form of formDefs) {
     for (const role of roleRows) {
       formRoleN += 1;
-      formRoles.push({
+      addOnce(formRoles, {
         id: `c0f010f0-0000-4000-8000-${String(formRoleN).padStart(12, "0")}`,
         form_id: form.id,
         edition_id: null,
@@ -252,7 +273,7 @@ export function ensureContractLibrary() {
     }
   }
 
-  eventTypes.push(
+  addOnce(eventTypes, 
     {
       id: "c0f02001-0000-4000-8000-000000000001",
       key: "claim_aware",
@@ -289,7 +310,7 @@ export function ensureContractLibrary() {
   let tmplSeq = 0;
 
   for (const pack of EDITIONS) {
-    editions.push({
+    addOnce(editions, {
       id: pack.editionId,
       org_id: null,
       form_id: pack.formId,
@@ -328,7 +349,7 @@ export function ensureContractLibrary() {
         topic: "claims",
       });
     }
-    clauseRefs.push(...clauses);
+    addOnce(clauseRefs, ...clauses);
 
     ruleSeq += 1;
     const noticeRuleId = `c0f2000${pack.editionId.slice(8, 9)}-0000-4000-8000-${String(ruleSeq).padStart(12, "0")}`;
@@ -425,10 +446,10 @@ export function ensureContractLibrary() {
       });
     }
 
-    rules.push(...rulesForEdition);
+    addOnce(rules, ...rulesForEdition);
 
     tmplSeq += 1;
-    taskTemplates.push(
+    addOnce(taskTemplates, 
       {
         id: `c0f3000${pack.editionId.slice(8, 9)}-0000-4000-8000-${String(tmplSeq).padStart(12, "0")}`,
         org_id: null,
