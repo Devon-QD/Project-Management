@@ -31,6 +31,8 @@ export type OverallocCell = {
 export type OverallocResult = {
   cells: OverallocCell[];
   over: OverallocCell[];
+  /** Work resource id → assigned task ids (drives "show this resource's tasks"). */
+  resourceTasks?: Record<string, string[]>;
 };
 
 function daysInclusive(start: string, end: string): string[] {
@@ -53,6 +55,7 @@ export function resourceOverallocation(input: {
   const taskById = new Map(input.tasks.map((t) => [t.id, t]));
   const resById = new Map(input.resources.map((r) => [r.id, r]));
   const byKey = new Map<string, OverallocCell>();
+  const resourceTasks: Record<string, string[]> = {};
 
   for (const a of input.assignments) {
     const res = resById.get(a.resource_id);
@@ -63,6 +66,8 @@ export function resourceOverallocation(input: {
     const maxUnits =
       res.max_units != null && res.max_units > 0 ? res.max_units : 1;
     const units = Number.isFinite(a.units) ? a.units : 1;
+    const list = (resourceTasks[res.id] ??= []);
+    if (!list.includes(task.id)) list.push(task.id);
     for (const date of daysInclusive(task.start_date, end)) {
       const key = `${res.id}:${date}`;
       const row = byKey.get(key);
@@ -86,7 +91,7 @@ export function resourceOverallocation(input: {
       a.date.localeCompare(b.date)
   );
   const over = cells.filter((c) => c.units > c.maxUnits + 1e-9);
-  return { cells, over };
+  return { cells, over, resourceTasks };
 }
 
 /**
@@ -135,4 +140,74 @@ export function orgResourceOverallocation(input: {
       resource_id: remap.get(a.resource_id) ?? a.resource_id,
     })),
   });
+}
+
+export type ResourcePeak = {
+  resourceId: string;
+  name: string;
+  /** Highest daily load as a fraction of max units (3 = 300%). */
+  peak: number;
+  maxUnits: number;
+  /** Days where assigned units exceed max units. */
+  overDays: number;
+};
+
+/** One row per resource, worst first. */
+export function resourcePeaks(result: OverallocResult): ResourcePeak[] {
+  const byRes = new Map<string, ResourcePeak>();
+  for (const c of result.cells) {
+    const load = c.maxUnits > 0 ? c.units / c.maxUnits : c.units;
+    const over = c.units > c.maxUnits + 1e-9 ? 1 : 0;
+    const prev = byRes.get(c.resourceId);
+    if (!prev) {
+      byRes.set(c.resourceId, {
+        resourceId: c.resourceId,
+        name: c.resourceName,
+        peak: load,
+        maxUnits: c.maxUnits,
+        overDays: over,
+      });
+    } else {
+      prev.peak = Math.max(prev.peak, load);
+      prev.overDays += over;
+    }
+  }
+  return [...byRes.values()].sort(
+    (a, b) => b.peak - a.peak || b.overDays - a.overDays || a.name.localeCompare(b.name)
+  );
+}
+
+/** Monday on or before `day` (days since 1970-01-01, a Thursday). */
+export function mondayOf(day: number) {
+  return day - ((day + 3) % 7);
+}
+
+export type WeekLoad = { week: number; peak: number; overDays: number; units: number; maxUnits: number };
+
+/** resourceId → (Monday day number → that week's worst day). */
+export function weeklyLoad(result: OverallocResult): Map<string, Map<number, WeekLoad>> {
+  const out = new Map<string, Map<number, WeekLoad>>();
+  for (const c of result.cells) {
+    const day = Math.floor(Date.parse(`${c.date.slice(0, 10)}T00:00:00Z`) / 86_400_000);
+    const week = mondayOf(day);
+    const load = c.maxUnits > 0 ? c.units / c.maxUnits : c.units;
+    let weeks = out.get(c.resourceId);
+    if (!weeks) out.set(c.resourceId, (weeks = new Map()));
+    const prev = weeks.get(week);
+    const over = c.units > c.maxUnits + 1e-9 ? 1 : 0;
+    if (!prev) weeks.set(week, { week, peak: load, overDays: over, units: c.units, maxUnits: c.maxUnits });
+    else {
+      if (load > prev.peak) {
+        prev.peak = load;
+        prev.units = c.units;
+      }
+      prev.overDays += over;
+    }
+  }
+  return out;
+}
+
+/** "300%" — never capped, so a small overload and a severe one look different. */
+export function loadPercent(peak: number) {
+  return `${Math.round(peak * 100)}%`;
 }

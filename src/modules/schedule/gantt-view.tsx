@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Monitor } from "lucide-react";
+import { ChevronDown, FlaskConical, Monitor } from "lucide-react";
 import {
   Fragment,
   useCallback,
@@ -25,6 +25,13 @@ import {
   type ProgressFillTone,
 } from "@/components/progress-fill";
 import { Button, buttonVariants } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Dialog,
   DialogContent,
@@ -105,7 +112,20 @@ import {
   scrollTopForIndex,
   virtualWindow,
 } from "@/modules/schedule/gantt-virtual";
-import { OverallocHeatmap } from "@/modules/schedule/overalloc-heatmap";
+import { ResourceLoadStrip } from "@/modules/schedule/overalloc-heatmap";
+import {
+  FILTER_CHIPS,
+  filterLabel,
+  keepWithAncestors,
+  rowMatches,
+  scheduleStats,
+  timeLeftLabel,
+  type QuickFilter,
+} from "@/modules/schedule/gantt-filters";
+import {
+  GANTT_FILTER_EVENT,
+  type GanttFilterDetail,
+} from "@/modules/schedule/resources-drawer";
 import { WhatIfPanel } from "@/modules/schedule/what-if-panel";
 import {
   ensureWhatIfAction,
@@ -437,6 +457,8 @@ function GanttViewInner({
   const [showCritical, setShowCritical] = useState(true);
   const [showBaseline, setShowBaseline] = useState(true);
   const [showOverlay, setShowOverlay] = useState(true);
+  const [quickFilter, setQuickFilterState] = useState<QuickFilter | null>(null);
+  const [filterResourceName, setFilterResourceName] = useState<string | null>(null);
   const [interfaceLinks, setInterfaceLinks] = useState(initialInterfaceLinks);
   const [cpmOverlay, setCpmOverlay] = useState(initialCpmOverlay);
   const [whatIfOn, setWhatIfOn] = useState(false);
@@ -485,6 +507,9 @@ function GanttViewInner({
   const collapsedRef = useRef<Set<string>>(collapsed);
   const lineIndexRef = useRef<Map<string, number>>(new Map());
   const [split, setSplit] = useState(GANTT_SPLIT_DEFAULT);
+  const loadScroll = useRef<HTMLDivElement>(null);
+  /** Where the chart starts, so the load strip's weeks sit under the Gantt's. */
+  const [chartLeft, setChartLeft] = useState(0);
   const [splitDragging, setSplitDragging] = useState(false);
   const [popoutLive, setPopoutLive] = useState(() =>
     Boolean(!chartOnly && heldGanttPopout(projectId, popoutKind))
@@ -493,7 +518,7 @@ function GanttViewInner({
 
   const today = isoToDay(todayIso);
   const px = ZOOM_DAY_PX[zoom];
-  const displayTasks = useMemo(
+  const baseTasks = useMemo(
     () =>
       horizon === "lookahead"
         ? filterLookaheadTasks(tasks, todayIso)
@@ -502,6 +527,129 @@ function GanttViewInner({
   );
 
   const cpmMap = useMemo(() => new Map(cpm.map((c) => [c.id, c])), [cpm]);
+  const memberGroupsForBase = isMaster ? groups : EMPTY_MASTER_GROUPS;
+  /** Every row before the quick filter — the summary strip counts these. */
+  const baseAllRows = useMemo(() => {
+    if (!isMaster) return buildGanttRows(baseTasks, new Set());
+    return memberGroupsForBase.flatMap((g) =>
+      buildGanttRows(
+        baseTasks.filter((t) => t.project_id === g.projectId),
+        new Set()
+      )
+    );
+  }, [isMaster, memberGroupsForBase, baseTasks]);
+  const isCritical = useCallback(
+    (id: string) => Boolean(cpmMap.get(id)?.critical),
+    [cpmMap]
+  );
+  const resourceTaskIds = useMemo(() => {
+    if (!quickFilter?.startsWith("res:")) return undefined;
+    return new Set(overallocation.resourceTasks?.[quickFilter.slice(4)] ?? []);
+  }, [quickFilter, overallocation]);
+  const filtered = useMemo(() => {
+    if (!quickFilter) return { tasks: baseTasks, matches: 0 };
+    const ctx = {
+      today: isoToDay(todayIso),
+      critical: isCritical,
+      actorId,
+      resourceTaskIds,
+    };
+    const ids = new Set(
+      baseAllRows
+        .filter((r) => rowMatches(quickFilter, r, ctx))
+        .map((r) => r.task.id)
+    );
+    return { tasks: keepWithAncestors(baseTasks, ids), matches: ids.size };
+  }, [quickFilter, baseTasks, baseAllRows, todayIso, isCritical, actorId, resourceTaskIds]);
+  const displayTasks = filtered.tasks;
+  const collapsedBeforeFilter = useRef<Set<string> | null>(null);
+  /** Filtering opens every branch (matches would hide under collapsed parents); clearing restores it. */
+  const quickFilterRef = useRef<QuickFilter | null>(null);
+  quickFilterRef.current = quickFilter;
+  const setQuickFilter = useCallback(
+    (next: QuickFilter | null, resourceName?: string) => {
+      const prev = quickFilterRef.current;
+      if (prev === null && next !== null) {
+        collapsedBeforeFilter.current = collapsedRef.current;
+        setCollapsed(new Set());
+      } else if (prev !== null && next === null && collapsedBeforeFilter.current) {
+        setCollapsed(collapsedBeforeFilter.current);
+        collapsedBeforeFilter.current = null;
+      }
+      quickFilterRef.current = next;
+      setQuickFilterState(next);
+      setFilterResourceName(next?.startsWith("res:") ? (resourceName ?? null) : null);
+    },
+    []
+  );
+
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<GanttFilterDetail>).detail;
+      if (!d || d.projectId !== projectId) return;
+      setQuickFilter(`res:${d.resourceId}`, d.name);
+    };
+    window.addEventListener(GANTT_FILTER_EVENT, on);
+    return () => window.removeEventListener(GANTT_FILTER_EVENT, on);
+  }, [projectId, setQuickFilter]);
+
+  // Remember view settings per person and project (zoom, overlays, load strip).
+  const prefsKey = `pm-tu:gantt-prefs:${variant}:${projectId}`;
+  const prefsLoaded = useRef(false);
+  const [loadStripOpen, setLoadStripOpen] = useState(true);
+  useEffect(() => {
+    if (chartOnly) return;
+    try {
+      const raw = window.localStorage.getItem(prefsKey);
+      if (raw) {
+        const p = JSON.parse(raw) as Partial<{
+          zoom: GanttZoom;
+          deps: boolean;
+          critical: boolean;
+          baseline: boolean;
+          load: boolean;
+        }>;
+        if (!initialZoom && p.zoom && p.zoom in ZOOM_DAY_PX) setZoom(p.zoom);
+        if (typeof p.deps === "boolean") setShowDeps(p.deps);
+        if (typeof p.critical === "boolean") setShowCritical(p.critical);
+        if (typeof p.baseline === "boolean") setShowBaseline(p.baseline);
+        if (typeof p.load === "boolean") setLoadStripOpen(p.load);
+      }
+    } catch {
+      /* private window / blocked storage: defaults are fine */
+    }
+    prefsLoaded.current = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefsKey]);
+  useEffect(() => {
+    if (chartOnly || !prefsLoaded.current || horizon === "lookahead") return;
+    try {
+      window.localStorage.setItem(
+        prefsKey,
+        JSON.stringify({
+          zoom,
+          deps: showDeps,
+          critical: showCritical,
+          baseline: showBaseline,
+          load: loadStripOpen,
+        })
+      );
+    } catch {
+      /* ignore */
+    }
+  }, [chartOnly, prefsKey, horizon, zoom, showDeps, showCritical, showBaseline, loadStripOpen]);
+
+  useEffect(() => {
+    const el = chartPane.current;
+    const root = splitRoot.current;
+    if (!el || !root) return;
+    const measure = () => setChartLeft(el.offsetLeft);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(root);
+    if (tablePane.current) ro.observe(tablePane.current);
+    return () => ro.disconnect();
+  }, [split, dockedToPopout, loadStripOpen]);
   const overlayById = useMemo(
     () => new Map(cpmOverlay.map((o) => [o.id, o])),
     [cpmOverlay]
@@ -669,7 +817,7 @@ function GanttViewInner({
 
   const range = useMemo(() => {
     if (horizon === "lookahead") return lookaheadSpan(today);
-    const spans: (Span | null)[] = allRows.map((r) => r.span);
+    const spans: (Span | null)[] = baseAllRows.map((r) => r.span);
     for (const s of pkgSummaries.values()) spans.push(s.span);
     if (showOverlay) {
       for (const o of cpmOverlay) {
@@ -677,7 +825,7 @@ function GanttViewInner({
       }
     }
     return timelineRange(spans, today, zoom);
-  }, [horizon, allRows, pkgSummaries, today, zoom, showOverlay, cpmOverlay]);
+  }, [horizon, baseAllRows, pkgSummaries, today, zoom, showOverlay, cpmOverlay]);
 
   const scale = useMemo(
     () => buildScale(range, zoom, today, workCalendar),
@@ -695,36 +843,10 @@ function GanttViewInner({
   );
   const todayX = x(today) + px / 2;
 
-  const stats = useMemo(() => {
-    const live = allRows.filter((r) => r.task.status !== "cancelled");
-    const leaves = live.filter((r) => !r.hasChildren && r.task.status !== "na");
-    let w = 0;
-    let acc = 0;
-    for (const r of leaves) {
-      const d = r.span ? r.span.end - r.span.start + 1 : 1;
-      w += d;
-      acc += d * r.progress;
-    }
-    const spans = live.map((r) => r.span).filter((s): s is Span => !!s);
-    return {
-      total: live.length,
-      progress: w
-        ? Math.round(acc / w)
-        : live.some((r) => r.task.status === "na")
-          ? 100
-          : 0,
-      active: live.filter((r) => r.task.status === "in_progress").length,
-      overdue: live.filter(
-        (r) => barTone(r.task.status, r.span, r.progress, today) === "overdue"
-      ).length,
-      atRisk: live.filter((r) => isAtRisk(r.task)).length,
-      blocked: live.filter((r) => r.task.status === "blocked").length,
-      milestones: live.filter((r) => r.milestone).length,
-      critical: live.filter((r) => cpmMap.get(r.task.id)?.critical).length,
-      start: spans.length ? Math.min(...spans.map((s) => s.start)) : null,
-      end: spans.length ? Math.max(...spans.map((s) => s.end)) : null,
-    };
-  }, [allRows, cpmMap, today]);
+  const stats = useMemo(
+    () => scheduleStats(baseAllRows, isCritical, today),
+    [baseAllRows, isCritical, today]
+  );
 
   const scrollToToday = useCallback(() => {
     const el = chartPane.current;
@@ -761,6 +883,22 @@ function GanttViewInner({
     setZoom(savedZoomRef.current);
     if (savedCollapsedRef.current) setCollapsed(savedCollapsedRef.current);
     setHorizon("full");
+  }
+
+  function toggleWhatIf() {
+    start(async () => {
+      if (whatIfOn) {
+        setWhatIfOn(false);
+        return;
+      }
+      const res = await ensureWhatIfAction(
+        isMaster ? { masterId: projectId } : { projectId }
+      );
+      if (!res.ok) return;
+      setWhatIfId(res.scenario.id);
+      setWhatIfOverlay(res.overlay);
+      setWhatIfOn(true);
+    });
   }
 
   function refresh() {
@@ -2253,7 +2391,10 @@ function GanttViewInner({
       data-gantt-docked={dockedToPopout ? "true" : undefined}
     >
       {chartOnly || dockedToPopout ? null : (
-        <div className="bg-border grid min-w-0 grid-cols-2 gap-px border sm:grid-cols-4 lg:grid-cols-4 xl:grid-cols-8">
+        <div
+          className="bg-border grid min-w-0 grid-cols-2 gap-px border sm:grid-cols-4 xl:grid-cols-8"
+          data-testid="gantt-summary"
+        >
           <Stat label="Overall progress">
             <span
               data-testid="gantt-overall-progress"
@@ -2273,24 +2414,53 @@ function GanttViewInner({
               )}
             </span>
           </Stat>
-          <Stat label="Tasks" value={stats.total} />
-          <Stat label="In progress" value={stats.active} />
+          <Stat
+            label="Tasks"
+            value={stats.total}
+            hint="Show all tasks"
+            active={quickFilter === null}
+            onClick={quickFilter ? () => setQuickFilter(null) : undefined}
+          />
+          <Stat
+            label="In progress"
+            value={stats.active}
+            filter="active"
+            current={quickFilter}
+            onFilter={setQuickFilter}
+          />
           <Stat
             label="Overdue"
             value={stats.overdue}
             tone={stats.overdue ? "text-health-at-risk" : undefined}
+            filter="overdue"
+            current={quickFilter}
+            onFilter={setQuickFilter}
           />
           <Stat
             label="At risk"
             value={stats.atRisk}
-            tone={stats.atRisk ? "text-health-at-risk" : undefined}
+            tone={stats.atRisk ? "text-health-delayed" : undefined}
+            hint="Flagged at risk, or due within 2 weeks and behind the expected progress"
+            filter="at_risk"
+            current={quickFilter}
+            onFilter={setQuickFilter}
           />
           <Stat
             label="Blocked"
             value={stats.blocked}
             tone={stats.blocked ? "text-health-delayed" : undefined}
+            filter="blocked"
+            current={quickFilter}
+            onFilter={setQuickFilter}
           />
-          <Stat label="Critical path" value={stats.critical} />
+          <Stat
+            label="Critical tasks"
+            value={stats.critical}
+            hint="Tasks on the critical path: any delay moves the finish date"
+            filter="critical"
+            current={quickFilter}
+            onFilter={setQuickFilter}
+          />
           {isMaster ? (
             <Stat label="Interfaces">
               <span
@@ -2302,17 +2472,36 @@ function GanttViewInner({
               </span>
             </Stat>
           ) : null}
-          <Stat
-            label={horizon === "lookahead" ? "Lookahead" : "Project window"}
-            value={
-              horizon === "lookahead"
-                ? `${formatDay(today)} – ${formatDay(today + LOOKAHEAD_DAYS - 1)}`
-                : stats.start !== null && stats.end !== null
-                  ? `${formatDay(stats.start)} – ${formatDay(stats.end)}`
-                  : "—"
-            }
-            small
-          />
+          {horizon === "lookahead" ? (
+            <Stat
+              label="Lookahead"
+              value={`${formatDay(today)} – ${formatDay(today + LOOKAHEAD_DAYS - 1)}`}
+              small
+            />
+          ) : (
+            <Stat label="Finish">
+              {stats.end !== null ? (
+                <span
+                  className="flex min-w-0 flex-col"
+                  title={
+                    stats.start !== null
+                      ? `${formatDay(stats.start)} – ${formatDay(stats.end)}`
+                      : undefined
+                  }
+                  data-testid="gantt-finish"
+                >
+                  <span className="truncate text-sm leading-5 font-extrabold tabular-nums">
+                    {formatDay(stats.end)}
+                  </span>
+                  <span className="text-muted-foreground truncate text-[11px]">
+                    {timeLeftLabel(stats.end, today)}
+                  </span>
+                </span>
+              ) : (
+                <span className="text-muted-foreground text-sm">—</span>
+              )}
+            </Stat>
+          )}
         </div>
       )}
 
@@ -2328,273 +2517,238 @@ function GanttViewInner({
         />
       ) : null}
 
-      {chartOnly || dockedToPopout ? null : (
-        <OverallocHeatmap result={overallocation} org={isMaster} />
-      )}
-
-      {chartOnly || dockedToPopout ? null : (
-        <WhatIfPanel
-          active={whatIfOn}
-          scenarioId={whatIfId}
-          overlayCount={whatIfOverlay.filter((o) => o.wouldMove).length}
-          canManage={canEdit || canManageLinks}
-          onToggle={() => {
-            start(async () => {
-              if (whatIfOn) {
-                setWhatIfOn(false);
-                return;
-              }
-              const res = await ensureWhatIfAction(
-                isMaster ? { masterId: projectId } : { projectId }
-              );
-              if (!res.ok) return;
-              setWhatIfId(res.scenario.id);
-              setWhatIfOverlay(res.overlay);
-              setWhatIfOn(true);
-            });
-          }}
-          onDiscarded={() => {
-            setWhatIfId(null);
-            setWhatIfOverlay([]);
-            setWhatIfOn(false);
-            setNotice("What-if overlay discarded. Stored dates unchanged.");
-          }}
-          onPromoted={() => {
-            setWhatIfId(null);
-            setWhatIfOverlay([]);
-            setWhatIfOn(false);
-            refresh();
-          }}
-        />
-      )}
-      {chartOnly || dockedToPopout || !whatIfOn || !selected ? null : (
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="rounded-none"
-          data-testid="whatif-plus-7"
-          disabled={pending || !whatIfId}
-          onClick={() => {
-            const task = tasks.find((t) => t.id === selected);
-            if (task) overlayShift(task, 7);
-          }}
-        >
-          +7d overlay on selected
-        </Button>
-      )}
-
       {chartOnly ? null : (
-        <div className="flex flex-wrap items-center gap-2">
-          {dockedToPopout ? null : (
-            <>
-              <div
-                role="group"
-                aria-label="Programme view"
-                data-testid="gantt-horizon"
-                className="flex border"
-              >
-                <button
-                  type="button"
-                  data-testid="gantt-horizon-lookahead"
-                  aria-pressed={horizon === "lookahead"}
-                  className={buttonVariants({
-                    variant: horizon === "lookahead" ? "default" : "ghost",
-                    size: "sm",
-                  })}
-                  onClick={() => applyHorizon("lookahead")}
+        <div className="space-y-2" data-testid="gantt-toolbar">
+          <div className="flex flex-wrap items-center gap-2">
+            {dockedToPopout ? null : (
+              <>
+                <div
+                  role="group"
+                  aria-label="Programme view"
+                  data-testid="gantt-horizon"
+                  className="flex border"
                 >
-                  Lookahead
-                </button>
-                <button
-                  type="button"
-                  data-testid="gantt-horizon-full"
-                  aria-pressed={horizon === "full"}
-                  className={buttonVariants({
-                    variant: horizon === "full" ? "default" : "ghost",
-                    size: "sm",
-                  })}
-                  onClick={() => applyHorizon("full")}
-                >
-                  Full programme
-                </button>
-              </div>
-              {horizon === "lookahead" ? (
-                <span
-                  className="text-muted-foreground text-xs"
-                  data-testid="gantt-horizon-caption"
-                >
-                  Next {LOOKAHEAD_DAYS} days · {formatDay(today)} –{" "}
-                  {formatDay(today + LOOKAHEAD_DAYS - 1)}
-                </span>
-              ) : null}
-              <div role="group" aria-label="Zoom" className="flex border">
-                {ZOOMS.map((z) => (
                   <button
-                    key={z.key}
                     type="button"
-                    aria-pressed={zoom === z.key}
+                    data-testid="gantt-horizon-lookahead"
+                    aria-pressed={horizon === "lookahead"}
                     className={buttonVariants({
-                      variant: zoom === z.key ? "default" : "ghost",
+                      variant: horizon === "lookahead" ? "default" : "ghost",
                       size: "sm",
                     })}
-                    onClick={() => setZoom(z.key)}
+                    onClick={() => applyHorizon("lookahead")}
                   >
-                    {z.label}
+                    Lookahead
                   </button>
-                ))}
-              </div>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="rounded-none"
-                onClick={scrollToToday}
-              >
-                Today
-              </Button>
-              {isMaster ? null : <TaskUndoControls />}
-            </>
-          )}
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="rounded-none"
-            disabled={
-              !parents.length && !allPackages.length && !memberGroups.length
-            }
-            onClick={() => setCollapsed(new Set())}
-          >
-            Expand all
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="rounded-none"
-            disabled={
-              !parents.length && !allPackages.length && !memberGroups.length
-            }
-            onClick={() =>
-              setCollapsed(
-                new Set([
-                  ...parents,
-                  ...memberGroups.map((g) => masterProjectGroupId(g.projectId)),
-                  ...allPackages.map((p) => `pkg:${p.id}`),
-                ])
-              )
-            }
-          >
-            Collapse all
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="rounded-none"
-            data-gantt-wbs-level-2
-            disabled={!level2Collapsed.length && !memberGroups.length}
-            onClick={() =>
-              setCollapsed(
-                new Set([
-                  ...level2Collapsed,
-                  ...allPackages.map((p) => `pkg:${p.id}`),
-                ])
-              )
-            }
-          >
-            WBS level 2
-          </Button>
-          {dockedToPopout ? null : (
-            <>
-              <label className="flex items-center gap-1.5 text-xs">
-                <input
-                  type="checkbox"
-                  checked={showDeps}
-                  onChange={(e) => setShowDeps(e.target.checked)}
-                  className="accent-primary"
-                />
-                Dependencies
-              </label>
-              {showDeps && !selected ? (
-                <span className="text-muted-foreground text-xs">
-                  Select a task to see links
-                </span>
-              ) : null}
-              <label className="flex items-center gap-1.5 text-xs">
-                <input
-                  type="checkbox"
-                  checked={showCritical}
-                  onChange={(e) => setShowCritical(e.target.checked)}
-                  className="accent-primary"
-                  data-testid="gantt-critical-toggle"
-                />
-                Show critical path
-              </label>
-              {isMaster ? (
-                <label className="flex items-center gap-1.5 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={showOverlay}
-                    disabled={!cpmOverlay.length}
-                    onChange={(e) => setShowOverlay(e.target.checked)}
-                    className="accent-primary"
-                    data-testid="gantt-overlay-toggle"
+                  <button
+                    type="button"
+                    data-testid="gantt-horizon-full"
+                    aria-pressed={horizon === "full"}
+                    className={buttonVariants({
+                      variant: horizon === "full" ? "default" : "ghost",
+                      size: "sm",
+                    })}
+                    onClick={() => applyHorizon("full")}
+                  >
+                    Full programme
+                  </button>
+                </div>
+                {horizon === "lookahead" ? (
+                  <span
+                    className="text-muted-foreground text-xs"
+                    data-testid="gantt-horizon-caption"
+                  >
+                    Next {LOOKAHEAD_DAYS} days · {formatDay(today)} –{" "}
+                    {formatDay(today + LOOKAHEAD_DAYS - 1)}
+                  </span>
+                ) : null}
+                <div role="group" aria-label="Zoom" className="flex border">
+                  {ZOOMS.map((z) => (
+                    <button
+                      key={z.key}
+                      type="button"
+                      aria-pressed={zoom === z.key}
+                      className={buttonVariants({
+                        variant: zoom === z.key ? "default" : "ghost",
+                        size: "sm",
+                      })}
+                      onClick={() => setZoom(z.key)}
+                    >
+                      {z.label}
+                    </button>
+                  ))}
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="rounded-none"
+                  onClick={scrollToToday}
+                >
+                  Today
+                </Button>
+                {isMaster ? null : <TaskUndoControls />}
+              </>
+            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <button
+                    type="button"
+                    className={cn(
+                      buttonVariants({ variant: "outline", size: "sm" }),
+                      "rounded-none"
+                    )}
+                    data-testid="gantt-outline-menu"
+                    disabled={
+                      !parents.length && !allPackages.length && !memberGroups.length
+                    }
                   />
-                  CPM overlay
-                </label>
-              ) : null}
-              <label className="flex items-center gap-1.5 text-xs">
-                <input
-                  type="checkbox"
-                  checked={showBaseline}
-                  disabled={!hasBaseline}
-                  onChange={(e) => setShowBaseline(e.target.checked)}
-                  className="accent-primary"
-                />
-                Baseline vs current
-              </label>
-              {hasBaseline && !anyBaselineMoved ? (
-                <span className="text-muted-foreground text-xs">
-                  Baseline matches current dates
-                </span>
-              ) : null}
-            </>
-          )}
-          {chartOnly ? null : (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="rounded-none"
-              data-testid="gantt-open-popout"
-              onClick={() => {
-                const w = openGanttPopout(projectId, popoutKind);
-                if (!w) {
-                  setNotice(
-                    "Pop-out was blocked. Allow pop-ups for this site."
-                  );
-                  return;
                 }
-                setPopoutLive(true);
-              }}
-            >
-              <Monitor data-icon="inline-start" className="size-3.5" />
-              Open Gantt on second screen
-            </Button>
-          )}
-          {dockedToPopout ? null : (
+              >
+                Outline
+                <ChevronDown className="size-3.5" aria-hidden />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="min-w-44 rounded-none">
+                <DropdownMenuItem
+                  className="rounded-none"
+                  onClick={() => setCollapsed(new Set())}
+                >
+                  Expand all
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="rounded-none"
+                  onClick={() =>
+                    setCollapsed(
+                      new Set([
+                        ...parents,
+                        ...memberGroups.map((g) => masterProjectGroupId(g.projectId)),
+                        ...allPackages.map((p) => `pkg:${p.id}`),
+                      ])
+                    )
+                  }
+                >
+                  Collapse all
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="rounded-none"
+                  data-gantt-wbs-level-2
+                  disabled={!level2Collapsed.length && !memberGroups.length}
+                  onClick={() =>
+                    setCollapsed(
+                      new Set([
+                        ...level2Collapsed,
+                        ...allPackages.map((p) => `pkg:${p.id}`),
+                      ])
+                    )
+                  }
+                >
+                  WBS level 2
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            {dockedToPopout ? null : (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <button
+                      type="button"
+                      className={cn(
+                        buttonVariants({ variant: "outline", size: "sm" }),
+                        "rounded-none"
+                      )}
+                      data-testid="gantt-show-menu"
+                    />
+                  }
+                >
+                  Show
+                  <ChevronDown className="size-3.5" aria-hidden />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="min-w-56 rounded-none">
+                  <DropdownMenuCheckboxItem
+                    className="rounded-none"
+                    checked={showDeps}
+                    onCheckedChange={(v) => setShowDeps(Boolean(v))}
+                  >
+                    Dependency arrows
+                  </DropdownMenuCheckboxItem>
+                  <DropdownMenuCheckboxItem
+                    className="rounded-none"
+                    checked={showCritical}
+                    onCheckedChange={(v) => setShowCritical(Boolean(v))}
+                    data-testid="gantt-critical-toggle"
+                  >
+                    Critical path
+                  </DropdownMenuCheckboxItem>
+                  <DropdownMenuCheckboxItem
+                    className="rounded-none"
+                    checked={showBaseline}
+                    disabled={!hasBaseline}
+                    onCheckedChange={(v) => setShowBaseline(Boolean(v))}
+                  >
+                    Baseline vs current
+                    {hasBaseline && !anyBaselineMoved ? (
+                      <span className="text-muted-foreground ml-auto pl-2 text-[10px]">
+                        no slips
+                      </span>
+                    ) : null}
+                  </DropdownMenuCheckboxItem>
+                  {isMaster ? (
+                    <DropdownMenuCheckboxItem
+                      className="rounded-none"
+                      checked={showOverlay}
+                      disabled={!cpmOverlay.length}
+                      onCheckedChange={(v) => setShowOverlay(Boolean(v))}
+                      data-testid="gantt-overlay-toggle"
+                    >
+                      CPM overlay
+                    </DropdownMenuCheckboxItem>
+                  ) : null}
+                  {overallocation.cells.length ? (
+                    <DropdownMenuCheckboxItem
+                      className="rounded-none"
+                      checked={loadStripOpen}
+                      onCheckedChange={(v) => setLoadStripOpen(Boolean(v))}
+                    >
+                      Resource load
+                    </DropdownMenuCheckboxItem>
+                  ) : null}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+            {showDeps && !selected && !dockedToPopout ? (
+              <span className="text-muted-foreground hidden text-xs lg:inline">
+                Select a task to see its links
+              </span>
+            ) : null}
             <div className="ml-auto flex items-center gap-2">
               {pending ? (
                 <span className="text-muted-foreground text-xs">Saving…</span>
               ) : null}
-              {canEdit && !chartOnly && !isMaster ? (
+              {dockedToPopout ? null : (
                 <Button
                   type="button"
                   size="sm"
+                  variant={whatIfOn ? "default" : "outline"}
+                  className="rounded-none"
+                  data-testid="whatif-toggle"
+                  aria-pressed={whatIfOn}
+                  disabled={!(canEdit || canManageLinks) || pending}
+                  title="Try date changes on an overlay without moving stored dates"
+                  onClick={toggleWhatIf}
+                >
+                  <FlaskConical className="size-3.5" aria-hidden />
+                  {whatIfOn ? "What-if: on" : "What-if"}
+                </Button>
+              )}
+              {canEdit && !isMaster && !dockedToPopout ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
                   className="rounded-none"
                   disabled={pending}
+                  title="Save today's dates as a baseline to compare slips against"
                   onClick={() =>
                     start(async () => {
                       const res = await saveBaselineAction(
@@ -2608,12 +2762,133 @@ function GanttViewInner({
                     })
                   }
                 >
-                  Save baseline snapshot
+                  Save baseline
                 </Button>
+              ) : null}
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="rounded-none"
+                data-testid="gantt-open-popout"
+                aria-label="Open Gantt on second screen"
+                title="Open Gantt on second screen"
+                onClick={() => {
+                  const w = openGanttPopout(projectId, popoutKind);
+                  if (!w) {
+                    setNotice(
+                      "Pop-out was blocked. Allow pop-ups for this site."
+                    );
+                    return;
+                  }
+                  setPopoutLive(true);
+                }}
+              >
+                <Monitor className="size-3.5" aria-hidden />
+                <span className="hidden xl:inline">Second screen</span>
+              </Button>
+            </div>
+          </div>
+
+          {dockedToPopout ? null : (
+            <div
+              className="flex flex-wrap items-center gap-1.5"
+              role="group"
+              aria-label="Filter tasks"
+              data-testid="gantt-filters"
+            >
+              <span className="text-muted-foreground mr-1 text-xs">Show</span>
+              {FILTER_CHIPS.filter((c) => c.key !== "mine" || !isMaster).map((c) => {
+                const on = quickFilter === c.key;
+                return (
+                  <button
+                    key={c.key}
+                    type="button"
+                    aria-pressed={on}
+                    data-gantt-chip={c.key}
+                    onClick={() => setQuickFilter(on ? null : c.key)}
+                    className={cn(
+                      "h-7 border px-2.5 text-xs transition-colors",
+                      on
+                        ? "bg-primary text-primary-foreground border-primary"
+                        : "bg-background hover:bg-muted"
+                    )}
+                  >
+                    {c.label}
+                  </button>
+                );
+              })}
+              {quickFilter && !FILTER_CHIPS.some((c) => c.key === quickFilter) ? (
+                <span
+                  className="bg-primary text-primary-foreground flex h-7 items-center px-2.5 text-xs"
+                  data-gantt-chip="active"
+                >
+                  {filterLabel(quickFilter, filterResourceName ?? undefined)}
+                </span>
+              ) : null}
+              {quickFilter ? (
+                <>
+                  <span
+                    className="text-muted-foreground text-xs tabular-nums"
+                    data-testid="gantt-filter-count"
+                  >
+                    {filtered.matches} task
+                    {filtered.matches === 1 ? "" : "s"}
+                  </span>
+                  <button
+                    type="button"
+                    className="text-primary text-xs hover:underline"
+                    data-testid="gantt-filter-clear"
+                    onClick={() => setQuickFilter(null)}
+                  >
+                    Clear
+                  </button>
+                </>
               ) : null}
             </div>
           )}
         </div>
+      )}
+
+      {chartOnly || dockedToPopout || !whatIfOn ? null : (
+        <WhatIfPanel
+          active={whatIfOn}
+          scenarioId={whatIfId}
+          overlayCount={whatIfOverlay.filter((o) => o.wouldMove).length}
+          canManage={canEdit || canManageLinks}
+          hideToggle
+          onToggle={toggleWhatIf}
+          onDiscarded={() => {
+            setWhatIfId(null);
+            setWhatIfOverlay([]);
+            setWhatIfOn(false);
+            setNotice("What-if overlay discarded. Stored dates unchanged.");
+          }}
+          onPromoted={() => {
+            setWhatIfId(null);
+            setWhatIfOverlay([]);
+            setWhatIfOn(false);
+            refresh();
+          }}
+          extra={
+            selected ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="rounded-none"
+                data-testid="whatif-plus-7"
+                disabled={pending || !whatIfId}
+                onClick={() => {
+                  const task = tasks.find((t) => t.id === selected);
+                  if (task) overlayShift(task, 7);
+                }}
+              >
+                +7d on selected task
+              </Button>
+            ) : null
+          }
+        />
       )}
 
       {notice && !chartOnly ? (
@@ -2776,7 +3051,7 @@ function GanttViewInner({
             ? "min-h-0 flex-1 border-0"
             : dockedToPopout
               ? "max-h-[calc(100dvh-10rem)]"
-              : "max-h-[72vh]",
+              : "max-h-[max(24rem,calc(100dvh-15rem))]",
           splitDragging && "cursor-col-resize select-none",
           styles.board
         )}
@@ -2925,6 +3200,8 @@ function GanttViewInner({
               if (hover) setHover(null);
               if (!chartOnly)
                 syncPaneScroll(e.currentTarget, tablePane.current);
+              if (loadScroll.current)
+                loadScroll.current.scrollLeft = e.currentTarget.scrollLeft;
               noteVirt(e.currentTarget);
             }}
           >
@@ -3155,6 +3432,29 @@ function GanttViewInner({
         )}
       </div>
 
+      {chartOnly || dockedToPopout ? null : (
+        <ResourceLoadStrip
+          result={overallocation}
+          org={isMaster}
+          open={loadStripOpen}
+          onOpenChange={setLoadStripOpen}
+          leftWidth={chartLeft}
+          timelineWidth={timelineW}
+          x={x}
+          px={px}
+          rangeStart={range.start}
+          rangeEnd={range.end}
+          scrollRef={loadScroll}
+          chartPane={chartPane}
+          activeResourceId={
+            quickFilter?.startsWith("res:") ? quickFilter.slice(4) : null
+          }
+          onResource={(id, name) =>
+            setQuickFilter(id ? `res:${id}` : null, name)
+          }
+        />
+      )}
+
       {dockedToPopout ? null : (
         <div className={chartOnly ? "shrink-0 px-3 py-1" : undefined}>
           <Legend master={isMaster} />
@@ -3232,24 +3532,37 @@ function Stat({
   tone,
   small,
   children,
+  hint,
+  filter,
+  current,
+  onFilter,
+  active,
+  onClick,
 }: {
   label: string;
   value?: number | string;
   tone?: string;
   small?: boolean;
   children?: ReactNode;
+  hint?: string;
+  /** Clicking the tile shows only these tasks; clicking again clears it. */
+  filter?: QuickFilter;
+  current?: QuickFilter | null;
+  onFilter?: (f: QuickFilter | null) => void;
+  active?: boolean;
+  onClick?: () => void;
 }) {
-  return (
-    <div className="bg-background flex min-w-0 flex-col justify-center gap-1 overflow-hidden px-3 py-2">
+  const on = active ?? (filter !== undefined && current === filter);
+  const click = filter && onFilter ? () => onFilter(on ? null : filter) : onClick;
+  const body = (
+    <>
       <span
-        title={label}
         className="text-muted-foreground line-clamp-2 text-[10px] font-semibold tracking-wide break-words uppercase"
       >
         {label}
       </span>
       {children ?? (
         <span
-          title={value == null ? undefined : String(value)}
           className={cn(
             "min-w-0 truncate font-extrabold tabular-nums",
             small ? "text-xs" : "text-lg leading-6",
@@ -3259,7 +3572,30 @@ function Stat({
           {value}
         </span>
       )}
-    </div>
+    </>
+  );
+  const cls = cn(
+    "bg-background flex min-w-0 flex-col justify-center gap-1 overflow-hidden px-3 py-2 text-left",
+    on && filter && "ring-primary bg-primary/5 ring-2 ring-inset"
+  );
+  if (!click) {
+    return (
+      <div className={cls} title={hint} data-gantt-stat={filter ?? label.toLowerCase()}>
+        {body}
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={cn(cls, "hover:bg-muted/60 cursor-pointer transition-colors")}
+      title={hint ?? (on ? "Show all tasks" : `Show only: ${label.toLowerCase()}`)}
+      aria-pressed={filter ? on : undefined}
+      data-gantt-stat={filter ?? label.toLowerCase()}
+      onClick={click}
+    >
+      {body}
+    </button>
   );
 }
 

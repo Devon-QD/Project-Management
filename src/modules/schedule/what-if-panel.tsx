@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState, useTransition, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,8 @@ export function WhatIfPanel({
   onDiscarded,
   onPromoted,
   canManage,
+  hideToggle = false,
+  extra,
 }: {
   active: boolean;
   scenarioId: string | null;
@@ -25,6 +27,9 @@ export function WhatIfPanel({
   onDiscarded: () => void;
   onPromoted: () => void;
   canManage: boolean;
+  /** The Gantt toolbar owns the on/off button. */
+  hideToggle?: boolean;
+  extra?: ReactNode;
 }) {
   const [pending, start] = useTransition();
   const [reason, setReason] = useState("");
@@ -37,7 +42,8 @@ export function WhatIfPanel({
     >
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-sm font-semibold">What-if overlay</h3>
-        <Button
+        {extra}
+        {hideToggle ? null : <Button
           type="button"
           size="sm"
           variant={active ? "default" : "outline"}
@@ -47,7 +53,7 @@ export function WhatIfPanel({
           onClick={onToggle}
         >
           {active ? "What-if on" : "What-if"}
-        </Button>
+        </Button>}
       </div>
       <p className="text-muted-foreground text-xs">
         Compare a scenario on the Gantt without moving stored dates. Promote

@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+
+import { buildGanttRows, isoToDay } from "@/modules/schedule/gantt-model";
+import {
+  isAtRiskRow,
+  keepWithAncestors,
+  rowMatches,
+  scheduleStats,
+  timeLeftLabel,
+} from "@/modules/schedule/gantt-filters";
+import type { Task } from "@/modules/tasks/store";
+
+const t = (p: Partial<Task> & { id: string }): Task =>
+  ({
+    org_id: "o",
+    project_id: "p",
+    title: p.id,
+    description: "",
+    status: "todo",
+    priority: "medium",
+    assignee_id: null,
+    assignee_name: null,
+    start_date: null,
+    end_date: null,
+    progress: 0,
+    parent_id: null,
+    deleted_at: null,
+    ...p,
+  }) as Task;
+
+const today = isoToDay("2027-03-10");
+
+const tasks = [
+  t({ id: "root", title: "Civil" }),
+  t({ id: "mid", parent_id: "root" }),
+  t({ id: "late", parent_id: "mid", start_date: "2027-02-01", end_date: "2027-03-01" }),
+  t({ id: "behind", parent_id: "mid", start_date: "2027-03-01", end_date: "2027-03-15", progress: 10 }),
+  t({ id: "fine", parent_id: "root", start_date: "2027-03-01", end_date: "2027-03-15", progress: 80 }),
+  t({ id: "flag", start_date: "2027-06-01", end_date: "2027-06-30", at_risk: true }),
+  t({ id: "mine", start_date: "2027-03-12", end_date: "2027-03-14", assignee_id: "u1" }),
+  t({ id: "done", start_date: "2027-01-01", end_date: "2027-01-05", status: "done", progress: 100 }),
+];
+const rows = buildGanttRows(tasks, new Set());
+const row = (id: string) => rows.find((r) => r.task.id === id)!;
+const ctx = { today, critical: (id: string) => id === "fine", actorId: "u1" };
+
+describe("schedule summary counts", () => {
+  it("counts a late task once, not again through its parents", () => {
+    const s = scheduleStats(rows, ctx.critical, today);
+    expect(s.overdue).toBe(1);
+    expect(s.total).toBe(6); // leaves only
+    expect(s.critical).toBe(1);
+  });
+
+  it("at risk = flagged, or due within 2 weeks and behind plan", () => {
+    expect(isAtRiskRow(row("behind"), today)).toBe(true);
+    expect(isAtRiskRow(row("fine"), today)).toBe(false);
+    expect(isAtRiskRow(row("flag"), today)).toBe(true);
+    expect(isAtRiskRow(row("late"), today)).toBe(false); // already overdue
+    expect(isAtRiskRow(row("done"), today)).toBe(false);
+    expect(scheduleStats(rows, ctx.critical, today).atRisk).toBe(2);
+  });
+});
+
+describe("quick filters", () => {
+  it("never match summary rows directly", () => {
+    expect(rowMatches("overdue", row("mid"), ctx)).toBe(false);
+  });
+
+  it("my tasks and next 2 weeks", () => {
+    expect(rowMatches("mine", row("mine"), ctx)).toBe(true);
+    expect(rowMatches("mine", row("fine"), ctx)).toBe(false);
+    expect(rowMatches("next2w", row("mine"), ctx)).toBe(true);
+    expect(rowMatches("next2w", row("flag"), ctx)).toBe(false);
+    expect(rowMatches("next2w", row("done"), ctx)).toBe(false);
+  });
+
+  it("resource filter uses the assignment map", () => {
+    const c = { ...ctx, resourceTaskIds: new Set(["fine"]) };
+    expect(rowMatches("res:r1", row("fine"), c)).toBe(true);
+    expect(rowMatches("res:r1", row("late"), c)).toBe(false);
+  });
+
+  it("keeps ancestors so the outline still reads", () => {
+    const kept = keepWithAncestors(tasks, new Set(["late"])).map((x) => x.id);
+    expect(kept).toEqual(["root", "mid", "late"]);
+  });
+});
+
+describe("time left", () => {
+  it("reads naturally", () => {
+    expect(timeLeftLabel(today + 300, today)).toBe("10 months left");
+    expect(timeLeftLabel(today + 21, today)).toBe("3 weeks left");
+    expect(timeLeftLabel(today + 1, today)).toBe("1 day left");
+    expect(timeLeftLabel(today, today)).toBe("Ends today");
+    expect(timeLeftLabel(today - 2, today)).toBe("Ended 2 days ago");
+  });
+});

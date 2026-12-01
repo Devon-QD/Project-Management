@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -38,7 +38,12 @@ type Props = {
   /** When true and projectId set, restore updates that project (REPLACE). */
   allowUpdate?: boolean;
   className?: string;
+  /** Menus elsewhere trigger export / restore; this renders only dialogs + status. */
+  hideButtons?: boolean;
+  apiRef?: { current: PmtuApi | null };
 };
+
+export type PmtuApi = { exportPmtu: () => void; pickRestore: () => void };
 
 /**
  * Minimal .pmtu export / restore entry points for Schedule and Centre.
@@ -49,6 +54,8 @@ export function PmtuControls({
   canImport,
   allowUpdate = true,
   className,
+  hideButtons = false,
+  apiRef,
 }: Props) {
   const router = useRouter();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -166,11 +173,14 @@ export function PmtuControls({
     });
   }
 
+  useEffect(() => {
+    if (apiRef) apiRef.current = { exportPmtu: runExport, pickRestore };
+  });
   if (!canExport && !canImport) return null;
 
   return (
     <div className={className} data-pmtu-controls>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className={hideButtons ? "hidden" : "flex flex-wrap items-center gap-2"}>
         {canExport && projectId ? (
           <Button
             type="button"

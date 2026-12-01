@@ -1,7 +1,7 @@
 "use client";
 
 import { History } from "lucide-react";
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 
 import type { ImportChangeSummary } from "@/modules/schedule/import/change-summary";
 import { importHistoryAction } from "@/modules/schedule/import/actions";
@@ -95,16 +95,28 @@ function Detail({ s }: { s: ImportChangeSummary }) {
 }
 
 /** Schedule page: what each past import changed. Loads only when opened. */
-export function ImportHistory({ projectId, count }: { projectId: string; count: number }) {
-  const [open, setOpen] = useState(false);
+export function ImportHistory({
+  projectId,
+  count,
+  defaultOpen = false,
+}: {
+  projectId: string;
+  count: number;
+  /** In a drawer: show the list straight away. */
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  useEffect(() => {
+    if (defaultOpen) start(async () => setRows(await importHistoryAction(projectId)));
+  }, [defaultOpen, projectId]);
   if (count === 0) return null;
 
   return (
     <div className="text-sm" data-import-history>
-      <button
+      {defaultOpen ? null : <button
         type="button"
         className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 text-xs"
         aria-expanded={open}
@@ -116,9 +128,9 @@ export function ImportHistory({ projectId, count }: { projectId: string; count: 
       >
         <History className="size-3.5" />
         Import history ({count})
-      </button>
+      </button>}
       {open ? (
-        <div className="mt-2 rounded-md border">
+        <div className={defaultOpen ? "rounded-md border" : "mt-2 rounded-md border"}>
           {pending && !rows ? <p className="text-muted-foreground p-3 text-xs">Loading…</p> : null}
           <ul className="divide-y">
             {(rows ?? []).map((r) => (

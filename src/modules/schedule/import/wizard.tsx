@@ -1,11 +1,31 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition } from "react";
+import {
+  Archive,
+  ArchiveRestore,
+  ChevronDown,
+  Download,
+  History,
+  Undo2,
+  Upload,
+  Users,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 
 import { LoadProgressDialog } from "@/components/load-progress-dialog";
 import { ProgressFill } from "@/components/progress-fill";
-import { Button } from "@/components/ui/button";
+import { Drawer } from "@/components/drawer";
+import { Button, buttonVariants } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { resourcePeaks, type OverallocResult } from "@/lib/schedule/overallocation";
+import { cn } from "@/lib/utils";
 import {
   Dialog,
   DialogBody,
@@ -45,7 +65,9 @@ import {
 } from "@/modules/schedule/import/types";
 import { DifferencesPanel } from "@/modules/schedule/import/differences-panel";
 import { ValidationIssuesPanel } from "@/modules/schedule/import/validation-issues-panel";
-import { PmtuControls } from "@/modules/schedule/pmtu/pmtu-controls";
+import { ImportHistory } from "@/modules/schedule/import/import-history";
+import { PmtuControls, type PmtuApi } from "@/modules/schedule/pmtu/pmtu-controls";
+import { ResourcesDrawer } from "@/modules/schedule/resources-drawer";
 import { outlineCodesFromLevels } from "@/modules/tasks/wbs";
 import type {
   ScheduleCalendar,
@@ -124,6 +146,8 @@ export function ScheduleImportBar({
   seedFile = null,
   onSeedFileConsumed,
   autoOpen = false,
+  overallocation = null,
+  historyCount = 0,
 }: {
   projectId: string | null;
   /** schedule.import — preview / apply / undo / selective. */
@@ -140,6 +164,9 @@ export function ScheduleImportBar({
   onSeedFileConsumed?: () => void;
   /** Open the empty wizard dialog on mount (project already chosen). */
   autoOpen?: boolean;
+  /** Schedule page: drives the load column in the Resources drawer. */
+  overallocation?: OverallocResult | null;
+  historyCount?: number;
 }) {
   const router = useRouter();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -163,6 +190,13 @@ export function ScheduleImportBar({
   const [replaceConfirm, setReplaceConfirm] = useState("");
   const [csvRemap, setCsvRemap] = useState<CsvRemap>({});
   const [exportOpen, setExportOpen] = useState(false);
+  const [resourcesOpen, setResourcesOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const pmtuApi = useRef<PmtuApi | null>(null);
+  const overloadedCount = useMemo(
+    () => (overallocation ? resourcePeaks(overallocation).filter((p) => p.peak > 1 + 1e-9).length : 0),
+    [overallocation]
+  );
   const [exportStays, setExportStays] = useState<string[]>([
     ...EXPORT_STAYS_IN_PMTU,
   ]);
@@ -512,76 +546,180 @@ export function ScheduleImportBar({
     });
   }
 
+  const menuBtn = buttonVariants({ variant: "outline", size: "sm" });
+  const onCalendar = (id: string, weekdays: { day: number; working: boolean }[]) =>
+    start(async () => {
+      const res = await updateScheduleCalendarAction({ calendarId: id, weekdays });
+      if (res.ok) {
+        setCalendars((list) => list.map((c) => (c.id === id ? res.calendar : c)));
+        router.refresh();
+      }
+    });
+  const onResource = (id: string, name: string) =>
+    start(async () => {
+      const res = await updateScheduleResourceAction({ resourceId: id, name });
+      if (res.ok) {
+        setResources((list) => list.map((r) => (r.id === id ? res.resource : r)));
+      }
+    });
+  const undoLast = () => {
+    if (!projectId) return;
+    const id = projectId;
+    start(async () => {
+      const res = await undoScheduleImportAction(id);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      setNotice(`Undid import of ${res.filename} (${res.deleted} tasks)`);
+      refreshState();
+    });
+  };
+  const openWizard = () => {
+    resetWizard();
+    setOpen(true);
+  };
+
   return (
-    <div className="space-y-3" data-msp-import>
+    <div className="space-y-2" data-msp-import>
       <div className="flex flex-wrap items-center gap-2">
-        {canImport ? (
-          <Button
-            type="button"
-            size="sm"
-            className="rounded-none"
-            data-projects-new-import={createFlow ? "true" : undefined}
-            onClick={() => {
-              resetWizard();
-              setOpen(true);
-            }}
-          >
-            {createFlow ? "Import schedule" : "Import schedule"}
-          </Button>
-        ) : null}
-        {projectId ? (
+        {!projectId ? (
+          canImport ? (
+            <Button
+              type="button"
+              size="sm"
+              className="rounded-none"
+              data-projects-new-import="true"
+              onClick={openWizard}
+            >
+              Import schedule
+            </Button>
+          ) : null
+        ) : (
           <>
-            {canExport ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="rounded-none"
-                data-msp-export
-                disabled={pending}
-                onClick={() => {
-                  setExportOpen(true);
-                  setExportStays([...EXPORT_STAYS_IN_PMTU]);
-                }}
-              >
-                Export XML
-              </Button>
+            {canImport ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <button
+                      type="button"
+                      className={cn(menuBtn, "rounded-none")}
+                      data-testid="schedule-import-menu"
+                      disabled={pending}
+                    />
+                  }
+                >
+                  Import
+                  <ChevronDown className="size-3.5" aria-hidden />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="min-w-60 rounded-none">
+                  <DropdownMenuItem className="rounded-none" onClick={openWizard}>
+                    <Upload className="size-3.5" />
+                    Import schedule…
+                    <span className="text-muted-foreground ml-auto pl-3 text-[10px]">MSP · P6 · Excel</span>
+                  </DropdownMenuItem>
+                  {last ? (
+                    <DropdownMenuItem className="rounded-none" data-msp-undo onClick={undoLast}>
+                      <Undo2 className="size-3.5" />
+                      Undo last import
+                    </DropdownMenuItem>
+                  ) : null}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    className="rounded-none"
+                    data-pmtu-restore
+                    onClick={() => pmtuApi.current?.pickRestore()}
+                  >
+                    <ArchiveRestore className="size-3.5" />
+                    Restore from .pmtu backup…
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             ) : null}
-            {canImport && last ? (
+            {canExport ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <button
+                      type="button"
+                      className={cn(menuBtn, "rounded-none")}
+                      data-testid="schedule-export-menu"
+                      disabled={pending}
+                    />
+                  }
+                >
+                  Export
+                  <ChevronDown className="size-3.5" aria-hidden />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="min-w-60 rounded-none">
+                  <DropdownMenuItem
+                    className="rounded-none"
+                    data-msp-export
+                    onClick={() => {
+                      setExportOpen(true);
+                      setExportStays([...EXPORT_STAYS_IN_PMTU]);
+                    }}
+                  >
+                    <Download className="size-3.5" />
+                    MS Project / P6 file…
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    className="rounded-none"
+                    data-pmtu-export
+                    onClick={() => pmtuApi.current?.exportPmtu()}
+                  >
+                    <Archive className="size-3.5" />
+                    PM-TU backup (.pmtu)
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="rounded-none"
+              data-testid="schedule-resources-open"
+              onClick={() => setResourcesOpen(true)}
+            >
+              <Users className="size-3.5" aria-hidden />
+              Resources
+              {resources.length ? (
+                <span className="text-muted-foreground tabular-nums">{resources.length}</span>
+              ) : null}
+              {overloadedCount ? (
+                <span
+                  className="bg-red-500 px-1 text-[10px] font-semibold text-white tabular-nums"
+                  title={`${overloadedCount} overloaded`}
+                >
+                  {overloadedCount}
+                </span>
+              ) : null}
+            </Button>
+            {historyCount ? (
               <Button
                 type="button"
                 size="sm"
-                variant="outline"
+                variant="ghost"
                 className="rounded-none"
-                data-msp-undo
-                disabled={pending}
-                onClick={() => {
-                  const id = projectId;
-                  start(async () => {
-                    const res = await undoScheduleImportAction(id);
-                    if (!res.ok) {
-                      setError(res.error);
-                      return;
-                    }
-                    setNotice(
-                      `Undid import of ${res.filename} (${res.deleted} tasks)`
-                    );
-                    refreshState();
-                  });
-                }}
+                data-testid="schedule-history-open"
+                onClick={() => setHistoryOpen(true)}
               >
-                Undo last import
+                <History className="size-3.5" aria-hidden />
+                History
               </Button>
             ) : null}
           </>
-        ) : null}
+        )}
         <PmtuControls
           projectId={projectId}
           canExport={canExport}
           canImport={canImport}
+          hideButtons={Boolean(projectId)}
+          apiRef={pmtuApi}
         />
         {last ? (
-          <span className="text-muted-foreground text-xs">
+          <span className="text-muted-foreground text-xs" data-testid="schedule-last-import">
             Last import: {last.filename} · {last.created_count} tasks
           </span>
         ) : null}
@@ -593,40 +731,30 @@ export function ScheduleImportBar({
         </p>
       ) : null}
 
-      {calendars.length || resources.length ? (
-        <CalendarsResources
+      {projectId ? (
+        <ResourcesDrawer
+          open={resourcesOpen}
+          onOpenChange={setResourcesOpen}
+          projectId={projectId}
           calendars={calendars}
           resources={resources}
+          overallocation={overallocation}
           canManage={canManage}
           pending={pending}
-          onCalendar={(id, weekdays) =>
-            start(async () => {
-              const res = await updateScheduleCalendarAction({
-                calendarId: id,
-                weekdays,
-              });
-              if (res.ok) {
-                setCalendars((list) =>
-                  list.map((c) => (c.id === id ? res.calendar : c))
-                );
-                router.refresh();
-              }
-            })
-          }
-          onResource={(id, name) =>
-            start(async () => {
-              const res = await updateScheduleResourceAction({
-                resourceId: id,
-                name,
-              });
-              if (res.ok) {
-                setResources((list) =>
-                  list.map((r) => (r.id === id ? res.resource : r))
-                );
-              }
-            })
-          }
+          onCalendar={onCalendar}
+          onResource={onResource}
         />
+      ) : null}
+      {projectId && historyCount ? (
+        <Drawer
+          open={historyOpen}
+          onOpenChange={setHistoryOpen}
+          title="Import history"
+          description="What each import changed. Click one for detail."
+          className="sm:max-w-xl"
+        >
+          <ImportHistory projectId={projectId} count={historyCount} defaultOpen />
+        </Drawer>
       ) : null}
 
       <Dialog
@@ -1460,100 +1588,5 @@ function ModePicker({
         </label>
       ))}
     </fieldset>
-  );
-}
-
-function CalendarsResources({
-  calendars,
-  resources,
-  canManage,
-  pending,
-  onCalendar,
-  onResource,
-}: {
-  calendars: ScheduleCalendar[];
-  resources: ScheduleResource[];
-  canManage: boolean;
-  pending: boolean;
-  onCalendar: (
-    id: string,
-    weekdays: { day: number; working: boolean }[]
-  ) => void;
-  onResource: (id: string, name: string) => void;
-}) {
-  return (
-    <div className="grid gap-3 sm:grid-cols-2" data-msp-editors>
-      <section className="space-y-2 border p-3">
-        <h3 className="text-sm font-semibold">Working calendars</h3>
-        {calendars.map((c) => (
-          <div key={c.id} className="space-y-1 text-xs">
-            <p>
-              {c.name}
-              {c.is_project_calendar ? " · project" : ""}
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {DAYS.map((label, day) => {
-                const row = c.weekdays.find((d) => d.day === day);
-                const on = row?.working ?? false;
-                return (
-                  <label key={label} className="flex items-center gap-1">
-                    <input
-                      type="checkbox"
-                      checked={on}
-                      disabled={!canManage || pending}
-                      aria-label={`${c.name} ${label}`}
-                      onChange={(e) => {
-                        const weekdays = DAYS.map((_, d) => ({
-                          day: d,
-                          working:
-                            d === day
-                              ? e.target.checked
-                              : (c.weekdays.find((x) => x.day === d)?.working ??
-                                false),
-                        }));
-                        onCalendar(c.id, weekdays);
-                      }}
-                    />
-                    {label}
-                  </label>
-                );
-              })}
-            </div>
-            {c.exceptions.length ? (
-              <p className="text-muted-foreground">
-                Exceptions: {c.exceptions.map((e) => e.date).join(", ")}
-              </p>
-            ) : null}
-          </div>
-        ))}
-      </section>
-      <section className="space-y-2 border p-3">
-        <h3 className="text-sm font-semibold">Resources</h3>
-        {resources.length === 0 ? (
-          <p className="text-muted-foreground text-xs">None imported yet.</p>
-        ) : (
-          <ul className="space-y-1">
-            {resources.map((r) => (
-              <li key={r.id} className="flex items-center gap-2 text-xs">
-                {canManage ? (
-                  <Input
-                    defaultValue={r.name}
-                    aria-label={`Resource ${r.name}`}
-                    className="h-7 rounded-none"
-                    onBlur={(e) => {
-                      const name = e.target.value.trim();
-                      if (name && name !== r.name) onResource(r.id, name);
-                    }}
-                  />
-                ) : (
-                  <span>{r.name}</span>
-                )}
-                <span className="text-muted-foreground">{r.type}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-    </div>
   );
 }
