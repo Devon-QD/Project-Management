@@ -251,6 +251,35 @@ export const pmtuActivitySchema = z.object({
   inputRequests: z.array(pmtuInputRequestSchema).max(20_000).default([]),
 });
 
+/**
+ * Meeting notes (1.14.0+). People travel by name; mentions are plain
+ * "@Name" text; task links in the body and `tasks` point at task ids in
+ * this package and are re-pointed on restore.
+ */
+export const pmtuMeetingNoteSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1).max(200),
+  meeting_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  attendee_names: z.array(z.string().max(200)).max(60).default([]),
+  body: z.string().max(100_000),
+  created_by_name: z.string().max(200).nullable().optional(),
+  created_at: z.string().min(1).max(64),
+  updated_at: z.string().min(1).max(64),
+  tasks: z
+    .array(
+      z.object({
+        task_id: z.string().min(1),
+        line_text: z.string().max(1000),
+        created_by_name: z.string().max(200).nullable().optional(),
+        created_at: z.string().min(1).max(64),
+      })
+    )
+    .max(2000)
+    .default([]),
+});
+
+export const pmtuMeetingNotesSchema = z.array(pmtuMeetingNoteSchema).max(5000);
+
 export const pmtuFilesIndexSchema = z.object({
   included: z.literal(false),
   mode: z.literal("schedule-only"),

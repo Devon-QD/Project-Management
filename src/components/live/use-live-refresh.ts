@@ -7,6 +7,7 @@ import { liveLastSeq, subscribeLive } from "@/components/live/live-connection";
 import { LIVE_CLIENT_REFRESH_DEBOUNCE_MS } from "@/lib/live/coalesce";
 import {
   LIVE_TOPICS,
+  PANE_ONLY_TOPICS,
   parseLiveEvent,
   type LiveEvent,
   type LiveTopic,
@@ -40,7 +41,8 @@ export function topicsForPath(pathname: string): LiveTopic[] {
     return ["budget", "project"];
   }
   if (pathname.startsWith("/projects/") || pathname.startsWith("/masters/")) {
-    return [...LIVE_TOPICS];
+    // Pane-only topics (meeting notes) never refresh the page under the pane.
+    return LIVE_TOPICS.filter((t) => !PANE_ONLY_TOPICS.includes(t));
   }
   return ["my-work", "project"];
 }

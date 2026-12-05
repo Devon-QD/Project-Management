@@ -16,6 +16,7 @@ import type { GanttViewSettings } from "@/modules/schedule/view-settings";
 import { listProjectViews } from "@/modules/schedule/views-store";
 import { mentionsToPlain } from "@/lib/mentions/tokens";
 import { listProjectHandoverNotes } from "@/modules/handover/store";
+import { listMeetingNotes, listNoteTaskLinks } from "@/modules/notes/store";
 import type { TaskPulse } from "@/modules/tasks/activity";
 import type { InputRequestStatus } from "@/modules/input-requests/model";
 import { listProjectInputRequests } from "@/modules/input-requests/store";
@@ -175,6 +176,23 @@ export type PmtuFilesIndex = {
   note: string;
 };
 
+export type PmtuMeetingNoteRow = {
+  id: string;
+  title: string;
+  meeting_date: string;
+  attendee_names: string[];
+  body: string;
+  created_by_name: string | null;
+  created_at: string;
+  updated_at: string;
+  tasks: {
+    task_id: string;
+    line_text: string;
+    created_by_name: string | null;
+    created_at: string;
+  }[];
+};
+
 export type PmtuScheduleSnapshot = {
   project: PmtuProjectMeta;
   tasks: PmtuTaskRow[];
@@ -185,6 +203,7 @@ export type PmtuScheduleSnapshot = {
   views: PmtuViewRow[];
   activity: PmtuActivity;
   handover: PmtuHandover;
+  notes: PmtuMeetingNoteRow[];
   files: PmtuFilesIndex;
 };
 
@@ -334,6 +353,31 @@ function handoverRows(taskIds: Set<string>, projectId: string): PmtuHandover {
   };
 }
 
+/** Meeting notes (1.14.0): attendees and authors by name, never user ids. */
+function meetingNoteRows(taskIds: Set<string>, projectId: string): PmtuMeetingNoteRow[] {
+  const names = new Map(listLocalUsers().map((u) => [u.id, u.full_name]));
+  return listMeetingNotes(projectId).map((n) => ({
+    id: n.id,
+    title: n.title,
+    meeting_date: n.meeting_date,
+    attendee_names: n.attendee_ids
+      .map((id) => names.get(id))
+      .filter((name): name is string => Boolean(name)),
+    body: mentionsToPlain(n.body, (id) => names.get(id)),
+    created_by_name: names.get(n.created_by) ?? n.created_by_name ?? null,
+    created_at: n.created_at,
+    updated_at: n.updated_at,
+    tasks: listNoteTaskLinks(n.id)
+      .filter((l) => taskIds.has(l.task_id))
+      .map((l) => ({
+        task_id: l.task_id,
+        line_text: mentionsToPlain(l.line_text, (id) => names.get(id)),
+        created_by_name: names.get(l.created_by) ?? l.created_by_name ?? null,
+        created_at: l.created_at,
+      })),
+  }));
+}
+
 export function collectScheduleSnapshot(project: Project): PmtuScheduleSnapshot {
   const projectId = project.id;
   const tasks = listTasks(projectId);
@@ -391,6 +435,7 @@ export function collectScheduleSnapshot(project: Project): PmtuScheduleSnapshot 
     views: viewRows(projectId),
     activity: activityRows(new Set(tasks.map((t) => t.id)), projectId),
     handover: handoverRows(new Set(tasks.map((t) => t.id)), projectId),
+    notes: meetingNoteRows(new Set(tasks.map((t) => t.id)), projectId),
     files: {
       included: false,
       mode: "schedule-only",

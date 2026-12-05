@@ -8,6 +8,7 @@ import {
 } from "@/lib/live/coalesce";
 import {
   LIVE_CHANNEL,
+  PANE_ONLY_TOPICS,
   orgIdFromRow,
   parseLiveEvent,
   projectIdFromRow,
@@ -49,7 +50,9 @@ function eventsFromOps(
       entityId: op.id,
       actorId,
     });
-    if (projectId) {
+    // Pane-only topics (meeting notes) are not My Work: a my-work copy would
+    // refresh every page on the project on each autosave.
+    if (projectId && !PANE_ONLY_TOPICS.includes(topic)) {
       drafts.push({
         orgId,
         projectId,

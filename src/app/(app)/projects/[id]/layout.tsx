@@ -8,6 +8,7 @@ import {
 } from "@/components/layout/project-workspace-header";
 import { kpiHealthToKey } from "@/components/progress-fill";
 import { projectKpis } from "@/lib/dashboard/kpis";
+import { hasPermission } from "@/lib/permissions/check";
 import { projectAcl } from "@/lib/permissions/project-acl";
 import { requireSession } from "@/modules/auth/actions";
 import { getProjectWorkspaceAction } from "@/modules/projects/actions";
@@ -19,6 +20,7 @@ import { ensureContractLibrary } from "@/modules/contracts/library";
 import { procurementEnabled } from "@/modules/projects/procurement-module";
 import { discoverProjectViewAvailability } from "@/modules/tasks/project-view-routes";
 import { listTasks } from "@/modules/tasks/store";
+import { ProjectNotesDock } from "@/modules/notes/notes-dock";
 
 export const dynamic = "force-dynamic";
 export const dynamicParams = true;
@@ -98,7 +100,13 @@ export default async function ProjectWorkspaceLayout({
           ) : null
         }
       >
-        {children}
+        {/* Meeting notes pane beside Schedule, Tasks and Documents (1.14.0). */}
+        <ProjectNotesDock
+          projectId={id}
+          enabled={hasPermission(session, "meetings.view", { projectId: id })}
+        >
+          {children}
+        </ProjectNotesDock>
       </ProjectWorkspaceHeader>
     </ProjectAclProvider>
   );

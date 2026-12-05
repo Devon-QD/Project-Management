@@ -344,6 +344,11 @@ const DATA_FIXUPS: { name: string; sql: string }[] = [
       WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = r.project_id)`,
   },
   {
+    name: "meeting_note_task_links orphan task_id dropped",
+    sql: `DELETE FROM meeting_note_task_links e
+      WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = e.task_id)`,
+  },
+  {
     name: "task_comments orphan task_id dropped",
     sql: `DELETE FROM task_comments c
       WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = c.task_id)`,
@@ -1830,6 +1835,9 @@ export const SQL_SOT_KEYS = new Set([
   "file_objects",
   "documents",
   "document_task_links",
+  // Meeting notes (1.14.0): two people can autosave the same note.
+  "meeting_notes",
+  "meeting_note_task_links",
   "daily_logs",
   "timesheet_entries",
   "site_photos",
@@ -1866,6 +1874,7 @@ export const TASK_CHILD_KEYS = new Set([
   "task_comments",
   "task_checklist_items",
   "task_dependencies",
+  "meeting_note_task_links",
 ]);
 
 const FK_POISON_RE = /foreign key constraint|violates foreign key/i;

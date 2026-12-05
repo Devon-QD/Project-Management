@@ -40,6 +40,7 @@ import {
 } from "@/modules/tasks/task-undo";
 import { orderTasksTree, type Task } from "@/modules/tasks/store";
 import { useLiveTaskList } from "@/modules/tasks/use-live-task-list";
+import { FromNoteChip, type TaskNoteLink } from "@/modules/notes/from-note-chip";
 
 type Props = {
   projectId: string;
@@ -48,6 +49,8 @@ type Props = {
   actorId: string;
   /** YYYY-MM-DD in America/Port_of_Spain. */
   today: string;
+  /** Tasks made from meeting notes, by task id (1.14.0). */
+  noteLinks?: Record<string, TaskNoteLink>;
 };
 
 type SortKey = "wbs" | "due_state" | "due_date" | "variance";
@@ -67,7 +70,7 @@ const SORTS: { key: SortKey; label: string }[] = [
   { key: "variance", label: "Variance" },
 ];
 
-export function TaskTable({ projectId, initialTasks, role, actorId, today }: Props) {
+export function TaskTable({ projectId, initialTasks, role, actorId, today, noteLinks }: Props) {
   const [tasks, setTasks] = useLiveTaskList(projectId, initialTasks);
   return (
     <TaskUndoProvider
@@ -81,6 +84,7 @@ export function TaskTable({ projectId, initialTasks, role, actorId, today }: Pro
         role={role}
         actorId={actorId}
         today={today}
+        noteLinks={noteLinks}
       />
     </TaskUndoProvider>
   );
@@ -93,6 +97,7 @@ function TaskTableInner({
   role,
   actorId,
   today,
+  noteLinks,
 }: {
   projectId: string;
   tasks: Task[];
@@ -100,6 +105,7 @@ function TaskTableInner({
   role: string;
   actorId: string;
   today: string;
+  noteLinks?: Record<string, TaskNoteLink>;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -250,7 +256,9 @@ function TaskTableInner({
       ) : null}
       {message ? <p className="text-sm">{message}</p> : null}
       <div className="overflow-x-auto">
-        <table className="w-full table-fixed text-left text-sm">
+        {/* The fixed columns come to 71.5rem; the min width keeps 16rem for
+            the task name, and narrow windows (or the notes pane) scroll. */}
+        <table className="w-full min-w-[87.5rem] table-fixed text-left text-sm">
           <colgroup>
             <col className="w-[4.5rem]" />
             <col />
@@ -316,6 +324,9 @@ function TaskTableInner({
                     {depth > 0 ? "↳ " : ""}
                     {t.title}
                   </Link>
+                  {noteLinks?.[t.id] ? (
+                    <FromNoteChip projectId={projectId} link={noteLinks[t.id]!} />
+                  ) : null}
                 </td>
                 <td className="py-3 pr-3">
                   <span className="inline-flex flex-wrap items-center gap-1">

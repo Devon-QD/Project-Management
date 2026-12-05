@@ -1677,6 +1677,89 @@ export const ENTITY_SPECS: EntitySpec[] = [
     source: "src/modules/documents/store.ts (documentTaskLinks)",
   },
 
+  // ---------------- meeting notes (1.14.0) ----------------
+  /**
+   * Meeting notes / scratchpad beside Schedule, Tasks and Documents: a
+   * title, a meeting date, attendees (project members) and a Markdown body.
+   * `version` guards autosave against a second editor's save. Attendees are
+   * user ids in a child table with no FK to users (project_members has
+   * none either), checked against the project team when saved.
+   */
+  {
+    key: "meeting_notes",
+    table: "meeting_notes",
+    module: "notes",
+    entityType: "meeting_note",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      title: "text",
+      meeting_date: "date",
+      body: "text",
+      version: "int",
+      created_by: "text",
+      created_by_name: "text",
+      created_at: "ts",
+      updated_by: "text",
+      updated_by_name: "text",
+      updated_at: "ts",
+      deleted_at: "ts",
+    },
+    children: [
+      {
+        kind: "scalar",
+        field: "attendee_ids",
+        table: "meeting_note_attendees",
+        parentColumn: "note_id",
+        valueColumn: "user_id",
+        valueType: "text",
+      },
+    ],
+    fks: [{ column: "project_id", ref: "projects", onDelete: "cascade" }],
+    // Autosave writes an audit row per save; the full body on each would
+    // bloat the hash-chained log. Rows still say who changed which field.
+    redact: ["body"],
+    label: (r) => s(r.title),
+    projectField: "project_id",
+    source: "src/modules/notes/store.ts (notes)",
+  },
+  /**
+   * A task made from a note line with Convert to task. The task links back
+   * to its note through this row; the note line carries a link to the task.
+   * `line_text` is the line as it read when converted.
+   */
+  {
+    key: "meeting_note_task_links",
+    table: "meeting_note_task_links",
+    module: "notes",
+    entityType: "meeting_note_task_link",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      note_id: "text",
+      task_id: "text",
+      line_text: "text",
+      created_by: "text",
+      created_by_name: "text",
+      created_at: "ts",
+    },
+    fks: [
+      { column: "note_id", ref: "meeting_notes", onDelete: "cascade" },
+      { column: "task_id", ref: "tasks", onDelete: "cascade" },
+      { column: "project_id", ref: "projects", onDelete: "cascade" },
+    ],
+    uniques: [["note_id", "task_id"]],
+    label: (r) => s(r.line_text)?.slice(0, 60) ?? null,
+    projectField: "project_id",
+    source: "src/modules/notes/store.ts (noteTaskLinks)",
+  },
+
   // ---------------- field ----------------
   {
     key: "daily_logs",

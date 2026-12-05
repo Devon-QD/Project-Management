@@ -36,6 +36,11 @@ export const PMTU_V1_PATHS = [
   "schedule/activity.json",
   /** Handover notes at the top of the project (1.13.0+); optional. */
   "schedule/handover.json",
+  /**
+   * Meeting notes with their attendees (by name) and the tasks made from
+   * them (1.14.0+); optional, older packages have none.
+   */
+  "notes/meeting-notes.json",
   "files/index.json",
 ] as const;
 

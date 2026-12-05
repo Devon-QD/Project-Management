@@ -15,6 +15,20 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.14.0",
+    date: "2026-12-05",
+    title: "Meeting notes and previews",
+    highlights: [
+      "Meeting notes: on a project's Schedule, Gantt, Tasks or Documents page, click Notes at the right edge to open a notes pane beside what you are working on. Each note has a title, the meeting date, the people who attended (from the project team) and your notes. Drag the pane's edge to make it wider or narrower, close it, or pop it out into its own window and bring it back later.",
+      "Write notes in simple Markdown (headings, lists, **bold**, links) and see them formatted as you type: Write, Both or Preview. Notes save on their own a moment after you stop typing. If someone else saved the same note while you were typing, nothing is overwritten: you see their version with yours beside it and can add back what you need.",
+      "Turn action items into tasks: write lines like \"- [ ] Book the crane @Sam by Friday\", tick them in the preview (or select some text) and click Convert to task. You see what will be made first. The task takes its title from the line, is assigned to the person you @named if they are on the project, and is due on the date in the line (for example 16/12, 16 Dec, Friday or tomorrow).",
+      "A converted line shows a chip with the task's name and status; click it to open the task. In Tasks, the task shows a From notes link that opens the note it came from. Lines already converted are not converted twice.",
+      "Preview files: on Documents, PDFs and pictures have a Preview button that shows the file in the notes pane, next to the register. Other kinds of file still download. Files only open for people allowed to see that project's documents.",
+      "Meeting notes are part of schedule backups (.pmtu): restoring brings the notes back with their links to the restored tasks. Every change to a note is in the audit log, and other people on the project see your saves in their notes pane straight away.",
+      "On a phone the notes pane opens full screen. The pane works in light and dark mode and in every organisation theme, Amber included; with Animations off (Profile menu → Animations) it opens without motion.",
+    ],
+  },
+  {
     version: "1.13.0",
     date: "2026-12-05",
     title: "Handover and presence",

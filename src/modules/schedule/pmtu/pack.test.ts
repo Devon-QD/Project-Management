@@ -35,6 +35,13 @@ import { sha256Digest } from "@/modules/schedule/pmtu/checksum";
 import { encodeJsonForPack } from "@/modules/schedule/pmtu/unpack";
 import { DEMO_ORG_ID } from "@/lib/permissions";
 import { addInputRequest, listTaskInputRequests } from "@/modules/input-requests/store";
+import { taskMarker } from "@/modules/notes/action-items";
+import {
+  addNoteTaskLink,
+  createMeetingNote,
+  listMeetingNotes,
+  listNoteTaskLinks,
+} from "@/modules/notes/store";
 import { REPLACE_CONFIRM_TEXT } from "@/modules/schedule/import/types";
 import {
   changeHandoverNote,
@@ -673,5 +680,129 @@ describe("pmtu pack/unpack", () => {
     });
     expect(restored.handoverNotes).toBe(0);
     expect(listProjectHandoverNotes(restored.project.id)).toEqual([]);
+  });
+
+  it("keeps meeting notes: attendees by name, task links follow the tasks", () => {
+    const KEVIN = "00000000-0000-4000-8000-000000000102";
+    const ANYA = "00000000-0000-4000-8000-000000000101";
+    const { project } = createProjectFromWizard({
+      org_id: DEMO_ORG_ID,
+      name: `PMTU notes ${Date.now()}`,
+      creator: { id: KEVIN, name: "Kevin Ramdial" },
+    });
+    const task = createTask({
+      org_id: project.org_id,
+      project_id: project.id,
+      title: "Book the crane",
+      start_date: "2026-05-04",
+      end_date: "2026-05-08",
+    });
+    const other = "00000000-0000-4000-8000-0000000009aa";
+    const note = createMeetingNote({
+      org_id: project.org_id,
+      project_id: project.id,
+      title: "Site meeting 4",
+      meeting_date: "2026-05-01",
+      attendee_ids: [KEVIN, ANYA, "gone-user"],
+      body: [
+        `Asked @[Anya Admin](${ANYA}) about the pour.`,
+        `- [ ] Book the crane @Kevin by Friday ${taskMarker(project.id, task.id)}`,
+        `- [ ] Old line ${taskMarker(project.id, other)}`,
+      ].join("\n"),
+      actor: { id: KEVIN, name: "Kevin Ramdial" },
+      created_at: "2026-05-01T10:00:00.000Z",
+      updated_at: "2026-05-01T11:00:00.000Z",
+    });
+    addNoteTaskLink({
+      note,
+      task_id: task.id,
+      line_text: "- [ ] Book the crane @Kevin by Friday",
+      actor: { id: KEVIN, name: "Kevin Ramdial" },
+      created_at: "2026-05-01T10:30:00.000Z",
+    });
+
+    const packed = packPmtuSchedule(project);
+    expect(packed.manifest.contents).toContain("notes/meeting-notes.json");
+    const unpacked = unpackPmtu(packed.bytes);
+    const text = new TextDecoder().decode(unpacked.files.get("notes/meeting-notes.json")!);
+    expect(text).not.toContain(KEVIN);
+    expect(text).not.toContain(ANYA);
+    expect(text).toContain("Asked @Anya Admin about the pour.");
+
+    const restored = restorePmtuPackage({
+      archive: packed.bytes,
+      org_id: DEMO_ORG_ID,
+      actor: { id: "restorer", name: "Rita" },
+      mode: "create",
+    });
+    expect(restored.notes).toBe(1);
+    const [newTask] = listTasks(restored.project.id);
+    const [copy] = listMeetingNotes(restored.project.id);
+    expect(copy).toMatchObject({
+      title: "Site meeting 4",
+      meeting_date: "2026-05-01",
+      attendee_ids: [KEVIN, ANYA],
+      created_by: KEVIN,
+      created_at: "2026-05-01T10:00:00.000Z",
+      updated_at: "2026-05-01T11:00:00.000Z",
+    });
+    const lines = copy!.body.split("\n");
+    expect(lines[1]).toBe(
+      `- [ ] Book the crane @Kevin by Friday ${taskMarker(restored.project.id, newTask!.id)}`
+    );
+    // A link to a task that is not in the package is dropped.
+    expect(lines[2]).toBe("- [ ] Old line");
+    expect(listNoteTaskLinks(copy!.id)).toEqual([
+      expect.objectContaining({
+        task_id: newTask!.id,
+        project_id: restored.project.id,
+        created_by: KEVIN,
+        created_at: "2026-05-01T10:30:00.000Z",
+      }),
+    ]);
+
+    // Restoring over the same project re-links the note; no second copy.
+    const again = restorePmtuPackage({
+      archive: packPmtuSchedule(restored.project).bytes,
+      org_id: DEMO_ORG_ID,
+      actor: { id: "restorer", name: "Rita" },
+      mode: "update",
+      projectId: restored.project.id,
+      replaceConfirm: REPLACE_CONFIRM_TEXT,
+    });
+    expect(again.notes).toBe(1);
+    const notesAfter = listMeetingNotes(restored.project.id);
+    expect(notesAfter).toHaveLength(1);
+    const [liveTask] = listTasks(restored.project.id);
+    expect(liveTask!.id).not.toBe(newTask!.id);
+    expect(notesAfter[0]!.body).toContain(taskMarker(restored.project.id, liveTask!.id));
+    expect(notesAfter[0]!.body).not.toContain(newTask!.id);
+    expect(listNoteTaskLinks(copy!.id).map((l) => l.task_id)).toContain(liveTask!.id);
+  });
+
+  it("restores packages from before meeting notes (no meeting-notes.json)", () => {
+    const project = seedProject(`N${Date.now()}`);
+    const packed = packPmtuSchedule(project);
+    const unpacked = unpackPmtu(packed.bytes);
+    const drop = "notes/meeting-notes.json";
+    const files: Record<string, Uint8Array> = {};
+    for (const [k, v] of unpacked.files) {
+      if (k !== drop && k !== "manifest.json") files[k] = v;
+    }
+    const manifest = { ...unpacked.manifest, appVersion: "1.13.0" };
+    manifest.contents = manifest.contents.filter((c) => c !== drop);
+    const { [drop]: _dropped, ...checksums } = manifest.checksums;
+    void _dropped;
+    manifest.checksums = checksums;
+    const old = zipEntries({ "manifest.json": encodeJsonForPack(manifest), ...files });
+    const restored = restorePmtuPackage({
+      archive: old,
+      org_id: "org-pmtu-1",
+      actor: { id: "user-pmtu", name: "Pat" },
+      mode: "create",
+    });
+    expect(restored.notes).toBe(0);
+    expect(restored.created).toBe(2);
+    expect(listMeetingNotes(restored.project.id)).toEqual([]);
   });
 });

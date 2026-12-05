@@ -5,6 +5,8 @@ import { canWriteProject } from "@/lib/permissions/project-acl";
 import { PageHeader } from "@/components/page-header";
 import { PageShell } from "@/components/page-shell";
 import { ensureDemoSeed } from "@/lib/demo/seed";
+import { getFileObject } from "@/lib/files/store";
+import type { PreviewFile } from "@/lib/files/preview-kind";
 import { requireSession } from "@/modules/auth/actions";
 import {
   listDocumentLinksAction,
@@ -33,6 +35,16 @@ export default async function ProjectDocumentsPage({ params, searchParams }: Pro
     listDocumentsAction(id),
     listDocumentLinksAction(id),
   ]);
+  // What each revision's file is, so PDFs and images get a Preview button.
+  const files: Record<string, PreviewFile> = {};
+  for (const d of docs) {
+    for (const r of d.revisions) {
+      const f = r.file_id ? getFileObject(r.file_id) : null;
+      if (f && f.org_id === session.org_id && f.project_id === id) {
+        files[f.id] = { id: f.id, filename: f.filename, mime: f.mime, size_bytes: f.size_bytes };
+      }
+    }
+  }
 
   return (
     <PageShell>
@@ -59,6 +71,7 @@ export default async function ProjectDocumentsPage({ params, searchParams }: Pro
         canEdit={canWriteProject(session, id)}
         tasks={extra.tasks}
         links={extra.links}
+        files={files}
         drawingsOnly={drawingsOnly}
       />
     </PageShell>

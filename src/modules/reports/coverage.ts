@@ -326,6 +326,10 @@ export const DEFERRED_PROJECT_TABLES = [
   // table only remembers who has seen them.
   "project_handover_notes",
   "project_handover_reads",
+  // Meeting notes are working notes. What they decide becomes tasks
+  // (Convert to task), and reports read the tasks.
+  "meeting_notes",
+  "meeting_note_task_links",
 ] as const;
 
 export function includedBlocks(d: ProjectReportData): ReportBlockId[] {

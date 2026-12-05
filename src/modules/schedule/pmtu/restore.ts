@@ -38,6 +38,7 @@ import { REPLACE_CONFIRM_TEXT } from "@/modules/schedule/import/types";
 import {
   pmtuActivitySchema,
   pmtuHandoverSchema,
+  pmtuMeetingNotesSchema,
   pmtuAssignmentsArraySchema,
   pmtuBaselinesArraySchema,
   pmtuCalendarsArraySchema,
@@ -56,6 +57,13 @@ import {
 } from "@/modules/schedule/views-store";
 import { readPmtuJson, unpackPmtu } from "@/modules/schedule/pmtu/unpack";
 import { addInputRequest } from "@/modules/input-requests/store";
+import { lineTaskIds, remapTaskMarkers } from "@/modules/notes/action-items";
+import {
+  addNoteTaskLink,
+  createMeetingNote,
+  listMeetingNotes,
+  updateMeetingNote,
+} from "@/modules/notes/store";
 import {
   addComment,
   addStatusUpdate,
@@ -89,6 +97,8 @@ export type PmtuRestoreResult = {
   inputRequests: number;
   /** Handover notes added (1.13.0+ packages). */
   handoverNotes: number;
+  /** Meeting notes added or re-linked (1.14.0+ packages). */
+  notes: number;
   replaced: number;
   warnings: string[];
   batchId: string;
@@ -202,6 +212,10 @@ export function restorePmtuPackage(input: {
   const handoverIn = unpacked.files.has("schedule/handover.json")
     ? readPmtuJson(unpacked, "schedule/handover.json", pmtuHandoverSchema)
     : { notes: [] };
+  // Optional: packages from before 1.14.0 have no meeting notes.
+  const notesIn = unpacked.files.has("notes/meeting-notes.json")
+    ? readPmtuJson(unpacked, "notes/meeting-notes.json", pmtuMeetingNotesSchema)
+    : [];
   readPmtuJson(unpacked, "files/index.json", pmtuFilesIndexSchema);
 
   const warnings: string[] = [];
@@ -594,6 +608,70 @@ export function restorePmtuPackage(input: {
     handoverNotes += 1;
   }
 
+  // Meeting notes: task links in the body and the "made from this line"
+  // links follow the restored tasks. Restoring into the project a note came
+  // from re-links that note instead of adding a second copy.
+  let notes = 0;
+  const actor = { id: input.actor.id, name: input.actor.name };
+  const existingMeetingNotes = listMeetingNotes(project_id);
+  for (const n of notesIn) {
+    const body = remapTaskMarkers(n.body, project_id, idMap);
+    const same = existingMeetingNotes.find(
+      (e) =>
+        e.id === n.id ||
+        (e.title === n.title &&
+          e.meeting_date === n.meeting_date &&
+          e.created_at === n.created_at)
+    );
+    let note;
+    if (same) {
+      const relinked = remapTaskMarkers(same.body, project_id, idMap, {
+        keepUnmapped: true,
+      });
+      if (relinked !== same.body) {
+        const res = updateMeetingNote(same.id, { body: relinked }, same.version, actor);
+        if (!res.ok) continue;
+        note = res.note;
+      } else {
+        note = same;
+      }
+    } else {
+      const author = matchUser(org_id, n.created_by_name);
+      const attendees = n.attendee_names
+        .map((name) => matchUser(org_id, name)?.id)
+        .filter((id): id is string => Boolean(id));
+      note = createMeetingNote({
+        org_id,
+        project_id,
+        title: n.title,
+        meeting_date: n.meeting_date,
+        attendee_ids: attendees,
+        body,
+        actor: author
+          ? { id: author.id, name: author.full_name }
+          : { id: input.actor.id, name: n.created_by_name || input.actor.name },
+        created_at: n.created_at,
+        updated_at: n.updated_at,
+      });
+    }
+    const linked = new Set(lineTaskIds(note.body));
+    for (const l of n.tasks) {
+      const taskId = idMap.get(l.task_id);
+      if (!taskId || !linked.has(taskId.toLowerCase())) continue;
+      const by = matchUser(org_id, l.created_by_name);
+      addNoteTaskLink({
+        note,
+        task_id: taskId,
+        line_text: l.line_text,
+        actor: by
+          ? { id: by.id, name: by.full_name }
+          : { id: input.actor.id, name: l.created_by_name || input.actor.name },
+        created_at: l.created_at,
+      });
+    }
+    notes += 1;
+  }
+
   const span = scheduleDateSpan(listTasks(project_id));
   if (span.start || span.end) {
     setProjectDates(project_id, {
@@ -637,6 +715,7 @@ export function restorePmtuPackage(input: {
     statusUpdates,
     inputRequests,
     handoverNotes,
+    notes,
     replaced,
     warnings,
     batchId,

@@ -5,6 +5,12 @@ export const LIVE_TOPICS = [
   "budget",
   "my-work",
   "project",
+  /**
+   * Meeting notes (1.14.0). Only the notes pane listens: an autosave every
+   * second or so must not refresh the Gantt, Tasks or Documents page under
+   * everyone else on the project.
+   */
+  "notes",
 ] as const;
 
 export type LiveTopic = (typeof LIVE_TOPICS)[number];
@@ -60,7 +66,12 @@ const COLLECTION_TOPIC: Record<string, LiveTopic> = {
   user_sessions: "my-work",
   // Identity (name/roles) — LISTEN must refresh resident `users` on other workers.
   users: "my-work",
+  meeting_notes: "notes",
+  meeting_note_task_links: "notes",
 };
+
+/** Topics whose events stay out of My Work and page refreshes. */
+export const PANE_ONLY_TOPICS: readonly LiveTopic[] = ["notes"];
 
 export const TOPIC_COLLECTION_KEYS: Record<LiveTopic, readonly string[]> = {
   schedule: [
@@ -118,6 +129,7 @@ export const TOPIC_COLLECTION_KEYS: Record<LiveTopic, readonly string[]> = {
     "users",
   ],
   project: ["projects", "project_members", "project_handover_notes"],
+  notes: ["meeting_notes", "meeting_note_task_links", "projects"],
 };
 
 export function topicFromCollection(key: string): LiveTopic | null {

@@ -283,7 +283,7 @@ export const PERMISSION_CATALOGUE: CatalogueModule[] = [
   {
     id: "meetings",
     label: "Meetings",
-    description: "Site meetings on Control.",
+    description: "Site meetings on Control, and meeting notes beside Schedule, Tasks and Documents.",
     keys: keys("meetings", [
       ["view", "View"],
       ["create", "Create"],
