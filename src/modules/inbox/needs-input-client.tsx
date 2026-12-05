@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import {
   AtSign,
   BadgeCheck,
+  CalendarClock,
   Check,
   CornerDownRight,
   Hand,
@@ -42,6 +43,7 @@ const LIVE_TYPES = new Set([
   "approval",
   "inbox_ack",
   "task",
+  "contract_deadline",
 ]);
 const REFRESH_MS = 500;
 const LEAVE_MS = 200;
@@ -51,6 +53,7 @@ const KIND_ICON: Record<NeedsInputKind, typeof AtSign> = {
   mention: AtSign,
   approval: BadgeCheck,
   ball: Hand,
+  deadline: CalendarClock,
 };
 
 type Filter = "all" | NeedsInputKind;
@@ -84,7 +87,8 @@ function ItemRow({
   const [error, setError] = useState<string | null>(null);
   const [pending, run] = useTransition();
   const Icon = KIND_ICON[item.kind];
-  const commentReply = item.kind === "mention" || item.kind === "ball";
+  const commentReply =
+    item.kind === "mention" || item.kind === "ball" || item.kind === "deadline";
 
   function reply() {
     run(async () => {
@@ -165,7 +169,12 @@ function ItemRow({
           </div>
         ) : null}
         <p className="text-muted-foreground text-xs">
-          {[item.projectLabel, item.kind !== "ball" ? item.taskTitle : null].filter(Boolean).join(" · ")}
+          {[
+            item.projectLabel,
+            item.kind !== "ball" && item.kind !== "deadline" ? item.taskTitle : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
           {item.projectLabel || item.taskTitle ? " · " : ""}
           <time dateTime={item.createdAt}>{item.createdAt ? formatDate(item.createdAt, { withTime: true }) : ""}</time>
         </p>
@@ -259,7 +268,7 @@ function ItemRow({
                 data-testid="needs-input-ack"
                 disabled={pending}
                 title={
-                  item.kind === "approval" || item.kind === "ball"
+                  item.kind === "approval" || item.kind === "ball" || item.kind === "deadline"
                     ? "Hide it until it changes"
                     : "Mark it seen without replying"
                 }

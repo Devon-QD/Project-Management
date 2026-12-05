@@ -428,6 +428,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.19.1",
+    notReported: "Needs my input is each person's own to-do list, and the cost codes fix only changes who sees a form. Reports already list task deadlines (1.15.0).",
+  },
+  {
     version: "1.19.0",
     blocks: ["schedule", "cost"],
     shows: "Paused tasks: each pause of a split task in the period, under way or in the next three weeks, with its working days, why and whether levelling made it (CSV too); hours this period, overallocation and schedule cost put no hours in a pause.",

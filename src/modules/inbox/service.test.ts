@@ -34,6 +34,7 @@ import { listCostCodes } from "@/modules/budget/store";
 import { ackStampsFor } from "@/modules/inbox/ack-store";
 import { loadNeedsInput } from "@/modules/inbox/needs-input-server";
 import { acknowledgeItem, quickReply } from "@/modules/inbox/service";
+import { tzDateIso } from "@/lib/schedule/progress";
 import { createInputRequest } from "@/modules/input-requests/service";
 import { getInputRequest } from "@/modules/input-requests/store";
 import { addMention, getMention } from "@/modules/mentions/store";
@@ -310,5 +311,75 @@ describe("Acknowledge", () => {
     expect(has()).toBe(false);
     updateTask(task.id, { description: "New drawing issued" });
     expect(has()).toBe(true);
+  });
+});
+
+describe("Deadlines in Needs my input (1.19.1)", () => {
+  // TODAY (2026-12-05) is a Saturday.
+  function myTask(projectId: string, title: string, patch: Record<string, unknown>) {
+    const t = createTask({ org_id: DEMO_ORG_ID, project_id: projectId, title, start_date: "2026-12-01", end_date: "2026-12-09" });
+    updateTask(t.id, { assignee_id: KEVIN, assignee_name: "Kevin Ramdial", ...patch });
+    return t;
+  }
+  const deadlines = (s: SessionPayload, projectId: string, todayIso = TODAY) =>
+    loadNeedsInput(s, { todayIso }).items.filter((i) => i.projectId === projectId && i.kind === "deadline");
+
+  it("lists my open tasks whose deadline is near or passed, and nothing else", () => {
+    const { project } = setup();
+    const near = myTask(project.id, "Strip forms", { deadline: "2026-12-09", end_date: "2026-12-10" });
+    // Planned to finish before its deadline, but the deadline has passed.
+    const passed = myTask(project.id, "Survey", { deadline: "2026-12-02", end_date: "2026-12-01" });
+    myTask(project.id, "Far off", { deadline: "2026-12-30" });
+    myTask(project.id, "No deadline", {});
+    myTask(project.id, "Finished", { deadline: "2026-12-09", status: "done", progress: 100 });
+    const saras = myTask(project.id, "Sara's", { deadline: "2026-12-09", assignee_id: SARA, assignee_name: "Sara Site" });
+
+    const items = deadlines(kevin, project.id);
+    expect(items.map((i) => i.id)).toEqual([passed.id, near.id]);
+    expect(items[0]).toMatchObject({ due: "overdue", title: "Deadline passed: “Survey”", canReply: true });
+    expect(items[0]!.dueLabel).toMatch(/^Deadline passed \d+ working days? ago$/);
+    expect(items[1]).toMatchObject({
+      due: "due_soon",
+      dueLabel: "Deadline in 3 working days",
+      body: "Finishes 1 working day after its deadline",
+      href: `/projects/${project.id}/tasks?task=${near.id}`,
+    });
+    // "Finishes before its deadline" would contradict "passed": left out.
+    expect(items[0]!.body).toBe("Deadline 2026-12-02");
+    expect(deadlines(sara, project.id).map((i) => i.id)).toEqual([saras.id]);
+    // Someone who cannot open the project sees none of it.
+    const outsider = sessionFor("00000000-0000-4000-8000-000000000999", "Nobody", "Site Staff");
+    expect(deadlines(outsider, project.id)).toEqual([]);
+  });
+
+  it("acknowledge sets a deadline aside until it passes or the finish moves", async () => {
+    const { project } = setup();
+    const t = myTask(project.id, "Strip forms", { deadline: "2026-12-09" });
+    const nowMs = Date.parse("2026-12-05T12:00:00-04:00");
+    expect(await acknowledgeItem(kevin, { kind: "deadline", id: t.id }, nowMs)).toMatchObject({ ok: true, kind: "deadline" });
+    expect(ackStampsFor(KEVIN).has(`task_deadline:${t.id}`)).toBe(true);
+    expect(deadlines(kevin, project.id)).toEqual([]);
+    expect(audit.find((a) => a.entity_type === "inbox_ack" && a.entity_label === "Strip forms")).toMatchObject({
+      action: "acknowledged",
+      after_data: expect.objectContaining({ item_type: "task_deadline", item_id: t.id, via: "acknowledge" }),
+    });
+    // The deadline passes: it is back.
+    expect(deadlines(kevin, project.id, "2026-12-10").map((i) => i.id)).toEqual([t.id]);
+    // The finish moves: back today too.
+    updateTask(t.id, { end_date: "2026-12-11" });
+    expect(deadlines(kevin, project.id).map((i) => i.id)).toEqual([t.id]);
+    // Not Sara's to acknowledge.
+    expect(await acknowledgeItem(sara, { kind: "deadline", id: t.id }, nowMs)).toMatchObject({ ok: false, error: "closed" });
+  });
+
+  it("quick reply comments on the task and sets the deadline aside", async () => {
+    const { project } = setup();
+    const today = tzDateIso();
+    const t = myTask(project.id, "Pour slab", { deadline: today, end_date: today });
+    const res = await quickReply(kevin, { kind: "deadline", id: t.id, body: "Pour confirmed for this morning." });
+    expect(res).toMatchObject({ ok: true, kind: "deadline", id: t.id });
+    expect(listComments(t.id).map((c) => c.body)).toContain("Pour confirmed for this morning.");
+    expect(deadlines(kevin, project.id, today)).toEqual([]);
+    expect(await quickReply(sara, { kind: "deadline", id: t.id, body: "x" })).toMatchObject({ ok: false, error: "closed" });
   });
 });

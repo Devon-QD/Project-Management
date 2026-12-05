@@ -4,18 +4,22 @@
  *   - unread @mentions;
  *   - open input requests addressed to them (blockers stand out);
  *   - approvals their role can decide that are due soon or overdue;
- *   - tasks whose ball is explicitly in their court.
+ *   - tasks whose ball is explicitly in their court;
+ *   - their open tasks whose deadline (1.15) is 5 working days away or less,
+ *     or has passed (1.19.1).
  * Overdue first, then by deadline; things with no deadline last, newest
  * first. Pure functions only: the server loader (needs-input-server.ts)
  * resolves names, permissions and links, and unit tests need no database.
  */
+import type { ResolvedDeadline } from "@/lib/schedule/deadline";
+import { countWorkingDays, type WorkCalendar } from "@/lib/working-days";
 import {
   daysUntil,
   deadlineLabel,
   type InputRequest,
 } from "@/modules/input-requests/model";
 
-export const NEEDS_INPUT_KINDS = ["request", "mention", "approval", "ball"] as const;
+export const NEEDS_INPUT_KINDS = ["request", "mention", "approval", "ball", "deadline"] as const;
 export type NeedsInputKind = (typeof NEEDS_INPUT_KINDS)[number];
 
 export const NEEDS_INPUT_KIND_LABEL: Record<NeedsInputKind, string> = {
@@ -23,7 +27,11 @@ export const NEEDS_INPUT_KIND_LABEL: Record<NeedsInputKind, string> = {
   mention: "Mention",
   approval: "Approval",
   ball: "Ball in court",
+  deadline: "Deadline",
 };
+
+/** A task deadline this many working days away, or fewer, shows (1.19.1). */
+export const NEEDS_INPUT_DEADLINE_WORKING_DAYS = 5;
 
 /** Same window as task "due soon" (tasks/overdue.ts DUE_SOON_DAYS). */
 export const NEEDS_INPUT_DUE_SOON_DAYS = 3;
@@ -38,7 +46,7 @@ export type NeedsInputItem = {
   /** "kind:id", unique in the list. */
   key: string;
   kind: NeedsInputKind;
-  /** Mention id, request id, approval id or task id. */
+  /** Mention id, request id, approval id or task id (ball, deadline). */
   id: string;
   title: string;
   /** Mention snippet (may hold @tokens), question, approval summary… */
@@ -175,6 +183,66 @@ export function selectBallInCourt<T extends BallTaskLike>(rows: T[], userId: str
   );
 }
 
+const CLOSED_TASK = new Set(["done", "cancelled", "na"]);
+
+export type AssignedTaskLike = BallTaskLike & { assignee_id?: string | null };
+
+/** This person's open tasks (the loader keeps those with a near deadline). */
+export function selectMyOpenTasks<T extends AssignedTaskLike>(rows: T[], userId: string): T[] {
+  return rows.filter(
+    (t) =>
+      !t.deleted_at &&
+      t.assignee_id === userId &&
+      !CLOSED_TASK.has(t.status) &&
+      t.progress < 100
+  );
+}
+
+function nextIsoDay(iso: string): string {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+export type DeadlineWindow = {
+  due: Extract<DueState, "overdue" | "due_soon">;
+  /** Working days to go, or (passed) working days since. */
+  workingDays: number;
+  label: string;
+};
+
+/**
+ * Where an open task's deadline sits against today, in working days on the
+ * task's calendar: passed (overdue), or at most
+ * NEEDS_INPUT_DEADLINE_WORKING_DAYS away. Further off: null (not listed).
+ */
+export function deadlineWindow(
+  deadline: string,
+  todayIso: string,
+  calendar?: WorkCalendar | null
+): DeadlineWindow | null {
+  const d = deadline.slice(0, 10);
+  if (d < todayIso) {
+    const n = Math.max(1, countWorkingDays(nextIsoDay(d), todayIso, calendar));
+    return {
+      due: "overdue",
+      workingDays: n,
+      label: `Deadline passed ${n} working day${n === 1 ? "" : "s"} ago`,
+    };
+  }
+  if (d === todayIso) return { due: "due_soon", workingDays: 0, label: "Deadline today" };
+  const n = countWorkingDays(nextIsoDay(todayIso), d, calendar);
+  if (n > NEEDS_INPUT_DEADLINE_WORKING_DAYS) return null;
+  return {
+    due: "due_soon",
+    workingDays: n,
+    label:
+      n === 0
+        ? "Deadline before the next working day"
+        : `Deadline in ${n} working day${n === 1 ? "" : "s"}`,
+  };
+}
+
 // ---------------------------------------------------------------- acknowledgements
 
 /**
@@ -191,14 +259,33 @@ export function ballAckStamp(t: Pick<BallTaskLike, "ball_in_court_id" | "version
   return `${t.ball_in_court_id ?? ""}|v${t.version}`;
 }
 
-/** Drop approvals / ball-in-court items acknowledged in their current state. */
+/**
+ * A deadline item comes back when the deadline or the planned finish moves,
+ * or when the deadline passes.
+ */
+export function deadlineAckStamp(
+  deadline: string,
+  due: DueState,
+  finish: string | null | undefined
+): string {
+  return `${deadline}|${due === "overdue" ? "passed" : "due"}|${finish ?? ""}`;
+}
+
+/** inbox_acks.item_type for the kinds that are acknowledged there. */
+export const ACK_ITEM_TYPE: Partial<Record<NeedsInputKind, "approval" | "task" | "task_deadline">> = {
+  approval: "approval",
+  ball: "task",
+  deadline: "task_deadline",
+};
+
+/** Drop approvals, ball-in-court and deadline items acknowledged in their current state. */
 export function withoutAcknowledged(
   items: NeedsInputItem[],
   acks: Map<string, string>
 ): NeedsInputItem[] {
   return items.filter((i) => {
-    if (i.kind !== "approval" && i.kind !== "ball") return true;
-    const type = i.kind === "approval" ? "approval" : "task";
+    const type = ACK_ITEM_TYPE[i.kind];
+    if (!type) return true;
     const stamp = acks.get(`${type}:${i.id}`);
     return !stamp || stamp !== i.stamp;
   });
@@ -344,6 +431,48 @@ export function ballItem(
   };
 }
 
+export function deadlineItem(
+  t: AssignedTaskLike & { title: string; end_date?: string | null; updated_at?: string | null },
+  ctx: Common & {
+    deadline: ResolvedDeadline;
+    window: DeadlineWindow;
+    /** deadlineStatus text, e.g. "Finishes 3 working days after its deadline". */
+    statusText: string | null;
+    canReply: boolean;
+  }
+): NeedsInputItem {
+  const passed = ctx.window.due === "overdue";
+  const parts = [
+    ctx.statusText,
+    ctx.deadline.source === "contract" ? "Deadline from the contract" : null,
+  ].filter(Boolean);
+  return {
+    key: `deadline:${t.id}`,
+    kind: "deadline",
+    id: t.id,
+    title: passed
+      ? `Deadline passed: “${t.title}”`
+      : `Deadline coming up: “${t.title}”`,
+    body: parts.join(" · ") || `Deadline ${ctx.deadline.date}`,
+    actor: null,
+    projectId: ctx.projectId,
+    projectLabel: ctx.projectLabel,
+    taskId: t.id,
+    taskTitle: t.title,
+    href: ctx.href,
+    deadline: ctx.deadline.date,
+    dueMs: deadlineMs(ctx.deadline.date),
+    due: ctx.window.due,
+    dueLabel: ctx.window.label,
+    blocking: false,
+    createdAt: t.updated_at || "",
+    canReply: ctx.canReply,
+    replyLabel: ctx.canReply ? "Comment" : null,
+    canAcknowledge: true,
+    stamp: deadlineAckStamp(ctx.deadline.date, ctx.window.due, t.end_date),
+  };
+}
+
 // ---------------------------------------------------------------- order
 
 const DUE_RANK: Record<DueState, number> = {
@@ -358,12 +487,13 @@ const KIND_RANK: Record<NeedsInputKind, number> = {
   mention: 1,
   approval: 2,
   ball: 3,
+  deadline: 4,
 };
 
 /**
  * Overdue first (most overdue at the top), then by deadline, then items with
  * no deadline, newest first. Same deadline: blockers, then requests,
- * mentions, approvals, ball in court.
+ * mentions, approvals, ball in court, task deadlines.
  */
 export function sortNeedsInput(items: NeedsInputItem[]): NeedsInputItem[] {
   return [...items].sort((a, b) => {
@@ -392,7 +522,13 @@ export type NeedsInputSummary = {
 };
 
 export function summarizeNeedsInput(items: NeedsInputItem[]): NeedsInputSummary {
-  const byKind: Record<NeedsInputKind, number> = { request: 0, mention: 0, approval: 0, ball: 0 };
+  const byKind: Record<NeedsInputKind, number> = {
+    request: 0,
+    mention: 0,
+    approval: 0,
+    ball: 0,
+    deadline: 0,
+  };
   let overdue = 0;
   let blockers = 0;
   for (const i of items) {

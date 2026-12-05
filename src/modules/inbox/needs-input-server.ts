@@ -12,7 +12,10 @@
  *     procurement.approve amount limit, PO on a project they can open, due
  *     within three days or overdue;
  *   - ball in court: open tasks explicitly passed to them on active projects
- *     they can open.
+ *     they can open;
+ *   - deadlines (1.19.1): open tasks assigned to them on active projects they
+ *     can open, whose deadline (their own, or the contract's) has passed or
+ *     is at most 5 working days away on the task's calendar.
  */
 import { listLocalUsers } from "@/lib/auth/local-users";
 import type { SessionPayload } from "@/lib/auth/session";
@@ -23,15 +26,19 @@ import {
   filterVisibleProjects,
 } from "@/lib/permissions/project-acl";
 import { sessionRoleNames } from "@/lib/permissions/session-roles";
+import { deadlineOf, deadlineStatus } from "@/lib/schedule/deadline";
 import { tzDateIso } from "@/lib/schedule/progress";
 import { ackStampsFor } from "@/modules/inbox/ack-store";
 import {
   approvalItem,
   ballItem,
+  deadlineItem,
+  deadlineWindow,
   mentionItem,
   requestItem,
   selectBallInCourt,
   selectDueApprovals,
+  selectMyOpenTasks,
   selectOpenRequests,
   selectUnreadMentions,
   sortNeedsInput,
@@ -49,7 +56,9 @@ import { isEntityLive } from "@/modules/notifications/targets";
 import { getPO, listApprovals } from "@/modules/procurement/store";
 import { isActivePortfolioProject } from "@/modules/projects/complete";
 import { listProjects, type Project } from "@/modules/projects/store";
-import { getComment, getTask, listAllTasks } from "@/modules/tasks/store";
+import { contractDeadlineDates } from "@/modules/schedule/deadlines";
+import { taskWorkCalendar } from "@/modules/schedule/import/store";
+import { getComment, getTask, listAllTasks, type Task } from "@/modules/tasks/store";
 
 /** Collections the list reads (SQL is the source of truth). */
 export const NEEDS_INPUT_COLLECTIONS = [
@@ -64,6 +73,8 @@ export const NEEDS_INPUT_COLLECTIONS = [
   "inbox_acks",
   "approvals",
   "purchase_orders",
+  "contract_deadlines",
+  "schedule_calendars",
 ] as const;
 
 function projectLabel(p: Pick<Project, "code" | "name"> | undefined | null) {
@@ -82,6 +93,27 @@ export function mentionTaskId(m: Pick<Mention, "source_type" | "source_id" | "pa
     return m.parent_id ?? getComment(m.source_id)?.task_id ?? null;
   }
   return null;
+}
+
+/**
+ * A task's deadline as Needs my input shows it, or null when it is not
+ * listed (no deadline, or more than 5 working days away). The plain-words
+ * status is dropped when it would contradict a passed deadline.
+ */
+export function taskDeadlineEntry(
+  task: Task,
+  todayIso: string,
+  contractDeadlines?: Readonly<Record<string, string>>
+) {
+  const deadline = deadlineOf(task, contractDeadlines ?? contractDeadlineDates([task]));
+  if (!deadline) return null;
+  const calendar = taskWorkCalendar(task.project_id, task.calendar_id);
+  const window = deadlineWindow(deadline.date, todayIso, calendar);
+  if (!window) return null;
+  const status = deadlineStatus({ deadline: deadline.date, finish: task.end_date, calendar });
+  const contradicts =
+    window.due === "overdue" && (status?.state === "early" || status?.state === "on");
+  return { deadline, window, statusText: status && !contradicts ? status.text : null };
 }
 
 export type NeedsInput = {
@@ -177,10 +209,8 @@ export function loadNeedsInput(
   }
 
   // ---- tasks whose ball is in my court
-  const myTasks = selectBallInCourt(
-    listAllTasks().filter((t) => active.has(t.project_id)),
-    me
-  );
+  const activeTasks = listAllTasks().filter((t) => active.has(t.project_id));
+  const myTasks = selectBallInCourt(activeTasks, me);
   for (const t of myTasks) {
     items.push(
       ballItem(t, {
@@ -189,6 +219,25 @@ export function loadNeedsInput(
           (t.assignee_id ? users.get(t.assignee_id)?.full_name : null) ??
           t.assignee_name ??
           null,
+        canReply: canWriteProject(session, t.project_id),
+        projectId: t.project_id,
+        projectLabel: projectLabel(active.get(t.project_id)),
+        taskId: t.id,
+        taskTitle: t.title,
+        href: taskHref(t.project_id, t.id),
+      })
+    );
+  }
+
+  // ---- my open tasks whose deadline has passed or is 5 working days away
+  const mine = selectMyOpenTasks(activeTasks, me);
+  const contractDates = contractDeadlineDates(mine);
+  for (const t of mine) {
+    const entry = taskDeadlineEntry(t, todayIso, contractDates);
+    if (!entry) continue;
+    items.push(
+      deadlineItem(t, {
+        ...entry,
         canReply: canWriteProject(session, t.project_id),
         projectId: t.project_id,
         projectLabel: projectLabel(active.get(t.project_id)),

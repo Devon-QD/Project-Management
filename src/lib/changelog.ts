@@ -15,6 +15,16 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.19.1",
+    date: "2026-12-05",
+    title: "Deadlines in Needs my input, and adding cost codes fixed",
+    highlights: [
+      "Needs my input now lists your tasks whose deadline is 5 working days away or less, and tasks whose deadline has passed while they are still open. Each says how the task stands against its deadline, for example \"Finishes 2 working days after its deadline\", and whether the deadline comes from the contract.",
+      "Working days are counted on the task's own calendar, so weekends and holidays don't count. Comment on the task straight from the list, or Acknowledge to hide it until the deadline passes or the task's finish moves.",
+      "Fixed: on Settings → Cost codes, the Add form now shows only to people who can manage the cost code list (Admins, unless you give the permission to another role). Before, Project Managers saw it too and clicking Add showed an error page. If adding a code is refused or a field is missing, the form now says so.",
+    ],
+  },
+  {
     version: "1.19.0",
     date: "2026-12-05",
     title: "Split tasks",

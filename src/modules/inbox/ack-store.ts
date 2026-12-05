@@ -2,15 +2,15 @@ import { persistentArray, touch } from "@/lib/persistence/state";
 
 /**
  * "Acknowledge" on a Needs-my-input item that has no state of its own to
- * change (1.12.0): an approval waiting on your role, or a task whose ball is
- * in your court. One row per person and item. `stamp` records what the item
+ * change (1.12.0): an approval waiting on your role, a task whose ball is
+ * in your court, or (1.19.1) your task's deadline coming up or passed. One row per person and item. `stamp` records what the item
  * looked like when acknowledged; when it changes (the task is edited, the
  * approval escalates or falls overdue) the item comes back.
  *
  * Mentions and input requests keep their own state (mentions.read_at,
  * input_requests.status) and never use this table.
  */
-export type InboxAckItemType = "approval" | "task";
+export type InboxAckItemType = "approval" | "task" | "task_deadline";
 
 export type InboxAck = {
   id: string;

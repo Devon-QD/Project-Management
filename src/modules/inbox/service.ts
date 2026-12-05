@@ -13,6 +13,9 @@
  *             Acknowledge = seen until the task changes.
  *   approval  No quick reply (decide on the Approvals page);
  *             Acknowledge = seen until it escalates or falls overdue.
+ *   deadline  Quick reply = a comment on the task (1.19.1);
+ *             Acknowledge = seen until the deadline or the finish moves, or
+ *             the deadline passes.
  */
 import { listLocalUsers } from "@/lib/auth/local-users";
 import { logAudit } from "@/lib/audit/log";
@@ -20,14 +23,17 @@ import type { SessionPayload } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/permissions/check";
 import { canViewProject } from "@/lib/permissions/project-acl";
 import { sessionRoleNames } from "@/lib/permissions/session-roles";
+import { tzDateIso } from "@/lib/schedule/progress";
 import { upsertInboxAck, type InboxAckItemType } from "@/modules/inbox/ack-store";
 import {
   approvalAckStamp,
   ballAckStamp,
+  deadlineAckStamp,
   selectDueApprovals,
+  selectMyOpenTasks,
   type NeedsInputKind,
 } from "@/modules/inbox/needs-input";
-import { mentionTaskId } from "@/modules/inbox/needs-input-server";
+import { mentionTaskId, taskDeadlineEntry } from "@/modules/inbox/needs-input-server";
 import { ANSWER_MAX } from "@/modules/input-requests/model";
 import { moveRequest } from "@/modules/input-requests/service";
 import { mentionHref } from "@/modules/mentions/source";
@@ -51,6 +57,8 @@ export const INBOX_ACTION_COLLECTIONS = [
   "inbox_acks",
   "approvals",
   "purchase_orders",
+  "contract_deadlines",
+  "schedule_calendars",
 ] as const;
 
 export type InboxRefusal = {
@@ -161,6 +169,22 @@ function myBallTask(session: SessionPayload, taskId: string) {
   return task;
 }
 
+/**
+ * This person's open task whose deadline is in their Needs my input right
+ * now, with the acknowledgement stamp, or null.
+ */
+function myDeadlineTask(session: SessionPayload, taskId: string, todayIso: string) {
+  const task = getTask(taskId);
+  if (!task || !selectMyOpenTasks([task], session.sub).length) return null;
+  if (!canViewProject(session, task.project_id)) return null;
+  const entry = taskDeadlineEntry(task, todayIso);
+  if (!entry) return null;
+  return {
+    task,
+    stamp: deadlineAckStamp(entry.deadline.date, entry.window.due, task.end_date),
+  };
+}
+
 export async function quickReply(
   session: SessionPayload,
   input: { kind: NeedsInputKind; id: string; body: string }
@@ -231,6 +255,15 @@ export async function quickReply(
       await acknowledge(session, "task", task.id, ballAckStamp(task), task.title, task.project_id, "reply");
       return { ok: true as const, kind: "ball", id: task.id, comment: res.comment };
     }
+    case "deadline": {
+      const found = myDeadlineTask(session, input.id, tzDateIso());
+      if (!found) return refuse("closed", "This deadline no longer needs you.");
+      const { task, stamp } = found;
+      const res = await postTaskComment(session, task, body, null);
+      if (!res.ok) return refuse(res.error, res.message);
+      await acknowledge(session, "task_deadline", task.id, stamp, task.title, task.project_id, "reply");
+      return { ok: true as const, kind: "deadline", id: task.id, comment: res.comment };
+    }
     case "approval":
       return refuse("invalid", "Approve or reject it on the Approvals page.");
     default:
@@ -291,6 +324,13 @@ export async function acknowledgeItem(
       if (!task) return refuse("closed", "The ball is no longer in your court.");
       await acknowledge(session, "task", task.id, ballAckStamp(task), task.title, task.project_id, "acknowledge");
       return { ok: true as const, kind: "ball", id: task.id };
+    }
+    case "deadline": {
+      const found = myDeadlineTask(session, input.id, tzDateIso(new Date(nowMs)));
+      if (!found) return refuse("closed", "This deadline no longer needs you.");
+      const { task, stamp } = found;
+      await acknowledge(session, "task_deadline", task.id, stamp, task.title, task.project_id, "acknowledge");
+      return { ok: true as const, kind: "deadline", id: task.id };
     }
     default:
       return refuse("invalid", "Unknown item.");

@@ -1,6 +1,6 @@
 {
   "name": "pm-tu",
-  "version": "1.19.0",
+  "version": "1.19.1",
   "private": true,
   "engines": {
     "node": "^18.18.0 || ^19.8.0 || >=20.0.0"

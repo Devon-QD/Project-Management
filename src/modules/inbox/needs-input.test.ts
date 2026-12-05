@@ -7,11 +7,15 @@ import {
   ballAckStamp,
   ballItem,
   dateDueState,
+  deadlineAckStamp,
+  deadlineItem,
   deadlineMs,
+  deadlineWindow,
   mentionItem,
   requestItem,
   selectBallInCourt,
   selectDueApprovals,
+  selectMyOpenTasks,
   selectOpenRequests,
   selectUnreadMentions,
   sortNeedsInput,
@@ -249,10 +253,112 @@ describe("order", () => {
       total: 2,
       overdue: 1,
       blockers: 1,
-      byKind: { request: 2, mention: 0, approval: 0, ball: 0 },
+      byKind: { request: 2, mention: 0, approval: 0, ball: 0, deadline: 0 },
     });
     expect(badgeLabel(0)).toBeNull();
     expect(badgeLabel(7)).toBe("7");
     expect(badgeLabel(120)).toBe("99+");
+  });
+});
+
+describe("task deadlines (1.19.1)", () => {
+  // Mon–Fri; 2026-12-05 is a Saturday, 2026-12-08 (Tue) a holiday.
+  const cal = {
+    weekdays: [false, true, true, true, true, true, false],
+    exceptions: [{ date: "2026-12-08", working: false }],
+  };
+
+  it("lists a deadline up to 5 working days away, or passed", () => {
+    expect(deadlineWindow("2026-12-05", TODAY, cal)).toEqual({
+      due: "due_soon",
+      workingDays: 0,
+      label: "Deadline today",
+    });
+    expect(deadlineWindow("2026-12-06", TODAY, cal)?.label).toBe("Deadline before the next working day");
+    expect(deadlineWindow("2026-12-07", TODAY, cal)?.label).toBe("Deadline in 1 working day");
+    // Mon, Wed, Thu, Fri (the holiday does not count), Mon 14 = 5.
+    expect(deadlineWindow("2026-12-14", TODAY, cal)).toMatchObject({ due: "due_soon", workingDays: 5 });
+    expect(deadlineWindow("2026-12-15", TODAY, cal)).toBeNull();
+    // Passed on Friday: one working day ago as of the weekend; at least one.
+    expect(deadlineWindow("2026-12-04", TODAY, cal)).toEqual({
+      due: "overdue",
+      workingDays: 1,
+      label: "Deadline passed 1 working day ago",
+    });
+    expect(deadlineWindow("2026-12-01", "2026-12-07", cal)?.label).toBe("Deadline passed 4 working days ago");
+  });
+
+  it("takes only my open tasks", () => {
+    const base = { status: "todo", progress: 0, version: 1, deleted_at: null };
+    const rows = [
+      { ...base, id: "a", assignee_id: "me" },
+      { ...base, id: "b", assignee_id: "you" },
+      { ...base, id: "c", assignee_id: "me", status: "done" },
+      { ...base, id: "d", assignee_id: "me", status: "cancelled" },
+      { ...base, id: "e", assignee_id: "me", progress: 100 },
+      { ...base, id: "f", assignee_id: "me", deleted_at: "2026-12-01T00:00:00Z" },
+      { ...base, id: "g", assignee_id: "me", status: "blocked" },
+    ];
+    expect(selectMyOpenTasks(rows, "me").map((t) => t.id)).toEqual(["a", "g"]);
+  });
+
+  it("an item says how the task stands, and where the deadline came from", () => {
+    const t = { id: "t1", title: "Pour slab", status: "in_progress", progress: 40, version: 3, end_date: "2026-12-10", updated_at: "2026-12-01T10:00:00Z" };
+    const window = deadlineWindow("2026-12-09", TODAY, cal)!;
+    const item = deadlineItem(t, {
+      deadline: { date: "2026-12-09", source: "contract" },
+      window,
+      statusText: "Finishes 1 working day after its deadline",
+      canReply: true,
+      projectId: "p",
+      projectLabel: "P1 · Tower",
+      taskId: "t1",
+      taskTitle: "Pour slab",
+      href: "/projects/p/tasks?task=t1",
+    });
+    expect(item).toMatchObject({
+      key: "deadline:t1",
+      kind: "deadline",
+      title: "Deadline coming up: “Pour slab”",
+      body: "Finishes 1 working day after its deadline · Deadline from the contract",
+      due: "due_soon",
+      dueLabel: "Deadline in 2 working days",
+      deadline: "2026-12-09",
+      replyLabel: "Comment",
+      canAcknowledge: true,
+      stamp: "2026-12-09|due|2026-12-10",
+    });
+    const passed = deadlineItem(t, {
+      deadline: { date: "2026-12-04", source: "task" },
+      window: deadlineWindow("2026-12-04", TODAY, cal)!,
+      statusText: null,
+      canReply: false,
+      projectId: "p",
+      projectLabel: null,
+      taskId: "t1",
+      taskTitle: "Pour slab",
+      href: null,
+    });
+    expect(passed).toMatchObject({ title: "Deadline passed: “Pour slab”", body: "Deadline 2026-12-04", due: "overdue", replyLabel: null });
+  });
+
+  it("an acknowledged deadline comes back when it passes or the finish moves", () => {
+    const stamp = deadlineAckStamp("2026-12-09", "due_soon", "2026-12-10");
+    expect(deadlineAckStamp("2026-12-09", "overdue", "2026-12-10")).not.toBe(stamp);
+    expect(deadlineAckStamp("2026-12-09", "due_soon", "2026-12-11")).not.toBe(stamp);
+    expect(deadlineAckStamp("2026-12-10", "due_soon", "2026-12-10")).not.toBe(stamp);
+    const item = { key: "deadline:t1", kind: "deadline", id: "t1", stamp } as NeedsInputItem;
+    expect(withoutAcknowledged([item], new Map([["task_deadline:t1", stamp]]))).toEqual([]);
+    // A ball-in-court acknowledgement of the same task does not hide it.
+    expect(withoutAcknowledged([item], new Map([["task:t1", stamp]]))).toEqual([item]);
+    expect(withoutAcknowledged([item], new Map([["task_deadline:t1", "old"]]))).toEqual([item]);
+  });
+
+  it("counts deadlines in the summary and sorts them after other kinds on the same date", () => {
+    const mk = (kind: NeedsInputItem["kind"], id: string) =>
+      ({ key: `${kind}:${id}`, kind, id, due: "due_soon", dueMs: 1, blocking: false, createdAt: "" }) as NeedsInputItem;
+    const sorted = sortNeedsInput([mk("deadline", "a"), mk("ball", "b")]);
+    expect(sorted.map((i) => i.kind)).toEqual(["ball", "deadline"]);
+    expect(summarizeNeedsInput(sorted).byKind.deadline).toBe(1);
   });
 });
