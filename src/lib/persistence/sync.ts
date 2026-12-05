@@ -1,5 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
+import {
+  AUDIT_CHAIN_DDL,
+  appendAuditRows,
+} from "@/lib/audit/chain";
 import { getDb, type Db, type Exclusive, type Queryable } from "@/lib/persistence/db";
 import { hardwareLimits } from "@/lib/persistence/hardware";
 import { applyOrgRls } from "@/lib/persistence/rls";
@@ -82,7 +86,7 @@ END $$;
 DROP TRIGGER IF EXISTS audit_log_no_update ON audit_log;
 CREATE TRIGGER audit_log_no_update BEFORE UPDATE OR DELETE ON audit_log
   FOR EACH ROW EXECUTE FUNCTION audit_log_append_only();
-CREATE TABLE IF NOT EXISTS collection_generations (
+${AUDIT_CHAIN_DDL}CREATE TABLE IF NOT EXISTS collection_generations (
   key text PRIMARY KEY,
   gen bigint NOT NULL DEFAULT 0
 );
@@ -854,7 +858,6 @@ type SyncState = {
   db: Db | null;
   /** Last DB-confirmed version of each record per collection key. */
   synced: Map<string, Map<string, Synced>>;
-  lastHash: string | null;
   running: Promise<void> | null;
   again: boolean;
   inFlight: number;
@@ -886,7 +889,6 @@ function syncState(): SyncState {
     g[SYNC_KEY] = {
       db: null,
       synced: new Map(),
-      lastHash: null,
       running: null,
       again: false,
       inFlight: 0,
@@ -1383,106 +1385,6 @@ function buildAuditRows(
   return rows;
 }
 
-/** Key-sorted JSON so hashes survive jsonb's key reordering. */
-export function canonicalJson(v: unknown): string {
-  if (v === null || v === undefined) return "null";
-  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(",")}]`;
-  if (typeof v === "object") {
-    const o = v as Row;
-    return `{${Object.keys(o)
-      .filter((k) => o[k] !== undefined)
-      .sort()
-      .map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`)
-      .join(",")}}`;
-  }
-  return JSON.stringify(v);
-}
-
-export function hashAudit(
-  prev: string | null,
-  row: Pick<
-    AuditInsert,
-    | "id"
-    | "occurred_at"
-    | "actor_id"
-    | "action"
-    | "entity_type"
-    | "entity_id"
-    | "before_data"
-    | "after_data"
-  >
-) {
-  const {
-    id,
-    occurred_at,
-    actor_id,
-    action,
-    entity_type,
-    entity_id,
-    before_data,
-    after_data,
-  } = row;
-  return createHash("sha256")
-    .update(
-      `${prev ?? ""}${canonicalJson({ id, occurred_at, actor_id, action, entity_type, entity_id, before_data, after_data })}`
-    )
-    .digest("hex");
-}
-
-const AUDIT_COLS = [
-  "id",
-  "occurred_at",
-  "org_id",
-  "actor_id",
-  "actor_name",
-  "actor_email",
-  "actor_role",
-  "source",
-  "module",
-  "action",
-  "event_key",
-  "entity_type",
-  "entity_id",
-  "entity_label",
-  "project_id",
-  "before_data",
-  "after_data",
-  "changed_fields",
-  "ip",
-  "user_agent",
-  "session_id",
-  "request_id",
-  "metadata",
-  "prev_hash",
-  "hash",
-] as const;
-
-async function insertAudit(
-  tx: Queryable,
-  rows: AuditInsert[],
-  startHash: string | null
-) {
-  let prev = startHash;
-  for (const row of rows) {
-    const hash = hashAudit(prev, row);
-    const full: Record<string, unknown> = { ...row, prev_hash: prev, hash };
-    const vals = AUDIT_COLS.map((c) => {
-      const v = full[c];
-      if (c === "before_data" || c === "after_data")
-        return v == null ? null : JSON.stringify(v);
-      if (c === "changed_fields" || c === "metadata")
-        return JSON.stringify(v ?? (c === "metadata" ? {} : []));
-      return v ?? null;
-    });
-    await tx.query(
-      `INSERT INTO audit_log (${AUDIT_COLS.join(", ")}) VALUES (${AUDIT_COLS.map((_, i) => `$${i + 1}`).join(", ")})`,
-      vals
-    );
-    prev = hash;
-  }
-  return prev;
-}
-
 // ---------------------------------------------------------------- sync loop
 
 function computeOps() {
@@ -1656,13 +1558,13 @@ async function runSync(actor: RequestActor | null) {
   const audit = buildAuditRows(ops, annotations, actor, seeded);
   try {
     let bumped = new Map<string, number>();
-    const lastHash = await db.transaction(async (tx) => {
+    await db.transaction(async (tx) => {
       for (const op of ops) await applyOp(tx, op);
       bumped = await bumpGenerations(tx, ops.map((o) => o.spec.key));
       await markInitialized(tx, seeded);
-      return insertAudit(tx, audit, st.lastHash);
+      // Last: holds the audit chain lock until COMMIT.
+      await appendAuditRows(tx, audit);
     }, { orgId: actor?.org_id });
-    st.lastHash = lastHash;
     noteOwnWrite(bumped);
     for (const op of ops) {
       markSynced(op);
@@ -1754,8 +1656,8 @@ async function runSync(actor: RequestActor | null) {
       const keep = audit.filter(
         (r) => r.source !== "change" || writtenIds.has(r.entity_id ?? "")
       );
-      st.lastHash = await db.transaction(
-        (tx) => insertAudit(tx, keep, st.lastHash),
+      await db.transaction(
+        (tx) => appendAuditRows(tx, keep),
         { orgId: actor?.org_id }
       );
     } catch (auditErr) {
@@ -2165,7 +2067,7 @@ export async function bootPersistence(opts?: {
       if (!g.snapshot.has(key)) g.snapshot.set(key, []);
     }
     // Classify first-empty vs live before any further await so a concurrent
-    // layout/ensureDemoSeed cannot insert CHAG-01 while lastHash loads.
+    // layout/ensureDemoSeed cannot insert CHAG-01 meanwhile.
     const seedMode = lockDemoSeedMode();
     rehydrateContainersFromSnapshot();
     g.hydrationPending = false;
@@ -2193,12 +2095,6 @@ export async function bootPersistence(opts?: {
         map.set(id, { json: JSON.stringify(shaped), pos: 0 });
       }
     }
-    st.lastHash =
-      (
-        await db.query<{ hash: string }>(
-          "SELECT hash FROM audit_log ORDER BY seq DESC LIMIT 1"
-        )
-      ).rows[0]?.hash ?? null;
     st.db = db;
     g.kick = () => {
       // Mark dirty only. Persist ticks must not flush+NOTIFY; the user save

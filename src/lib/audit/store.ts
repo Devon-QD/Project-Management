@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 
+import { canonicalJson } from "@/lib/audit/chain";
 import { enqueueAudit, isPersistenceActive } from "@/lib/persistence/state";
 
 export type AuthEventRecord = {
@@ -77,22 +78,22 @@ export function appendAuthEvent(
   input: Omit<AuthEventRecord, "id" | "occurred_at" | "prev_hash" | "hash">
 ): AuthEventRecord {
   const prev = authEvents.at(-1)?.hash ?? null;
-  const occurred_at = new Date().toISOString();
-  const id = randomUUID();
-  const hash = chainHash(prev, JSON.stringify({ ...input, id, occurred_at }));
-  const row: AuthEventRecord = {
+  const fields = {
     ...input,
     session_id: input.session_id ?? null,
-    id,
-    occurred_at,
+    id: randomUUID(),
+    occurred_at: new Date().toISOString(),
+  };
+  const row: AuthEventRecord = {
+    ...fields,
     prev_hash: prev,
-    hash,
+    hash: chainHash(prev, canonicalJson(fields)),
   };
   authEvents.push(row);
   if (isPersistenceActive()) {
     if (authEvents.length > AUTH_CACHE_MAX) authEvents.shift();
     enqueueAudit({
-      occurred_at,
+      occurred_at: row.occurred_at,
       org_id: row.org_id,
       actor_id: row.user_id,
       actor_name: null,
@@ -134,19 +135,19 @@ export function appendAuditLog(
   const prev =
     [...auditLogs].reverse().find((r) => r.org_id === input.org_id)?.hash ??
     null;
-  const occurred_at = new Date().toISOString();
-  const id = randomUUID();
-  const hash = chainHash(prev, JSON.stringify({ ...input, id, occurred_at }));
-  const row: AuditLogRecord = {
+  const fields = {
     ...input,
-    id,
-    occurred_at,
+    id: randomUUID(),
+    occurred_at: new Date().toISOString(),
+  };
+  const row: AuditLogRecord = {
+    ...fields,
     prev_hash: prev,
-    hash,
+    hash: chainHash(prev, canonicalJson(fields)),
   };
   if (isPersistenceActive()) {
     enqueueAudit({
-      occurred_at,
+      occurred_at: row.occurred_at,
       org_id: row.org_id,
       actor_id: row.actor_id,
       actor_name: row.actor_name,
@@ -220,15 +221,20 @@ export function listAuditLogs(
     .reverse();
 }
 
+/** Memory-mode chain check: every link and every row's hash. */
 export function verifyAuditChain(orgId: string): {
   ok: boolean;
   checked: number;
+  broken_at?: string;
 } {
   const rows = auditLogs.filter((r) => r.org_id === orgId);
   let prev: string | null = null;
   for (const row of rows) {
-    if (row.prev_hash !== prev) return { ok: false, checked: rows.length };
-    prev = row.hash;
+    const { prev_hash, hash, ...fields } = row;
+    if (prev_hash !== prev || chainHash(prev_hash, canonicalJson(fields)) !== hash) {
+      return { ok: false, checked: rows.length, broken_at: row.id };
+    }
+    prev = hash;
   }
   return { ok: true, checked: rows.length };
 }

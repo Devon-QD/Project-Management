@@ -1,9 +1,14 @@
+import {
+  AuditChainVerifier,
+  verifyAuditChainDb,
+  type AuditChainReport,
+} from "@/lib/audit/chain";
 import { _memoryAuditRows, listAuthEvents } from "@/lib/audit/store";
 import {
   attachSessionDisplay,
   type SessionLookup,
 } from "@/lib/audit/session-display";
-import { hashAudit, persistenceDb } from "@/lib/persistence/sync";
+import { persistenceDb } from "@/lib/persistence/sync";
 
 export { attachSessionDisplay } from "@/lib/audit/session-display";
 
@@ -251,43 +256,13 @@ export async function auditFacets(): Promise<AuditFacets> {
   };
 }
 
-/** Recomputes the SHA-256 chain over audit_log in seq order. */
-export async function verifyAuditLogChain(): Promise<{
-  ok: boolean;
-  checked: number;
-}> {
+/**
+ * Recomputes the SHA-256 chain over audit_log in seq order and explains each
+ * break it finds (documented purges, stale-head forks) — see audit/chain.ts.
+ * Memory mode has no audit_log table: an empty, intact report.
+ */
+export async function verifyAuditLogChain(): Promise<AuditChainReport> {
   const db = persistenceDb();
-  if (!db) return { ok: true, checked: 0 };
-  const rows = (
-    await db.query<AuditEntry>(
-      "SELECT id, occurred_at, actor_id, action, entity_type, entity_id, before_data, after_data, prev_hash, hash FROM audit_log ORDER BY seq"
-    )
-  ).rows;
-  let prev: string | null = null;
-  for (const r of rows) {
-    if (r.prev_hash !== prev) return { ok: false, checked: rows.length };
-    const {
-      id,
-      occurred_at,
-      actor_id,
-      action,
-      entity_type,
-      entity_id,
-      before_data,
-      after_data,
-    } = r;
-    const expect = hashAudit(prev, {
-      id,
-      occurred_at,
-      actor_id,
-      action,
-      entity_type,
-      entity_id,
-      before_data,
-      after_data,
-    });
-    if (expect !== r.hash) return { ok: false, checked: rows.length };
-    prev = r.hash;
-  }
-  return { ok: true, checked: rows.length };
+  if (!db) return new AuditChainVerifier().report();
+  return verifyAuditChainDb(db);
 }
