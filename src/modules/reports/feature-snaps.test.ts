@@ -1,0 +1,215 @@
+import { randomUUID } from "node:crypto";
+
+import { describe, expect, it } from "vitest";
+
+import { DEMO_ORG_ID } from "@/lib/permissions";
+import { createCostCode } from "@/modules/budget/store";
+import { addTimesheetEntry, setTimesheetStatus } from "@/modules/field/timesheets";
+import { createMeetingNote } from "@/modules/notes/store";
+import { createProjectFromWizard } from "@/modules/projects/store";
+import { buildProjectReport } from "@/modules/reports/build";
+import { csvTablesFor, includedBlocks } from "@/modules/reports/coverage";
+import { reportTableCsv } from "@/modules/reports/csv";
+import { generateNarrative } from "@/modules/reports/narrative";
+import { addAssignment, addResource } from "@/modules/schedule/import/store";
+import { addStatusUpdate, createTask, updateTask } from "@/modules/tasks/store";
+
+// Monday to Sunday; the status date is the Wednesday after.
+const period = { from: "2026-11-16", to: "2026-11-22" };
+const now = new Date("2026-11-25T12:00:00Z");
+const actor = { id: "u-rpt", name: "Report Tester" };
+
+function project(code: string) {
+  return createProjectFromWizard({
+    org_id: DEMO_ORG_ID,
+    code,
+    name: code,
+    creator: actor,
+  }).project;
+}
+
+function report(projectId: string) {
+  return buildProjectReport({ projectId, period, generatedBy: "Tester", now });
+}
+
+describe("report: features since 1.5", () => {
+  it("lists deadlines that are late, coming up, or met or missed in the period (1.15)", () => {
+    const p = project("RPT-DL");
+    const base = { org_id: DEMO_ORG_ID, project_id: p.id };
+    createTask({ ...base, title: "Late slab", start_date: "2026-11-16", end_date: "2026-11-27", deadline: "2026-11-24" });
+    createTask({ ...base, title: "Upcoming walls", start_date: "2026-11-23", end_date: "2026-12-01", deadline: "2026-12-04" });
+    createTask({
+      ...base,
+      title: "Missed footings",
+      start_date: "2026-11-10",
+      end_date: "2026-11-18",
+      actual_finish: "2026-11-18",
+      status: "done",
+      deadline: "2026-11-17",
+    });
+    createTask({ ...base, title: "Far roof", start_date: "2027-01-04", end_date: "2027-02-01", deadline: "2027-03-01" });
+    createTask({ ...base, title: "No deadline", start_date: "2026-11-16", end_date: "2026-11-20" });
+
+    const d = report(p.id);
+    const byTitle = new Map((d.schedule.deadlines ?? []).map((x) => [x.title, x]));
+    expect([...byTitle.keys()]).toEqual(["Late slab", "Missed footings", "Upcoming walls"]);
+    expect(byTitle.get("Late slab")).toMatchObject({ state: "late", deadline: "2026-11-24", source: "task" });
+    expect(byTitle.get("Late slab")!.text).toMatch(/after its deadline/);
+    expect(byTitle.get("Missed footings")).toMatchObject({ state: "missed", finish: "2026-11-18" });
+    expect(byTitle.get("Upcoming walls")!.state).toBe("early");
+
+    expect(includedBlocks(d)).toContain("schedule");
+    expect(csvTablesFor(d).map((t) => t.key)).toContain("deadlines");
+    const csv = reportTableCsv(d, "deadlines");
+    expect(csv).toMatch(/"Late slab"/);
+    expect(csv).toMatch(/"Missed"/);
+    expect(generateNarrative(d)).toMatch(/1 task late against its deadline \(Late slab\)/);
+  });
+
+  it("counts an open task whose deadline has passed as late", () => {
+    const p = project("RPT-DL2");
+    createTask({
+      org_id: DEMO_ORG_ID,
+      project_id: p.id,
+      title: "Stalled",
+      start_date: "2026-11-09",
+      end_date: "2026-11-13",
+      deadline: "2026-11-19",
+    });
+    const [row] = report(p.id).schedule.deadlines ?? [];
+    expect(row).toMatchObject({ title: "Stalled", state: "late" });
+    expect(row!.text).toMatch(/deadline passed/);
+  });
+
+  it("says why each at-risk task is flagged (1.11 status pulses)", () => {
+    const p = project("RPT-RISK");
+    const base = { org_id: DEMO_ORG_ID, project_id: p.id, start_date: "2026-11-16", end_date: "2026-11-30" };
+    const blocked = createTask({ ...base, title: "Steel erection" });
+    const late = createTask({ ...base, title: "Glazing" });
+    addStatusUpdate({ task: blocked, pulse: "blocked", summary: "Waiting on steel delivery", author: actor });
+    updateTask(blocked.id, { at_risk: true });
+    updateTask(late.id, { at_risk: true });
+
+    const atRisk = report(p.id).schedule.atRisk ?? [];
+    expect(atRisk.find((t) => t.title === "Steel erection")?.risk).toMatchObject({
+      label: "Blocked",
+      note: "Waiting on steel delivery",
+      by: "Report Tester",
+    });
+    expect(atRisk.find((t) => t.title === "Glazing")?.risk).toMatchObject({ label: "Late delivery", note: null });
+  });
+
+  it("shows planned against actual hours, and schedule cost by cost code (1.16, 1.7)", () => {
+    const p = project("RPT-HRS");
+    const code = createCostCode({ org_id: DEMO_ORG_ID, code: "RPT-03", name: "Concrete" });
+    const resourceId = randomUUID();
+    addResource({
+      id: resourceId,
+      org_id: DEMO_ORG_ID,
+      project_id: p.id,
+      msp_uid: null,
+      name: "Crane crew",
+      type: "work",
+      user_id: null,
+      calendar_id: null,
+      max_units: 1,
+      standard_rate: 100,
+      cost_code_id: code.id,
+    });
+    const task = createTask({
+      org_id: DEMO_ORG_ID,
+      project_id: p.id,
+      title: "Lift precast",
+      start_date: "2026-11-16",
+      end_date: "2026-11-20",
+    });
+    addAssignment({
+      id: randomUUID(),
+      org_id: DEMO_ORG_ID,
+      project_id: p.id,
+      task_id: task.id,
+      resource_id: resourceId,
+      units: 1,
+      work_hours: 40,
+    });
+    const sheet = { org_id: DEMO_ORG_ID, project_id: p.id, created_by: actor.name, created_by_id: actor.id };
+    const booked = { kind: "labour" as const, trade: "Crane", task_id: task.id, overtime_hours: 0, rate: null, notes: "" };
+    const mine = addTimesheetEntry({ ...sheet, ...booked, work_date: "2026-11-17", name: "Crane crew", hours: 6 });
+    const other = addTimesheetEntry({ ...sheet, ...booked, work_date: "2026-11-18", name: "Day labourer", hours: 2 });
+    const draft = addTimesheetEntry({ ...sheet, ...booked, work_date: "2026-11-19", name: "Crane crew", hours: 5 });
+    setTimesheetStatus([mine.id, other.id], "approved", actor.name);
+    expect(draft.status).toBe("draft");
+
+    const d = report(p.id);
+    const hours = d.schedule.hours!;
+    expect(hours.rows).toEqual([
+      { resourceName: "Crane crew", plannedHours: 40, actualHours: 6, plannedCost: 4000, overDays: 0 },
+    ]);
+    expect(hours.unmatchedActualHours).toBe(2);
+    expect(reportTableCsv(d, "hours")).toMatch(/"Crane crew","40","6","-34","4000","0"/);
+    expect(reportTableCsv(d, "hours")).toMatch(/"Booked under other names","","2"/);
+
+    expect(d.cost.scheduleCost).toMatchObject({ total: 4000, noBudgetLine: 4000, uncoded: 0 });
+    expect(d.cost.scheduleCost!.byCostCodeId[code.id]).toBe(4000);
+    expect(includedBlocks(d)).toContain("cost");
+  });
+
+  it("lists checklist lines from meeting notes as action items (1.14)", () => {
+    const p = project("RPT-NOTES");
+    const done = createTask({
+      org_id: DEMO_ORG_ID,
+      project_id: p.id,
+      title: "Order rebar",
+      start_date: "2026-11-16",
+      end_date: "2026-11-17",
+      status: "done",
+      actual_finish: "2026-11-17",
+    });
+    createMeetingNote({
+      org_id: DEMO_ORG_ID,
+      project_id: p.id,
+      title: "Site meeting 18 Nov",
+      meeting_date: "2026-11-18",
+      actor,
+      body: [
+        "## Actions",
+        "- [ ] Book the crane @[Sam Lee](u-sam) by Friday",
+        "- [x] Confirm pour date",
+        `- [ ] Order rebar [task](/projects/${p.id}/tasks?task=${done.id})`,
+        "```",
+        "- [ ] not an action (code block)",
+        "```",
+      ].join("\n"),
+    });
+    createMeetingNote({
+      org_id: DEMO_ORG_ID,
+      project_id: p.id,
+      title: "Kick-off",
+      meeting_date: "2026-10-01",
+      actor,
+      body: "- [x] Closed long ago\n- [ ] Still open from kick-off",
+    });
+
+    const d = report(p.id);
+    const notes = d.actionItems.filter((a) => a.source === "note");
+    expect(notes.map((a) => [a.item, a.open, a.task])).toEqual([
+      ["Book the crane @Sam Lee by Friday", true, null],
+      ["Still open from kick-off", true, null],
+      ["Confirm pour date", false, null],
+      ["Order rebar", false, "Order rebar"],
+    ]);
+    expect(includedBlocks(d)).toContain("risks");
+    expect(reportTableCsv(d, "risks")).toBeTypeOf("string");
+  });
+
+  it("leaves the new parts out of a project that has none of them", () => {
+    const p = project("RPT-NONE");
+    createTask({ org_id: DEMO_ORG_ID, project_id: p.id, title: "Plain", start_date: "2026-11-16", end_date: "2026-11-20" });
+    const d = report(p.id);
+    expect(d.schedule.deadlines).toBeUndefined();
+    expect(d.schedule.hours).toBeNull();
+    expect(d.cost.scheduleCost).toBeNull();
+    expect(d.actionItems).toEqual([]);
+    expect(csvTablesFor(d).map((t) => t.key)).not.toContain("deadlines");
+  });
+});

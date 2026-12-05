@@ -82,6 +82,14 @@ import {
   overlayForScenario,
 } from "@/modules/schedule/scenario-store";
 import { buildProjectInsights } from "@/modules/insights/build";
+import {
+  deadlineSnaps,
+  hoursInPeriod,
+  latestPulses,
+  noteActionItems,
+  riskOf,
+  scheduleCostSnap,
+} from "@/modules/reports/feature-snaps";
 import { isAtRisk } from "@/modules/tasks/at-risk";
 import { varianceDays } from "@/modules/tasks/overdue";
 import {
@@ -386,10 +394,11 @@ export function buildProjectReport(input: {
   const tasks = listTasks(pid);
   const leaves = scheduleLeaves(tasks);
   const baseline = latestBaseline(pid);
+  const contractDeadlines = contractDeadlineDates(tasks);
   const critical = criticalTaskIds(
     tasks,
     (t) => taskWorkCalendar(t.project_id, t.calendar_id),
-    contractDeadlineDates(tasks)
+    contractDeadlines
   );
   const sv = scheduleVariance(tasks, { asOf, baseline: baseline?.dates });
   const overdue = overdueTasks(tasks, asOf);
@@ -845,7 +854,7 @@ export function buildProjectReport(input: {
   const rank = { high: 0, medium: 1, low: 2 } as const;
   risks.sort((a, b) => rank[a.severity] - rank[b.severity]);
 
-  const actionItems = listMeetings(pid)
+  const meetingItems: ProjectReportData["actionItems"] = listMeetings(pid)
     .filter((m) => m.action_item)
     .map((m) => {
       const task = m.action_task_id ? getTask(m.action_task_id) : null;
@@ -860,8 +869,10 @@ export function buildProjectReport(input: {
             task.status !== "na" &&
             task.status !== "cancelled"
           : true,
+        source: "meeting" as const,
       };
-    })
+    });
+  const actionItems = [...meetingItems, ...noteActionItems(pid, { from, to })]
     .sort(
       (a, b) => Number(b.open) - Number(a.open) || b.date.localeCompare(a.date)
     );
@@ -933,7 +944,13 @@ export function buildProjectReport(input: {
       },
       milestones,
       overdue: overdue.map((t) => snap(t, asOfDay, critical)),
-      atRisk: atRisk.map((t) => snap(t, asOfDay, critical)),
+      atRisk: (() => {
+        const pulses = latestPulses(pid);
+        return atRisk.map((t) => ({
+          ...snap(t, asOfDay, critical),
+          risk: riskOf(t, pulses.get(t.id) ?? null),
+        }));
+      })(),
       critical: leaves
         .filter((t) => critical.has(t.id))
         .sort((a, b) => (a.start_date ?? "").localeCompare(b.start_date ?? ""))
@@ -967,6 +984,17 @@ export function buildProjectReport(input: {
         if (!count) return null;
         return { name: draft.name, count };
       })(),
+      deadlines: (() => {
+        const list = deadlineSnaps({
+          rows,
+          contractDeadlines,
+          critical,
+          period: { from, to },
+          asOf,
+        });
+        return list.length ? list : undefined;
+      })(),
+      hours: hoursInPeriod({ projectId: pid, tasks, period: { from, to }, asOf }),
     },
     cost: {
       lines: ledger.lines,
@@ -976,6 +1004,7 @@ export function buildProjectReport(input: {
       pvCurve,
       periodSpend,
       cashFlow: projectCashFlow(pid, asOf),
+      scheduleCost: scheduleCostSnap(pid, tasks, ledger.lines),
       changeOrders: cos.map((c) => {
         const cc = c.cost_code_id ? getCostCode(c.cost_code_id) : null;
         return {

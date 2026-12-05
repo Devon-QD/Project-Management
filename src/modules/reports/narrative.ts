@@ -49,6 +49,16 @@ export function generateNarrative(d: ProjectReportData): string {
           .map((t) => t.title)
           .join(", ")}${d.schedule.atRisk.length > 3 ? ", …" : ""})`
       );
+    const lateDeadlines = (d.schedule.deadlines ?? []).filter((x) => x.state === "late");
+    if (lateDeadlines.length)
+      sched.push(
+        `${plural(lateDeadlines.length, "task")} late against ${
+          lateDeadlines.length === 1 ? "its deadline" : "their deadlines"
+        } (${lateDeadlines
+          .slice(0, 3)
+          .map((x) => x.title)
+          .join(", ")}${lateDeadlines.length > 3 ? ", …" : ""})`
+      );
     if (d.schedule.critical.length)
       sched.push(
         `the critical path runs through ${d.schedule.critical

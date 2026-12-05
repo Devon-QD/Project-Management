@@ -208,10 +208,13 @@ function TaskTable({
   rows,
   empty,
   lateCol,
+  whyCol,
 }: {
   rows: TaskSnap[];
   empty: string;
   lateCol?: boolean;
+  /** At-risk reason: the latest status pulse, or a late delivery. */
+  whyCol?: boolean;
 }) {
   if (!rows.length) return <p className="rpt-empty">{empty}</p>;
   return (
@@ -225,6 +228,7 @@ function TaskTable({
           <th>Status</th>
           <th className="rpt-w-progress">Progress</th>
           {lateCol ? <th className="rpt-num">Days late</th> : null}
+          {whyCol ? <th>Why</th> : null}
           <th className="rpt-num">Var. vs baseline</th>
         </tr>
       </thead>
@@ -262,6 +266,25 @@ function TaskTable({
               ) : null}
             </td>
             {lateCol ? <td className="rpt-num">{t.daysLate ?? "—"}</td> : null}
+            {whyCol ? (
+              <td>
+                {t.risk ? (
+                  <>
+                    <b>{t.risk.label}</b>
+                    {t.risk.note ? `: ${t.risk.note}` : null}
+                    {t.risk.by || t.risk.on ? (
+                      <div className="rpt-fine">
+                        {[t.risk.by, t.risk.on ? formatIsoDate(t.risk.on) : null]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </div>
+                    ) : null}
+                  </>
+                ) : (
+                  "—"
+                )}
+              </td>
+            ) : null}
             <td
               className={
                 t.varianceDays && t.varianceDays > 0
@@ -956,9 +979,59 @@ export function ReportDocument({
             <div className="rpt-block" data-testid="report-at-risk">
               <h3 className="rpt-h3">At-risk tasks</h3>
               <p className="rpt-fine">
-                Late delivery. Dates and percent complete are unchanged.
+                Flagged by a status pulse (At risk or Blocked) or a late
+                delivery. Dates and percent complete are unchanged.
               </p>
-              <TaskTable rows={d.schedule.atRisk} empty="No at-risk tasks." />
+              <TaskTable
+                rows={d.schedule.atRisk}
+                empty="No at-risk tasks."
+                whyCol={d.schedule.atRisk.some((t) => t.risk !== undefined)}
+              />
+            </div>
+          ) : null}
+          {d.schedule.deadlines?.length ? (
+            <div className="rpt-block" data-testid="report-deadlines">
+              <h3 className="rpt-h3">Deadlines {csv("deadlines")}</h3>
+              <p className="rpt-fine">
+                Tasks finishing after their deadline, deadlines in the next
+                three weeks, and deadlines met or missed in the period. A
+                deadline never moves a task; working days follow each task&apos;s
+                calendar.
+              </p>
+              <table className="rpt-table">
+                <thead>
+                  <tr>
+                    <th>WBS</th>
+                    <th>Task</th>
+                    <th>Deadline</th>
+                    <th>Finish</th>
+                    <th>How it stands</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {d.schedule.deadlines.map((x, i) => (
+                    <tr key={i}>
+                      <td className="tabular-nums">{x.wbs || "—"}</td>
+                      <td>
+                        {x.title}
+                        {x.critical ? (
+                          <span className="rpt-tag rpt-tag--critical">Critical</span>
+                        ) : null}
+                      </td>
+                      <td>
+                        {formatIsoDate(x.deadline)}
+                        {x.source === "contract" ? (
+                          <div className="rpt-fine">from contract</div>
+                        ) : null}
+                      </td>
+                      <td>{formatIsoDate(x.finish)}</td>
+                      <td className={x.state === "late" || x.state === "missed" ? "rpt-neg" : undefined}>
+                        {x.text}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           ) : null}
           {d.schedule.lookahead.length ? (
@@ -1079,6 +1152,64 @@ export function ReportDocument({
                 task{d.schedule.whatIf.count === 1 ? "" : "s"}. Stored dates are
                 unchanged until Promote.
               </p>
+            </div>
+          ) : null}
+          {d.schedule.hours ? (
+            <div className="rpt-block" data-testid="report-hours">
+              <h3 className="rpt-h3">Hours this period {csv("hours")}</h3>
+              <p className="rpt-fine">
+                Planned hours by day ({formatIsoDate(d.schedule.hours.from)} to{" "}
+                {formatIsoDate(d.schedule.hours.to)}), with work contours and
+                hours typed in the usage grid, against approved timesheet hours
+                booked before {formatIsoDate(d.schedule.hours.statusDate)}.
+              </p>
+              <table className="rpt-table">
+                <thead>
+                  <tr>
+                    <th>Resource</th>
+                    <th className="rpt-num">Planned h</th>
+                    <th className="rpt-num">Actual h</th>
+                    <th className="rpt-num">Difference</th>
+                    <th className="rpt-num">Planned cost</th>
+                    <th className="rpt-num">Over-allocated days</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {d.schedule.hours.rows.map((r, i) => {
+                    const diff = Math.round((r.actualHours - r.plannedHours) * 10) / 10;
+                    return (
+                      <tr key={`${r.resourceName}-${i}`}>
+                        <td>{r.resourceName}</td>
+                        <td className="rpt-num">{r.plannedHours}</td>
+                        <td className="rpt-num">{r.actualHours}</td>
+                        <td className={`rpt-num ${diff > 0 ? "rpt-neg" : ""}`}>
+                          {diff > 0 ? `+${diff}` : diff}
+                        </td>
+                        <td className="rpt-num">{formatMoney(r.plannedCost)}</td>
+                        <td className={`rpt-num ${r.overDays > 0 ? "rpt-neg" : ""}`}>
+                          {r.overDays || "—"}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  <tr className="rpt-total">
+                    <td>Total</td>
+                    <td className="rpt-num">{d.schedule.hours.plannedHours}</td>
+                    <td className="rpt-num">{d.schedule.hours.actualHours}</td>
+                    <td className="rpt-num">
+                      {Math.round((d.schedule.hours.actualHours - d.schedule.hours.plannedHours) * 10) / 10}
+                    </td>
+                    <td className="rpt-num">{formatMoney(d.schedule.hours.plannedCost)}</td>
+                    <td className="rpt-num" />
+                  </tr>
+                </tbody>
+              </table>
+              {d.schedule.hours.unmatchedActualHours > 0 ? (
+                <p className="rpt-fine">
+                  {d.schedule.hours.unmatchedActualHours} more approved hours were
+                  booked to tasks under names that match no resource.
+                </p>
+              ) : null}
             </div>
           ) : null}
           {d.schedule.overallocation?.length ? (
@@ -1215,6 +1346,9 @@ export function ReportDocument({
                     <th className="rpt-num">Actual</th>
                     <th className="rpt-num">Forecast</th>
                     <th className="rpt-num">Available</th>
+                    {d.cost.scheduleCost ? (
+                      <th className="rpt-num">Schedule cost</th>
+                    ) : null}
                   </tr>
                 </thead>
                 <tbody>
@@ -1242,6 +1376,17 @@ export function ReportDocument({
                       >
                         {formatMoney(l.available)}
                       </td>
+                      {d.cost.scheduleCost ? (
+                        <td
+                          className={`rpt-num ${
+                            (d.cost.scheduleCost.byCostCodeId[l.cost_code_id] ?? 0) > l.revised
+                              ? "rpt-neg"
+                              : ""
+                          }`}
+                        >
+                          {formatMoney(d.cost.scheduleCost.byCostCodeId[l.cost_code_id] ?? 0)}
+                        </td>
+                      ) : null}
                     </tr>
                   ))}
                   <tr className="rpt-total">
@@ -1266,9 +1411,34 @@ export function ReportDocument({
                         d.cost.totals.revised - d.cost.totals.committed
                       )}
                     </td>
+                    {d.cost.scheduleCost ? (
+                      <td
+                        className={`rpt-num ${
+                          d.cost.scheduleCost.total > d.cost.totals.revised
+                            ? "rpt-neg"
+                            : ""
+                        }`}
+                      >
+                        {formatMoney(d.cost.scheduleCost.total)}
+                      </td>
+                    ) : null}
                   </tr>
                 </tbody>
               </table>
+            ) : null}
+            {d.cost.scheduleCost ? (
+              <p className="rpt-fine" data-testid="report-schedule-cost">
+                Schedule cost is what the schedule&apos;s resources cost on each
+                code (hours × the rate in force each day, materials and cost per
+                use): {formatMoney(d.cost.scheduleCost.total)} in all
+                {d.cost.scheduleCost.noBudgetLine > 0
+                  ? `, of which ${formatMoney(d.cost.scheduleCost.noBudgetLine)} is on codes with no budget line`
+                  : ""}
+                {d.cost.scheduleCost.uncoded > 0
+                  ? `${d.cost.scheduleCost.noBudgetLine > 0 ? " and" : ", of which"} ${formatMoney(d.cost.scheduleCost.uncoded)} has no cost code`
+                  : ""}
+                .
+              </p>
             ) : null}
           </div>
           <div className="rpt-block">
@@ -1283,7 +1453,13 @@ export function ReportDocument({
           </div>
           {d.cost.cashFlow?.length ? (
             <div className="rpt-block">
-              <h3 className="rpt-h3">Cash-flow (budget + PO dates)</h3>
+              <h3 className="rpt-h3">
+                Cash-flow (budget + PO dates
+                {d.cost.cashFlow.some((p) => (p.scheduled ?? 0) > 0)
+                  ? " + schedule cost"
+                  : ""}
+                )
+              </h3>
               <CashFlowChart points={d.cost.cashFlow} className="rpt-chart rpt-chart--animate" />
             </div>
           ) : null}
@@ -1737,7 +1913,9 @@ export function ReportDocument({
                       <td>{a.item}</td>
                       <td>
                         {a.meeting}{" "}
-                        <span className="rpt-fine">{formatDate(a.date)}</span>
+                        <span className="rpt-fine">
+                          {a.source === "note" ? `notes · ${formatIsoDate(a.date)}` : formatDate(a.date)}
+                        </span>
                       </td>
                       <td>
                         {a.task

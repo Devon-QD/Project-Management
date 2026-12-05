@@ -215,6 +215,17 @@ export type ProjectReportData = {
     finishBand?: FinishBandSnap | null;
     /** Active what-if overlay. Absent when none. Stored dates unchanged. */
     whatIf?: { name: string; count: number } | null;
+    /**
+     * Task deadlines (1.15): finishing after the deadline, due in the next
+     * three weeks, or met / missed in the period. Absent on older runs.
+     */
+    deadlines?: DeadlineSnap[];
+    /**
+     * Hours by day (1.16) for the report period: planned hours from the
+     * usage grid's spread and approved timesheet hours, per work resource.
+     * Absent when no resource has hours in the period, and on older runs.
+     */
+    hours?: HoursInPeriodSnap | null;
   };
   cost: {
     lines: LedgerLine[];
@@ -246,6 +257,18 @@ export type ProjectReportData = {
       /** Cost-loaded schedule (1.7.0+). */
       scheduled?: number;
     }[];
+    /**
+     * What the schedule's resources cost (1.7), per cost code id. Absent when
+     * the schedule carries no cost, and on older runs.
+     */
+    scheduleCost?: {
+      total: number;
+      byCostCodeId: Record<string, number>;
+      /** On cost codes that have no budget line. */
+      noBudgetLine: number;
+      /** On tasks and resources with no cost code. */
+      uncoded: number;
+    } | null;
     evm: {
       bac: number;
       pv: number;
@@ -376,6 +399,8 @@ export type ProjectReportData = {
     task: string | null;
     taskStatus: string | null;
     open: boolean;
+    /** "note": a checklist line in meeting notes (1.14). Older runs: meetings only. */
+    source?: "meeting" | "note";
   }[];
 };
 
@@ -411,6 +436,57 @@ export type TaskSnap = {
   critical?: boolean;
   /** Live task.at_risk; legacy runs lack it. */
   atRisk?: boolean;
+  /**
+   * Why an at-risk task is flagged (1.11): the latest status pulse when it
+   * agrees with the flag, else a late delivery. Older runs lack it.
+   */
+  risk?: {
+    /** "Blocked", "At risk" or "Late delivery". */
+    label: string;
+    note: string | null;
+    by: string | null;
+    /** YYYY-MM-DD. */
+    on: string | null;
+  } | null;
+};
+
+/** A task's deadline and how its finish sits against it (1.15). */
+export type DeadlineSnap = {
+  title: string;
+  wbs?: string | null;
+  /** YYYY-MM-DD. */
+  deadline: string;
+  source: "task" | "contract";
+  /** Planned finish, or the actual finish once done. */
+  finish: string | null;
+  state: "early" | "on" | "late" | "met" | "missed";
+  /** Working days between finish and deadline (never negative). */
+  days: number;
+  /** "Finishes 3 working days after its deadline". */
+  text: string;
+  critical?: boolean;
+};
+
+/** Planned against actual hours for the report period (1.16). */
+export type HoursInPeriodSnap = {
+  from: string;
+  to: string;
+  /** Actual hours count only up to the day before this (the status date). */
+  statusDate: string;
+  rows: {
+    resourceName: string;
+    plannedHours: number;
+    /** Approved timesheet hours matched to this resource by name. */
+    actualHours: number;
+    plannedCost: number;
+    /** Days in the period where the resource is over-allocated. */
+    overDays: number;
+  }[];
+  plannedHours: number;
+  actualHours: number;
+  /** Approved hours booked to tasks under a name no resource has. */
+  unmatchedActualHours: number;
+  plannedCost: number;
 };
 
 /** Assignee load vs capacity for the report period (live workload SoT). */

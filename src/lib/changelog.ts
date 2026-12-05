@@ -15,6 +15,20 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.17.0",
+    date: "2026-12-05",
+    title: "Reports catch up with the new features",
+    highlights: [
+      "Generated reports now include a Deadlines table: tasks planned to finish after their deadline, deadlines in the next three weeks, and deadlines met or missed in the period, in working days on each task's calendar. Contract deadlines are marked \"from contract\". The written assessment names tasks that are late against their deadline.",
+      "At-risk tasks in a report say why: the latest status pulse (At risk or Blocked) with its note, who posted it and when, or a late delivery.",
+      "New Hours this period table: each resource's planned hours by day (work contours and hours typed in the usage grid included) next to the approved timesheet hours, with planned cost and over-allocated days.",
+      "Cost: the budget table has a Schedule cost column, as on the Budget page, and says how much schedule cost sits on codes with no budget line or no code. The cash flow chart's scheduled cost line is named in its title.",
+      "Action items written as checklist lines in meeting notes (\"- [ ] Book the crane\") are listed with the meeting action items, with the task each one became and whether it is still open.",
+      "Deadlines and Hours this period can be downloaded as CSV, and the budget CSV includes schedule cost.",
+      "Reports saved before this version open as they were.",
+    ],
+  },
+  {
     version: "1.16.0",
     date: "2026-12-05",
     title: "Hours by day: usage grids and work contours",

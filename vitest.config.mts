@@ -12,6 +12,14 @@ export default defineConfig({
       "tests/**/*.{test,spec}.{ts,tsx}",
     ],
   },
+  // tsconfig keeps JSX for Next.js ("preserve"); tests compile it so a
+  // component can be rendered to HTML (report-document.test.tsx).
+  oxc: {
+    jsx: { runtime: "automatic" },
+  },
+  // Stylesheets a component imports are not needed in tests: skip the
+  // app's Tailwind PostCSS setup.
+  css: { postcss: {} },
   resolve: {
     alias: {
       "@": path.resolve(root, "./src"),

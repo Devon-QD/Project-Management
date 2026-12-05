@@ -27,7 +27,7 @@ import {
   type DayHours,
 } from "@/lib/schedule/timephased";
 import { buildGanttRows, type GanttZoom } from "@/modules/schedule/gantt-model";
-import type { UsageData } from "@/modules/schedule/usage-actions";
+import type { UsageData } from "@/modules/schedule/usage-data";
 import type { Task } from "@/modules/tasks/store";
 
 export type UsageMode = "task" | "resource";
