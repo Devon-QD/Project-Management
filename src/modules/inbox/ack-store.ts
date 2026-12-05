@@ -1,3 +1,4 @@
+import { queueTalk } from "@/lib/live/talk";
 import { persistentArray, touch } from "@/lib/persistence/state";
 
 /**
@@ -24,6 +25,20 @@ export type InboxAck = {
 
 function acks() {
   return persistentArray<InboxAck>("inbox_acks", () => []);
+}
+
+/** Their other tabs and devices drop the item too (1.20.0). */
+function announce(ack: InboxAck) {
+  queueTalk({
+    kind: "inbox",
+    scope: "personal",
+    orgId: ack.org_id,
+    projectId: null,
+    taskId: null,
+    entityId: null,
+    actorId: ack.user_id,
+    userIds: [ack.user_id],
+  });
 }
 
 export function ackKey(itemType: string, itemId: string) {
@@ -61,6 +76,7 @@ export function upsertInboxAck(input: {
     existing.stamp = input.stamp;
     existing.acknowledged_at = at;
     touch("inbox_acks");
+    announce(existing);
     return { ack: existing, changed: true };
   }
   const ack: InboxAck = {
@@ -74,5 +90,6 @@ export function upsertInboxAck(input: {
   };
   rows.push(ack);
   touch("inbox_acks");
+  announce(ack);
   return { ack, changed: true };
 }

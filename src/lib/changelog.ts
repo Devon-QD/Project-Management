@@ -15,6 +15,19 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.20.0",
+    date: "2026-12-05",
+    title: "Task conversations in real time",
+    highlights: [
+      "Comments and replies on a task now appear for everyone who has that task open the moment they are posted, usually within a second. Nobody has to refresh the page.",
+      "When someone @mentions you or asks you for input, your bell count and pop-up, the Inbox count in the sidebar and Inbox → Needs my input all update straight away.",
+      "Answers to input requests, acknowledgements and status pulses show on the task as soon as they are sent, and the person who asked sees the answer on their bell at once.",
+      "Reading a notice, answering a request or acknowledging an item clears it from your other open tabs and devices too.",
+      "If your connection drops or your computer was asleep, everything you missed shows up as soon as you are back online.",
+      "With Animations off (Profile menu → Animations), new comments, notices and Inbox items appear without motion.",
+    ],
+  },
+  {
     version: "1.19.1",
     date: "2026-12-05",
     title: "Deadlines in Needs my input, and adding cost codes fixed",

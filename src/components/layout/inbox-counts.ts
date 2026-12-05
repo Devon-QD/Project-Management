@@ -7,10 +7,11 @@ import { subscribeLive } from "@/components/live/live-connection";
 /**
  * Live "needs my input" / unread counts for the sidebar Inbox badge (1.12.0).
  * One fetch per tab however many sidebars are mounted (desktop rail + phone
- * sheet). Refreshes on the shared live stream's bell nudge (a new or read
- * notification), on changes to the records behind the list, when the tab
- * comes back, after an inbox action, and every two minutes while visible
- * (approvals fall due with time alone).
+ * sheet). Refetches at once when the live stream says something for me was
+ * saved (a mention, a request, an answer, a read notice: 1.20.0) or the
+ * stream comes back after a gap; on changes to the records behind the list;
+ * when the tab comes back; after an inbox action; and every two minutes
+ * while visible (approvals fall due with time alone).
  */
 export type InboxCounts = {
   needsInput: number;
@@ -109,7 +110,8 @@ function start() {
   const st = state();
   if (st.stop) return;
   const unsubscribe = subscribeLive((msg) => {
-    if (msg.type === "notify") schedule();
+    if (msg.type === "talk" ? msg.talk.forMe : msg.type === "resync") schedule(0);
+    else if (msg.type === "notify") schedule();
     else if (msg.type === "change" && RELEVANT_TYPES.has(msg.event.entityType)) {
       schedule(1_500);
     }

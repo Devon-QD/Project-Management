@@ -428,6 +428,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.20.0",
+    notReported: "How quickly comments, mentions and input requests reach people. That is delivery speed, not project status; the conversations stay on the task and in the Inbox.",
+  },
+  {
     version: "1.19.1",
     notReported: "Needs my input is each person's own to-do list, and the cost codes fix only changes who sees a form. Reports already list task deadlines (1.15.0).",
   },

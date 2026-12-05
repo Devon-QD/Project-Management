@@ -16,7 +16,8 @@ export async function GET() {
   if (!session || (session.mfa_required && !session.mfa_ok)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  await reloadSqlCollections(new Set(NEEDS_INPUT_COLLECTIONS));
+  // Refetched on a live push (1.20.0): always check Postgres generations.
+  await reloadSqlCollections(new Set(NEEDS_INPUT_COLLECTIONS), { force: true });
   const { summary } = loadNeedsInput(session);
   return NextResponse.json(
     {

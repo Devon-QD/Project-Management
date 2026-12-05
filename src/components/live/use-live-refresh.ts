@@ -118,6 +118,10 @@ export function useLiveRefresh(opts?: {
       refreshTimer.current = null;
       if (skipRef.current?.()) return;
       if (document.documentElement.dataset.liveHold === "1") return;
+      // Offline, the refresh fails and Next.js falls back to loading the
+      // whole page, which leaves the browser's offline page in place of the
+      // app. The stream's resync refreshes once the network is back (1.20.0).
+      if (navigator.onLine === false) return;
       router.refresh();
     }, LIVE_CLIENT_REFRESH_DEBOUNCE_MS);
   }, [router]);
@@ -142,6 +146,9 @@ export function useLiveRefresh(opts?: {
     const unsubscribe = subscribeLive((msg) => {
       if (msg.type === "change") apply(msg.event);
       else if (msg.type === "hello") lastSeq.current = Math.max(lastSeq.current, msg.seq);
+      // The stream is back after a gap: changes saved meanwhile were not
+      // pushed, so bring the page up to date (1.20.0).
+      else if (msg.type === "resync") scheduleRefresh();
       else if (msg.type === "notify") {
         window.dispatchEvent(new CustomEvent(LIVE_NOTIFY_EVENT_NAME));
       }

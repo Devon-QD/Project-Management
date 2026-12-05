@@ -7,8 +7,8 @@ import {
   type PresencePush,
 } from "@/lib/live/presence-types";
 import { latestLiveSeq } from "@/lib/live/publish";
+import { talkChunk } from "@/lib/live/talk-visibility";
 import { liveEventVisible } from "@/lib/live/visibility";
-import { subscribeNotificationSse } from "@/modules/notifications/sse-hub";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -27,7 +27,6 @@ export async function GET(request: Request) {
   const browserId = new URL(request.url).searchParams.get("b") ?? "";
   let unregisterPresence: (() => void) | undefined;
   let unsubscribe: (() => void) | undefined;
-  let unsubscribeNotify: (() => void) | undefined;
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   let closed = false;
 
@@ -49,8 +48,6 @@ export async function GET(request: Request) {
         heartbeat = undefined;
         unsubscribe?.();
         unsubscribe = undefined;
-        unsubscribeNotify?.();
-        unsubscribeNotify = undefined;
         unregisterPresence?.();
         unregisterPresence = undefined;
         try {
@@ -89,17 +86,15 @@ export async function GET(request: Request) {
           };
           return `event: presence\ndata: ${JSON.stringify(data)}\n\n`;
         },
+        // Task conversations (1.20.0): comments, replies, pulses, input
+        // requests and answers on projects they can open, and their own
+        // bell / Needs my input. This replaces the per-worker bell nudge,
+        // which never reached a stream held by another worker.
+        talk: (push) => talkChunk(session, push),
       });
       if (PRESENCE_ID_RE.test(browserId)) {
         unregisterPresence = registerPresenceBrowser(session.sub, browserId);
       }
-      // One connection per browser: the bell's "refresh" nudges ride here too
-      // (the separate /api/notifications/stream used a second HTTP/1.1 slot).
-      unsubscribeNotify = subscribeNotificationSse(session.sub, {
-        enqueue: (chunk) =>
-          send(chunk.replace(/^event: refresh/, "event: notify")),
-        close: shutdown,
-      });
       heartbeat = setInterval(() => send(": ping\n\n"), HEARTBEAT_MS);
       heartbeat.unref?.();
       request.signal.addEventListener("abort", shutdown);
@@ -108,7 +103,6 @@ export async function GET(request: Request) {
       closed = true;
       if (heartbeat) clearInterval(heartbeat);
       unsubscribe?.();
-      unsubscribeNotify?.();
       unregisterPresence?.();
     },
   });

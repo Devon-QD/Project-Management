@@ -1,4 +1,5 @@
 import type { PresencePush } from "@/lib/live/presence-types";
+import type { TalkPush } from "@/lib/live/talk-types";
 import type { LiveEvent } from "@/lib/live/types";
 
 type SseClient = {
@@ -12,6 +13,11 @@ type SseClient = {
    * the connection gets no presence.
    */
   presence?: (push: PresencePush) => string | null;
+  /**
+   * Task conversations (1.20.0): the SSE chunk for this connection, or null
+   * when it is not for them. Omitted = the connection gets no talk pushes.
+   */
+  talk?: (push: TalkPush) => string | null;
 };
 
 const globalRef = globalThis as typeof globalThis & {
@@ -65,6 +71,20 @@ export function fanoutPresence(push: PresencePush) {
     if (!client.presence) continue;
     try {
       const chunk = client.presence(push);
+      if (chunk) client.enqueue(chunk);
+    } catch {
+      client.close();
+      subscribers().delete(client);
+    }
+  }
+}
+
+/** A comment, request or notification was saved: tell this worker's streams. */
+export function fanoutTalk(push: TalkPush) {
+  for (const client of [...subscribers()]) {
+    if (!client.talk) continue;
+    try {
+      const chunk = client.talk(push);
       if (chunk) client.enqueue(chunk);
     } catch {
       client.close();

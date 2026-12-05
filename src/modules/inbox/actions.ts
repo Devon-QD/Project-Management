@@ -21,7 +21,8 @@ import {
 /** Inbox → Needs my input for the signed-in person. */
 export async function getNeedsInputAction() {
   const session = await requireSession();
-  await reloadSqlCollections(new Set(NEEDS_INPUT_COLLECTIONS));
+  // Refetched on a live push (1.20.0): always check Postgres generations.
+  await reloadSqlCollections(new Set(NEEDS_INPUT_COLLECTIONS), { force: true });
   return loadNeedsInput(session);
 }
 

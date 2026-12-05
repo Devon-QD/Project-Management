@@ -1,3 +1,4 @@
+import { queueTalk } from "@/lib/live/talk";
 import { persistentArray, touch } from "@/lib/persistence/state";
 
 function randomUUID() {
@@ -100,6 +101,17 @@ export function markMentionRead(
   if (!row.read_at) {
     row.read_at = at;
     touch("mentions");
+    // Their other tabs and devices drop it from Needs my input (1.20.0).
+    queueTalk({
+      kind: "inbox",
+      scope: "personal",
+      orgId: row.org_id,
+      projectId: null,
+      taskId: null,
+      entityId: null,
+      actorId: userId,
+      userIds: [userId],
+    });
   }
   return row;
 }

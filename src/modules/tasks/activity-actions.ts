@@ -32,7 +32,9 @@ export async function getTaskActivityAction(
   taskId: string
 ): Promise<TaskActivity | null> {
   const session = await requireSession();
-  await reloadSqlCollections(new Set(ACTIVITY_COLLECTIONS));
+  // Fetched the moment a comment or request lands (1.20.0): check Postgres
+  // even inside the 250 ms window, or another worker's row is missed.
+  await reloadSqlCollections(new Set(ACTIVITY_COLLECTIONS), { force: true });
   const task = getTask(String(taskId ?? ""));
   if (!task) return null;
   await requirePermission(session, "tasks.view", {

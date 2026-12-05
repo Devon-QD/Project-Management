@@ -16,6 +16,7 @@ import { logAudit } from "@/lib/audit/log";
 import type { SessionPayload } from "@/lib/auth/session";
 import { queueEmail } from "@/lib/email/send";
 import { emitEvent } from "@/lib/events/emit";
+import { queueTalk } from "@/lib/live/talk";
 import { hasPermission, requirePermission } from "@/lib/permissions/check";
 import { canViewProject, canWriteProject } from "@/lib/permissions/project-acl";
 import { tzDateIso } from "@/lib/schedule/progress";
@@ -120,6 +121,27 @@ async function notifyPerson(input: {
     });
   }
   return row;
+}
+
+/**
+ * Anyone with the task open sees the request (or its answer) the moment it
+ * is saved; the asker's and the addressee's Needs my input follow (1.20.0).
+ */
+function announceRequest(
+  session: SessionPayload,
+  request: InputRequest,
+  kind: "request" | "answer"
+) {
+  queueTalk({
+    kind,
+    scope: "task",
+    orgId: request.org_id,
+    projectId: request.project_id,
+    taskId: request.task_id,
+    entityId: request.id,
+    actorId: session.sub,
+    userIds: [request.from_user_id, request.to_user_id],
+  });
 }
 
 /** Can view the project? Typed refusal instead of a throw (still audited). */
@@ -278,6 +300,7 @@ export async function createInputRequest(
       deadline,
     },
   });
+  announceRequest(session, request, "request");
   return {
     ok: true as const,
     request: getInputRequest(request.id) ?? request,
@@ -404,5 +427,6 @@ export async function moveRequest(
     project_id: task.project_id,
     payload: { input_request_id: request.id, status: request.status },
   });
+  announceRequest(session, request, move === "answer" ? "answer" : "request");
   return { ok: true as const, request };
 }

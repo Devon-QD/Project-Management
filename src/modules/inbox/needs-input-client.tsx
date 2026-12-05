@@ -300,6 +300,11 @@ function ItemRow({
   );
 }
 
+/** The copy read later on the server (an older one arriving late is dropped). */
+function newest(cur: NeedsInput, next: NeedsInput) {
+  return next.asOf >= cur.asOf ? next : cur;
+}
+
 export function NeedsInputClient({ initial }: { initial: NeedsInput }) {
   const [data, setData] = useState(initial);
   const [filter, setFilter] = useState<Filter>("all");
@@ -308,31 +313,50 @@ export function NeedsInputClient({ initial }: { initial: NeedsInput }) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // A server refresh (router.refresh from the live stream) brings new props.
-  useEffect(() => setData(initial), [initial]);
+  // The newest copy wins, whichever way it came: a refresh that started
+  // before a push can land after the fetch the push made.
+  useEffect(() => setData((cur) => newest(cur, initial)), [initial]);
 
   const refetch = useCallback(async () => {
     try {
       const next = await getNeedsInputAction();
-      setData(next);
+      setData((cur) => newest(cur, next));
     } catch {
       /* keep what is shown */
     }
   }, []);
 
   useEffect(() => {
-    const schedule = () => {
-      if (document.visibilityState !== "visible") return;
+    /** Something changed while the tab was hidden: refetch when shown. */
+    let stale = false;
+    const schedule = (delay = REFRESH_MS) => {
+      if (document.visibilityState !== "visible") {
+        stale = true;
+        return;
+      }
       if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => void refetch(), REFRESH_MS);
+      timer.current = setTimeout(() => void refetch(), delay);
     };
     const unsubscribe = subscribeLive((msg) => {
-      if (msg.type === "notify") schedule();
+      // A mention, request or answer for me was just saved, or the stream
+      // is back after a gap (1.20.0): fetch now, not after a debounce.
+      if (msg.type === "talk" ? msg.talk.forMe : msg.type === "resync") schedule(0);
+      else if (msg.type === "notify") schedule();
       else if (msg.type === "change" && LIVE_TYPES.has(msg.event.entityType)) schedule();
     });
-    window.addEventListener("focus", schedule);
+    const onFocus = () => schedule();
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && stale) {
+        stale = false;
+        schedule(0);
+      }
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       unsubscribe();
-      window.removeEventListener("focus", schedule);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
       if (timer.current) clearTimeout(timer.current);
     };
   }, [refetch]);

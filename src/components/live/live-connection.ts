@@ -12,12 +12,18 @@
  * Without Web Locks / BroadcastChannel every tab connects on its own (old
  * behaviour). If the stream fails, the leader polls with backoff, only
  * while some tab is visible.
+ *
+ * Task conversations (1.20.0) arrive as "talk" messages the moment they are
+ * saved. When the stream comes back after a drop (or the network does), the
+ * leader sends "resync" so every tab refetches what it shows: pushes are
+ * not replayed, so that is how an offline tab catches up.
  */
 
 import {
   parsePresencePush,
   type ProjectViewer,
 } from "@/lib/live/presence-types";
+import { parseTalkMessage, type TalkMessage } from "@/lib/live/talk-types";
 import { parseLiveEvent, type LiveEvent } from "@/lib/live/types";
 
 export type LiveMessage =
@@ -26,7 +32,11 @@ export type LiveMessage =
   | { type: "hello"; seq: number }
   | { type: "status"; status: LiveStatus }
   /** Who else is on a project (1.13.0); the list never includes me. */
-  | { type: "presence"; projectId: string; viewers: ProjectViewer[] };
+  | { type: "presence"; projectId: string; viewers: ProjectViewer[] }
+  /** A comment, request, answer or notification was just saved (1.20.0). */
+  | { type: "talk"; talk: TalkMessage }
+  /** The stream is back after a gap: refetch, pushes may have been missed. */
+  | { type: "resync" };
 
 export type LiveStatus = "connecting" | "sse" | "poll";
 
@@ -119,6 +129,12 @@ function runLeader(): Promise<void> {
     let pollTimer: ReturnType<typeof setTimeout> | null = null;
     let pollDelay = POLL_MIN_MS;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    // A tab that was a follower (it saw the old leader's stream) takes over
+    // after a gap: its first hello is a resync for every tab.
+    /** A stream was open before: the next hello follows a gap. */
+    let hadStream = state().status !== "connecting";
+    /** The stream dropped since the last hello (pushes may be missed). */
+    let gap = hadStream;
 
     const poll = async () => {
       pollTimer = null;
@@ -187,6 +203,17 @@ function runLeader(): Promise<void> {
         }
         pollDelay = POLL_MIN_MS;
         emit({ type: "status", status: "sse" });
+        if (hadStream && gap) emit({ type: "resync" });
+        hadStream = true;
+        gap = false;
+      });
+      es.addEventListener("talk", (ev) => {
+        try {
+          const talk = parseTalkMessage(JSON.parse((ev as MessageEvent).data));
+          if (talk) emit({ type: "talk", talk });
+        } catch {
+          /* ignore */
+        }
       });
       es.addEventListener("change", (ev) => {
         try {
@@ -215,19 +242,42 @@ function runLeader(): Promise<void> {
           /* ignore */
         }
       });
-      es.onerror = () => {
-        es?.close();
-        es = null;
-        startPolling();
-        // Retry the stream; 401 (signed out) keeps failing quietly to poll.
-        if (!reconnectTimer) {
-          reconnectTimer = setTimeout(connect, RECONNECT_MS + pollDelay);
-        }
-      };
+      es.onerror = drop;
+    };
+
+    /** Stream lost: poll meanwhile, retry, and resync once it is back. */
+    const drop = () => {
+      es?.close();
+      es = null;
+      gap = true;
+      startPolling();
+      // Retry the stream; 401 (signed out) keeps failing quietly to poll.
+      if (!reconnectTimer) {
+        reconnectTimer = setTimeout(connect, RECONNECT_MS + pollDelay);
+      }
     };
 
     emit({ type: "status", status: "connecting" });
     connect();
+    // Back online, or back to a tab while the stream is down: reconnect now
+    // rather than after the backoff, so the resync comes at once.
+    const reconnectNow = () => {
+      if (document.visibilityState !== "visible") return;
+      if (es && es.readyState === es.OPEN) return;
+      // A retry started while offline may still be hanging: start afresh.
+      es?.close();
+      es = null;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      connect();
+    };
+    window.addEventListener("online", reconnectNow);
+    // The browser says the network is gone. An open stream can sit there
+    // without an error while pushes are lost, so drop it now: the reconnect
+    // when the network is back resyncs every tab.
+    window.addEventListener("offline", () => {
+      if (es) drop();
+    });
+    document.addEventListener("visibilitychange", reconnectNow);
     window.addEventListener("pagehide", () => {
       es?.close();
       if (pollTimer) clearTimeout(pollTimer);

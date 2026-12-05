@@ -18,7 +18,10 @@ import { markAllNotificationsReadAction } from "@/modules/notifications/actions"
 import type { FeedItem } from "@/modules/notifications/feed";
 import { openNotification } from "@/modules/notifications/open-notification";
 
-/** SSE handles live updates; fallback only when the stream drops. */
+/**
+ * The live stream pushes a "talk" message the moment a notification for me
+ * is saved, on any worker (1.20.0); this poll is only for when it drops.
+ */
 const FALLBACK_POLL_MS = 60_000;
 const MAX_TOASTS = 3;
 const TOAST_EVENTS = new Set([
@@ -106,7 +109,11 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
     [pathname, router]
   );
 
+  /** Newest fetch wins: a slow older response must not undo a newer one. */
+  const pollSeq = useRef(0);
+
   const poll = useCallback(async () => {
+    const seq = ++pollSeq.current;
     let data: { items: FeedItem[]; unread: number };
     try {
       const res = await fetch("/api/notifications?limit=20", {
@@ -117,6 +124,7 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
     } catch {
       return;
     }
+    if (seq !== pollSeq.current) return;
     const pending = pendingReadIds.current;
     let unconfirmed = 0;
     for (const id of [...pending]) {
@@ -199,7 +207,12 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
 
     // Shared per-browser live stream (no second EventSource per tab).
     const unsubscribeLive = subscribeLive((msg) => {
-      if (msg.type === "notify") {
+      if (
+        msg.type === "notify" ||
+        msg.type === "resync" ||
+        (msg.type === "talk" && msg.talk.forMe)
+      ) {
+        // Hidden tabs catch up when they are shown (visibilitychange below).
         if (document.visibilityState === "visible") void poll();
       } else if (msg.type === "status") {
         if (msg.status === "sse") stopFallback();

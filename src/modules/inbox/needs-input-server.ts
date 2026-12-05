@@ -121,14 +121,21 @@ export type NeedsInput = {
   summary: NeedsInputSummary;
   /** YYYY-MM-DD (Trinidad and Tobago) the due labels were worked out on. */
   today: string;
+  /**
+   * Server time (ms) this list was read at. The browser keeps the newest
+   * copy: a page refresh that started before a push must not undo the
+   * fetch the push made (1.20.0).
+   */
+  asOf: number;
 };
 
 export function loadNeedsInput(
   session: SessionPayload,
   opts: { todayIso?: string; nowMs?: number } = {}
 ): NeedsInput {
+  const asOf = Date.now();
   const todayIso = opts.todayIso ?? tzDateIso();
-  const nowMs = opts.nowMs ?? Date.now();
+  const nowMs = opts.nowMs ?? asOf;
   const me = session.sub;
   const users = new Map(listLocalUsers().map((u) => [u.id, u]));
   const visible = new Map(
@@ -249,5 +256,5 @@ export function loadNeedsInput(
   }
 
   const list = sortNeedsInput(withoutAcknowledged(items, ackStampsFor(me)));
-  return { items: list, summary: summarizeNeedsInput(list), today: todayIso };
+  return { items: list, summary: summarizeNeedsInput(list), today: todayIso, asOf };
 }

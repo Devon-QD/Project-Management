@@ -6,6 +6,8 @@ import {
   fanoutPresence,
 } from "@/lib/live/hub";
 import { PRESENCE_CHANNEL, parsePresencePush } from "@/lib/live/presence-types";
+import { receiveTalkPayload } from "@/lib/live/talk";
+import { TALK_CHANNEL } from "@/lib/live/talk-types";
 import {
   keysForLiveEvents,
   latestLiveEventPerTopic,
@@ -123,11 +125,23 @@ export async function startLiveListener() {
       const next = new Client({ connectionString: url });
       next.on("notification", (msg) => {
         if (!msg.payload) return;
-        if (msg.channel !== LIVE_CHANNEL && msg.channel !== PRESENCE_CHANNEL) return;
+        if (
+          msg.channel !== LIVE_CHANNEL &&
+          msg.channel !== PRESENCE_CHANNEL &&
+          msg.channel !== TALK_CHANNEL
+        ) {
+          return;
+        }
         let parsed: unknown;
         try {
           parsed = JSON.parse(msg.payload);
         } catch {
+          return;
+        }
+        if (msg.channel === TALK_CHANNEL) {
+          // Task conversations (1.20.0): the rows are committed; no reload
+          // here (the browser's refetch checks Postgres), no debounce.
+          receiveTalkPayload(parsed);
           return;
         }
         if (msg.channel === PRESENCE_CHANNEL) {
@@ -154,6 +168,7 @@ export async function startLiveListener() {
       await next.connect();
       await next.query(`LISTEN ${LIVE_CHANNEL}`);
       await next.query(`LISTEN ${PRESENCE_CHANNEL}`);
+      await next.query(`LISTEN ${TALK_CHANNEL}`);
       client = next;
       st.listening = true;
       st.lastError = null;

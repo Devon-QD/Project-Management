@@ -7,6 +7,7 @@
 import { logAudit } from "@/lib/audit/log";
 import type { SessionPayload } from "@/lib/auth/session";
 import { emitEvent } from "@/lib/events/emit";
+import { queueTalk } from "@/lib/live/talk";
 import { canWriteProject } from "@/lib/permissions/project-acl";
 import { processMentions } from "@/modules/mentions/service";
 import { threadRootId } from "@/modules/tasks/activity";
@@ -100,6 +101,17 @@ export async function postTaskComment(
     project_id: task.project_id,
     parent_type: "task",
     parent_id: task.id,
+  });
+  // Anyone with this task open sees it the moment it is saved (1.20.0).
+  queueTalk({
+    kind: parentId ? "reply" : "comment",
+    scope: "task",
+    orgId: session.org_id,
+    projectId: task.project_id,
+    taskId: task.id,
+    entityId: comment.id,
+    actorId: session.sub,
+    userIds: [...(comment.mentions ?? [])],
   });
   return { ok: true as const, comment };
 }

@@ -7,6 +7,7 @@ import { logAudit } from "@/lib/audit/log";
 import { listEntityAudit } from "@/lib/audit/query";
 import type { SessionPayload } from "@/lib/auth/session";
 import { emitEvent } from "@/lib/events/emit";
+import { queueTalk } from "@/lib/live/talk";
 import { CONFLICT_MESSAGE } from "@/lib/live/types";
 import { requirePermission } from "@/lib/permissions/check";
 import { taskEditScopeNeeded } from "@/lib/permissions/scope";
@@ -174,6 +175,17 @@ export async function applyStatusPulse(
       at_risk_changed: hadFlag !== wantFlag,
       ...(opts.inputRequestId ? { input_request_id: opts.inputRequestId } : {}),
     },
+  });
+  // Anyone with the task open sees the pulse when it is saved (1.20.0).
+  queueTalk({
+    kind: "pulse",
+    scope: "task",
+    orgId: session.org_id,
+    projectId: task.project_id,
+    taskId: task.id,
+    entityId: update.id,
+    actorId: session.sub,
+    userIds: [],
   });
   return { ok: true as const, update, task };
 }

@@ -17,6 +17,7 @@ import {
 } from "@/lib/persistence/schema";
 import { LIVE_EVENTS_DDL } from "@/lib/live/ddl";
 import { publishLiveFromOps } from "@/lib/live/publish";
+import { publishTalk, takeQueuedTalk } from "@/lib/live/talk";
 import { topicFromCollection } from "@/lib/live/types";
 import {
   attachPromotedChildren,
@@ -1580,6 +1581,28 @@ async function runSync(actor: RequestActor | null) {
   const st = syncState();
   const db = st.db;
   if (!db) return;
+  // Conversation pushes queued so far have their rows in RAM now, so this
+  // diff writes them; send them the moment those rows are committed (1.20.0).
+  const talk = takeQueuedTalk();
+  let talkSent = !talk.length;
+  const sendTalk = async () => {
+    if (talkSent) return;
+    talkSent = true;
+    await publishTalk(talk);
+  };
+  try {
+    await runSyncInner(actor, st, db, sendTalk);
+  } finally {
+    await sendTalk();
+  }
+}
+
+async function runSyncInner(
+  actor: RequestActor | null,
+  st: ReturnType<typeof syncState>,
+  db: Db,
+  sendTalk: () => Promise<void>
+) {
   const g = persistGlobal();
   const touchedSnapshot = [...g.touched];
   // Drop RAM orphans before diffing so FK poison never enters the batch.
@@ -1616,6 +1639,8 @@ async function runSync(actor: RequestActor | null) {
       st.diffAll = false;
     }
     st.lastOkAt = Date.now();
+    // Before live_events: that path takes a cluster lock and may coalesce.
+    await sendTalk();
     if (liveOpsShouldNotify(ops, st.publishLive)) {
       await publishLiveFromOps(ops, actor?.actor_id ?? null).catch((pubErr) =>
         console.warn("[live] publish failed:", (pubErr as Error).message)
@@ -1713,6 +1738,7 @@ async function runSync(actor: RequestActor | null) {
       st.dirtySince = null;
       st.diffAll = false;
     }
+    await sendTalk();
     const writtenOps = ops.filter((o) => writtenIds.has(o.id));
     clearFlushedTouched([
       ...writtenOps.map((o) => o.spec.key),

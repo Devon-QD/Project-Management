@@ -12,8 +12,10 @@ import {
 import { MessageCircleQuestion } from "lucide-react";
 
 import { PresenceAvatars, usePresence } from "@/components/live/presence";
+import { subscribeLive } from "@/components/live/live-connection";
 import { LIVE_EVENT_NAME } from "@/components/live/use-live-refresh";
 import { motionAllowed } from "@/lib/layout/motion-pref";
+import { talkTouchesActivity } from "@/lib/live/talk-types";
 import type { LiveEvent } from "@/lib/live/types";
 import { useSlideDrawer } from "@/hooks/use-slide-drawer";
 
@@ -116,6 +118,12 @@ const LIVE_ACTIVITY_TYPES = new Set([
   "task_status_update",
   "input_request",
 ]);
+
+/**
+ * After a talk push (1.20.0) the slower live-event path for the same save
+ * would fetch the timeline a second time; skip it inside this window.
+ */
+const TALK_COVERS_MS = 3_000;
 
 /** Elevated right-hand panel; slides via `.pm-drawer` (globals.css). */
 const DRAWER_PANEL_CLASS =
@@ -251,10 +259,48 @@ export function TaskDrawer({
     setAuditChanges(a.changes);
   }, []);
 
+  // One timeline fetch at a time; a push during a fetch runs one more after
+  // it, so the newest comment is never left out and answers never race.
+  const activityFetch = useRef({ running: false, again: false });
+  const currentTaskId = useRef(taskId);
+  currentTaskId.current = taskId;
   const refreshActivity = useCallback(async () => {
-    const a = await getTaskActivityAction(taskId);
-    if (a) applyActivity(a);
-  }, [taskId, applyActivity]);
+    const st = activityFetch.current;
+    if (st.running) {
+      st.again = true;
+      return;
+    }
+    st.running = true;
+    try {
+      do {
+        st.again = false;
+        // The task open now (it may have changed while a fetch ran).
+        const id = currentTaskId.current;
+        const a = await getTaskActivityAction(id);
+        if (a && currentTaskId.current === id) applyActivity(a);
+      } while (st.again);
+    } catch {
+      /* offline: the next push or resync fetches again */
+    } finally {
+      st.running = false;
+    }
+  }, [applyActivity]);
+
+  // Task conversations (1.20.0): a comment, reply, pulse, request or answer
+  // on this task is pushed the moment it is saved, on any worker. Fetch at
+  // once (no debounce), and again when the stream comes back after a gap.
+  const lastTalkAt = useRef(0);
+  useEffect(() => {
+    return subscribeLive((msg) => {
+      const mine =
+        msg.type === "talk" &&
+        msg.talk.taskId === taskId &&
+        talkTouchesActivity(msg.talk);
+      if (!mine && msg.type !== "resync") return;
+      lastTalkAt.current = Date.now();
+      void refreshActivity();
+    });
+  }, [taskId, refreshActivity]);
 
   // Any saved edit bumps the task version (here or from another session via
   // the live task list): pull the timeline again so the change shows up.
@@ -278,6 +324,8 @@ export function TaskDrawer({
       const detail = (e as CustomEvent<LiveEvent>).detail;
       if (!detail || !LIVE_ACTIVITY_TYPES.has(detail.entityType)) return;
       if (document.documentElement.dataset.liveHold === "1") return;
+      // Already fetched for this save when its push arrived.
+      if (Date.now() - lastTalkAt.current < TALK_COVERS_MS) return;
       clearTimeout(timer);
       timer = setTimeout(() => void refreshActivity(), ACTIVITY_REFRESH_MS);
     }
