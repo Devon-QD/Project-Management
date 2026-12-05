@@ -85,7 +85,7 @@ import {
   pauseLabel,
   type SegmentSource,
 } from "@/lib/schedule/segments";
-import { spreadAssignment, type DayHours } from "@/lib/schedule/timephased";
+import { assignmentHoursTest, spreadAssignment, type DayHours } from "@/lib/schedule/timephased";
 import { isWorkingDay, type WorkCalendar } from "@/lib/working-days";
 
 export const LEVEL_MODES = ["within_float", "allow_finish"] as const;
@@ -758,7 +758,10 @@ export function levelResources(input: LevelInput): LevelResult {
       },
       { start: isoOf(n.sDay), finish: isoOf(n.fDay), segments: n.storedSegments },
       { hoursPerDay: n.t.hoursPerDay ?? null },
-      { works: (iso) => works(dayNum(iso)) }
+      {
+        works: (iso) => works(dayNum(iso)),
+        hoursOn: assignmentHoursTest({ resource: resCal, task: taskCal, taskOwn: own, hoursPerDay: n.t.hoursPerDay ?? null }),
+      }
     );
     let profile: number[] | null = null;
     if (!spread.flat) {

@@ -214,3 +214,16 @@
   pointer-events: stroke;
   cursor: help;
 }
+
+/*
+ * Day zoom: a working day shorter than the calendar's hours per day (a
+ * half-day Friday, release H). Hatched, so it reads apart from the flat
+ * shading of days off.
+ */
+.shortDay {
+  background-image: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--muted-foreground) 16%, transparent) 0 3px,
+    transparent 3px 7px
+  );
+}

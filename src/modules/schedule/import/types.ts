@@ -1,6 +1,7 @@
 import type { EffortType } from "@/lib/schedule/effort";
 import type { Contour } from "@/lib/schedule/contours";
 import type { MspRecurringData } from "@/lib/schedule/recurrence";
+import type { TimeRange, WeekTimes } from "@/lib/schedule/working-time";
 import type { DependencyType, TaskPriority } from "@/modules/tasks/store";
 
 export const IMPORT_FORMATS = [
@@ -242,7 +243,18 @@ export type CanonicalCalendar = {
   hoursPerDay: number;
   /** Sunday = 0 … Saturday = 6 */
   weekdays: boolean[];
-  exceptions: { date: string; name: string; working: boolean }[];
+  exceptions: {
+    date: string;
+    name: string;
+    working: boolean;
+    /** Working hours on this date (Project's exception `<WorkingTimes>`). */
+    times?: TimeRange[] | null;
+  }[];
+  /**
+   * Shift hours per weekday, Sunday = 0 (Project's `<WorkingTimes>`; release
+   * H). Null / absent = the file gave none: a day-based calendar.
+   */
+  workingTimes?: WeekTimes | null;
 };
 
 export type CanonicalRate = {

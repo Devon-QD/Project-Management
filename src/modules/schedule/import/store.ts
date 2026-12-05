@@ -9,7 +9,24 @@ import { rateInForce, type RateRow } from "@/lib/schedule/cost-loading";
 import type { OverallocCalendars } from "@/lib/schedule/overallocation";
 import type { DayHours, SpreadSegment } from "@/lib/schedule/timephased";
 import { segmentsByTask } from "@/modules/schedule/segments-store";
-import { toWorkCalendar, type WorkCalendar } from "@/lib/working-days";
+import {
+  hoursPerDayFromTimes,
+  normalizeRanges,
+  normalizeWeekTimes,
+  toTimedWorkCalendar,
+  weekdaysFromTimes,
+  type TimeRange,
+  type WeekTimes,
+} from "@/lib/schedule/working-time";
+import type { WorkCalendar } from "@/lib/working-days";
+
+export type ScheduleCalendarException = {
+  date: string;
+  name: string;
+  working: boolean;
+  /** Working hours on this date (release H). Absent = the weekday's hours. */
+  times?: TimeRange[] | null;
+};
 
 export type ScheduleCalendar = {
   id: string;
@@ -18,9 +35,16 @@ export type ScheduleCalendar = {
   msp_uid: number | null;
   name: string;
   is_project_calendar: boolean;
+  /** Kept in sync with `working_times` when the calendar has them. */
   hours_per_day: number;
   weekdays: { day: number; working: boolean }[];
-  exceptions: { date: string; name: string; working: boolean }[];
+  exceptions: ScheduleCalendarException[];
+  /**
+   * Shift hours per weekday (release H): seven lists, 0 = Sunday, each of
+   * `{ from: "07:00", to: "12:00" }` pieces (lib/schedule/working-time.ts).
+   * Null / absent = a day-based calendar, exactly as before.
+   */
+  working_times?: WeekTimes | null;
 };
 
 export type ScheduleResource = {
@@ -186,8 +210,35 @@ export function getCalendar(id: string) {
 }
 
 export function addCalendar(row: ScheduleCalendar) {
+  if (row.working_times != null) syncWorkingTimes(row);
   calendars.push(row);
   kick();
+  return row;
+}
+
+/**
+ * Working times and the fields that follow them (release H): stored pieces
+ * cleaned up, the weekday flags and `hours_per_day` in step with them, and
+ * exception times only on working exceptions. A calendar without working
+ * times is left exactly as given.
+ */
+export function syncWorkingTimes<T extends Pick<ScheduleCalendar, "weekdays" | "exceptions" | "hours_per_day" | "working_times">>(
+  row: T
+): T {
+  const times = normalizeWeekTimes(row.working_times);
+  if (!times) {
+    if (row.working_times != null) row.working_times = null;
+    return row;
+  }
+  row.working_times = times;
+  row.weekdays = weekdaysFromTimes(times);
+  row.hours_per_day = hoursPerDayFromTimes(times) ?? row.hours_per_day;
+  row.exceptions = row.exceptions.map((e) => {
+    const own = e.working ? normalizeRanges(e.times) : [];
+    const { times: _drop, ...rest } = e;
+    void _drop;
+    return own.length ? { ...rest, times: own } : rest;
+  });
   return row;
 }
 
@@ -201,6 +252,7 @@ export function updateCalendar(
       | "hours_per_day"
       | "weekdays"
       | "exceptions"
+      | "working_times"
     >
   >
 ) {
@@ -211,7 +263,9 @@ export function updateCalendar(
       if (c.project_id === row.project_id) c.is_project_calendar = c.id === id;
     }
   }
-  Object.assign(row, patch);
+  const defined = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
+  Object.assign(row, defined);
+  if (row.working_times != null) syncWorkingTimes(row);
   kick();
   return row;
 }
@@ -224,8 +278,13 @@ export function removeCalendars(ids: string[]) {
   kick();
 }
 
+/**
+ * The calendar as engines read it. With working times it carries them
+ * (lib/schedule/working-time.ts `TimedWorkCalendar`); without, it is
+ * exactly the day-based calendar it always was.
+ */
 export function workCalendarOf(row: ScheduleCalendar): WorkCalendar {
-  return toWorkCalendar(row);
+  return toTimedWorkCalendar(row);
 }
 
 export function projectWorkCalendar(projectId: string) {

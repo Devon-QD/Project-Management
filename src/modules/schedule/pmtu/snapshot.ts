@@ -442,7 +442,14 @@ export function collectScheduleSnapshot(project: Project): PmtuScheduleSnapshot 
       is_project_calendar: c.is_project_calendar,
       hours_per_day: c.hours_per_day,
       weekdays: c.weekdays,
-      exceptions: c.exceptions,
+      exceptions: c.exceptions.map((e) => ({
+        date: e.date,
+        name: e.name,
+        working: e.working,
+        ...(e.times?.length ? { times: e.times } : {}),
+      })),
+      // Shift hours (release H), only when the calendar has them.
+      ...(c.working_times ? { working_times: c.working_times } : {}),
     })),
     resources: listResources(projectId).map((r) => ({
       id: r.id,

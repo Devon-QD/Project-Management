@@ -1,0 +1,2695 @@
+{
+ "project": {
+  "spreads": [
+   {
+    "id": "a1",
+    "days": [
+     {
+      "date": "2027-03-01",
+      "hours": 8,
+      "overtime": 0,
+      "units": 1,
+      "edited": false
+     },
+     {
+      "date": "2027-03-02",
+      "hours": 8,
+      "overtime": 0,
+      "units": 1,
+      "edited": false
+     },
+     {
+      "date": "2027-03-03",
+      "hours": 8,
+      "overtime": 0,
+      "units": 1,
+      "edited": false
+     },
+     {
+      "date": "2027-03-04",
+      "hours": 8,
+      "overtime": 0,
+      "units": 1,
+      "edited": false
+     },
+     {
+      "date": "2027-03-05",
+      "hours": 8,
+      "overtime": 0,
+      "units": 1,
+      "edited": false
+     },
+     {
+      "date": "2027-03-08",
+      "hours": 8,
+      "overtime": 0,
+      "units": 1,
+      "edited": false
+     },
+     {
+      "date": "2027-03-09",
+      "hours": 8,
+      "overtime": 0,
+      "units": 1,
+      "edited": false
+     },
+     {
+      "date": "2027-03-10",
+      "hours": 8,
+      "overtime": 0,
+      "units": 1,
+      "edited": false
+     },
+     {
+      "date": "2027-03-11",
+      "hours": 8,
+      "overtime": 0,
+      "units": 1,
+      "edited": false
+     },
+     {
+      "date": "2027-03-12",
+      "hours": 8,
+      "overtime": 0,
+      "units": 1,
+      "edited": false
+     }
+    ],
+    "hours": 80,
+    "overtime": 0,
+    "work": 80,
+    "flat": true,
+    "ignoredDays": 0,
+    "undated": false
+   },
+   {
+    "id": "a2",
+    "days": [
+     {
+      "date": "2027-03-01",
+      "hours": 4,
+      "overtime": 0,
+      "units": 0.5,
+      "edited": false
+     },
+     {
+      "date": "2027-03-02",
+      "hours": 4,
+      "overtime": 0,
+      "units": 0.5,
+      "edited": false
+     },
+     {
+      "date": "2027-03-03",
+      "hours": 4,
+      "overtime": 0,
+      "units": 0.5,
+      "edited": false
+     },
+     {
+      "date": "2027-03-04",
+      "hours": 4,
+      "overtime": 0,
+      "units": 0.5,
+      "edited": false
+     },
+     {
+      "date": "2027-03-05",
+      "hours": 4,
+      "overtime": 0,
+      "units": 0.5,
+      "edited": false
+     },
+     {
+      "date": "2027-03-06",
+      "hours": 4,
+      "overtime": 0,
+      "units": 0.5,
+      "edited": false
+     },
+     {
+      "date": "2027-03-08",
+      "hours": 4,
+      "overtime": 0,
+      "units": 0.5,
+      "edited": false
+     },
+     {
+      "date": "2027-03-09",
+      "hours": 4,
+      "overtime": 0,
+      "units": 0.5,
+      "edited": false
+     },
+     {
+      "date": "2027-03-10",
+      "hours": 4,
+      "overtime": 0,
+      "units": 0.5,
+      "edited": false
+     },
+     {
+      "date": "2027-03-11",
+      "hours": 4,
+      "overtime": 0,
+      "units": 0.5,
+      "edited": false
+     },
+     {
+      "date": "2027-03-12",
+      "hours": 4,
+      "overtime": 0,
+      "units": 0.5,
+      "edited": false
+     }
+    ],
+    "hours": 44,
+    "overtime": 0,
+    "work": 44,
+    "flat": true,
+    "ignoredDays": 0,
+    "undated": false
+   },
+   {
+    "id": "a3",
+    "days": [
+     {
+      "date": "2027-03-15",
+      "hours": 8,
+      "overtime": 0,
+      "units": 0.8,
+      "edited": false
+     },
+     {
+      "date": "2027-03-16",
+      "hours": 32,
+      "overtime": 0,
+      "units": 3.2,
+      "edited": false
+     },
+     {
+      "date": "2027-03-18",
+      "hours": 32,
+      "overtime": 0,
+      "units": 3.2,
+      "edited": false
+     },
+     {
+      "date": "2027-03-19",
+      "hours": 8,
+      "overtime": 0,
+      "units": 0.8,
+      "edited": false
+     }
+    ],
+    "hours": 80,
+    "overtime": 0,
+    "work": 80,
+    "flat": false,
+    "ignoredDays": 0,
+    "undated": false
+   },
+   {
+    "id": "a5",
+    "days": [
+     {
+      "date": "2027-03-08",
+      "hours": 10.8,
+      "overtime": 1.2000000000000002,
+      "units": 1.35,
+      "edited": false
+     },
+     {
+      "date": "2027-03-09",
+      "hours": 10.8,
+      "overtime": 1.2000000000000002,
+      "units": 1.35,
+      "edited": false
+     },
+     {
+      "date": "2027-03-10",
+      "hours": 10.8,
+      "overtime": 1.2000000000000002,
+      "units": 1.35,
+      "edited": false
+     },
+     {
+      "date": "2027-03-11",
+      "hours": 10.8,
+      "overtime": 1.2000000000000002,
+      "units": 1.35,
+      "edited": false
+     },
+     {
+      "date": "2027-03-12",
+      "hours": 10.8,
+      "overtime": 1.2000000000000002,
+      "units": 1.35,
+      "edited": false
+     },
+     {
+      "date": "2027-03-22",
+      "hours": 10.8,
+      "overtime": 1.2000000000000002,
+      "units": 1.35,
+      "edited": false
+     },
+     {
+      "date": "2027-03-23",
+      "hours": 10.8,
+      "overtime": 1.2000000000000002,
+      "units": 1.35,
+      "edited": false
+     },
+     {
+      "date": "2027-03-24",
+      "hours": 10.8,
+      "overtime": 1.2000000000000002,
+      "units": 1.35,
+      "edited": false
+     },
+     {
+      "date": "2027-03-25",
+      "hours": 10.8,
+      "overtime": 1.2000000000000002,
+      "units": 1.35,
+      "edited": false
+     },
+     {
+      "date": "2027-03-26",
+      "hours": 10.8,
+      "overtime": 1.2000000000000002,
+      "units": 1.35,
+      "edited": false
+     }
+    ],
+    "hours": 107.99999999999999,
+    "overtime": 12,
+    "work": 119.99999999999999,
+    "flat": false,
+    "ignoredDays": 0,
+    "undated": false
+   },
+   {
+    "id": "a6",
+    "days": [
+     {
+      "date": "2027-03-22",
+      "hours": 1.826086956521739,
+      "overtime": 0,
+      "units": 0.1826086956521739,
+      "edited": false
+     },
+     {
+      "date": "2027-03-23",
+      "hours": 2.6478260869565218,
+      "overtime": 0,
+      "units": 0.2647826086956522,
+      "edited": false
+     },
+     {
+      "date": "2027-03-24",
+      "hours": 4.2,
+      "overtime": 0,
+      "units": 0.42000000000000004,
+      "edited": false
+     },
+     {
+      "date": "2027-03-25",
+      "hours": 7.760869565217391,
+      "overtime": 0,
+      "units": 0.7760869565217391,
+      "edited": false
+     },
+     {
+      "date": "2027-03-26",
+      "hours": 9.130434782608695,
+      "overtime": 0,
+      "units": 0.9130434782608695,
+      "edited": false
+     },
+     {
+      "date": "2027-03-27",
+      "hours": 11.41304347826087,
+      "overtime": 0,
+      "units": 1.141304347826087,
+      "edited": false
+     },
+     {
+      "date": "2027-03-29",
+      "hours": 13.695652173913043,
+      "overtime": 0,
+      "units": 1.3695652173913042,
+      "edited": false
+     },
+     {
+      "date": "2027-03-30",
+      "hours": 15.065217391304348,
+      "overtime": 0,
+      "units": 1.5065217391304349,
+      "edited": false
+     },
+     {
+      "date": "2027-03-31",
+      "hours": 18.26086956521739,
+      "overtime": 0,
+      "units": 1.826086956521739,
+      "edited": false
+     },
+     {
+      "date": "2027-04-01",
+      "hours": 10,
+      "overtime": 0,
+      "units": 1,
+      "edited": true
+     },
+     {
+      "date": "2027-04-02",
+      "hours": 2,
+      "overtime": 1,
+      "units": 0.2,
+      "edited": true
+     }
+    ],
+    "hours": 96,
+    "overtime": 1,
+    "work": 97,
+    "flat": false,
+    "ignoredDays": 0,
+    "undated": false
+   },
+   {
+    "id": "a8",
+    "days": [
+     {
+      "date": "2027-03-29",
+      "hours": 13.333333333333332,
+      "overtime": 0,
+      "units": 1.6666666666666665,
+      "edited": false
+     },
+     {
+      "date": "2027-03-31",
+      "hours": 13.333333333333332,
+      "overtime": 0,
+      "units": 1.6666666666666665,
+      "edited": false
+     },
+     {
+      "date": "2027-04-01",
+      "hours": 12.333333333333334,
+      "overtime": 0,
+      "units": 1.5416666666666667,
+      "edited": false
+     },
+     {
+      "date": "2027-04-02",
+      "hours": 10,
+      "overtime": 0,
+      "units": 1.25,
+      "edited": false
+     },
+     {
+      "date": "2027-04-05",
+      "hours": 8.333333333333334,
+      "overtime": 0,
+      "units": 1.0416666666666667,
+      "edited": false
+     },
+     {
+      "date": "2027-04-06",
+      "hours": 6.666666666666666,
+      "overtime": 0,
+      "units": 0.8333333333333333,
+      "edited": false
+     },
+     {
+      "date": "2027-04-07",
+      "hours": 4.333333333333333,
+      "overtime": 0,
+      "units": 0.5416666666666666,
+      "edited": false
+     },
+     {
+      "date": "2027-04-08",
+      "hours": 2.2666666666666666,
+      "overtime": 0,
+      "units": 0.2833333333333333,
+      "edited": false
+     },
+     {
+      "date": "2027-04-09",
+      "hours": 1.4,
+      "overtime": 0,
+      "units": 0.175,
+      "edited": false
+     }
+    ],
+    "hours": 72,
+    "overtime": 0,
+    "work": 72,
+    "flat": false,
+    "ignoredDays": 0,
+    "undated": false
+   },
+   {
+    "id": "a9",
+    "days": [
+     {
+      "date": "2027-03-29",
+      "hours": 2,
+      "overtime": 0,
+      "units": 0.25,
+      "edited": false
+     },
+     {
+      "date": "2027-03-31",
+      "hours": 2,
+      "overtime": 0,
+      "units": 0.25,
+      "edited": false
+     },
+     {
+      "date": "2027-04-01",
+      "hours": 2,
+      "overtime": 0,
+      "units": 0.25,
+      "edited": false
+     },
+     {
+      "date": "2027-04-02",
+      "hours": 2,
+      "overtime": 0,
+      "units": 0.25,
+      "edited": false
+     },
+     {
+      "date": "2027-04-05",
+      "hours": 2,
+      "overtime": 0,
+      "units": 0.25,
+      "edited": false
+     },
+     {
+      "date": "2027-04-06",
+      "hours": 2,
+      "overtime": 0,
+      "units": 0.25,
+      "edited": false
+     },
+     {
+      "date": "2027-04-07",
+      "hours": 2,
+      "overtime": 0,
+      "units": 0.25,
+      "edited": false
+     },
+     {
+      "date": "2027-04-08",
+      "hours": 2,
+      "overtime": 0,
+      "units": 0.25,
+      "edited": false
+     },
+     {
+      "date": "2027-04-09",
+      "hours": 2,
+      "overtime": 0,
+      "units": 0.25,
+      "edited": false
+     }
+    ],
+    "hours": 18,
+    "overtime": 0,
+    "work": 18,
+    "flat": true,
+    "ignoredDays": 0,
+    "undated": false
+   },
+   {
+    "id": "a10",
+    "days": [
+     {
+      "date": "2027-03-15",
+      "hours": 9,
+      "overtime": 1,
+      "units": 0.9,
+      "edited": false
+     },
+     {
+      "date": "2027-03-16",
+      "hours": 9,
+      "overtime": 1,
+      "units": 0.9,
+      "edited": false
+     },
+     {
+      "date": "2027-03-18",
+      "hours": 9,
+      "overtime": 1,
+      "units": 0.9,
+      "edited": false
+     },
+     {
+      "date": "2027-03-19",
+      "hours": 9,
+      "overtime": 1,
+      "units": 0.9,
+      "edited": false
+     }
+    ],
+    "hours": 36,
+    "overtime": 4,
+    "work": 40,
+    "flat": false,
+    "ignoredDays": 0,
+    "undated": false
+   },
+   {
+    "id": "a11",
+    "days": [
+     {
+      "date": "2027-03-20",
+      "hours": 3,
+      "overtime": 0,
+      "units": 0,
+      "edited": false,
+      "offCalendar": true
+     },
+     {
+      "date": "2027-03-21",
+      "hours": 3,
+      "overtime": 0,
+      "units": 0,
+      "edited": false,
+      "offCalendar": true
+     }
+    ],
+    "hours": 6,
+    "overtime": 0,
+    "work": 6,
+    "flat": true,
+    "ignoredDays": 0,
+    "undated": false
+   }
+  ],
+  "cost": {
+   "total": 96100,
+   "byTask": {
+    "dig": 11520,
+    "pour": 53670,
+    "wall": 10080,
+    "roof": 9300,
+    "fit": 10870,
+    "weekend": 660
+   },
+   "byCostCode": {},
+   "uncoded": 96100,
+   "byWeek": [
+    {
+     "week": "2027-03-01",
+     "cost": 5920
+    },
+    {
+     "week": "2027-03-08",
+     "cost": 10640
+    },
+    {
+     "week": "2027-03-15",
+     "cost": 54330
+    },
+    {
+     "week": "2027-03-22",
+     "cost": 9498.26
+    },
+    {
+     "week": "2027-03-29",
+     "cost": 11851.74
+    },
+    {
+     "week": "2027-04-05",
+     "cost": 3860
+    }
+   ],
+   "byDay": [
+    {
+     "date": "2027-03-01",
+     "cost": 1120
+    },
+    {
+     "date": "2027-03-02",
+     "cost": 1120
+    },
+    {
+     "date": "2027-03-03",
+     "cost": 1120
+    },
+    {
+     "date": "2027-03-04",
+     "cost": 1120
+    },
+    {
+     "date": "2027-03-05",
+     "cost": 1120
+    },
+    {
+     "date": "2027-03-06",
+     "cost": 320
+    },
+    {
+     "date": "2027-03-08",
+     "cost": 2128
+    },
+    {
+     "date": "2027-03-09",
+     "cost": 2128
+    },
+    {
+     "date": "2027-03-10",
+     "cost": 2128
+    },
+    {
+     "date": "2027-03-11",
+     "cost": 2128
+    },
+    {
+     "date": "2027-03-12",
+     "cost": 2128
+    },
+    {
+     "date": "2027-03-15",
+     "cost": 12305
+    },
+    {
+     "date": "2027-03-16",
+     "cost": 14455
+    },
+    {
+     "date": "2027-03-18",
+     "cost": 14775
+    },
+    {
+     "date": "2027-03-19",
+     "cost": 12135
+    },
+    {
+     "date": "2027-03-20",
+     "cost": 330
+    },
+    {
+     "date": "2027-03-21",
+     "cost": 330
+    },
+    {
+     "date": "2027-03-22",
+     "cost": 2654.09
+    },
+    {
+     "date": "2027-03-23",
+     "cost": 1219.83
+    },
+    {
+     "date": "2027-03-24",
+     "cost": 1344
+    },
+    {
+     "date": "2027-03-25",
+     "cost": 1628.87
+    },
+    {
+     "date": "2027-03-26",
+     "cost": 1738.43
+    },
+    {
+     "date": "2027-03-27",
+     "cost": 913.04
+    },
+    {
+     "date": "2027-03-29",
+     "cost": 3165.65
+    },
+    {
+     "date": "2027-03-30",
+     "cost": 1205.22
+    },
+    {
+     "date": "2027-03-31",
+     "cost": 3280.87
+    },
+    {
+     "date": "2027-04-01",
+     "cost": 2500
+    },
+    {
+     "date": "2027-04-02",
+     "cost": 1700
+    },
+    {
+     "date": "2027-04-05",
+     "cost": 1220
+    },
+    {
+     "date": "2027-04-06",
+     "cost": 1020
+    },
+    {
+     "date": "2027-04-07",
+     "cost": 740
+    },
+    {
+     "date": "2027-04-08",
+     "cost": 492
+    },
+    {
+     "date": "2027-04-09",
+     "cost": 388
+    }
+   ],
+   "byAssignment": [
+    {
+     "task_id": "dig",
+     "resource_id": "crew",
+     "cost": 8000,
+     "hours": 80,
+     "quantity": null,
+     "cost_code_id": null
+    },
+    {
+     "task_id": "dig",
+     "resource_id": "carp",
+     "cost": 3520,
+     "hours": 44,
+     "quantity": null,
+     "cost_code_id": null
+    },
+    {
+     "task_id": "pour",
+     "resource_id": "crew",
+     "cost": 8400,
+     "hours": 80,
+     "quantity": null,
+     "cost_code_id": null
+    },
+    {
+     "task_id": "pour",
+     "resource_id": "rmc",
+     "cost": 39900,
+     "hours": null,
+     "quantity": 42,
+     "cost_code_id": null
+    },
+    {
+     "task_id": "wall",
+     "resource_id": "carp",
+     "cost": 10080,
+     "hours": 120,
+     "quantity": null,
+     "cost_code_id": null
+    },
+    {
+     "task_id": "roof",
+     "resource_id": "carp",
+     "cost": 7800,
+     "hours": 97,
+     "quantity": null,
+     "cost_code_id": null
+    },
+    {
+     "task_id": "roof",
+     "resource_id": "permit",
+     "cost": 1500,
+     "hours": null,
+     "quantity": 1,
+     "cost_code_id": null
+    },
+    {
+     "task_id": "fit",
+     "resource_id": "elec",
+     "cost": 8890,
+     "hours": 72,
+     "quantity": null,
+     "cost_code_id": null
+    },
+    {
+     "task_id": "fit",
+     "resource_id": "crew",
+     "cost": 1980,
+     "hours": 18,
+     "quantity": null,
+     "cost_code_id": null
+    },
+    {
+     "task_id": "pour",
+     "resource_id": "elec",
+     "cost": 5370,
+     "hours": 40,
+     "quantity": null,
+     "cost_code_id": null
+    },
+    {
+     "task_id": "weekend",
+     "resource_id": "crew",
+     "cost": 660,
+     "hours": 6,
+     "quantity": null,
+     "cost_code_id": null
+    }
+   ],
+   "undated": 0
+  },
+  "over": {
+   "cells": [
+    {
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "date": "2027-03-01",
+     "units": 0.5,
+     "maxUnits": 2,
+     "hours": 4
+    },
+    {
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "date": "2027-03-02",
+     "units": 0.5,
+     "maxUnits": 2,
+     "hours": 4
+    },
+    {
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "date": "2027-03-03",
+     "units": 0.5,
+     "maxUnits": 2,
+     "hours": 4
+    },
+    {
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "date": "2027-03-04",
+     "units": 0.5,
+     "maxUnits": 2,
+     "hours": 4
+    },
+    {
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "date": "2027-03-05",
+     "units": 0.5,
+     "maxUnits": 2,
+     "hours": 4
+    },
+    {
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "date": "2027-03-06",
+     "units": 0.5,
+     "maxUnits": 2,
+     "hours": 4
+    },
+    {
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "date": "2027-03-08",
+     "units": 1.85,
+     "maxUnits": 2,
+     "hours": 14.8,
+     "overtime": 1.2000000000000002
+    },
+    {
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "date": "2027-03-09",
+     "units": 1.85,
+     "maxUnits": 2,
+     "hours": 14.8,
+     "overtime": 1.2000000000000002
+    },
+    {
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "date": "2027-03-10",
+     "units": 1.85,
+     "maxUnits": 2,
+     "hours": 14.8,
+     "overtime": 1.2000000000000002
+    },
+    {
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "date": "2027-03-11",
+     "units": 1.85,
+     "maxUnits": 2,
+     "hours": 14.8,
+     "overtime": 1.2000000000000002
+    },
+    {
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "date": "2027-03-12",
+     "units": 1.85,
+     "maxUnits": 2,
+     "hours": 14.8,
+     "overtime": 1.2000000000000002
+    },
+    {
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "date": "2027-03-22",
+     "units": 1.532608695652174,
+     "maxUnits": 2,
+     "hours": 12.626086956521739,
+     "overtime": 1.2000000000000002
+    },
+    {
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "date": "2027-03-23",
+     "units": 1.6147826086956523,
+     "maxUnits": 2,
+     "hours": 13.447826086956523,
+     "overtime": 1.2000000000000002
+    },
+    {
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "date": "2027-03-24",
+     "units": 1.77,
+     "maxUnits": 2,
+     "hours": 15,
+     "overtime": 1.2000000000000002
+    },
+    {
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "date": "2027-03-25",
+     "units": 2.126086956521739,
+     "maxUnits": 2,
+     "hours": 18.56086956521739,
+     "overtime": 1.2000000000000002
+    },
+    {
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "date": "2027-03-26",
+     "units": 2.2630434782608697,
+     "maxUnits": 2,
+     "hours": 19.930434782608696,
+     "overtime": 1.2000000000000002
+    },
+    {
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "date": "2027-03-27",
+     "units": 1.141304347826087,
+     "maxUnits": 2,
+     "hours": 11.41304347826087
+    },
+    {
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "date": "2027-03-29",
+     "units": 1.3695652173913042,
+     "maxUnits": 2,
+     "hours": 13.695652173913043
+    },
+    {
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "date": "2027-03-30",
+     "units": 1.5065217391304349,
+     "maxUnits": 2,
+     "hours": 15.065217391304348
+    },
+    {
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "date": "2027-03-31",
+     "units": 1.826086956521739,
+     "maxUnits": 2,
+     "hours": 18.26086956521739
+    },
+    {
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "date": "2027-04-01",
+     "units": 1,
+     "maxUnits": 2,
+     "hours": 10
+    },
+    {
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "date": "2027-04-02",
+     "units": 0.2,
+     "maxUnits": 2,
+     "hours": 2,
+     "overtime": 1
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-03-01",
+     "units": 1,
+     "maxUnits": 1,
+     "hours": 8
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-03-02",
+     "units": 1,
+     "maxUnits": 1,
+     "hours": 8
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-03-03",
+     "units": 1,
+     "maxUnits": 1,
+     "hours": 8
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-03-04",
+     "units": 1,
+     "maxUnits": 1,
+     "hours": 8
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-03-05",
+     "units": 1,
+     "maxUnits": 1,
+     "hours": 8
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-03-08",
+     "units": 1,
+     "maxUnits": 1,
+     "hours": 8
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-03-09",
+     "units": 1,
+     "maxUnits": 1,
+     "hours": 8
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-03-10",
+     "units": 1,
+     "maxUnits": 1,
+     "hours": 8
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-03-11",
+     "units": 1,
+     "maxUnits": 1,
+     "hours": 8
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-03-12",
+     "units": 1,
+     "maxUnits": 1,
+     "hours": 8
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-03-15",
+     "units": 0.8,
+     "maxUnits": 1,
+     "hours": 8
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-03-16",
+     "units": 3.2,
+     "maxUnits": 1,
+     "hours": 32
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-03-18",
+     "units": 3.2,
+     "maxUnits": 1,
+     "hours": 32
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-03-19",
+     "units": 0.8,
+     "maxUnits": 1,
+     "hours": 8
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-03-29",
+     "units": 0.25,
+     "maxUnits": 1,
+     "hours": 2
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-03-31",
+     "units": 0.25,
+     "maxUnits": 1,
+     "hours": 2
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-04-01",
+     "units": 0.25,
+     "maxUnits": 1,
+     "hours": 2
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-04-02",
+     "units": 0.25,
+     "maxUnits": 1,
+     "hours": 2
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-04-05",
+     "units": 0.25,
+     "maxUnits": 1,
+     "hours": 2
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-04-06",
+     "units": 0.25,
+     "maxUnits": 1,
+     "hours": 2
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-04-07",
+     "units": 0.25,
+     "maxUnits": 1,
+     "hours": 2
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-04-08",
+     "units": 0.25,
+     "maxUnits": 1,
+     "hours": 2
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-04-09",
+     "units": 0.25,
+     "maxUnits": 1,
+     "hours": 2
+    },
+    {
+     "resourceId": "elec",
+     "resourceName": "Electrician",
+     "date": "2027-03-15",
+     "units": 0.9,
+     "maxUnits": 1,
+     "hours": 9,
+     "overtime": 1
+    },
+    {
+     "resourceId": "elec",
+     "resourceName": "Electrician",
+     "date": "2027-03-16",
+     "units": 0.9,
+     "maxUnits": 1,
+     "hours": 9,
+     "overtime": 1
+    },
+    {
+     "resourceId": "elec",
+     "resourceName": "Electrician",
+     "date": "2027-03-18",
+     "units": 0.9,
+     "maxUnits": 1,
+     "hours": 9,
+     "overtime": 1
+    },
+    {
+     "resourceId": "elec",
+     "resourceName": "Electrician",
+     "date": "2027-03-19",
+     "units": 0.9,
+     "maxUnits": 1,
+     "hours": 9,
+     "overtime": 1
+    },
+    {
+     "resourceId": "elec",
+     "resourceName": "Electrician",
+     "date": "2027-03-29",
+     "units": 1.6666666666666665,
+     "maxUnits": 1,
+     "hours": 13.333333333333332
+    },
+    {
+     "resourceId": "elec",
+     "resourceName": "Electrician",
+     "date": "2027-03-31",
+     "units": 1.6666666666666665,
+     "maxUnits": 1,
+     "hours": 13.333333333333332
+    },
+    {
+     "resourceId": "elec",
+     "resourceName": "Electrician",
+     "date": "2027-04-01",
+     "units": 1.5416666666666667,
+     "maxUnits": 1,
+     "hours": 12.333333333333334
+    },
+    {
+     "resourceId": "elec",
+     "resourceName": "Electrician",
+     "date": "2027-04-02",
+     "units": 1.25,
+     "maxUnits": 1,
+     "hours": 10
+    },
+    {
+     "resourceId": "elec",
+     "resourceName": "Electrician",
+     "date": "2027-04-05",
+     "units": 1.0416666666666667,
+     "maxUnits": 1,
+     "hours": 8.333333333333334
+    },
+    {
+     "resourceId": "elec",
+     "resourceName": "Electrician",
+     "date": "2027-04-06",
+     "units": 0.8333333333333333,
+     "maxUnits": 1,
+     "hours": 6.666666666666666
+    },
+    {
+     "resourceId": "elec",
+     "resourceName": "Electrician",
+     "date": "2027-04-07",
+     "units": 0.5416666666666666,
+     "maxUnits": 1,
+     "hours": 4.333333333333333
+    },
+    {
+     "resourceId": "elec",
+     "resourceName": "Electrician",
+     "date": "2027-04-08",
+     "units": 0.2833333333333333,
+     "maxUnits": 1,
+     "hours": 2.2666666666666666
+    },
+    {
+     "resourceId": "elec",
+     "resourceName": "Electrician",
+     "date": "2027-04-09",
+     "units": 0.175,
+     "maxUnits": 1,
+     "hours": 1.4
+    }
+   ],
+   "over": [
+    {
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "date": "2027-03-25",
+     "units": 2.126086956521739,
+     "maxUnits": 2,
+     "hours": 18.56086956521739,
+     "overtime": 1.2000000000000002
+    },
+    {
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "date": "2027-03-26",
+     "units": 2.2630434782608697,
+     "maxUnits": 2,
+     "hours": 19.930434782608696,
+     "overtime": 1.2000000000000002
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-03-16",
+     "units": 3.2,
+     "maxUnits": 1,
+     "hours": 32
+    },
+    {
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "date": "2027-03-18",
+     "units": 3.2,
+     "maxUnits": 1,
+     "hours": 32
+    },
+    {
+     "resourceId": "elec",
+     "resourceName": "Electrician",
+     "date": "2027-03-29",
+     "units": 1.6666666666666665,
+     "maxUnits": 1,
+     "hours": 13.333333333333332
+    },
+    {
+     "resourceId": "elec",
+     "resourceName": "Electrician",
+     "date": "2027-03-31",
+     "units": 1.6666666666666665,
+     "maxUnits": 1,
+     "hours": 13.333333333333332
+    },
+    {
+     "resourceId": "elec",
+     "resourceName": "Electrician",
+     "date": "2027-04-01",
+     "units": 1.5416666666666667,
+     "maxUnits": 1,
+     "hours": 12.333333333333334
+    },
+    {
+     "resourceId": "elec",
+     "resourceName": "Electrician",
+     "date": "2027-04-02",
+     "units": 1.25,
+     "maxUnits": 1,
+     "hours": 10
+    },
+    {
+     "resourceId": "elec",
+     "resourceName": "Electrician",
+     "date": "2027-04-05",
+     "units": 1.0416666666666667,
+     "maxUnits": 1,
+     "hours": 8.333333333333334
+    }
+   ],
+   "resourceTasks": {
+    "crew": [
+     "dig",
+     "pour",
+     "fit",
+     "weekend"
+    ],
+    "carp": [
+     "dig",
+     "wall",
+     "roof"
+    ],
+    "elec": [
+     "fit",
+     "pour"
+    ]
+   }
+  },
+  "level": {
+   "moves": [
+    {
+     "taskId": "roof",
+     "title": "roof",
+     "from": {
+      "start": "2027-03-22",
+      "finish": "2027-04-02"
+     },
+     "to": {
+      "start": "2027-03-26",
+      "finish": "2027-04-08"
+     },
+     "days": 4,
+     "cause": "resource",
+     "resourceId": "carp",
+     "resourceName": "Carpenters",
+     "blockedById": "wall",
+     "blockedByTitle": "wall",
+     "waitsForId": null,
+     "waitsForTitle": null,
+     "reason": "Delayed 4 working days: Carpenters busy on 'wall'"
+    }
+   ],
+   "conflicts": [
+    {
+     "taskId": "pour",
+     "title": "pour",
+     "resourceId": "crew",
+     "resourceName": "Concrete crew",
+     "first": "2027-03-16",
+     "last": "2027-03-18",
+     "days": 2,
+     "reason": "'pour' alone needs 320% of Concrete crew, which has 100%."
+    },
+    {
+     "taskId": "fit",
+     "title": "fit",
+     "resourceId": "elec",
+     "resourceName": "Electrician",
+     "first": "2027-03-29",
+     "last": "2027-04-05",
+     "days": 5,
+     "reason": "'fit' alone needs 167% of Electrician, which has 100%."
+    }
+   ]
+  },
+  "recover": {
+   "asked": 3,
+   "gained": 3,
+   "finish": {
+    "before": "2027-04-09",
+    "after": "2027-04-09"
+   },
+   "changes": [
+    {
+     "taskId": "roof",
+     "title": "roof",
+     "shorterBy": 2,
+     "from": {
+      "start": "2027-03-22",
+      "finish": "2027-04-02"
+     },
+     "to": {
+      "start": "2027-03-19",
+      "finish": "2027-03-30"
+     },
+     "overtime": [
+      {
+       "assignmentId": "a6",
+       "resourceId": "carp",
+       "resourceName": "Carpenters",
+       "before": 0,
+       "after": 12,
+       "workHours": null
+      }
+     ],
+     "addedHours": 12,
+     "addedCost": 360,
+     "reason": "Overtime (Carpenters +12 h): 2 working days shorter, +TT$360.00"
+    },
+    {
+     "taskId": "dig",
+     "title": "dig",
+     "shorterBy": 1,
+     "from": {
+      "start": "2027-03-01",
+      "finish": "2027-03-12"
+     },
+     "to": {
+      "start": "2027-03-01",
+      "finish": "2027-03-11"
+     },
+     "overtime": [
+      {
+       "assignmentId": "a2",
+       "resourceId": "carp",
+       "resourceName": "Carpenters",
+       "before": 0,
+       "after": 4,
+       "workHours": 44
+      }
+     ],
+     "addedHours": 4,
+     "addedCost": 160,
+     "reason": "Overtime (Carpenters +4 h): 1 working day shorter, +TT$160.00"
+    }
+   ],
+   "moves": [
+    {
+     "taskId": "dig",
+     "title": "dig",
+     "from": {
+      "start": "2027-03-01",
+      "finish": "2027-03-12"
+     },
+     "to": {
+      "start": "2027-03-01",
+      "finish": "2027-03-11"
+     },
+     "kind": "overtime",
+     "reason": "Overtime (Carpenters +4 h): 1 working day shorter, +TT$160.00"
+    },
+    {
+     "taskId": "pour",
+     "title": "pour",
+     "from": {
+      "start": "2027-03-15",
+      "finish": "2027-03-19"
+     },
+     "to": {
+      "start": "2027-03-12",
+      "finish": "2027-03-18"
+     },
+     "kind": "follows",
+     "reason": "Earlier by 1 working day: a task before it finishes sooner with overtime"
+    },
+    {
+     "taskId": "roof",
+     "title": "roof",
+     "from": {
+      "start": "2027-03-22",
+      "finish": "2027-04-02"
+     },
+     "to": {
+      "start": "2027-03-19",
+      "finish": "2027-03-30"
+     },
+     "kind": "overtime",
+     "reason": "Overtime (Carpenters +12 h): 2 working days shorter, +TT$360.00"
+    }
+   ],
+   "addedCost": 520,
+   "addedHours": 16,
+   "blocked": [
+    {
+     "taskId": "pour",
+     "title": "pour",
+     "reason": "Concrete crew: overtime cap 6 h/week"
+    }
+   ],
+   "shortfall": null
+  }
+ },
+ "effort": [
+  [
+   "{\"type\":\"fixed_duration\",\"effortDriven\":false,\"durationDays\":10,\"hoursPerDay\":8,\"workHours\":80,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1,\"work_hours\":80}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":false,\"durationDays\":10,\"hoursPerDay\":8,\"workHours\":120,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":120}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":false,\"durationDays\":10,\"hoursPerDay\":8,\"workHours\":120,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":120}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":false,\"durationDays\":9,\"hoursPerDay\":8,\"workHours\":100,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":100}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":false,\"durationDays\":9,\"hoursPerDay\":8,\"workHours\":136,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":100},{\"resource_id\":\"carp\",\"units\":0.5,\"work_hours\":36}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":true,\"durationDays\":9,\"hoursPerDay\":8,\"workHours\":136,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":100},{\"resource_id\":\"carp\",\"units\":0.5,\"work_hours\":36}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":true,\"durationDays\":6,\"hoursPerDay\":8,\"workHours\":136,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":68},{\"resource_id\":\"carp\",\"units\":0.5,\"work_hours\":22.67},{\"resource_id\":\"elec\",\"units\":1,\"work_hours\":45.33}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":true,\"durationDays\":6,\"hoursPerDay\":8,\"workHours\":136,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":68},{\"resource_id\":\"carp\",\"units\":0.5,\"work_hours\":22.67},{\"resource_id\":\"elec\",\"units\":1,\"work_hours\":45.33,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":true,\"durationDays\":7,\"hoursPerDay\":8,\"workHours\":136,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":81.6},{\"resource_id\":\"elec\",\"units\":1,\"work_hours\":54.4,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_work\",\"effortDriven\":true,\"durationDays\":7,\"hoursPerDay\":8,\"workHours\":136,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":81.6},{\"resource_id\":\"elec\",\"units\":1,\"work_hours\":54.4,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_work\",\"effortDriven\":true,\"durationDays\":7,\"hoursPerDay\":8,\"workHours\":136,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.3929,\"work_hours\":78},{\"resource_id\":\"elec\",\"units\":0.9286,\"work_hours\":58,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_work\",\"effortDriven\":true,\"durationDays\":9,\"hoursPerDay\":8,\"workHours\":150,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.3929,\"work_hours\":90},{\"resource_id\":\"elec\",\"units\":0.9286,\"work_hours\":60,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_work\",\"effortDriven\":true,\"durationDays\":4,\"hoursPerDay\":8,\"workHours\":66,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.3929,\"work_hours\":36},{\"resource_id\":\"elec\",\"units\":0.9286,\"work_hours\":30,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":4,\"hoursPerDay\":8,\"workHours\":66,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.3929,\"work_hours\":36},{\"resource_id\":\"elec\",\"units\":0.9286,\"work_hours\":30,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":4,\"hoursPerDay\":8,\"workHours\":90,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.575,\"work_hours\":50.4},{\"resource_id\":\"elec\",\"units\":1.05,\"work_hours\":39.6,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":4,\"hoursPerDay\":8,\"workHours\":90,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.575,\"work_hours\":50.4},{\"resource_id\":\"elec\",\"units\":1.05,\"work_hours\":39.6,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":6,\"hoursPerDay\":8,\"workHours\":132,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.575,\"work_hours\":75.6},{\"resource_id\":\"elec\",\"units\":1.05,\"work_hours\":56.4,\"overtime_hours\":6}],\"quantity\":{\"planned\":120,\"ratePerDay\":9}}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":5,\"hoursPerDay\":8,\"workHours\":128,\"assignments\":[{\"resource_id\":\"crew\",\"units\":2,\"work_hours\":80},{\"resource_id\":\"elec\",\"units\":1.05,\"work_hours\":48,\"overtime_hours\":6}],\"quantity\":{\"planned\":120,\"ratePerDay\":9}}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":5,\"hoursPerDay\":8,\"workHours\":128,\"assignments\":[{\"resource_id\":\"crew\",\"units\":2,\"work_hours\":80},{\"resource_id\":\"elec\",\"units\":1.05,\"work_hours\":48,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":6,\"hoursPerDay\":8,\"workHours\":128,\"assignments\":[{\"resource_id\":\"crew\",\"units\":2,\"work_hours\":80},{\"resource_id\":\"elec\",\"units\":1.05,\"work_hours\":48}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":6,\"hoursPerDay\":8,\"workHours\":128,\"assignments\":[{\"resource_id\":\"crew\",\"units\":2.6667,\"work_hours\":128}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":6,\"hoursPerDay\":8,\"workHours\":128,\"assignments\":[],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":3,\"hoursPerDay\":8,\"workHours\":64,\"assignments\":[],\"quantity\":null}"
+  ],
+  [
+   "{\"type\":\"fixed_units\",\"effortDriven\":false,\"durationDays\":6,\"hoursPerDay\":7.5,\"workHours\":33.75,\"assignments\":[{\"resource_id\":\"crew\",\"units\":0.75,\"work_hours\":33.75}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":false,\"durationDays\":3,\"hoursPerDay\":7.5,\"workHours\":33.75,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":33.75}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":false,\"durationDays\":3,\"hoursPerDay\":7.5,\"workHours\":33.75,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":33.75}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":false,\"durationDays\":9,\"hoursPerDay\":7.5,\"workHours\":100,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":100}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":false,\"durationDays\":9,\"hoursPerDay\":7.5,\"workHours\":133.75,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":100},{\"resource_id\":\"carp\",\"units\":0.5,\"work_hours\":33.75}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":true,\"durationDays\":9,\"hoursPerDay\":7.5,\"workHours\":133.75,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":100},{\"resource_id\":\"carp\",\"units\":0.5,\"work_hours\":33.75}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":true,\"durationDays\":6,\"hoursPerDay\":7.5,\"workHours\":133.75,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":66.88},{\"resource_id\":\"carp\",\"units\":0.5,\"work_hours\":22.29},{\"resource_id\":\"elec\",\"units\":1,\"work_hours\":44.58}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":true,\"durationDays\":6,\"hoursPerDay\":7.5,\"workHours\":133.75,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":66.88},{\"resource_id\":\"carp\",\"units\":0.5,\"work_hours\":22.29},{\"resource_id\":\"elec\",\"units\":1,\"work_hours\":44.58,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":true,\"durationDays\":8,\"hoursPerDay\":7.5,\"workHours\":133.75,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":80.25},{\"resource_id\":\"elec\",\"units\":1,\"work_hours\":53.5,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_work\",\"effortDriven\":true,\"durationDays\":8,\"hoursPerDay\":7.5,\"workHours\":133.75,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":80.25},{\"resource_id\":\"elec\",\"units\":1,\"work_hours\":53.5,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_work\",\"effortDriven\":true,\"durationDays\":7,\"hoursPerDay\":7.5,\"workHours\":133.75,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.46,\"work_hours\":76.65},{\"resource_id\":\"elec\",\"units\":0.9733,\"work_hours\":57.1,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_work\",\"effortDriven\":true,\"durationDays\":9,\"hoursPerDay\":7.5,\"workHours\":150,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.46,\"work_hours\":90},{\"resource_id\":\"elec\",\"units\":0.9733,\"work_hours\":60,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_work\",\"effortDriven\":true,\"durationDays\":4,\"hoursPerDay\":7.5,\"workHours\":66,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.46,\"work_hours\":36},{\"resource_id\":\"elec\",\"units\":0.9733,\"work_hours\":30,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":4,\"hoursPerDay\":7.5,\"workHours\":66,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.46,\"work_hours\":36},{\"resource_id\":\"elec\",\"units\":0.9733,\"work_hours\":30,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":4,\"hoursPerDay\":7.5,\"workHours\":90,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.68,\"work_hours\":50.4},{\"resource_id\":\"elec\",\"units\":1.12,\"work_hours\":39.6,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":4,\"hoursPerDay\":7.5,\"workHours\":90,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.68,\"work_hours\":50.4},{\"resource_id\":\"elec\",\"units\":1.12,\"work_hours\":39.6,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":5,\"hoursPerDay\":7.5,\"workHours\":111,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.68,\"work_hours\":63},{\"resource_id\":\"elec\",\"units\":1.12,\"work_hours\":48,\"overtime_hours\":6}],\"quantity\":{\"planned\":120,\"ratePerDay\":9}}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":5,\"hoursPerDay\":7.5,\"workHours\":123,\"assignments\":[{\"resource_id\":\"crew\",\"units\":2,\"work_hours\":75},{\"resource_id\":\"elec\",\"units\":1.12,\"work_hours\":48,\"overtime_hours\":6}],\"quantity\":{\"planned\":120,\"ratePerDay\":9}}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":5,\"hoursPerDay\":7.5,\"workHours\":123,\"assignments\":[{\"resource_id\":\"crew\",\"units\":2,\"work_hours\":75},{\"resource_id\":\"elec\",\"units\":1.12,\"work_hours\":48,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":6,\"hoursPerDay\":7.5,\"workHours\":123,\"assignments\":[{\"resource_id\":\"crew\",\"units\":2,\"work_hours\":75},{\"resource_id\":\"elec\",\"units\":1.12,\"work_hours\":48}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":6,\"hoursPerDay\":7.5,\"workHours\":123,\"assignments\":[{\"resource_id\":\"crew\",\"units\":2.7333,\"work_hours\":123}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":6,\"hoursPerDay\":7.5,\"workHours\":123,\"assignments\":[],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":3,\"hoursPerDay\":7.5,\"workHours\":61.5,\"assignments\":[],\"quantity\":null}"
+  ],
+  [
+   "{\"type\":\"fixed_work\",\"effortDriven\":true,\"durationDays\":9,\"hoursPerDay\":10,\"workHours\":140,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1,\"work_hours\":90,\"contour\":\"bell\"},{\"resource_id\":\"carp\",\"units\":0.5,\"work_hours\":50,\"overtime_hours\":5}],\"quantity\":null}",
+   "{\"type\":\"fixed_work\",\"effortDriven\":true,\"durationDays\":14,\"hoursPerDay\":10,\"workHours\":140,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":105,\"contour\":\"bell\"},{\"resource_id\":\"carp\",\"units\":0.5,\"work_hours\":35,\"overtime_hours\":5}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":true,\"durationDays\":14,\"hoursPerDay\":10,\"workHours\":140,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":105,\"contour\":\"bell\"},{\"resource_id\":\"carp\",\"units\":0.5,\"work_hours\":35,\"overtime_hours\":5}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":true,\"durationDays\":14,\"hoursPerDay\":10,\"workHours\":138.33,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":100,\"contour\":\"bell\"},{\"resource_id\":\"carp\",\"units\":0.5,\"work_hours\":38.33,\"overtime_hours\":5}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":true,\"durationDays\":14,\"hoursPerDay\":10,\"workHours\":138.33,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":100,\"contour\":\"bell\"},{\"resource_id\":\"carp\",\"units\":0.5,\"work_hours\":38.33,\"overtime_hours\":5}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":true,\"durationDays\":14,\"hoursPerDay\":10,\"workHours\":138.33,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":100,\"contour\":\"bell\"},{\"resource_id\":\"carp\",\"units\":0.5,\"work_hours\":38.33,\"overtime_hours\":5}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":true,\"durationDays\":10,\"hoursPerDay\":10,\"workHours\":138.32,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":69.16,\"contour\":\"bell\"},{\"resource_id\":\"carp\",\"units\":0.5,\"work_hours\":23.05,\"overtime_hours\":5},{\"resource_id\":\"elec\",\"units\":1,\"work_hours\":46.11}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":true,\"durationDays\":10,\"hoursPerDay\":10,\"workHours\":138.32,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":69.16,\"contour\":\"bell\"},{\"resource_id\":\"carp\",\"units\":0.5,\"work_hours\":23.05,\"overtime_hours\":5},{\"resource_id\":\"elec\",\"units\":1,\"work_hours\":46.11,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":true,\"durationDays\":12,\"hoursPerDay\":10,\"workHours\":138.32,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":82.99,\"contour\":\"bell\"},{\"resource_id\":\"elec\",\"units\":1,\"work_hours\":55.33,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_work\",\"effortDriven\":true,\"durationDays\":12,\"hoursPerDay\":10,\"workHours\":138.32,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.5,\"work_hours\":82.99,\"contour\":\"bell\"},{\"resource_id\":\"elec\",\"units\":1,\"work_hours\":55.33,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_work\",\"effortDriven\":true,\"durationDays\":7,\"hoursPerDay\":10,\"workHours\":138.32,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.1342,\"work_hours\":79.39,\"contour\":\"bell\"},{\"resource_id\":\"elec\",\"units\":0.7561,\"work_hours\":58.93,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_work\",\"effortDriven\":true,\"durationDays\":16,\"hoursPerDay\":10,\"workHours\":150,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.1342,\"work_hours\":90,\"contour\":\"bell\"},{\"resource_id\":\"elec\",\"units\":0.7561,\"work_hours\":60,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_work\",\"effortDriven\":true,\"durationDays\":6,\"hoursPerDay\":10,\"workHours\":66,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.1342,\"work_hours\":36,\"contour\":\"bell\"},{\"resource_id\":\"elec\",\"units\":0.7561,\"work_hours\":30,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":6,\"hoursPerDay\":10,\"workHours\":66,\"assignments\":[{\"resource_id\":\"crew\",\"units\":1.1342,\"work_hours\":36,\"contour\":\"bell\"},{\"resource_id\":\"elec\",\"units\":0.7561,\"work_hours\":30,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":6,\"hoursPerDay\":10,\"workHours\":90,\"assignments\":[{\"resource_id\":\"crew\",\"units\":0.84,\"work_hours\":50.4,\"contour\":\"bell\"},{\"resource_id\":\"elec\",\"units\":0.56,\"work_hours\":39.6,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":4,\"hoursPerDay\":10,\"workHours\":62,\"assignments\":[{\"resource_id\":\"crew\",\"units\":0.84,\"work_hours\":33.6,\"contour\":\"bell\"},{\"resource_id\":\"elec\",\"units\":0.56,\"work_hours\":28.4,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":10,\"hoursPerDay\":10,\"workHours\":146,\"assignments\":[{\"resource_id\":\"crew\",\"units\":0.84,\"work_hours\":84,\"contour\":\"bell\"},{\"resource_id\":\"elec\",\"units\":0.56,\"work_hours\":62,\"overtime_hours\":6}],\"quantity\":{\"planned\":120,\"ratePerDay\":9}}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":6,\"hoursPerDay\":10,\"workHours\":159.6,\"assignments\":[{\"resource_id\":\"crew\",\"units\":2,\"work_hours\":120,\"contour\":\"bell\"},{\"resource_id\":\"elec\",\"units\":0.56,\"work_hours\":39.6,\"overtime_hours\":6}],\"quantity\":{\"planned\":120,\"ratePerDay\":9}}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":6,\"hoursPerDay\":10,\"workHours\":159.6,\"assignments\":[{\"resource_id\":\"crew\",\"units\":2,\"work_hours\":120,\"contour\":\"bell\"},{\"resource_id\":\"elec\",\"units\":0.56,\"work_hours\":39.6,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":6,\"hoursPerDay\":10,\"workHours\":159.6,\"assignments\":[{\"resource_id\":\"crew\",\"units\":2,\"work_hours\":120,\"contour\":\"bell\"},{\"resource_id\":\"elec\",\"units\":0.56,\"work_hours\":39.6}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":6,\"hoursPerDay\":10,\"workHours\":159.6,\"assignments\":[{\"resource_id\":\"crew\",\"units\":2.66,\"work_hours\":159.6,\"contour\":\"bell\"}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":6,\"hoursPerDay\":10,\"workHours\":159.6,\"assignments\":[],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":3,\"hoursPerDay\":10,\"workHours\":79.8,\"assignments\":[],\"quantity\":null}"
+  ],
+  [
+   "{\"type\":\"fixed_duration\",\"effortDriven\":false,\"durationDays\":3,\"hoursPerDay\":8,\"workHours\":30,\"assignments\":[],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":false,\"durationDays\":3,\"hoursPerDay\":8,\"workHours\":30,\"assignments\":[],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":false,\"durationDays\":3,\"hoursPerDay\":8,\"workHours\":30,\"assignments\":[],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":false,\"durationDays\":3,\"hoursPerDay\":8,\"workHours\":30,\"assignments\":[],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":false,\"durationDays\":3,\"hoursPerDay\":8,\"workHours\":12,\"assignments\":[{\"resource_id\":\"carp\",\"units\":0.5,\"work_hours\":12}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":true,\"durationDays\":3,\"hoursPerDay\":8,\"workHours\":12,\"assignments\":[{\"resource_id\":\"carp\",\"units\":0.5,\"work_hours\":12}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":true,\"durationDays\":1,\"hoursPerDay\":8,\"workHours\":12,\"assignments\":[{\"resource_id\":\"carp\",\"units\":0.5,\"work_hours\":4},{\"resource_id\":\"elec\",\"units\":1,\"work_hours\":8}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":true,\"durationDays\":1,\"hoursPerDay\":8,\"workHours\":12,\"assignments\":[{\"resource_id\":\"carp\",\"units\":0.5,\"work_hours\":4},{\"resource_id\":\"elec\",\"units\":1,\"work_hours\":8,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_units\",\"effortDriven\":true,\"durationDays\":1,\"hoursPerDay\":8,\"workHours\":12,\"assignments\":[{\"resource_id\":\"elec\",\"units\":1,\"work_hours\":12,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_work\",\"effortDriven\":true,\"durationDays\":1,\"hoursPerDay\":8,\"workHours\":12,\"assignments\":[{\"resource_id\":\"elec\",\"units\":1,\"work_hours\":12,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_work\",\"effortDriven\":true,\"durationDays\":7,\"hoursPerDay\":8,\"workHours\":12,\"assignments\":[{\"resource_id\":\"elec\",\"units\":0.1071,\"work_hours\":12,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_work\",\"effortDriven\":true,\"durationDays\":169,\"hoursPerDay\":8,\"workHours\":150,\"assignments\":[{\"resource_id\":\"elec\",\"units\":0.1071,\"work_hours\":150,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_work\",\"effortDriven\":true,\"durationDays\":29,\"hoursPerDay\":8,\"workHours\":30,\"assignments\":[{\"resource_id\":\"elec\",\"units\":0.1071,\"work_hours\":30,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":29,\"hoursPerDay\":8,\"workHours\":30,\"assignments\":[{\"resource_id\":\"elec\",\"units\":0.1071,\"work_hours\":30,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":29,\"hoursPerDay\":8,\"workHours\":90,\"assignments\":[{\"resource_id\":\"elec\",\"units\":0.3621,\"work_hours\":90,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":4,\"hoursPerDay\":8,\"workHours\":17.59,\"assignments\":[{\"resource_id\":\"elec\",\"units\":0.3621,\"work_hours\":17.59,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":37,\"hoursPerDay\":8,\"workHours\":113.18,\"assignments\":[{\"resource_id\":\"elec\",\"units\":0.3621,\"work_hours\":113.18,\"overtime_hours\":6}],\"quantity\":{\"planned\":120,\"ratePerDay\":9}}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":37,\"hoursPerDay\":8,\"workHours\":113.18,\"assignments\":[{\"resource_id\":\"elec\",\"units\":0.3621,\"work_hours\":113.18,\"overtime_hours\":6}],\"quantity\":{\"planned\":120,\"ratePerDay\":9}}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":37,\"hoursPerDay\":8,\"workHours\":113.18,\"assignments\":[{\"resource_id\":\"elec\",\"units\":0.3621,\"work_hours\":113.18,\"overtime_hours\":6}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":40,\"hoursPerDay\":8,\"workHours\":113.18,\"assignments\":[{\"resource_id\":\"elec\",\"units\":0.3621,\"work_hours\":113.18}],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":40,\"hoursPerDay\":8,\"workHours\":113.18,\"assignments\":[],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":40,\"hoursPerDay\":8,\"workHours\":113.18,\"assignments\":[],\"quantity\":null}",
+   "{\"type\":\"fixed_duration\",\"effortDriven\":true,\"durationDays\":3,\"hoursPerDay\":8,\"workHours\":8.49,\"assignments\":[],\"quantity\":null}"
+  ]
+ ],
+ "calendars": [
+  "default 2027-03-01 +1 → 2027-03-01 (1d)",
+  "default 2027-03-01 +3 → 2027-03-03 (3d)",
+  "default 2027-03-01 +8 → 2027-03-10 (8d)",
+  "default 2027-03-01 +15 → 2027-03-19 (15d)",
+  "default 2027-03-13 +1 → 2027-03-15 (1d)",
+  "default 2027-03-13 +3 → 2027-03-17 (3d)",
+  "default 2027-03-13 +8 → 2027-03-24 (8d)",
+  "default 2027-03-13 +15 → 2027-04-05 (15d)",
+  "default 2027-03-16 +1 → 2027-03-16 (1d)",
+  "default 2027-03-16 +3 → 2027-03-18 (3d)",
+  "default 2027-03-16 +8 → 2027-03-25 (8d)",
+  "default 2027-03-16 +15 → 2027-04-06 (15d)",
+  "default 2027-03-26 +1 → 2027-03-26 (1d)",
+  "default 2027-03-26 +3 → 2027-03-31 (3d)",
+  "default 2027-03-26 +8 → 2027-04-07 (8d)",
+  "default 2027-03-26 +15 → 2027-04-16 (15d)",
+  "six 2027-03-01 +1 → 2027-03-01 (1d)",
+  "six 2027-03-01 +3 → 2027-03-03 (3d)",
+  "six 2027-03-01 +8 → 2027-03-09 (8d)",
+  "six 2027-03-01 +15 → 2027-03-17 (15d)",
+  "six 2027-03-13 +1 → 2027-03-13 (1d)",
+  "six 2027-03-13 +3 → 2027-03-16 (3d)",
+  "six 2027-03-13 +8 → 2027-03-22 (8d)",
+  "six 2027-03-13 +15 → 2027-03-30 (15d)",
+  "six 2027-03-16 +1 → 2027-03-16 (1d)",
+  "six 2027-03-16 +3 → 2027-03-18 (3d)",
+  "six 2027-03-16 +8 → 2027-03-24 (8d)",
+  "six 2027-03-16 +15 → 2027-04-01 (15d)",
+  "six 2027-03-26 +1 → 2027-03-26 (1d)",
+  "six 2027-03-26 +3 → 2027-03-29 (3d)",
+  "six 2027-03-26 +8 → 2027-04-03 (8d)",
+  "six 2027-03-26 +15 → 2027-04-12 (15d)",
+  "site 2027-03-01 +1 → 2027-03-01 (1d)",
+  "site 2027-03-01 +3 → 2027-03-03 (3d)",
+  "site 2027-03-01 +8 → 2027-03-10 (8d)",
+  "site 2027-03-01 +15 → 2027-03-22 (15d)",
+  "site 2027-03-13 +1 → 2027-03-15 (1d)",
+  "site 2027-03-13 +3 → 2027-03-18 (3d)",
+  "site 2027-03-13 +8 → 2027-03-25 (8d)",
+  "site 2027-03-13 +15 → 2027-04-02 (15d)",
+  "site 2027-03-16 +1 → 2027-03-16 (1d)",
+  "site 2027-03-16 +3 → 2027-03-19 (3d)",
+  "site 2027-03-16 +8 → 2027-03-26 (8d)",
+  "site 2027-03-16 +15 → 2027-04-05 (15d)",
+  "site 2027-03-26 +1 → 2027-03-26 (1d)",
+  "site 2027-03-26 +3 → 2027-03-29 (3d)",
+  "site 2027-03-26 +8 → 2027-04-05 (8d)",
+  "site 2027-03-26 +15 → 2027-04-14 (15d)",
+  "fixed_units 16",
+  "fixed_work 16",
+  "fixed_duration null"
+ ],
+ "files": [
+  {
+   "name": "sample",
+   "hpd": 8,
+   "tasks": 4,
+   "spreads": [
+    {
+     "days": [
+      {
+       "date": "2026-02-02",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      },
+      {
+       "date": "2026-02-03",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      },
+      {
+       "date": "2026-02-04",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      },
+      {
+       "date": "2026-02-05",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      },
+      {
+       "date": "2026-02-06",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      }
+     ],
+     "hours": 40,
+     "overtime": 0,
+     "work": 40,
+     "flat": true,
+     "ignoredDays": 0,
+     "undated": false
+    },
+    {
+     "days": [
+      {
+       "date": "2026-02-09",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      },
+      {
+       "date": "2026-02-10",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      },
+      {
+       "date": "2026-02-11",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      },
+      {
+       "date": "2026-02-12",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      },
+      {
+       "date": "2026-02-13",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      },
+      {
+       "date": "2026-02-16",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      },
+      {
+       "date": "2026-02-17",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      },
+      {
+       "date": "2026-02-18",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      },
+      {
+       "date": "2026-02-19",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      },
+      {
+       "date": "2026-02-20",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      }
+     ],
+     "hours": 80,
+     "overtime": 0,
+     "work": 80,
+     "flat": true,
+     "ignoredDays": 0,
+     "undated": false
+    }
+   ],
+   "cost": {
+    "total": 1200,
+    "byTask": {
+     "2": 400,
+     "3": 800
+    },
+    "byCostCode": {},
+    "uncoded": 1200,
+    "byWeek": [
+     {
+      "week": "2026-02-02",
+      "cost": 400
+     },
+     {
+      "week": "2026-02-09",
+      "cost": 400
+     },
+     {
+      "week": "2026-02-16",
+      "cost": 400
+     }
+    ],
+    "byDay": [
+     {
+      "date": "2026-02-02",
+      "cost": 80
+     },
+     {
+      "date": "2026-02-03",
+      "cost": 80
+     },
+     {
+      "date": "2026-02-04",
+      "cost": 80
+     },
+     {
+      "date": "2026-02-05",
+      "cost": 80
+     },
+     {
+      "date": "2026-02-06",
+      "cost": 80
+     },
+     {
+      "date": "2026-02-09",
+      "cost": 80
+     },
+     {
+      "date": "2026-02-10",
+      "cost": 80
+     },
+     {
+      "date": "2026-02-11",
+      "cost": 80
+     },
+     {
+      "date": "2026-02-12",
+      "cost": 80
+     },
+     {
+      "date": "2026-02-13",
+      "cost": 80
+     },
+     {
+      "date": "2026-02-16",
+      "cost": 80
+     },
+     {
+      "date": "2026-02-17",
+      "cost": 80
+     },
+     {
+      "date": "2026-02-18",
+      "cost": 80
+     },
+     {
+      "date": "2026-02-19",
+      "cost": 80
+     },
+     {
+      "date": "2026-02-20",
+      "cost": 80
+     }
+    ],
+    "byAssignment": [
+     {
+      "task_id": "2",
+      "resource_id": "1",
+      "cost": 400,
+      "hours": 40,
+      "quantity": null,
+      "cost_code_id": null
+     },
+     {
+      "task_id": "3",
+      "resource_id": "1",
+      "cost": 800,
+      "hours": 80,
+      "quantity": null,
+      "cost_code_id": null
+     }
+    ],
+    "undated": 0
+   },
+   "over": {
+    "cells": [
+     {
+      "resourceId": "1",
+      "resourceName": "Site engineer",
+      "date": "2026-02-02",
+      "units": 1,
+      "maxUnits": 1,
+      "hours": 8
+     },
+     {
+      "resourceId": "1",
+      "resourceName": "Site engineer",
+      "date": "2026-02-03",
+      "units": 1,
+      "maxUnits": 1,
+      "hours": 8
+     },
+     {
+      "resourceId": "1",
+      "resourceName": "Site engineer",
+      "date": "2026-02-04",
+      "units": 1,
+      "maxUnits": 1,
+      "hours": 8
+     },
+     {
+      "resourceId": "1",
+      "resourceName": "Site engineer",
+      "date": "2026-02-05",
+      "units": 1,
+      "maxUnits": 1,
+      "hours": 8
+     },
+     {
+      "resourceId": "1",
+      "resourceName": "Site engineer",
+      "date": "2026-02-06",
+      "units": 1,
+      "maxUnits": 1,
+      "hours": 8
+     },
+     {
+      "resourceId": "1",
+      "resourceName": "Site engineer",
+      "date": "2026-02-09",
+      "units": 1,
+      "maxUnits": 1,
+      "hours": 8
+     },
+     {
+      "resourceId": "1",
+      "resourceName": "Site engineer",
+      "date": "2026-02-10",
+      "units": 1,
+      "maxUnits": 1,
+      "hours": 8
+     },
+     {
+      "resourceId": "1",
+      "resourceName": "Site engineer",
+      "date": "2026-02-11",
+      "units": 1,
+      "maxUnits": 1,
+      "hours": 8
+     },
+     {
+      "resourceId": "1",
+      "resourceName": "Site engineer",
+      "date": "2026-02-12",
+      "units": 1,
+      "maxUnits": 1,
+      "hours": 8
+     },
+     {
+      "resourceId": "1",
+      "resourceName": "Site engineer",
+      "date": "2026-02-13",
+      "units": 1,
+      "maxUnits": 1,
+      "hours": 8
+     },
+     {
+      "resourceId": "1",
+      "resourceName": "Site engineer",
+      "date": "2026-02-16",
+      "units": 1,
+      "maxUnits": 1,
+      "hours": 8
+     },
+     {
+      "resourceId": "1",
+      "resourceName": "Site engineer",
+      "date": "2026-02-17",
+      "units": 1,
+      "maxUnits": 1,
+      "hours": 8
+     },
+     {
+      "resourceId": "1",
+      "resourceName": "Site engineer",
+      "date": "2026-02-18",
+      "units": 1,
+      "maxUnits": 1,
+      "hours": 8
+     },
+     {
+      "resourceId": "1",
+      "resourceName": "Site engineer",
+      "date": "2026-02-19",
+      "units": 1,
+      "maxUnits": 1,
+      "hours": 8
+     },
+     {
+      "resourceId": "1",
+      "resourceName": "Site engineer",
+      "date": "2026-02-20",
+      "units": 1,
+      "maxUnits": 1,
+      "hours": 8
+     }
+    ],
+    "over": [],
+    "resourceTasks": {
+     "1": [
+      "2",
+      "3"
+     ]
+    }
+   }
+  },
+  {
+   "name": "mpxj-2019-mspdi",
+   "hpd": 8,
+   "tasks": 16,
+   "spreads": [
+    {
+     "days": [
+      {
+       "date": "2018-10-18",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      }
+     ],
+     "hours": 8,
+     "overtime": 0,
+     "work": 8,
+     "flat": true,
+     "ignoredDays": 0,
+     "undated": false
+    },
+    {
+     "days": [
+      {
+       "date": "2018-10-19",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      }
+     ],
+     "hours": 8,
+     "overtime": 0,
+     "work": 8,
+     "flat": true,
+     "ignoredDays": 0,
+     "undated": false
+    },
+    {
+     "days": [
+      {
+       "date": "2018-10-18",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      }
+     ],
+     "hours": 8,
+     "overtime": 0,
+     "work": 8,
+     "flat": true,
+     "ignoredDays": 0,
+     "undated": false
+    },
+    {
+     "days": [
+      {
+       "date": "2018-10-22",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      }
+     ],
+     "hours": 8,
+     "overtime": 0,
+     "work": 8,
+     "flat": true,
+     "ignoredDays": 0,
+     "undated": false
+    },
+    {
+     "days": [
+      {
+       "date": "2018-10-18",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      }
+     ],
+     "hours": 8,
+     "overtime": 0,
+     "work": 8,
+     "flat": true,
+     "ignoredDays": 0,
+     "undated": false
+    },
+    {
+     "days": [
+      {
+       "date": "2018-10-23",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      }
+     ],
+     "hours": 8,
+     "overtime": 0,
+     "work": 8,
+     "flat": true,
+     "ignoredDays": 0,
+     "undated": false
+    },
+    {
+     "days": [
+      {
+       "date": "2018-10-18",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      }
+     ],
+     "hours": 8,
+     "overtime": 0,
+     "work": 8,
+     "flat": true,
+     "ignoredDays": 0,
+     "undated": false
+    },
+    {
+     "days": [
+      {
+       "date": "2018-10-26",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      }
+     ],
+     "hours": 8,
+     "overtime": 0,
+     "work": 8,
+     "flat": true,
+     "ignoredDays": 0,
+     "undated": false
+    },
+    {
+     "days": [
+      {
+       "date": "2018-10-18",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      }
+     ],
+     "hours": 8,
+     "overtime": 0,
+     "work": 8,
+     "flat": true,
+     "ignoredDays": 0,
+     "undated": false
+    },
+    {
+     "days": [
+      {
+       "date": "2018-11-02",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      }
+     ],
+     "hours": 8,
+     "overtime": 0,
+     "work": 8,
+     "flat": true,
+     "ignoredDays": 0,
+     "undated": false
+    },
+    {
+     "days": [
+      {
+       "date": "2018-10-18",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      }
+     ],
+     "hours": 8,
+     "overtime": 0,
+     "work": 8,
+     "flat": true,
+     "ignoredDays": 0,
+     "undated": false
+    },
+    {
+     "days": [
+      {
+       "date": "2018-10-19",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      }
+     ],
+     "hours": 8,
+     "overtime": 0,
+     "work": 8,
+     "flat": true,
+     "ignoredDays": 0,
+     "undated": false
+    },
+    {
+     "days": [
+      {
+       "date": "2018-10-18",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      }
+     ],
+     "hours": 8,
+     "overtime": 0,
+     "work": 8,
+     "flat": true,
+     "ignoredDays": 0,
+     "undated": false
+    },
+    {
+     "days": [
+      {
+       "date": "2018-10-22",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      }
+     ],
+     "hours": 8,
+     "overtime": 0,
+     "work": 8,
+     "flat": true,
+     "ignoredDays": 0,
+     "undated": false
+    },
+    {
+     "days": [
+      {
+       "date": "2018-10-18",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      }
+     ],
+     "hours": 8,
+     "overtime": 0,
+     "work": 8,
+     "flat": true,
+     "ignoredDays": 0,
+     "undated": false
+    },
+    {
+     "days": [
+      {
+       "date": "2018-10-22",
+       "hours": 8,
+       "overtime": 0,
+       "units": 1,
+       "edited": false
+      }
+     ],
+     "hours": 8,
+     "overtime": 0,
+     "work": 8,
+     "flat": true,
+     "ignoredDays": 0,
+     "undated": false
+    }
+   ],
+   "cost": {
+    "total": 1280,
+    "byTask": {
+     "1": 80,
+     "2": 80,
+     "3": 80,
+     "4": 80,
+     "5": 80,
+     "6": 80,
+     "7": 80,
+     "8": 80,
+     "9": 80,
+     "10": 80,
+     "11": 80,
+     "12": 80,
+     "13": 80,
+     "14": 80,
+     "15": 80,
+     "16": 80
+    },
+    "byCostCode": {},
+    "uncoded": 1280,
+    "byWeek": [
+     {
+      "week": "2018-10-15",
+      "cost": 800
+     },
+     {
+      "week": "2018-10-22",
+      "cost": 400
+     },
+     {
+      "week": "2018-10-29",
+      "cost": 80
+     }
+    ],
+    "byDay": [
+     {
+      "date": "2018-10-18",
+      "cost": 640
+     },
+     {
+      "date": "2018-10-19",
+      "cost": 160
+     },
+     {
+      "date": "2018-10-22",
+      "cost": 240
+     },
+     {
+      "date": "2018-10-23",
+      "cost": 80
+     },
+     {
+      "date": "2018-10-26",
+      "cost": 80
+     },
+     {
+      "date": "2018-11-02",
+      "cost": 80
+     }
+    ],
+    "byAssignment": [
+     {
+      "task_id": "1",
+      "resource_id": "-65535",
+      "cost": 80,
+      "hours": 8,
+      "quantity": null,
+      "cost_code_id": null
+     },
+     {
+      "task_id": "2",
+      "resource_id": "-65535",
+      "cost": 80,
+      "hours": 8,
+      "quantity": null,
+      "cost_code_id": null
+     },
+     {
+      "task_id": "3",
+      "resource_id": "-65535",
+      "cost": 80,
+      "hours": 8,
+      "quantity": null,
+      "cost_code_id": null
+     },
+     {
+      "task_id": "4",
+      "resource_id": "-65535",
+      "cost": 80,
+      "hours": 8,
+      "quantity": null,
+      "cost_code_id": null
+     },
+     {
+      "task_id": "5",
+      "resource_id": "-65535",
+      "cost": 80,
+      "hours": 8,
+      "quantity": null,
+      "cost_code_id": null
+     },
+     {
+      "task_id": "6",
+      "resource_id": "-65535",
+      "cost": 80,
+      "hours": 8,
+      "quantity": null,
+      "cost_code_id": null
+     },
+     {
+      "task_id": "7",
+      "resource_id": "-65535",
+      "cost": 80,
+      "hours": 8,
+      "quantity": null,
+      "cost_code_id": null
+     },
+     {
+      "task_id": "8",
+      "resource_id": "-65535",
+      "cost": 80,
+      "hours": 8,
+      "quantity": null,
+      "cost_code_id": null
+     },
+     {
+      "task_id": "9",
+      "resource_id": "-65535",
+      "cost": 80,
+      "hours": 8,
+      "quantity": null,
+      "cost_code_id": null
+     },
+     {
+      "task_id": "10",
+      "resource_id": "-65535",
+      "cost": 80,
+      "hours": 8,
+      "quantity": null,
+      "cost_code_id": null
+     },
+     {
+      "task_id": "11",
+      "resource_id": "-65535",
+      "cost": 80,
+      "hours": 8,
+      "quantity": null,
+      "cost_code_id": null
+     },
+     {
+      "task_id": "12",
+      "resource_id": "-65535",
+      "cost": 80,
+      "hours": 8,
+      "quantity": null,
+      "cost_code_id": null
+     },
+     {
+      "task_id": "13",
+      "resource_id": "-65535",
+      "cost": 80,
+      "hours": 8,
+      "quantity": null,
+      "cost_code_id": null
+     },
+     {
+      "task_id": "14",
+      "resource_id": "-65535",
+      "cost": 80,
+      "hours": 8,
+      "quantity": null,
+      "cost_code_id": null
+     },
+     {
+      "task_id": "15",
+      "resource_id": "-65535",
+      "cost": 80,
+      "hours": 8,
+      "quantity": null,
+      "cost_code_id": null
+     },
+     {
+      "task_id": "16",
+      "resource_id": "-65535",
+      "cost": 80,
+      "hours": 8,
+      "quantity": null,
+      "cost_code_id": null
+     }
+    ],
+    "undated": 0
+   },
+   "over": {
+    "cells": [
+     {
+      "resourceId": "-65535",
+      "resourceName": "Unassigned",
+      "date": "2018-10-18",
+      "units": 8,
+      "maxUnits": 1,
+      "hours": 64
+     },
+     {
+      "resourceId": "-65535",
+      "resourceName": "Unassigned",
+      "date": "2018-10-19",
+      "units": 2,
+      "maxUnits": 1,
+      "hours": 16
+     },
+     {
+      "resourceId": "-65535",
+      "resourceName": "Unassigned",
+      "date": "2018-10-22",
+      "units": 3,
+      "maxUnits": 1,
+      "hours": 24
+     },
+     {
+      "resourceId": "-65535",
+      "resourceName": "Unassigned",
+      "date": "2018-10-23",
+      "units": 1,
+      "maxUnits": 1,
+      "hours": 8
+     },
+     {
+      "resourceId": "-65535",
+      "resourceName": "Unassigned",
+      "date": "2018-10-26",
+      "units": 1,
+      "maxUnits": 1,
+      "hours": 8
+     },
+     {
+      "resourceId": "-65535",
+      "resourceName": "Unassigned",
+      "date": "2018-11-02",
+      "units": 1,
+      "maxUnits": 1,
+      "hours": 8
+     }
+    ],
+    "over": [
+     {
+      "resourceId": "-65535",
+      "resourceName": "Unassigned",
+      "date": "2018-10-18",
+      "units": 8,
+      "maxUnits": 1,
+      "hours": 64
+     },
+     {
+      "resourceId": "-65535",
+      "resourceName": "Unassigned",
+      "date": "2018-10-19",
+      "units": 2,
+      "maxUnits": 1,
+      "hours": 16
+     },
+     {
+      "resourceId": "-65535",
+      "resourceName": "Unassigned",
+      "date": "2018-10-22",
+      "units": 3,
+      "maxUnits": 1,
+      "hours": 24
+     }
+    ],
+    "resourceTasks": {
+     "-65535": [
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9",
+      "10",
+      "11",
+      "12",
+      "13",
+      "14",
+      "15",
+      "16"
+     ]
+    }
+   }
+  }
+ ]
+}

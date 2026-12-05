@@ -14,6 +14,15 @@ import {
   typedDaysFromTimephased,
 } from "@/lib/schedule/timephased";
 import type { MspRecurringData } from "@/lib/schedule/recurrence";
+import {
+  formatHm,
+  normalizeRanges,
+  normalizeWeekTimes,
+  parseHm,
+  standardDayRanges,
+  type TimeRange,
+  type WeekTimes,
+} from "@/lib/schedule/working-time";
 import { isWorkingDay } from "@/lib/working-days";
 import { lagFromMspdi, resolveLagNotes } from "@/modules/schedule/import/lag";
 import {
@@ -616,13 +625,36 @@ function collectUnsupported(
 
 const DEFAULT_WEEKDAYS = [false, true, true, true, true, true, false];
 
+/**
+ * `<WorkingTimes>` in a WeekDay or Exception as pieces, or null when the
+ * element has none. Project writes midnight at the end of a day as ToTime
+ * 00:00:00; that is 24:00 here.
+ */
+function parseWorkingTimes(block: string): TimeRange[] | null {
+  const wrap = blocks(block, "WorkingTimes")[0];
+  if (!wrap) return null;
+  const out: TimeRange[] = [];
+  for (const wt of blocks(wrap, "WorkingTime")) {
+    const from = parseHm(tag(wt, "FromTime") ?? "");
+    let to = parseHm(tag(wt, "ToTime") ?? "");
+    if (from == null || to == null) continue;
+    if (to === 0) to = 24 * 60;
+    if (to <= from) continue;
+    out.push({ from: formatHm(from), to: formatHm(to) });
+  }
+  return normalizeRanges(out);
+}
+
 function parseCalendar(block: string, hoursPerDay: number): CanonicalCalendar {
   const uid = num(tag(block, "UID"));
   const weekdays = DEFAULT_WEEKDAYS.slice();
+  // Shift hours per weekday (release H); null = the file gave none for that day.
+  const times: (TimeRange[] | null)[] = [null, null, null, null, null, null, null];
   for (const wd of blocks(block, "WeekDay")) {
     const dayType = num(tag(wd, "DayType")); // 1=Sun … 7=Sat
     if (dayType < 1 || dayType > 7) continue;
     weekdays[dayType - 1] = tag(wd, "DayWorking") !== "0";
+    times[dayType - 1] = weekdays[dayType - 1] ? parseWorkingTimes(wd) : [];
   }
   const exceptions: CanonicalCalendar["exceptions"] = [];
   for (const ex of blocks(block, "Exception")) {
@@ -630,11 +662,15 @@ function parseCalendar(block: string, hoursPerDay: number): CanonicalCalendar {
     const name = tag(ex, "Name") ?? "Exception";
     const type = num(tag(ex, "Type"), 1);
     const daysOfWeek = num(tag(ex, "DaysOfWeek"), 0);
+    const exTimes = working ? parseWorkingTimes(ex) : null;
     // Type 6 = weekly recurrence. DaysOfWeek bit 0=Sun … 6=Sat (64 = Saturday).
     // Apply to the weekday pattern; do not explode the From–To window.
     if (type === 6 && daysOfWeek) {
       for (let i = 0; i < 7; i++) {
-        if (daysOfWeek & (1 << i)) weekdays[i] = working;
+        if (daysOfWeek & (1 << i)) {
+          weekdays[i] = working;
+          times[i] = working ? exTimes : [];
+        }
       }
       continue;
     }
@@ -644,9 +680,22 @@ function parseCalendar(block: string, hoursPerDay: number): CanonicalCalendar {
     const start = new Date(`${from}T12:00:00Z`);
     const end = new Date(`${to ?? from}T12:00:00Z`);
     for (let d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
-      exceptions.push({ date: d.toISOString().slice(0, 10), name, working });
+      exceptions.push({
+        date: d.toISOString().slice(0, 10),
+        name,
+        working,
+        ...(exTimes?.length ? { times: exTimes.map((r) => ({ ...r })) } : {}),
+      });
     }
   }
+  // Keep the working times when the file gives any: a working weekday the
+  // file lists without hours works a standard day of the project's hours.
+  const given = times.some((t) => t != null && t.length > 0);
+  const workingTimes: WeekTimes | null = given
+    ? normalizeWeekTimes(
+        times.map((t, d) => (weekdays[d] ? (t?.length ? t : standardDayRanges(hoursPerDay)) : []))
+      )
+    : null;
   return {
     uid,
     name: tag(block, "Name") ?? `Calendar ${uid}`,
@@ -654,7 +703,24 @@ function parseCalendar(block: string, hoursPerDay: number): CanonicalCalendar {
     hoursPerDay,
     weekdays,
     exceptions,
+    ...(workingTimes ? { workingTimes } : {}),
   };
+}
+
+/** Pieces as `<WorkingTimes>`: midnight at the end of a day is ToTime 00:00:00, as Project writes it. */
+function workingTimesXml(ranges: readonly TimeRange[], indent: string): string {
+  const list = normalizeRanges(ranges);
+  if (!list.length) return "";
+  const time = (hm: string) => `${hm === "24:00" ? "00:00" : hm}:00`;
+  const rows = list
+    .map(
+      (r) => `${indent}  <WorkingTime>
+${indent}    <FromTime>${time(r.from)}</FromTime>
+${indent}    <ToTime>${time(r.to)}</ToTime>
+${indent}  </WorkingTime>`
+    )
+    .join("\n");
+  return `\n${indent}<WorkingTimes>\n${rows}\n${indent}</WorkingTimes>`;
 }
 
 function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
@@ -1354,11 +1420,14 @@ export function exportMspXml(input: ExportInput): string {
   const hours = minutes / 60;
   const calXml = input.calendars
     .map((c) => {
+      // Shift hours (release H): written only for a calendar that has them,
+      // so a day-based calendar exports exactly as before.
+      const times = normalizeWeekTimes(c.workingTimes);
       const days = c.weekdays
         .map(
           (working, i) => `        <WeekDay>
           <DayType>${i + 1}</DayType>
-          <DayWorking>${working ? 1 : 0}</DayWorking>
+          <DayWorking>${working ? 1 : 0}</DayWorking>${times && working ? workingTimesXml(times[i] ?? [], "          ") : ""}
         </WeekDay>`
         )
         .join("\n");
@@ -1370,7 +1439,7 @@ export function exportMspXml(input: ExportInput): string {
             <FromDate>${isoDateTime(e.date)}</FromDate>
             <ToDate>${isoDateTime(e.date, "17:00:00")}</ToDate>
           </TimePeriod>
-          <DayWorking>${e.working ? 1 : 0}</DayWorking>
+          <DayWorking>${e.working ? 1 : 0}</DayWorking>${e.working && e.times?.length ? workingTimesXml(e.times, "          ") : ""}
         </Exception>`
         )
         .join("\n");

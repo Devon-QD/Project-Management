@@ -1,7 +1,8 @@
 import { contourOf, type Contour } from "@/lib/schedule/contours";
 import type { TaskSegment } from "@/lib/schedule/segments";
 import type { DayHours } from "@/lib/schedule/timephased";
-import { toWorkCalendar, type WorkCalendar } from "@/lib/working-days";
+import { toTimedWorkCalendar } from "@/lib/schedule/working-time";
+import type { WorkCalendar } from "@/lib/working-days";
 import { listTimesheetEntries } from "@/modules/field/timesheets";
 import {
   listAssignments,
@@ -73,7 +74,8 @@ export function usageDataFor(
       id: c.id,
       is_project_calendar: c.is_project_calendar,
       hours_per_day: c.hours_per_day,
-      calendar: toWorkCalendar(c),
+      // Carries the calendar's working times when it has them (release H).
+      calendar: toTimedWorkCalendar(c),
     })),
     resources: listResources(projectId).map((r) => ({
       id: r.id,

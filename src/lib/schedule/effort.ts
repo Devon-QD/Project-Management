@@ -52,6 +52,16 @@
  * duration × hours per day × units regular hours plus their overtime. With
  * no overtime anywhere, every rule above is exactly as before.
  *
+ * ## Working times (release H)
+ *
+ * When the task's calendar holds shift hours (lib/schedule/working-time.ts)
+ * the state carries a `clock`: the task's start and calendar. Each working
+ * day then counts its own hours instead of hours per day, so on an 8-hour
+ * calendar with a half-day Friday a Monday-to-Friday task at 100% is
+ * 4 × 8 + 4 = 36 hours, and 36 hours at 100% from a Monday take 5 working
+ * days. Shaped contours still size their days on hours per day. Without a
+ * clock (a calendar with no working times) every rule is exactly as before.
+ *
  * ## Quantity-driven duration (Microsoft Project has no equivalent)
  *
  * With a planned quantity and a production rate (quantity per working day at
@@ -67,6 +77,7 @@ import {
   segmentWorkDays,
   type TaskSegment,
 } from "@/lib/schedule/segments";
+import { calendarHoursOn, hasWorkingTimes, type TimedWorkCalendar } from "@/lib/schedule/working-time";
 import { countWorkingDays, isWorkingDay, type WorkCalendar } from "@/lib/working-days";
 
 export const EFFORT_TYPES = ["fixed_duration", "fixed_units", "fixed_work"] as const;
@@ -130,6 +141,102 @@ export type EffortQuantity = {
   ratePerDay: number;
 };
 
+/**
+ * Where a task's working days and their hours come from, when its calendar
+ * holds working times (release H). Plain data, so the drawer's state can be
+ * kept and compared like any other.
+ */
+export type EffortClock = {
+  /** The task's start, YYYY-MM-DD: day 1 of its duration. */
+  start: string;
+  /** The task's calendar, with its working times. */
+  calendar: TimedWorkCalendar;
+  /** A split task's pieces: its working days are the days inside them. */
+  segments?: readonly TaskSegment[] | null;
+};
+
+/** The clock for a task, or null when its calendar has no working times (the day-based rules apply). */
+export function effortClock(
+  start: string | null | undefined,
+  calendar: WorkCalendar | TimedWorkCalendar | null | undefined,
+  segments?: readonly TaskSegment[] | null
+): EffortClock | null {
+  if (!start || !/^\d{4}-\d{2}-\d{2}/.test(start) || !hasWorkingTimes(calendar)) return null;
+  return { start: start.slice(0, 10), calendar, ...(segments?.length ? { segments } : {}) };
+}
+
+const CLOCK_GUARD = 3660;
+
+/**
+ * Walk the task's working days from its start, giving each day's weight
+ * (its hours ÷ hours per day) until `visit` says stop. A split task works
+ * only inside its pieces, and after the last one (that piece grows).
+ */
+function walkClock(clock: EffortClock, hoursPerDay: number, visit: (weight: number) => boolean): void {
+  const works = segmentDayTest(clock.calendar);
+  const pieces = normalizeSegments(clock.segments, works);
+  const lastFinish = pieces.length ? pieces[pieces.length - 1]!.finish : null;
+  const hoursOn = calendarHoursOn(clock.calendar);
+  let cur = clock.start;
+  for (let g = 0; g < CLOCK_GUARD; g++, cur = addDays(cur, 1)) {
+    if (!works(cur)) continue;
+    if (lastFinish && cur <= lastFinish && !pieces.some((p) => cur >= p.start && cur <= p.finish)) continue;
+    const h = hoursOn ? hoursOn(cur) : hoursPerDay;
+    if (visit(h > 0 ? h / hoursPerDay : 1)) return;
+  }
+}
+
+/**
+ * Standard days' worth of hours in the task's first `days` working days:
+ * `days` itself without a clock. Days past the walk's guard count as
+ * standard days.
+ */
+function capacityDays(clock: EffortClock | null | undefined, hoursPerDay: number, days: number): number {
+  if (!clock) return days;
+  const n = Math.max(0, Math.floor(days));
+  if (!n) return 0;
+  let sum = 0;
+  let k = 0;
+  walkClock(clock, positive(hoursPerDay) || DEFAULT_HOURS_PER_DAY, (w) => {
+    sum += w;
+    k += 1;
+    return k >= n;
+  });
+  return sum + (n - k);
+}
+
+/**
+ * Fewest working days from the start that hold `target` standard days'
+ * worth of hours (at least 1): `wholeWorkingDays(target)` without a clock.
+ */
+function daysForCapacity(clock: EffortClock | null | undefined, hoursPerDay: number, target: number): number {
+  if (!clock) return wholeWorkingDays(target);
+  if (!Number.isFinite(target) || target <= 0) return 1;
+  let sum = 0;
+  let k = 0;
+  walkClock(clock, positive(hoursPerDay) || DEFAULT_HOURS_PER_DAY, (w) => {
+    sum += w;
+    k += 1;
+    return sum >= target - 1e-6;
+  });
+  if (sum < target - 1e-6) k += Math.ceil(target - sum - 1e-6);
+  return Math.max(1, k);
+}
+
+/** contourDays, with a clock's day hours for the flat contour. */
+function contourDaysOn(
+  clock: EffortClock | null | undefined,
+  hours: number,
+  units: number,
+  hoursPerDay: number,
+  contour: string | null | undefined
+): number | null {
+  if (!clock || contourOf(contour) !== "flat") return contourDays(hours, units, hoursPerDay, contour);
+  if (!(units > 0) || !(hoursPerDay > 0) || !Number.isFinite(units) || !Number.isFinite(hoursPerDay)) return null;
+  const work = Number.isFinite(hours) && hours > 0 ? hours : 0;
+  return daysForCapacity(clock, hoursPerDay, work / (units * hoursPerDay));
+}
+
 export type EffortState = {
   type: EffortType;
   effortDriven: boolean;
@@ -141,6 +248,8 @@ export type EffortState = {
   assignments: EffortAssignment[];
   /** Set only when both quantity and rate are above zero. */
   quantity: EffortQuantity | null;
+  /** The task's day hours, when its calendar has working times (absent = day-based). */
+  clock?: EffortClock | null;
 };
 
 export type EffortEdit =
@@ -199,12 +308,13 @@ export function totalOvertime(list: readonly { overtime_hours?: number | null }[
  */
 export function regularDaysNeeded(
   list: readonly { units: number; work_hours?: number | null; overtime_hours?: number | null; contour?: string | null }[],
-  hoursPerDay: number
+  hoursPerDay: number,
+  clock?: EffortClock | null
 ): number {
   let days = 0;
   for (const a of list) {
     if (!(positive(a.work_hours) > 0)) continue;
-    const need = contourDays(regularHours(a), positive(a.units), positive(hoursPerDay) || DEFAULT_HOURS_PER_DAY, a.contour);
+    const need = contourDaysOn(clock, regularHours(a), positive(a.units), positive(hoursPerDay) || DEFAULT_HOURS_PER_DAY, a.contour);
     if (need != null) days = Math.max(days, need);
   }
   return days;
@@ -220,10 +330,12 @@ export function overtimeDuration(input: {
   hoursPerDay: number;
   before: Parameters<typeof regularDaysNeeded>[0];
   after: Parameters<typeof regularDaysNeeded>[0];
+  /** The task's day hours (working times); absent = hours per day every day. */
+  clock?: EffortClock | null;
 }): number {
   const days = wholeWorkingDays(input.durationDays);
-  const before = regularDaysNeeded(input.before, input.hoursPerDay);
-  const after = regularDaysNeeded(input.after, input.hoursPerDay);
+  const before = regularDaysNeeded(input.before, input.hoursPerDay, input.clock);
+  const after = regularDaysNeeded(input.after, input.hoursPerDay, input.clock);
   if (!before || !after) return days;
   return Math.max(1, days + after - before);
 }
@@ -288,9 +400,13 @@ export function seedEffortState(input: {
   }[];
   qtyPlanned?: number | null;
   productionRate?: number | null;
+  /** The task's day hours when its calendar has working times (`effortClock`). */
+  clock?: EffortClock | null;
 }): EffortState {
   const durationDays = wholeWorkingDays(input.durationDays);
   const hoursPerDay = positive(input.hoursPerDay) || DEFAULT_HOURS_PER_DAY;
+  const clock = input.clock ?? null;
+  const capacity = capacityDays(clock, hoursPerDay, durationDays);
   const assignments = input.assignments.map((a) => {
     const units = positive(a.units);
     return {
@@ -299,7 +415,7 @@ export function seedEffortState(input: {
       work_hours:
         a.work_hours != null && Number.isFinite(a.work_hours)
           ? positive(a.work_hours)
-          : workHoursFor(durationDays, hoursPerDay, units),
+          : workHoursFor(capacity, hoursPerDay, units),
       ...(a.contour && contourOf(a.contour) !== "flat" ? { contour: contourOf(a.contour) } : {}),
       ...(positive(a.overtime_hours) ? { overtime_hours: positive(a.overtime_hours) } : {}),
     };
@@ -312,6 +428,7 @@ export function seedEffortState(input: {
     workHours: positive(input.workHours),
     assignments,
     quantity: toQuantity(input.qtyPlanned, input.productionRate),
+    ...(clock ? { clock } : {}),
   });
 }
 
@@ -330,13 +447,20 @@ function clone(state: EffortState): EffortState {
       ...(positive(a.overtime_hours) ? { overtime_hours: positive(a.overtime_hours) } : {}),
     })),
     quantity: state.quantity ? toQuantity(state.quantity.planned, state.quantity.ratePerDay) : null,
+    ...(state.clock ? { clock: state.clock } : {}),
   };
 }
+
+/** Standard days' worth of hours in `days` working days of this task (`days` without working times). */
+const cap = (s: EffortState, days: number) => capacityDays(s.clock, s.hoursPerDay, days);
+
+/** Fewest working days holding `target` standard days of hours (`wholeWorkingDays` without working times). */
+const daysFor = (s: EffortState, target: number) => daysForCapacity(s.clock, s.hoursPerDay, target);
 
 /** Keep the units; each assignment's hours follow the duration (plus its overtime). */
 function hoursFromUnits(s: EffortState) {
   for (const a of s.assignments) {
-    a.work_hours = workHoursFor(s.durationDays, s.hoursPerDay, a.units) + positive(a.overtime_hours);
+    a.work_hours = workHoursFor(cap(s, s.durationDays), s.hoursPerDay, a.units) + positive(a.overtime_hours);
   }
 }
 
@@ -356,7 +480,7 @@ const shaped = (s: EffortState) => s.assignments.some((a) => contourOf(a.contour
 function contouredDays(s: EffortState): number {
   let days = 1;
   for (const a of s.assignments) {
-    const need = contourDays(regularHours(a), a.units, s.hoursPerDay, a.contour);
+    const need = contourDaysOn(s.clock, regularHours(a), a.units, s.hoursPerDay, a.contour);
     if (need != null) days = Math.max(days, need);
   }
   return days;
@@ -365,12 +489,12 @@ function contouredDays(s: EffortState): number {
 /** Keep `work`; share it by units and let the duration follow. Needs units > 0. */
 function shareWork(s: EffortState, work: number) {
   const units = totalUnits(s.assignments);
-  s.durationDays = wholeWorkingDays(work / (s.hoursPerDay * units));
+  s.durationDays = daysFor(s, work / (s.hoursPerDay * units));
   for (const a of s.assignments) a.work_hours = (work * a.units) / units;
   if (hasOvertime(s)) {
     // Regular hours decide: the longest assignment's regular days.
     capOvertime(s);
-    s.durationDays = Math.max(1, regularDaysNeeded(s.assignments, s.hoursPerDay));
+    s.durationDays = Math.max(1, regularDaysNeeded(s.assignments, s.hoursPerDay, s.clock));
   } else if (shaped(s)) s.durationDays = contouredDays(s);
 }
 
@@ -378,7 +502,7 @@ function shareWork(s: EffortState, work: number) {
 function fitUnits(s: EffortState, work: number) {
   const units = totalUnits(s.assignments);
   const regular = hasOvertime(s) ? Math.max(0, work - totalOvertime(s.assignments)) : work;
-  const target = regular / (s.durationDays * s.hoursPerDay);
+  const target = regular / (cap(s, s.durationDays) * s.hoursPerDay);
   const n = s.assignments.length;
   for (const a of s.assignments) {
     a.units = units > 0 ? (a.units * target) / units : target / n;
@@ -439,7 +563,7 @@ export function applyEffortEdit(state: EffortState, edit: EffortEdit): EffortSta
       const days = wholeWorkingDays(edit.durationDays);
       if (!list.length) {
         // No crew yet: an implied crew keeps its size, unless hours are kept.
-        s.workHours = s.type === "fixed_work" ? work : (work * days) / s.durationDays;
+        s.workHours = s.type === "fixed_work" ? work : (work * cap(s, days)) / cap(s, s.durationDays);
         s.durationDays = days;
       } else if (s.type === "fixed_work" && work > 0) {
         s.durationDays = days;
@@ -456,11 +580,11 @@ export function applyEffortEdit(state: EffortState, edit: EffortEdit): EffortSta
       a.units = positive(edit.units);
       const ot = positive(a.overtime_hours);
       if (s.type === "fixed_duration" || byQuantity) {
-        a.work_hours = workHoursFor(s.durationDays, hours, a.units) + ot;
+        a.work_hours = workHoursFor(cap(s, s.durationDays), hours, a.units) + ot;
       } else if (work > 0 && totalUnits(list) > 0) {
         shareWork(s, work);
       } else {
-        a.work_hours = workHoursFor(s.durationDays, hours, a.units) + ot;
+        a.work_hours = workHoursFor(cap(s, s.durationDays), hours, a.units) + ot;
       }
       break;
     }
@@ -470,9 +594,9 @@ export function applyEffortEdit(state: EffortState, edit: EffortEdit): EffortSta
       a.work_hours = positive(edit.workHours);
       if (!hasOvertime(s)) {
         if (s.type === "fixed_duration" || byQuantity || a.units <= 0) {
-          a.units = a.work_hours / (s.durationDays * hours);
+          a.units = a.work_hours / (cap(s, s.durationDays) * hours);
         } else {
-          s.durationDays = wholeWorkingDays(a.work_hours / (hours * a.units));
+          s.durationDays = daysFor(s, a.work_hours / (hours * a.units));
           for (const b of list) {
             if (b !== a) b.work_hours = (a.work_hours * b.units) / a.units;
           }
@@ -484,9 +608,9 @@ export function applyEffortEdit(state: EffortState, edit: EffortEdit): EffortSta
       capOvertime(s);
       const regular = regularHours(a);
       if (s.type === "fixed_duration" || byQuantity || a.units <= 0) {
-        a.units = regular / (s.durationDays * hours);
+        a.units = regular / (cap(s, s.durationDays) * hours);
       } else {
-        s.durationDays = wholeWorkingDays(regular / (hours * a.units));
+        s.durationDays = daysFor(s, regular / (hours * a.units));
         for (const b of list) {
           if (b !== a) b.work_hours = (regular * b.units) / a.units + positive(b.overtime_hours);
         }
@@ -519,7 +643,7 @@ export function applyEffortEdit(state: EffortState, edit: EffortEdit): EffortSta
         if (s.type === "fixed_duration") fitUnits(s, work);
         else shareWork(s, work);
       } else {
-        list[list.length - 1]!.work_hours = workHoursFor(s.durationDays, hours, units);
+        list[list.length - 1]!.work_hours = workHoursFor(cap(s, s.durationDays), hours, units);
       }
       break;
     }
@@ -550,6 +674,7 @@ export function applyEffortEdit(state: EffortState, edit: EffortEdit): EffortSta
           hoursPerDay: hours,
           before,
           after: list,
+          clock: s.clock,
         });
       }
       break;

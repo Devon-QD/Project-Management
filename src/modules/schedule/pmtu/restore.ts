@@ -316,7 +316,13 @@ export function restorePmtuPackage(input: {
       is_project_calendar: c.is_project_calendar,
       hours_per_day: c.hours_per_day,
       weekdays: c.weekdays,
-      exceptions: c.exceptions,
+      exceptions: c.exceptions.map((e) => ({
+        date: e.date,
+        name: e.name,
+        working: e.working,
+        ...(e.times?.length ? { times: e.times } : {}),
+      })),
+      ...(c.working_times ? { working_times: c.working_times } : {}),
     };
     addCalendar(row);
     calendars += 1;

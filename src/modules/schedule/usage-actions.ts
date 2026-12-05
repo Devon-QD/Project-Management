@@ -11,7 +11,7 @@ import {
   overtimeDuration,
   workingDurationDays,
 } from "@/lib/schedule/effort";
-import { workingDayTest } from "@/lib/schedule/overallocation";
+import { workingDayTest, workingHoursTest } from "@/lib/schedule/overallocation";
 import { tzDateIso } from "@/lib/schedule/progress";
 import { extendSegmentsTo } from "@/lib/schedule/segments";
 import {
@@ -192,7 +192,9 @@ export async function setAssignmentDaysAction(input: SetAssignmentDaysInput): Pr
     const res = resources.get(a.resource_id);
     return {
       cal: { hoursPerDay: calendars.hoursPerDay?.(ref) ?? null },
-      opts: res ? { works: workingDayTest(ref, res, calendars) } : undefined,
+      opts: res
+        ? { works: workingDayTest(ref, res, calendars), hoursOn: workingHoursTest(ref, res, calendars) }
+        : undefined,
     };
   };
   const pieces = segmentsByTask([projectId]);
@@ -505,7 +507,7 @@ export async function setAssignmentOvertimeAction(
       { units: x.units, work_hours: x.work_hours, contour: x.contour, days: listAssignmentDays(x.id) },
       { start, finish, segments: pieces.get(task!.id) ?? null },
       { hoursPerDay: calendars.hoursPerDay?.(ref) ?? null },
-      r ? { works: workingDayTest(ref, r, calendars) } : undefined
+      r ? { works: workingDayTest(ref, r, calendars), hoursOn: workingHoursTest(ref, r, calendars) } : undefined
     );
   };
 

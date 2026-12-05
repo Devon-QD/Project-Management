@@ -34,9 +34,17 @@
  *   own overtime. Load counts regular hours only.
  * - **Load** (units on a day, 1 = 100%): flat assignments load the assigned
  *   units on every day; any other shape loads regular hours ÷ hours per day.
+ * - **Working times** (release H): when the calendar that decides the days
+ *   holds shift hours (lib/schedule/working-time.ts), each day counts its
+ *   own hours instead of hours per day. A half-day Friday on an 8-hour
+ *   calendar takes half a day's share, empty work reads as the hours of the
+ *   days × units, and load is that day's hours ÷ the day's own hours. Each
+ *   day's weight is its hours ÷ hours per day, so a calendar without working
+ *   times (every weight exactly 1) gives exactly what it gave before.
  */
 import { contourDays, contourOf, contourWeights, type Contour } from "@/lib/schedule/contours";
 import { DEFAULT_HOURS_PER_DAY, effortTypeOf, type EffortType } from "@/lib/schedule/effort";
+import { bothCalendarsHoursOn, calendarHoursOn } from "@/lib/schedule/working-time";
 import { isWorkingDay, type WorkCalendar } from "@/lib/working-days";
 
 export type DayHours = {
@@ -82,6 +90,12 @@ export type SpreadCalendar = {
 export type SpreadOptions = {
   /** A ready-made "does this resource work on this day" test (callers that cache calendars). */
   works?: (date: string) => boolean;
+  /**
+   * Hours worked on a day, from calendar working times (release H). Null or
+   * absent: read from `calendar` (`assignmentHoursTest`), else every working
+   * day is a standard day of hours per day.
+   */
+  hoursOn?: ((date: string) => number) | null;
 };
 
 export type SpreadDay = {
@@ -145,6 +159,40 @@ export function assignmentDayTest(cal: SpreadCalendar | null | undefined): (date
   return (d) => isWorkingDay(d, task);
 }
 
+/**
+ * Hours this resource works on a day, from calendar working times, by the
+ * same rule as `assignmentDayTest`: both calendars (the shorter day) when
+ * the task has its own, else the resource's, else the task's. Null when
+ * none of them holds working times: every working day is then a standard
+ * day of hours per day.
+ */
+export function assignmentHoursTest(cal: SpreadCalendar | null | undefined): ((date: string) => number) | null {
+  const res = cal?.resource ?? null;
+  const task = cal?.task ?? null;
+  const hpd = positive(cal?.hoursPerDay) || DEFAULT_HOURS_PER_DAY;
+  if (res && task && cal?.taskOwn) return bothCalendarsHoursOn(res, task, hpd);
+  if (res) return calendarHoursOn(res);
+  return calendarHoursOn(task);
+}
+
+/**
+ * Each day's weight: its hours ÷ hours per day. Null when every day is a
+ * standard day (no working times), so callers keep their day-based maths.
+ * A day the calendar works with no hours (it can't happen with a
+ * consistent calendar) counts as a standard day, so hours are never lost.
+ */
+function dayWeights(
+  days: readonly string[],
+  hoursOn: ((date: string) => number) | null | undefined,
+  hoursPerDay: number
+): number[] | null {
+  if (!hoursOn) return null;
+  return days.map((d) => {
+    const h = hoursOn(d);
+    return Number.isFinite(h) && h > 0 ? h / hoursPerDay : 1;
+  });
+}
+
 /** Every calendar day from `start` to `finish` (a finish before the start reads as the start). */
 export function spanDays(start: string, finish: string | null): string[] {
   const from = start.slice(0, 10);
@@ -202,10 +250,13 @@ export function spreadAssignment(
   const loadUnits = Number.isFinite(assignment.units) ? assignment.units : 1;
   const works = opts?.works ?? assignmentDayTest(calendar);
   const { span, working, offCalendar } = assignmentDays(task, works);
+  // Working times: each day's hours ÷ hours per day. Null = all standard days.
+  const dayW = offCalendar ? null : dayWeights(working, opts?.hoursOn ?? assignmentHoursTest(calendar), hoursPerDay);
+  const sumW = dayW ? dayW.reduce((n, w) => n + w, 0) : 0;
   const hasWork = assignment.work_hours != null && Number.isFinite(assignment.work_hours);
   const work = hasWork
     ? positive(assignment.work_hours)
-    : Math.max(1, working.length) * hoursPerDay * positive(assignment.units);
+    : (dayW ? sumW : Math.max(1, working.length)) * hoursPerDay * positive(assignment.units);
   const overtime = Math.min(positive(assignment.overtime_hours), work);
   const contour = contourOf(assignment.contour);
   const typed = typedByDate(assignment.days);
@@ -231,14 +282,14 @@ export function spreadAssignment(
     }
   }
 
-  // Flat, untouched: an even share and the assigned units every day.
+  // Flat, untouched: an even share (by each day's hours) and the assigned units every day.
   if (contour === "flat" && !typed.size && overtime === 0) {
     const share = work / working.length;
     return {
-      days: working.map((date) =>
+      days: working.map((date, i) =>
         offCalendar
           ? { date, hours: share, overtime: 0, units: 0, edited: false, offCalendar }
-          : { date, hours: share, overtime: 0, units: loadUnits, edited: false }
+          : { date, hours: dayW ? (work * dayW[i]!) / sumW : share, overtime: 0, units: loadUnits, edited: false }
       ),
       hours: work,
       overtime: 0,
@@ -249,7 +300,11 @@ export function spreadAssignment(
     };
   }
 
-  const weights = contourWeights(contour, working.length);
+  const shape = contourWeights(contour, working.length);
+  const weights = dayW ? shape.map((w, i) => w * dayW[i]!) : shape;
+  /** Hours that make a full day of load on working day `i`. */
+  const fullDay = (i: number) => (dayW ? hoursPerDay * dayW[i]! : hoursPerDay);
+  const indexOf = new Map(working.map((d, i) => [d, i]));
   let typedHours = 0;
   let typedOvertime = 0;
   for (const t of typed.values()) {
@@ -272,11 +327,12 @@ export function spreadAssignment(
       date,
       offCalendar
         ? { date, hours, overtime: restOvertime * share, units: 0, edited: false, offCalendar }
-        : { date, hours, overtime: restOvertime * share, units: hours / hoursPerDay, edited: false }
+        : { date, hours, overtime: restOvertime * share, units: hours / fullDay(i), edited: false }
     );
   });
   for (const [date, t] of typed) {
-    byDate.set(date, { date, hours: t.hours, overtime: t.overtime, units: t.hours / hoursPerDay, edited: true });
+    const i = indexOf.get(date);
+    byDate.set(date, { date, hours: t.hours, overtime: t.overtime, units: t.hours / (i == null ? hoursPerDay : fullDay(i)), edited: true });
   }
   const days = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
   let hours = 0;

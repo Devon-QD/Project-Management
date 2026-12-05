@@ -13,6 +13,9 @@ import {
   type OverallocResult,
 } from "@/lib/schedule/overallocation";
 import { cn } from "@/lib/utils";
+import { describeRanges, normalizeWeekTimes } from "@/lib/schedule/working-time";
+import { createProjectCalendarAction } from "@/modules/schedule/calendar-actions";
+import { CalendarTimesEditor } from "@/modules/schedule/calendar-times-editor";
 import { scheduleResourceOptionsAction } from "@/modules/schedule/import/actions";
 import type {
   ScheduleCalendar,
@@ -54,6 +57,34 @@ export function workingDaysLabel(c: ScheduleCalendar) {
   return run && on.length > 2
     ? `${on[0]!.long}–${on[on.length - 1]!.long}`
     : on.map((w) => w.long).join(", ");
+}
+
+/**
+ * The shift hours in a few words: "Mon–Fri 08:00–12:00, 13:00–17:00", or
+ * one line per distinct day ("Mon–Thu 07:00–16:00 · Fri 07:00–12:00").
+ * Null for a calendar without working times.
+ */
+export function workingTimesLabel(c: ScheduleCalendar): string | null {
+  const times = normalizeWeekTimes(c.working_times);
+  if (!times) return null;
+  const groups: { days: (typeof WEEK)[number][]; text: string }[] = [];
+  for (const w of WEEK) {
+    const list = times[w.day] ?? [];
+    if (!list.length) continue;
+    const text = describeRanges(list);
+    const last = groups[groups.length - 1];
+    const prev = last?.days[last.days.length - 1];
+    if (last && last.text === text && prev && WEEK.indexOf(prev) === WEEK.indexOf(w) - 1) last.days.push(w);
+    else groups.push({ days: [w], text });
+  }
+  if (!groups.length) return null;
+  return groups
+    .map((g) => {
+      const first = g.days[0]!.long;
+      const end = g.days[g.days.length - 1]!.long;
+      return `${g.days.length > 1 ? `${first}–${end}` : first} ${g.text}`;
+    })
+    .join(" · ");
 }
 
 export function loadTone(peak: number) {
@@ -119,6 +150,7 @@ export function ResourcesDrawer({
   canEditResources,
   pending,
   onCalendar,
+  onCalendarSaved,
   onResourceSaved,
 }: {
   open: boolean;
@@ -132,10 +164,55 @@ export function ResourcesDrawer({
   canEditResources: boolean;
   pending: boolean;
   onCalendar: (id: string, weekdays: { day: number; working: boolean }[]) => void;
+  /** A calendar's working times were saved, or the project's first calendar made. */
+  onCalendarSaved: (row: ScheduleCalendar) => void;
   onResourceSaved: (row: ScheduleResource) => void;
 }) {
   const [q, setQ] = useState("");
   const [showCals, setShowCals] = useState(false);
+  /** Calendar whose working times are open in the editor. */
+  const [timesFor, setTimesFor] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [calError, setCalError] = useState<string | null>(null);
+  const createCalendar = () => {
+    setCreating(true);
+    setCalError(null);
+    createProjectCalendarAction({ projectId })
+      .then((res) => {
+        if (!res.ok) {
+          setCalError(res.error);
+          return;
+        }
+        onCalendarSaved(res.calendar);
+        setTimesFor(res.calendar.id);
+      })
+      .catch(() => setCalError("Could not add the calendar. Try again."))
+      .finally(() => setCreating(false));
+  };
+  const timesButton = (c: ScheduleCalendar) => (
+    <button
+      type="button"
+      className="text-muted-foreground hover:text-foreground underline-offset-2 hover:underline"
+      aria-expanded={timesFor === c.id}
+      data-testid={`calendar-times-open-${c.id}`}
+      onClick={() => setTimesFor((v) => (v === c.id ? null : c.id))}
+    >
+      {canManage ? "Working times" : "Show working times"}
+    </button>
+  );
+  const timesEditor = (c: ScheduleCalendar) =>
+    timesFor === c.id ? (
+      <CalendarTimesEditor
+        key={c.id}
+        calendar={c}
+        editable={canManage}
+        onClose={() => setTimesFor(null)}
+        onSaved={(row) => {
+          onCalendarSaved(row);
+          setTimesFor(null);
+        }}
+      />
+    ) : null;
   /** Resource id being edited, "new" for the add form. */
   const [editing, setEditing] = useState<string | null>(null);
   const [costCodes, setCostCodes] = useState<CostCodeOption[] | null>(null);
@@ -199,7 +276,8 @@ export function ResourcesDrawer({
             <div className="flex flex-wrap items-center gap-3 text-xs">
               <DayChips
                 calendar={projectCal}
-                editable={canManage && !pending}
+                // With working times, the days follow the shift hours (Working times).
+                editable={canManage && !pending && !normalizeWeekTimes(projectCal.working_times)}
                 onChange={(w) => onCalendar(projectCal.id, w)}
               />
               <span>
@@ -210,12 +288,37 @@ export function ResourcesDrawer({
                   {projectCal.exceptions.length ? ` · ${projectCal.exceptions.length} holiday/exception day(s)` : ""}
                 </span>
               </span>
+              {timesButton(projectCal)}
+              {workingTimesLabel(projectCal) ? (
+                <span className="text-muted-foreground basis-full" data-testid="calendar-times-summary">
+                  {workingTimesLabel(projectCal)}
+                </span>
+              ) : null}
             </div>
           ) : (
-            <p className="text-muted-foreground text-xs">
-              No calendar imported. Monday–Friday is assumed.
-            </p>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <p className="text-muted-foreground">No calendar imported. Monday–Friday, 8 hours a day is assumed.</p>
+              {canManage ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  className="rounded-md"
+                  disabled={creating || pending}
+                  data-testid="calendar-create"
+                  onClick={createCalendar}
+                >
+                  {creating ? "Adding…" : "Set working times"}
+                </Button>
+              ) : null}
+            </div>
           )}
+          {calError ? (
+            <p role="alert" className="text-destructive text-xs">
+              {calError}
+            </p>
+          ) : null}
+          {projectCal ? timesEditor(projectCal) : null}
           {otherCals.length ? (
             <div className="text-xs">
               <button
@@ -238,14 +341,17 @@ export function ResourcesDrawer({
                       <li key={c.id} className="flex flex-wrap items-center gap-3">
                         <DayChips
                           calendar={c}
-                          editable={canManage && !pending}
+                          editable={canManage && !pending && !normalizeWeekTimes(c.working_times)}
                           onChange={(w) => onCalendar(c.id, w)}
                         />
                         <span className={differs ? "font-medium" : "text-muted-foreground"}>
                           {c.name}
                           {differs ? "" : " · same as default"}
                           {c.exceptions.length ? ` · ${c.exceptions.length} exception(s)` : ""}
+                          {workingTimesLabel(c) ? ` · ${workingTimesLabel(c)}` : ""}
                         </span>
+                        {timesButton(c)}
+                        {timesFor === c.id ? <div className="basis-full">{timesEditor(c)}</div> : null}
                       </li>
                     );
                   })}

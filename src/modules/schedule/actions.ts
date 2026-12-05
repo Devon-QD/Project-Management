@@ -17,6 +17,7 @@ import {
 import {
   resourceOverallocation,
   workingDayTest,
+  workingHoursTest,
 } from "@/lib/schedule/overallocation";
 import type { TaskSegment } from "@/lib/schedule/segments";
 import { spreadAssignment } from "@/lib/schedule/timephased";
@@ -293,7 +294,7 @@ function otherProjectBookings(
       { units: a.units, work_hours: a.work_hours, contour: a.contour, days: a.days, overtime_hours: a.overtime_hours },
       { start, finish: end, segments: calendars.segments?.(taskRef) ?? null },
       { hoursPerDay: calendars.hoursPerDay?.(taskRef) ?? null },
-      { works: workingDayTest(taskRef, res, calendars) }
+      { works: workingDayTest(taskRef, res, calendars), hoursOn: workingHoursTest(taskRef, res, calendars) }
     );
     for (const day of spread.days) {
       if (day.offCalendar) continue;

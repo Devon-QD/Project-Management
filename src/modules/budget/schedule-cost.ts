@@ -11,7 +11,8 @@ import {
   tzDateIso,
   type BaselineDates,
 } from "@/lib/schedule/progress";
-import { toWorkCalendar, type WorkCalendar } from "@/lib/working-days";
+import { toTimedWorkCalendar } from "@/lib/schedule/working-time";
+import type { WorkCalendar } from "@/lib/working-days";
 import { listBaselines } from "@/modules/schedule/baselines";
 import {
   getCalendar,
@@ -63,7 +64,7 @@ export function scheduleCostInput(
         key,
         row
           ? {
-              calendar: toWorkCalendar(row),
+              calendar: toTimedWorkCalendar(row),
               hoursPerDay: row.hours_per_day || DEFAULT_HOURS_PER_DAY,
               own: Boolean(key) && row.id === key,
             }
@@ -78,7 +79,7 @@ export function scheduleCostInput(
     if (!id) return null;
     if (!resourceCals.has(id)) {
       const row = getCalendar(id);
-      resourceCals.set(id, row ? toWorkCalendar(row) : null);
+      resourceCals.set(id, row ? toTimedWorkCalendar(row) : null);
     }
     return resourceCals.get(id) ?? null;
   };

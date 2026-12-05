@@ -12,6 +12,7 @@ import {
   applyEffortEdit,
   effortChangeReason,
   effortChanged,
+  effortClock,
   finishFromDuration,
   isEffortDriven,
   pickTaskCalendar,
@@ -24,7 +25,7 @@ import {
   type EffortState,
 } from "@/lib/schedule/effort";
 import { cn } from "@/lib/utils";
-import { toWorkCalendar } from "@/lib/working-days";
+import { toTimedWorkCalendar } from "@/lib/schedule/working-time";
 import { setTaskAssignmentsAction } from "@/modules/schedule/import/actions";
 import type {
   ScheduleAssignment,
@@ -143,7 +144,8 @@ export function TaskResourcesEditor({
 
   const resById = useMemo(() => new Map(resources.map((r) => [r.id, r])), [resources]);
   const calRow = pickTaskCalendar(calendars, task.calendar_id);
-  const workCal = useMemo(() => (calRow ? toWorkCalendar(calRow) : null), [calRow]);
+  // Carries the calendar's working times, if any: each day then counts its own hours.
+  const workCal = useMemo(() => (calRow ? toTimedWorkCalendar(calRow) : null), [calRow]);
   const savedRate = task.production_rate ?? null;
   const currentRate = rate === undefined ? savedRate : rate;
 
@@ -158,6 +160,7 @@ export function TaskResourcesEditor({
         assignments: assignments.filter((a) => resById.get(a.resource_id)?.type === "work"),
         qtyPlanned: task.qty_planned,
         productionRate: task.production_rate,
+        clock: effortClock(task.start_date, workCal, segments),
       }),
     [task, assignments, resById, workCal, calRow?.hours_per_day, segments]
   );
@@ -514,6 +517,12 @@ export function TaskResourcesEditor({
           />
         </label>
       </div>
+      {state.clock && calRow ? (
+        <p className="text-muted-foreground" data-testid="effort-working-times">
+          Hours follow the working times of {calRow.name}: each day counts its own hours, so a short day
+          counts less than {fmtHours(state.hoursPerDay)} h.
+        </p>
+      ) : null}
       {currentRate ? (
         <p className="text-muted-foreground" data-testid="effort-quantity-note">
           {qty && qtyDays

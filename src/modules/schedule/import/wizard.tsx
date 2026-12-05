@@ -561,6 +561,16 @@ export function ScheduleImportBar({
         router.refresh();
       }
     });
+  /** Working times saved (or a first calendar made): the Gantt and engines read it on refresh. */
+  const onCalendarSaved = (row: ScheduleCalendar) => {
+    setCalendars((list) =>
+      list.some((c) => c.id === row.id) ? list.map((c) => (c.id === row.id ? row : c)) : [...list, row]
+    );
+    router.refresh();
+    if (projectId) {
+      window.dispatchEvent(new CustomEvent("pm-tu:gantt-refresh", { detail: { projectId } }));
+    }
+  };
   const onResourceSaved = (row: ScheduleResource) => {
     setResources((list) =>
       list.some((r) => r.id === row.id)
@@ -752,6 +762,7 @@ export function ScheduleImportBar({
           canEditResources={canEditResources}
           pending={pending}
           onCalendar={onCalendar}
+          onCalendarSaved={onCalendarSaved}
           onResourceSaved={onResourceSaved}
         />
       ) : null}

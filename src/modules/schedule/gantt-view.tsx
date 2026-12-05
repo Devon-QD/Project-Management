@@ -59,6 +59,8 @@ import {
   segmentWorkDays,
   type TaskSegment,
 } from "@/lib/schedule/segments";
+import { formatIsoDate } from "@/lib/format";
+import { hasWorkingTimes } from "@/lib/schedule/working-time";
 import type { WorkCalendar } from "@/lib/working-days";
 import {
   effectiveScheduleMode,
@@ -4728,9 +4730,15 @@ function GanttViewInner({
                         c.weekend
                           ? "bg-muted/60 text-muted-foreground"
                           : "text-muted-foreground",
+                        c.shortHours != null && styles.shortDay,
                         c.today && "text-primary font-extrabold"
                       )}
                       style={{ left: x(c.start), width: c.days * px }}
+                      title={
+                        c.shortHours != null
+                          ? `${formatIsoDate(dayToIso(c.start))}: ${shortDayLabel(c.shortHours, workCalendar)}`
+                          : undefined
+                      }
                     >
                       {c.days * px >= 16 ? c.label : ""}
                     </div>
@@ -4759,6 +4767,19 @@ function GanttViewInner({
                       style={{ left: x(d), width: px }}
                     />
                   ))}
+                  {zoom === "day"
+                    ? scale.bottom
+                        .filter((c) => c.shortHours != null)
+                        .map((c) => (
+                          <span
+                            key={`short-${c.key}`}
+                            className={cn("absolute inset-y-0", styles.shortDay)}
+                            style={{ left: x(c.start), width: px }}
+                            data-short-day={dayToIso(c.start)}
+                            data-short-hours={c.shortHours}
+                          />
+                        ))
+                    : null}
                   {scale.bottom.map((c) => (
                     <span
                       key={c.key}
@@ -4875,7 +4896,7 @@ function GanttViewInner({
 
       {dockedToPopout ? null : (
         <div className={chartOnly ? "shrink-0 px-3 py-1" : undefined}>
-          <Legend master={isMaster} />
+          <Legend master={isMaster} shortDays={zoom === "day" && hasWorkingTimes(workCalendar)} />
         </div>
       )}
 
@@ -5144,7 +5165,14 @@ function LinkSwatch({ critical = false }: { critical?: boolean }) {
   );
 }
 
-function Legend({ master = false }: { master?: boolean }) {
+/** "4 h of 8 h (short day)" for a short day's tooltip. */
+function shortDayLabel(hours: number, calendar: WorkCalendar | null): string {
+  const hpd = (calendar as { hoursPerDay?: number | null } | null)?.hoursPerDay ?? 8;
+  const h = (n: number) => `${Math.round(n * 100) / 100} h`;
+  return `${h(hours)} of ${h(hpd)} (short working day)`;
+}
+
+function Legend({ master = false, shortDays = false }: { master?: boolean; shortDays?: boolean }) {
   const items: { label: string; node: ReactNode }[] = [
     { label: "In progress", node: <span className="bg-primary h-2.5 w-5" /> },
     { label: "Done", node: <span className="bg-health-on-track h-2.5 w-5" /> },
@@ -5197,6 +5225,9 @@ function Legend({ master = false }: { master?: boolean }) {
       node: <LinkSwatch critical />,
     },
     { label: "Non-working day", node: <span className="bg-muted h-2.5 w-5" /> },
+    ...(shortDays
+      ? [{ label: "Short working day", node: <span className={cn("h-2.5 w-5 border", styles.shortDay)} /> }]
+      : []),
     { label: "Today", node: <span className="bg-primary h-3 w-0.5" /> },
   ];
   if (master) {

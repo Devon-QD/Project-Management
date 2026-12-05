@@ -997,7 +997,13 @@ export const ENTITY_SPECS: EntitySpec[] = [
       msp_uid: "int",
       name: "text",
       is_project_calendar: "bool",
+      /** Kept in sync with working_times when the calendar has them. */
       hours_per_day: "float",
+      /**
+       * Shift hours per weekday (release H): seven lists (0 = Sunday) of
+       * { from: "07:00", to: "12:00" }. Null = a day-based calendar.
+       */
+      working_times: "json",
     },
     children: [
       {
@@ -1012,7 +1018,8 @@ export const ENTITY_SPECS: EntitySpec[] = [
         field: "exceptions",
         table: "schedule_calendar_exceptions",
         parentColumn: "calendar_id",
-        columns: { date: "date", name: "text", working: "bool" },
+        // times (release H): working hours on that date; null = the weekday's.
+        columns: { date: "date", name: "text", working: "bool", times: "json" },
       },
     ],
     fks: [{ column: "project_id", ref: "projects", onDelete: "cascade" }],

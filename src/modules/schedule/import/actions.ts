@@ -14,7 +14,7 @@ import { isUpload } from "@/lib/files/store";
 import type { WorkCalendar } from "@/lib/working-days";
 import { deadlineDate } from "@/lib/schedule/deadline";
 import { contractDeadlineDates } from "@/modules/schedule/deadlines";
-import { workingDayTest } from "@/lib/schedule/overallocation";
+import { workingDayTest, workingHoursTest } from "@/lib/schedule/overallocation";
 import { spreadAssignment } from "@/lib/schedule/timephased";
 import { requireSession } from "@/modules/auth/actions";
 import { SampleQaProjectError } from "@/lib/persistence/state";
@@ -685,6 +685,8 @@ export async function exportScheduleXmlAction(projectId: string) {
           return w;
         })(),
         exceptions: c.exceptions,
+        // Shift hours (release H); none = written as before.
+        workingTimes: c.working_times ?? null,
       }))
     : [
         {
@@ -746,7 +748,7 @@ export async function exportScheduleXmlAction(projectId: string) {
       { units: a.units, work_hours: a.work_hours, contour: a.contour, days: typed, overtime_hours: a.overtime_hours },
       { start: ref.start_date, finish: ref.end_date, segments: spreadCalendars.segments?.(ref) ?? null },
       { hoursPerDay: spreadCalendars.hoursPerDay?.(ref) ?? null },
-      { works: workingDayTest(ref, res, spreadCalendars) }
+      { works: workingDayTest(ref, res, spreadCalendars), hoursOn: workingHoursTest(ref, res, spreadCalendars) }
     );
     // Project's hours by day are the day's work, overtime included.
     return spread.days.map((d) => ({ date: d.date, hours: d.overtime > 0 ? d.hours + d.overtime : d.hours }));
@@ -769,7 +771,7 @@ export async function exportScheduleXmlAction(projectId: string) {
       { units: a.units, work_hours: a.work_hours, contour: a.contour, overtime_hours: a.overtime_hours },
       { start: ref.start_date, finish: ref.end_date, segments: segs },
       { hoursPerDay: spreadCalendars.hoursPerDay?.(ref) ?? null },
-      { works: workingDayTest(ref, res, spreadCalendars) }
+      { works: workingDayTest(ref, res, spreadCalendars), hoursOn: workingHoursTest(ref, res, spreadCalendars) }
     );
     return spread.days.map((d) => ({ date: d.date, hours: d.overtime > 0 ? d.hours + d.overtime : d.hours }));
   };

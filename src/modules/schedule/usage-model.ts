@@ -16,6 +16,7 @@ import { overtimeRateOn, standardRateOn, weekStart, type RateRow } from "@/lib/s
 import {
   resourceOverallocation,
   workingDayTest,
+  workingHoursTest,
   type OverallocCalendars,
   type OverallocTask,
 } from "@/lib/schedule/overallocation";
@@ -233,7 +234,9 @@ export function computeUsage(input: {
     const finish = finishMoves.get(t.id) ?? savedFinish;
     const ref = taskRef(t, finish);
     const hoursPerDay = calendars.hoursPerDay?.(ref) ?? null;
-    const works = workingDayTest(ref, { id: res.id, name: res.name, calendar_id: res.calendar_id }, calendars);
+    const calRes = { id: res.id, name: res.name, calendar_id: res.calendar_id };
+    const works = workingDayTest(ref, calRes, calendars);
+    const hoursOn = workingHoursTest(ref, calRes, calendars);
     const stored = {
       units: a.units,
       work_hours: a.work_hours,
@@ -246,7 +249,7 @@ export function computeUsage(input: {
       stored,
       { start: ref.start_date, finish: savedFinish, segments: pieces },
       { hoursPerDay },
-      { works }
+      { works, hoursOn }
     );
     const edits = new Map<string, number>(pending.get(a.id) ?? []);
     if (finish && savedFinish && finish > savedFinish) {
@@ -275,7 +278,7 @@ export function computeUsage(input: {
         { ...stored, work_hours: totalAfterEdits(base, regular), days: [...typed.values()] },
         { start: ref.start_date, finish, segments: extendSegmentsTo(pieces, finish) },
         { hoursPerDay },
-        { works }
+        { works, hoursOn }
       );
     }
     const rows = ratesByRes.get(a.resource_id) ?? [];

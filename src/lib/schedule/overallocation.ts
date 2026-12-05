@@ -1,5 +1,6 @@
 import type { Contour } from "@/lib/schedule/contours";
 import { spreadAssignment, type DayHours, type SpreadSegment } from "@/lib/schedule/timephased";
+import { bothCalendarsHoursOn, calendarHoursOn } from "@/lib/schedule/working-time";
 import { isWorkingDay, type WorkCalendar } from "@/lib/working-days";
 
 export type OverallocTask = {
@@ -142,6 +143,29 @@ export function workingDayTest(
 }
 
 /**
+ * Hours the resource works on a day of this task, from calendar working
+ * times (release H), by the same rule as `workingDayTest`: both calendars
+ * (the shorter day) when both are set, else the one that is set, else the
+ * project's. Null when none of them holds working times, so every working
+ * day is a standard day of hours per day, as before.
+ */
+export function workingHoursTest(
+  task: OverallocTask,
+  res: OverallocResource,
+  calendars: OverallocCalendars | undefined
+): ((date: string) => number) | null {
+  const own = (id: string | null | undefined) =>
+    id && calendars ? calendars.byId(id) : null;
+  const resCal = own(res.calendar_id);
+  const taskCal = own(task.calendar_id);
+  if (resCal && taskCal) {
+    const hpd = calendars?.hoursPerDay?.(task) ?? null;
+    return bothCalendarsHoursOn(resCal, taskCal, hpd && hpd > 0 ? hpd : 8);
+  }
+  return calendarHoursOn(resCal ?? taskCal ?? calendars?.projectDefault(task) ?? null);
+}
+
+/**
  * Sum each work resource's load per day, from the timephased engine
  * (`spreadAssignment`): a flat assignment loads its units on every day its
  * resource works on the task; a contoured or hand-edited one loads its
@@ -205,7 +229,10 @@ function tally(
         segments: input.calendars?.segments?.(task) ?? null,
       },
       { hoursPerDay: input.calendars?.hoursPerDay?.(task) ?? null },
-      { works: workingDayTest(task, calRes, input.calendars) }
+      {
+        works: workingDayTest(task, calRes, input.calendars),
+        hoursOn: workingHoursTest(task, calRes, input.calendars),
+      }
     );
     for (const day of spread.days) {
       // Days off this resource's calendar are never load (the task sits wholly on them).

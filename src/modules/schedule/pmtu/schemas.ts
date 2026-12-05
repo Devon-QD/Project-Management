@@ -111,6 +111,11 @@ export const pmtuTaskSchema = z.object({
     .optional(),
 });
 
+const pmtuTimeRange = z.object({
+  from: z.string().regex(/^\d{1,2}:\d{2}$/),
+  to: z.string().regex(/^\d{1,2}:\d{2}$/),
+});
+
 export const pmtuCalendarSchema = z.object({
   id: z.string().min(1),
   project_id: z.string().min(1),
@@ -126,8 +131,12 @@ export const pmtuCalendarSchema = z.object({
       date: z.string(),
       name: z.string(),
       working: z.boolean(),
+      /** Working hours on this date (release H). */
+      times: z.array(pmtuTimeRange).max(12).nullish(),
     })
   ),
+  /** Shift hours per weekday, 0 = Sunday (release H). Absent = day-based. */
+  working_times: z.array(z.array(pmtuTimeRange).max(12)).length(7).nullish(),
 });
 
 export const pmtuResourceSchema = z.object({

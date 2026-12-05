@@ -15,6 +15,23 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.24.0",
+    date: "2026-12-05",
+    title: "Calendar working times",
+    highlights: [
+      "Calendars can now hold the hours worked on each day, not just which days are worked. On the Schedule, open Resources & calendars and click Working times next to a calendar. Each weekday has its shifts, for example 08:00–12:00 and 13:00–17:00, and you can add or remove shifts per day.",
+      "Start from a preset: Office 8–5 with lunch, Site 7–4, Two shifts (06:00–22:00) or 24 hours, then change any day, for example a half-day Friday. The editor shows each day's hours and marks short days.",
+      "Night shifts: type 22:00 to 06:00 and the shift is split at midnight, with the hours after midnight on the next day.",
+      "Holidays and special days can have their own hours too, for example a half day before a holiday or an early start for a concrete pour.",
+      "Hours follow the calendar: a half-day Friday counts 4 hours, not a full day, in a task's hours and crew sizes (the task panel's Resources section), in Task usage and Resource usage, in costs, budgets and cash flow, and in over-allocation and levelling. 36 hours at 100% from a Monday takes Monday to Friday on an 8-hour week with a half-day Friday.",
+      "Hours per day for the calendar is kept up to date as the most common working day, so a short day does not lower it.",
+      "On the Gantt's Day zoom, short working days are hatched, and hovering the day at the top says how many hours it has, for example \"4 h of 8 h\".",
+      "A project without a calendar (for example one imported from a spreadsheet) gets a Set working times button that adds its project calendar, Monday to Friday 8 to 5 with lunch, which is what was assumed before, so no task moves.",
+      "Microsoft Project XML: each calendar's working times and the hours on its exceptions come in with the import and go out with the export. Schedule backups (.pmtu) keep them too.",
+      "Calendars without working times, including every calendar you have today, work exactly as before: the same dates, hours and costs. Every change to working times is saved in the audit log.",
+    ],
+  },
+  {
     version: "1.23.0",
     date: "2026-12-05",
     title: "Automatic scheduling per task",

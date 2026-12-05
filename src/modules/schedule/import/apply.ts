@@ -262,6 +262,8 @@ export function applyCanonical(input: {
         weekdays,
         exceptions: c.exceptions,
         hours_per_day: c.hoursPerDay,
+        // The file's shift hours, or none (a day-based calendar), as the file says.
+        working_times: c.workingTimes ?? null,
       });
       calIdByUid.set(c.uid, hit.id);
       continue;
@@ -280,6 +282,7 @@ export function applyCanonical(input: {
       hours_per_day: c.hoursPerDay,
       weekdays,
       exceptions: c.exceptions,
+      ...(c.workingTimes ? { working_times: c.workingTimes } : {}),
     };
     addCalendar(row);
     calIdByUid.set(c.uid, id);

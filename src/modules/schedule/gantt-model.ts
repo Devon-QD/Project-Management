@@ -1,3 +1,4 @@
+import { shortDays } from "@/lib/schedule/working-time";
 import {
   countWorkingDays,
   isWorkingDay,
@@ -373,6 +374,12 @@ export type ScaleCell = {
   days: number;
   weekend?: boolean;
   today?: boolean;
+  /**
+   * Day zoom: hours on a working day shorter than the calendar's hours per
+   * day (a half-day Friday), from its working times. Absent on full days and
+   * on calendars without working times.
+   */
+  shortHours?: number;
 };
 
 const MONTHS = [
@@ -425,8 +432,10 @@ export function buildScale(
       (d) => `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`
     );
     const bottom: ScaleCell[] = [];
+    const short = shortWorkingDays(range, calendar);
     for (let day = range.start; day <= range.end; day++) {
       const d = dayToDate(day);
+      const hours = short.get(day);
       bottom.push({
         key: String(day),
         label: String(d.getUTCDate()),
@@ -434,6 +443,7 @@ export function buildScale(
         days: 1,
         weekend: !isWorkingDay(dayToIso(day), calendar),
         today: day === today,
+        ...(hours != null ? { shortHours: hours } : {}),
       });
     }
     return { top, bottom };
@@ -483,6 +493,20 @@ export function buildScale(
     (c) => ({ ...c, today: today >= c.start && today < c.start + c.days })
   );
   return { top, bottom };
+}
+
+/**
+ * Working days in range shorter than the calendar's hours per day (day
+ * number → hours), from its working times (release H). Empty for a
+ * calendar without working times.
+ */
+export function shortWorkingDays(range: Span, calendar?: WorkCalendar | null): Map<number, number> {
+  const out = new Map<number, number>();
+  if (!calendar || !(calendar as { times?: unknown }).times) return out;
+  const days: string[] = [];
+  for (let day = range.start; day <= range.end && days.length < 4000; day++) days.push(dayToIso(day));
+  for (const [iso, hours] of shortDays(calendar, days)) out.set(isoToDay(iso), hours);
+  return out;
 }
 
 /** Non-working days in range (project calendar, else weekends + TT holidays). */
