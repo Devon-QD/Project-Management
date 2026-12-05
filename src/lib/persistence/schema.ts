@@ -1002,6 +1002,37 @@ export const ENTITY_SPECS: EntitySpec[] = [
     source: "src/modules/schedule/scenario-store.ts (dates)",
   },
   {
+    /**
+     * Saved Gantt views: a name plus the Gantt's settings (filter, columns,
+     * zoom, date window, baseline / critical-path toggles) as JSON. Private
+     * views belong to `owner`; shared views are for the whole project team
+     * and need schedule.edit to save. The browser's own default stays in
+     * localStorage (`pm-tu:gantt-prefs:*`).
+     */
+    key: "schedule_views",
+    table: "schedule_views",
+    module: "schedule",
+    entityType: "schedule_view",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      name: "text",
+      /** User id of whoever saved it. */
+      owner: "text",
+      shared: "bool",
+      settings: "json",
+      created_at: "ts",
+      updated_at: "ts",
+    },
+    fks: [{ column: "project_id", ref: "projects", onDelete: "cascade" }],
+    label: (r) => s(r.name),
+    projectField: "project_id",
+    source: "src/modules/schedule/views-store.ts",
+  },
+  {
     key: "schedule_import_batches",
     table: "schedule_import_batches",
     module: "schedule",

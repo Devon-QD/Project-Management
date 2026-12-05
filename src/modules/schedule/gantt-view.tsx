@@ -30,6 +30,8 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -131,6 +133,22 @@ import {
   type GanttFilterDetail,
 } from "@/modules/schedule/resources-drawer";
 import { WhatIfPanel } from "@/modules/schedule/what-if-panel";
+import {
+  GANTT_COLUMNS,
+  GANTT_COLUMN_LABEL,
+  defaultViewSettings,
+  normalizeColumns,
+  parseViewSettings,
+  tableColumnsLayout,
+  windowedRange,
+  type GanttColumn,
+  type GanttDateWindow,
+  type GanttViewSettings,
+} from "@/modules/schedule/view-settings";
+import {
+  GanttDateWindowButton,
+  GanttViewsMenu,
+} from "@/modules/schedule/views-menu";
 import {
   ensureWhatIfAction,
   getWhatIfAction,
@@ -243,10 +261,18 @@ type HoverTarget =
 type Hover = HoverTarget & { x: number; y: number };
 
 const ROW_H = 36;
-const LEFT_MIN_W = 740;
 const PROC_GROUP = "__procurement";
 const EMPTY_MASTER_GROUPS: GanttMemberGroup[] = [];
-const LEFT_COLS = "minmax(200px,1fr) 88px 100px 44px 34px 70px 70px 44px";
+/** Table header text per optional column (the column chooser uses the long labels). */
+const COLUMN_HEAD: Record<GanttColumn, string> = {
+  status: "Status",
+  progress: "%",
+  priority: "Pri",
+  assignee: "Who",
+  start: "Start",
+  finish: "Finish",
+  duration: "Dur",
+};
 
 const TONE_FILL: Record<BarTone, string> = {
   done: "bg-health-on-track",
@@ -461,6 +487,13 @@ function GanttViewInner({
   const [showCritical, setShowCritical] = useState(true);
   const [showBaseline, setShowBaseline] = useState(true);
   const [showOverlay, setShowOverlay] = useState(true);
+  /** Optional table columns shown (Task is always there). */
+  const [tableCols, setTableCols] = useState<GanttColumn[]>(() => [...GANTT_COLUMNS]);
+  /** Fixed chart dates (full programme only); null ends follow the programme. */
+  const [dateWindow, setDateWindow] = useState<GanttDateWindow>({ from: null, to: null });
+  /** Saved view picked from the Views menu; null = this browser's own default. */
+  const [activeViewId, setActiveViewId] = useState<string | null>(null);
+  const tableLayout = useMemo(() => tableColumnsLayout(tableCols), [tableCols]);
   const [quickFilter, setQuickFilterState] = useState<QuickFilter | null>(null);
   const [filterResourceName, setFilterResourceName] = useState<string | null>(null);
   const [interfaceLinks, setInterfaceLinks] = useState(initialInterfaceLinks);
@@ -597,36 +630,49 @@ function GanttViewInner({
     return () => window.removeEventListener(GANTT_FILTER_EVENT, on);
   }, [projectId, setQuickFilter]);
 
-  // Remember view settings per person and project (zoom, overlays, load strip).
+  // This browser's default view per person and project (zoom, columns, date
+  // window, overlays, load strip). Saved views (Views menu) sit on top: while
+  // one is picked, changes stay with it and this default is left alone.
   const prefsKey = `pm-tu:gantt-prefs:${variant}:${projectId}`;
   const prefsLoaded = useRef(false);
   const [loadStripOpen, setLoadStripOpen] = useState(true);
-  useEffect(() => {
-    if (chartOnly) return;
+  const readBrowserDefault = useCallback((): Partial<GanttViewSettings> | null => {
     try {
       const raw = window.localStorage.getItem(prefsKey);
-      if (raw) {
-        const p = JSON.parse(raw) as Partial<{
-          zoom: GanttZoom;
-          deps: boolean;
-          critical: boolean;
-          baseline: boolean;
-          load: boolean;
-        }>;
-        if (!initialZoom && p.zoom && p.zoom in ZOOM_DAY_PX) setZoom(p.zoom);
-        if (typeof p.deps === "boolean") setShowDeps(p.deps);
-        if (typeof p.critical === "boolean") setShowCritical(p.critical);
-        if (typeof p.baseline === "boolean") setShowBaseline(p.baseline);
-        if (typeof p.load === "boolean") setLoadStripOpen(p.load);
+      if (!raw) return null;
+      const p = JSON.parse(raw) as Record<string, unknown>;
+      const s = parseViewSettings(p);
+      const out: Partial<GanttViewSettings> = {};
+      if (typeof p.zoom === "string" && p.zoom in ZOOM_DAY_PX) out.zoom = s.zoom;
+      for (const k of ["deps", "critical", "baseline", "load"] as const) {
+        if (typeof p[k] === "boolean") out[k] = s[k];
       }
+      if (Array.isArray(p.columns)) out.columns = normalizeColumns(p.columns);
+      if (p.window) out.window = s.window;
+      return out;
     } catch {
       /* private window / blocked storage: defaults are fine */
+      return null;
+    }
+  }, [prefsKey]);
+  useEffect(() => {
+    if (chartOnly) return;
+    const p = readBrowserDefault();
+    if (p) {
+      if (!initialZoom && p.zoom) setZoom(p.zoom);
+      if (p.deps !== undefined) setShowDeps(p.deps);
+      if (p.critical !== undefined) setShowCritical(p.critical);
+      if (p.baseline !== undefined) setShowBaseline(p.baseline);
+      if (p.load !== undefined) setLoadStripOpen(p.load);
+      if (p.columns) setTableCols(p.columns);
+      if (p.window) setDateWindow(p.window);
     }
     prefsLoaded.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefsKey]);
   useEffect(() => {
     if (chartOnly || !prefsLoaded.current || horizon === "lookahead") return;
+    if (activeViewId) return;
     try {
       window.localStorage.setItem(
         prefsKey,
@@ -636,12 +682,52 @@ function GanttViewInner({
           critical: showCritical,
           baseline: showBaseline,
           load: loadStripOpen,
+          columns: tableCols,
+          window: dateWindow,
         })
       );
     } catch {
       /* ignore */
     }
-  }, [chartOnly, prefsKey, horizon, zoom, showDeps, showCritical, showBaseline, loadStripOpen]);
+  }, [
+    chartOnly,
+    prefsKey,
+    horizon,
+    activeViewId,
+    zoom,
+    showDeps,
+    showCritical,
+    showBaseline,
+    loadStripOpen,
+    tableCols,
+    dateWindow,
+  ]);
+
+  /** What a saved view would keep of the Gantt as it is now. */
+  const viewSettings = useMemo<GanttViewSettings>(
+    () => ({
+      filter: quickFilter,
+      horizon,
+      zoom,
+      columns: tableCols,
+      window: dateWindow,
+      baseline: showBaseline,
+      critical: showCritical,
+      deps: showDeps,
+      load: loadStripOpen,
+    }),
+    [
+      quickFilter,
+      horizon,
+      zoom,
+      tableCols,
+      dateWindow,
+      showBaseline,
+      showCritical,
+      showDeps,
+      loadStripOpen,
+    ]
+  );
 
   useEffect(() => {
     const el = chartPane.current;
@@ -828,8 +914,10 @@ function GanttViewInner({
         spans.push({ start: isoToDay(o.start), end: isoToDay(o.finish) });
       }
     }
-    return timelineRange(spans, today, zoom);
-  }, [horizon, baseAllRows, pkgSummaries, today, zoom, showOverlay, cpmOverlay]);
+    return windowedRange(timelineRange(spans, today, zoom), dateWindow, isoToDay);
+  }, [horizon, baseAllRows, pkgSummaries, today, zoom, showOverlay, cpmOverlay, dateWindow]);
+  const windowOn =
+    horizon !== "lookahead" && Boolean(dateWindow.from || dateWindow.to);
 
   const scale = useMemo(
     () => buildScale(range, zoom, today, workCalendar),
@@ -887,6 +975,39 @@ function GanttViewInner({
     setZoom(savedZoomRef.current);
     if (savedCollapsedRef.current) setCollapsed(savedCollapsedRef.current);
     setHorizon("full");
+  }
+
+  /** Put the Gantt into a saved view's (or the browser default's) settings. */
+  function applyViewSettings(next: GanttViewSettings) {
+    if (next.horizon === "lookahead" && horizon !== "lookahead") {
+      savedZoomRef.current = zoom;
+      savedCollapsedRef.current = collapsed;
+      setCollapsed(new Set());
+    } else if (next.horizon === "full" && horizon === "lookahead") {
+      if (savedCollapsedRef.current) setCollapsed(savedCollapsedRef.current);
+    }
+    setHorizon(next.horizon);
+    setZoom(next.zoom);
+    setTableCols(next.columns);
+    setDateWindow(next.window);
+    setShowBaseline(next.baseline);
+    setShowCritical(next.critical);
+    setShowDeps(next.deps);
+    setLoadStripOpen(next.load);
+    const resId = next.filter?.startsWith("res:") ? next.filter.slice(4) : null;
+    const resName = resId
+      ? overallocation.cells.find((c) => c.resourceId === resId)?.resourceName
+      : undefined;
+    setQuickFilter(next.filter, resName);
+  }
+
+  function applyBrowserDefault() {
+    setActiveViewId(null);
+    applyViewSettings({
+      ...defaultViewSettings(),
+      ...(initialZoom ? { zoom: initialZoom } : {}),
+      ...(readBrowserDefault() ?? {}),
+    });
   }
 
   function toggleWhatIf() {
@@ -1974,6 +2095,21 @@ function GanttViewInner({
     );
   }
 
+  /** One table row: the task cell, then the view's optional columns in order. */
+  function gridRow(task: ReactNode, cells: Record<GanttColumn, ReactNode>) {
+    return (
+      <div
+        className="grid h-full items-center text-xs"
+        style={{ gridTemplateColumns: tableLayout.template }}
+      >
+        {task}
+        {tableLayout.columns.map((c) => (
+          <Fragment key={c}>{cells[c]}</Fragment>
+        ))}
+      </div>
+    );
+  }
+
   function renderLeft(line: Line) {
     if (line.kind === "group") {
       return (
@@ -1996,106 +2132,112 @@ function GanttViewInner({
     }
     if (line.kind === "package") {
       const key = `pkg:${line.pkg.id}`;
-      return (
-        <div
-          className="grid h-full items-center text-xs"
-          style={{ gridTemplateColumns: LEFT_COLS }}
-        >
-          <div className="flex min-w-0 items-center gap-1.5 pl-6">
+      return gridRow(
+        <div className="flex min-w-0 items-center gap-1.5 pl-6">
+          <button
+            type="button"
+            aria-label={
+              line.collapsed ? "Expand package" : "Collapse package"
+            }
+            aria-expanded={!line.collapsed}
+            className="hover:bg-muted flex size-5 items-center justify-center"
+            onClick={() => toggle(key)}
+          >
+            <Caret open={!line.collapsed} />
+          </button>
+          {line.pkg.task_id && taskById.has(line.pkg.task_id) ? (
             <button
               type="button"
-              aria-label={
-                line.collapsed ? "Expand package" : "Collapse package"
-              }
-              aria-expanded={!line.collapsed}
-              className="hover:bg-muted flex size-5 items-center justify-center"
-              onClick={() => toggle(key)}
+              className="truncate text-left font-semibold hover:underline"
+              onClick={() => setSelected(line.pkg.task_id)}
             >
-              <Caret open={!line.collapsed} />
+              {line.pkg.title}
             </button>
-            {line.pkg.task_id && taskById.has(line.pkg.task_id) ? (
-              <button
-                type="button"
-                className="truncate text-left font-semibold hover:underline"
-                onClick={() => setSelected(line.pkg.task_id)}
-              >
-                {line.pkg.title}
-              </button>
-            ) : (
-              <Link
-                href={`/projects/${projectId}/procurement`}
-                className="truncate font-semibold hover:underline"
-              >
-                {line.pkg.title}
-              </Link>
-            )}
-          </div>
-          <span className="text-muted-foreground capitalize">
-            {line.pkg.status}
-          </span>
-          <div className="min-w-0 overflow-hidden pr-2">
-            <ProgressFill
-              value={line.pct}
-              layout="inline"
-              compact
-              label={`${line.pkg.title} progress`}
-            />
-          </div>
-          <span className="text-muted-foreground">{line.pkg.method}</span>
-          <span />
-          <DateCell day={line.span?.start} />
-          <DateCell day={line.span?.end} />
-          <span className="text-muted-foreground pr-3 text-right tabular-nums">
-            {line.pct}%
-          </span>
-        </div>
+          ) : (
+            <Link
+              href={`/projects/${projectId}/procurement`}
+              className="truncate font-semibold hover:underline"
+            >
+              {line.pkg.title}
+            </Link>
+          )}
+        </div>,
+        {
+          status: (
+            <span className="text-muted-foreground capitalize">
+              {line.pkg.status}
+            </span>
+          ),
+          progress: (
+            <div className="min-w-0 overflow-hidden pr-2">
+              <ProgressFill
+                value={line.pct}
+                layout="inline"
+                compact
+                label={`${line.pkg.title} progress`}
+              />
+            </div>
+          ),
+          priority: <span className="text-muted-foreground">{line.pkg.method}</span>,
+          assignee: <span />,
+          start: <DateCell day={line.span?.start} />,
+          finish: <DateCell day={line.span?.end} />,
+          duration: (
+            <span className="text-muted-foreground pr-3 text-right tabular-nums">
+              {line.pct}%
+            </span>
+          ),
+        }
       );
     }
     if (line.kind === "phase") {
       const span = phaseSpan(line.phase);
       const st = spanStats(span, workCalendar);
-      return (
-        <div
-          className="grid h-full items-center text-xs"
-          style={{ gridTemplateColumns: LEFT_COLS }}
-        >
-          <div className="flex min-w-0 items-center gap-2 pl-[3.25rem]">
-            <span
-              className={cn(
-                "flex size-4 shrink-0 items-center justify-center text-[10px] font-extrabold text-white",
-                PHASE_FILL[line.phase.status]
-              )}
-            >
-              {line.phase.id}
-            </span>
-            <span className="truncate">{line.phase.name}</span>
-          </div>
-          <span className="text-muted-foreground capitalize">
-            {line.phase.status.replace("_", " ")}
-          </span>
-          <div className="min-w-0 overflow-hidden pr-2">
-            <ProgressFill
-              value={line.phase.pct}
-              layout="inline"
-              compact
-              label={`${line.phase.name} progress`}
-            />
-          </div>
-          <span />
-          <span />
-          <DateCell day={span?.start} />
-          <DateCell day={span?.end} />
+      return gridRow(
+        <div className="flex min-w-0 items-center gap-2 pl-[3.25rem]">
           <span
-            className="text-muted-foreground pr-3 text-right tabular-nums"
-            title={
-              span
-                ? `${st.calendarDays} calendar days · ${st.workingDays} working`
-                : undefined
-            }
+            className={cn(
+              "flex size-4 shrink-0 items-center justify-center text-[10px] font-extrabold text-white",
+              PHASE_FILL[line.phase.status]
+            )}
           >
-            {span ? `${st.calendarDays}d` : "—"}
+            {line.phase.id}
           </span>
-        </div>
+          <span className="truncate">{line.phase.name}</span>
+        </div>,
+        {
+          status: (
+            <span className="text-muted-foreground capitalize">
+              {line.phase.status.replace("_", " ")}
+            </span>
+          ),
+          progress: (
+            <div className="min-w-0 overflow-hidden pr-2">
+              <ProgressFill
+                value={line.phase.pct}
+                layout="inline"
+                compact
+                label={`${line.phase.name} progress`}
+              />
+            </div>
+          ),
+          priority: <span />,
+          assignee: <span />,
+          start: <DateCell day={span?.start} />,
+          finish: <DateCell day={span?.end} />,
+          duration: (
+            <span
+              className="text-muted-foreground pr-3 text-right tabular-nums"
+              title={
+                span
+                  ? `${st.calendarDays} calendar days · ${st.workingDays} working`
+                  : undefined
+              }
+            >
+              {span ? `${st.calendarDays}d` : "—"}
+            </span>
+          ),
+        }
       );
     }
     const row = line.row;
@@ -2103,124 +2245,131 @@ function GanttViewInner({
     const tone = barTone(t.status, row.span, row.progress, today);
     const critical = cpmMap.get(t.id)?.critical;
     const st = spanStats(row.span, workCalendar);
-    return (
+    return gridRow(
       <div
-        className="grid h-full items-center text-xs"
-        style={{ gridTemplateColumns: LEFT_COLS }}
+        className="flex min-w-0 items-center gap-1.5"
+        style={{ paddingLeft: 8 + row.depth * 18 }}
       >
-        <div
-          className="flex min-w-0 items-center gap-1.5"
-          style={{ paddingLeft: 8 + row.depth * 18 }}
-        >
-          {row.hasChildren ? (
-            <button
-              type="button"
-              aria-label={
-                row.collapsed ? `Expand ${t.title}` : `Collapse ${t.title}`
-              }
-              aria-expanded={!row.collapsed}
-              className="hover:bg-muted flex size-5 shrink-0 items-center justify-center"
-              onClick={() => toggle(t.id)}
-            >
-              <Caret open={!row.collapsed} />
-            </button>
-          ) : (
-            <span className="size-5 shrink-0" />
-          )}
-          <span
-            className="text-muted-foreground shrink-0 tabular-nums"
-            data-wbs={row.wbs}
-          >
-            {row.wbs}
-          </span>
+        {row.hasChildren ? (
           <button
             type="button"
-            title={t.title}
-            className={cn(
-              "min-w-0 truncate text-left hover:underline",
-              row.hasChildren ? "font-semibold" : "font-medium",
-              t.status === "cancelled" && "text-muted-foreground line-through",
-              t.status === "na" && "text-muted-foreground"
-            )}
-            onClick={() => setSelected(t.id)}
+            aria-label={
+              row.collapsed ? `Expand ${t.title}` : `Collapse ${t.title}`
+            }
+            aria-expanded={!row.collapsed}
+            className="hover:bg-muted flex size-5 shrink-0 items-center justify-center"
+            onClick={() => toggle(t.id)}
           >
-            {row.milestone ? (
-              <span aria-hidden className="mr-1">
-                ◆
-              </span>
-            ) : null}
-            {t.title}
+            <Caret open={!row.collapsed} />
           </button>
-          {showCritical && critical ? (
-            <span
-              title="Critical path"
-              className="text-health-delayed shrink-0 text-[10px] font-bold"
-            >
-              ★
+        ) : (
+          <span className="size-5 shrink-0" />
+        )}
+        <span
+          className="text-muted-foreground shrink-0 tabular-nums"
+          data-wbs={row.wbs}
+        >
+          {row.wbs}
+        </span>
+        <button
+          type="button"
+          title={t.title}
+          className={cn(
+            "min-w-0 truncate text-left hover:underline",
+            row.hasChildren ? "font-semibold" : "font-medium",
+            t.status === "cancelled" && "text-muted-foreground line-through",
+            t.status === "na" && "text-muted-foreground"
+          )}
+          onClick={() => setSelected(t.id)}
+        >
+          {row.milestone ? (
+            <span aria-hidden className="mr-1">
+              ◆
             </span>
           ) : null}
-        </div>
-        <span className="flex items-center gap-1.5">
-          <span className={cn("size-2 shrink-0", TONE_FILL[tone])} />
-          {dueInfo(t, todayIso).state === "overdue" ||
-          dueInfo(t, todayIso).state === "seriously_overdue" ? (
-            <DueBadge
-              info={dueInfo(t, todayIso)}
-              compact
-              className="px-1 text-[10px]"
-            />
-          ) : (
-            <span className="truncate">{STATUS_LABEL[t.status]}</span>
-          )}
-          {isAtRisk(t) ? <AtRiskBadge compact className="px-1 text-[10px]" /> : null}
-        </span>
-        <div className="min-w-0 overflow-hidden pr-2" data-testid={`gantt-pct-${t.id}`}>
-          {t.status === "na" ? (
-            <span className="text-muted-foreground text-[11px]">N/A</span>
-          ) : (
-            <ProgressFill
-              value={row.progress}
-              tone={TONE_PROGRESS[tone]}
-              layout="inline"
-              compact
-              label={`${t.title} progress`}
-            />
-          )}
-        </div>
-        <span
-          className="flex items-center gap-1"
-          title={`Priority: ${t.priority}`}
-        >
+          {t.title}
+        </button>
+        {showCritical && critical ? (
           <span
-            className={cn("h-3 w-1 shrink-0", PRIORITY_CLASS[t.priority])}
-          />
-          <span className="text-muted-foreground">
-            {PRIORITY_LABEL[t.priority]}
+            title="Critical path"
+            className="text-health-delayed shrink-0 text-[10px] font-bold"
+          >
+            ★
           </span>
-        </span>
-        <span
-          title={t.assignee_name ?? "Unassigned"}
-          className={cn(
-            "flex size-6 items-center justify-center border text-[10px] font-bold",
-            t.assignee_name ? "bg-muted" : "text-muted-foreground border-dashed"
-          )}
-        >
-          {initials(t.assignee_name) || "–"}
-        </span>
-        <DateCell day={row.span?.start} />
-        <DateCell day={row.span?.end} />
-        <span
-          className="text-muted-foreground pr-3 text-right tabular-nums"
-          data-testid={`gantt-dur-${t.id}`}
-          title={
-            row.span
-              ? `${st.calendarDays} calendar days · ${st.workingDays} working`
-              : undefined
-          }
-        >
-          {row.span ? `${st.calendarDays}d` : "—"}
-        </span>
-      </div>
+        ) : null}
+      </div>,
+      {
+        status: (
+          <span className="flex items-center gap-1.5">
+            <span className={cn("size-2 shrink-0", TONE_FILL[tone])} />
+            {dueInfo(t, todayIso).state === "overdue" ||
+            dueInfo(t, todayIso).state === "seriously_overdue" ? (
+              <DueBadge
+                info={dueInfo(t, todayIso)}
+                compact
+                className="px-1 text-[10px]"
+              />
+            ) : (
+              <span className="truncate">{STATUS_LABEL[t.status]}</span>
+            )}
+            {isAtRisk(t) ? <AtRiskBadge compact className="px-1 text-[10px]" /> : null}
+          </span>
+        ),
+        progress: (
+          <div className="min-w-0 overflow-hidden pr-2" data-testid={`gantt-pct-${t.id}`}>
+            {t.status === "na" ? (
+              <span className="text-muted-foreground text-[11px]">N/A</span>
+            ) : (
+              <ProgressFill
+                value={row.progress}
+                tone={TONE_PROGRESS[tone]}
+                layout="inline"
+                compact
+                label={`${t.title} progress`}
+              />
+            )}
+          </div>
+        ),
+        priority: (
+          <span
+            className="flex items-center gap-1"
+            title={`Priority: ${t.priority}`}
+          >
+            <span
+              className={cn("h-3 w-1 shrink-0", PRIORITY_CLASS[t.priority])}
+            />
+            <span className="text-muted-foreground">
+              {PRIORITY_LABEL[t.priority]}
+            </span>
+          </span>
+        ),
+        assignee: (
+          <span
+            title={t.assignee_name ?? "Unassigned"}
+            className={cn(
+              "flex size-6 items-center justify-center border text-[10px] font-bold",
+              t.assignee_name ? "bg-muted" : "text-muted-foreground border-dashed"
+            )}
+          >
+            {initials(t.assignee_name) || "–"}
+          </span>
+        ),
+        start: <DateCell day={row.span?.start} />,
+        finish: <DateCell day={row.span?.end} />,
+        duration: (
+          <span
+            className="text-muted-foreground pr-3 text-right tabular-nums"
+            data-testid={`gantt-dur-${t.id}`}
+            title={
+              row.span
+                ? `${st.calendarDays} calendar days · ${st.workingDays} working`
+                : undefined
+            }
+          >
+            {row.span ? `${st.calendarDays}d` : "—"}
+          </span>
+        ),
+      }
     );
   }
 
@@ -2560,6 +2709,18 @@ function GanttViewInner({
       {chartOnly ? null : (
         <div className="space-y-2" data-testid="gantt-toolbar">
           <div className="flex flex-wrap items-center gap-2">
+            {dockedToPopout || isMaster ? null : (
+              <GanttViewsMenu
+                projectId={projectId}
+                settings={viewSettings}
+                activeViewId={activeViewId}
+                onPick={(v) => {
+                  setActiveViewId(v.id);
+                  applyViewSettings(v.settings);
+                }}
+                onDefault={applyBrowserDefault}
+              />
+            )}
             {dockedToPopout ? null : (
               <>
                 <div
@@ -2627,6 +2788,12 @@ function GanttViewInner({
                 >
                   Today
                 </Button>
+                <GanttDateWindowButton
+                  value={dateWindow}
+                  onChange={setDateWindow}
+                  disabled={horizon === "lookahead"}
+                  format={(iso) => formatDay(isoToDay(iso))}
+                />
                 {isMaster ? null : <TaskUndoControls />}
               </>
             )}
@@ -2753,6 +2920,25 @@ function GanttViewInner({
                       Resource load
                     </DropdownMenuCheckboxItem>
                   ) : null}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel>Columns</DropdownMenuLabel>
+                  {GANTT_COLUMNS.map((c) => (
+                    <DropdownMenuCheckboxItem
+                      key={c}
+                      className="rounded-sm"
+                      checked={tableCols.includes(c)}
+                      data-gantt-column-toggle={c}
+                      onCheckedChange={(v) =>
+                        setTableCols((cols) =>
+                          normalizeColumns(
+                            v ? [...cols, c] : cols.filter((x) => x !== c)
+                          )
+                        )
+                      }
+                    >
+                      {GANTT_COLUMN_LABEL[c]}
+                    </DropdownMenuCheckboxItem>
+                  ))}
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
@@ -3122,19 +3308,22 @@ function GanttViewInner({
               noteVirt(e.currentTarget);
             }}
           >
-            <div style={{ minWidth: LEFT_MIN_W }}>
+            <div style={{ minWidth: tableLayout.minWidth }}>
               <div
                 className="bg-background text-muted-foreground sticky top-0 z-40 grid items-end border-b pb-2 text-[11px] font-semibold tracking-wide uppercase"
-                style={{ height: 52, gridTemplateColumns: LEFT_COLS }}
+                style={{ height: 52, gridTemplateColumns: tableLayout.template }}
+                data-testid="gantt-table-head"
+                data-gantt-columns={tableLayout.columns.join(" ")}
               >
                 <span className="pl-[3.25rem]">Task</span>
-                <span>Status</span>
-                <span>%</span>
-                <span>Pri</span>
-                <span>Who</span>
-                <span>Start</span>
-                <span>Finish</span>
-                <span className="pr-3 text-right">Dur</span>
+                {tableLayout.columns.map((c) => (
+                  <span
+                    key={c}
+                    className={c === "duration" ? "pr-3 text-right" : undefined}
+                  >
+                    {COLUMN_HEAD[c]}
+                  </span>
+                ))}
               </div>
               {lines.length === 0 ? (
                 <div
@@ -3248,9 +3437,11 @@ function GanttViewInner({
             <div
               className={cn(
                 "relative",
-                horizon === "lookahead" && "overflow-hidden"
+                horizon === "lookahead" && "overflow-hidden",
+                windowOn && "overflow-clip"
               )}
               style={{ width: timelineW }}
+              data-gantt-window={windowOn ? `${dateWindow.from ?? ""}..${dateWindow.to ?? ""}` : undefined}
               data-gantt-days={totalDays}
               data-testid="gantt-timeline"
             >

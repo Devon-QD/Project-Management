@@ -314,6 +314,8 @@ export const DEFERRED_PROJECT_TABLES = [
   "report_runs",
   "offline_drafts",
   "import_jobs",
+  // Saved Gantt layouts (filters, columns, zoom): how people look, not project data.
+  "schedule_views",
 ] as const;
 
 export function includedBlocks(d: ProjectReportData): ReportBlockId[] {

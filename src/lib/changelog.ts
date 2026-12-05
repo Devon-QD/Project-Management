@@ -15,6 +15,20 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.8.0",
+    date: "2026-12-05",
+    title: "Saved views and printing the schedule",
+    highlights: [
+      "Schedule → Views: save how the Gantt looks (filter, columns, zoom, date window, baseline and critical path) and pick it again in one click.",
+      "Keep a view to yourself, or share it with the project team. Anyone on the project can pick a shared view; only people who can edit the schedule can change or delete it.",
+      "New on the Gantt: choose which table columns to show (Show → Columns), and show only part of the programme with the date window button.",
+      "With no view picked, the Gantt still remembers your own settings in this browser, as before. \"My default\" in the Views menu takes you back to them.",
+      "Views → Print or save as PDF: the Gantt for any view on A3, A1 or Letter landscape, with a title block on every sheet (company, project, baseline or revision, data date, page x of y), a legend, and the header rows repeated.",
+      "Fit to page width squeezes the dates onto one sheet across; turn it off to keep the zoom's scale and print the dates over several sheets.",
+      "Saved views are kept in .pmtu backups. Shared views come back for the team; a private view goes back to the person with the same name.",
+    ],
+  },
+  {
     version: "1.7.0",
     date: "2026-12-05",
     title: "Schedule cost, rates and earned value",

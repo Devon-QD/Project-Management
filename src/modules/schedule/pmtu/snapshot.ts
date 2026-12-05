@@ -1,3 +1,4 @@
+import { listLocalUsers } from "@/lib/auth/local-users";
 import type { Baseline } from "@/modules/schedule/baselines";
 import { listBaselines } from "@/modules/schedule/baselines";
 import {
@@ -11,6 +12,8 @@ import {
   type ScheduleResource,
 } from "@/modules/schedule/import/store";
 import type { Project } from "@/modules/projects/store";
+import type { GanttViewSettings } from "@/modules/schedule/view-settings";
+import { listProjectViews } from "@/modules/schedule/views-store";
 import {
   listTasks,
   type Task,
@@ -84,6 +87,14 @@ export type PmtuBaselineRow = {
   tasks: Baseline["tasks"];
 };
 
+/** A saved Gantt view; private ones name their owner (never the user id). */
+export type PmtuViewRow = {
+  name: string;
+  shared: boolean;
+  owner_name: string | null;
+  settings: GanttViewSettings;
+};
+
 /** Attachment stub for later “export with attachments”. */
 export type PmtuFilesIndex = {
   included: false;
@@ -100,6 +111,7 @@ export type PmtuScheduleSnapshot = {
   resources: PmtuResourceRow[];
   assignments: PmtuAssignmentRow[];
   baselines: PmtuBaselineRow[];
+  views: PmtuViewRow[];
   files: PmtuFilesIndex;
 };
 
@@ -161,6 +173,19 @@ function taskRow(t: Task): PmtuTaskRow {
   };
 }
 
+function viewRows(projectId: string): PmtuViewRow[] {
+  const names = new Map(listLocalUsers().map((u) => [u.id, u.full_name]));
+  return listProjectViews(projectId)
+    .map((v) => ({
+      name: v.name,
+      shared: v.shared,
+      owner_name: v.shared ? null : (v.owner ? (names.get(v.owner) ?? null) : null),
+      settings: v.settings,
+    }))
+    // A private view whose owner has gone has nobody to restore it to.
+    .filter((v) => v.shared || v.owner_name);
+}
+
 export function collectScheduleSnapshot(project: Project): PmtuScheduleSnapshot {
   const projectId = project.id;
   return {
@@ -214,6 +239,7 @@ export function collectScheduleSnapshot(project: Project): PmtuScheduleSnapshot 
         end_date: t.end_date,
       })),
     })),
+    views: viewRows(projectId),
     files: {
       included: false,
       mode: "schedule-only",

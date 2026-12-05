@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 
 import { logAudit } from "@/lib/audit/log";
 import { commitLiveProject } from "@/lib/live/resolve-project";
-import { flushPersistence } from "@/lib/persistence/sync";
+import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
 import { SampleQaProjectError } from "@/lib/persistence/state";
 import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
@@ -35,6 +35,7 @@ export async function exportPmtuPackageAction(projectId: string) {
     return { ok: false as const, error: "Project not found." };
   }
   try {
+    await reloadSqlCollections(new Set(["schedule_views"]));
     const packed = packPmtuSchedule(project);
     await logAudit({
       session,
@@ -112,6 +113,8 @@ export async function restorePmtuPackageAction(input: {
   }
 
   try {
+    // Update restores match saved views by name: start from the stored list.
+    await reloadSqlCollections(new Set(["schedule_views"]));
     const res = restorePmtuPackage({
       archive,
       org_id: session.org_id,
@@ -139,6 +142,7 @@ export async function restorePmtuPackageAction(input: {
         resources: res.resources,
         assignments: res.assignments,
         baselines: res.baselines,
+        views: res.views,
         warnings: res.warnings.slice(0, 20),
       },
     });
@@ -164,6 +168,7 @@ export async function restorePmtuPackageAction(input: {
       resources: res.resources,
       assignments: res.assignments,
       baselines: res.baselines,
+      views: res.views,
       warnings: res.warnings,
     };
   } catch (err) {

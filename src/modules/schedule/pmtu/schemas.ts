@@ -139,6 +139,19 @@ export const pmtuBaselineSchema = z.object({
   ),
 });
 
+/**
+ * A saved Gantt view (1.8.0+). Packages never carry user ids: a private
+ * view names its owner, and restore gives it back to the person with that
+ * name in the target organisation (or skips it). Settings are read
+ * forgivingly on restore (parseViewSettings).
+ */
+export const pmtuViewSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  shared: z.boolean(),
+  owner_name: z.string().max(200).nullable().optional(),
+  settings: z.record(z.string(), z.unknown()),
+});
+
 export const pmtuFilesIndexSchema = z.object({
   included: z.literal(false),
   mode: z.literal("schedule-only"),
@@ -153,3 +166,4 @@ export const pmtuAssignmentsArraySchema = z
   .array(pmtuAssignmentSchema)
   .max(10_000);
 export const pmtuBaselinesArraySchema = z.array(pmtuBaselineSchema).max(50);
+export const pmtuViewsArraySchema = z.array(pmtuViewSchema).max(1000);

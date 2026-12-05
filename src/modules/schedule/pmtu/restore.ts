@@ -37,7 +37,15 @@ import {
   pmtuProjectSchema,
   pmtuResourcesArraySchema,
   pmtuTasksArraySchema,
+  pmtuViewsArraySchema,
 } from "@/modules/schedule/pmtu/schemas";
+import { parseViewSettings, remapResourceFilter } from "@/modules/schedule/view-settings";
+import {
+  createScheduleView,
+  listProjectViews,
+  updateScheduleView,
+  viewNameTaken,
+} from "@/modules/schedule/views-store";
 import { readPmtuJson, unpackPmtu } from "@/modules/schedule/pmtu/unpack";
 import {
   createTask,
@@ -59,6 +67,8 @@ export type PmtuRestoreResult = {
   resources: number;
   assignments: number;
   baselines: number;
+  /** Saved Gantt views added or refreshed (1.8.0+ packages). */
+  views: number;
   replaced: number;
   warnings: string[];
   batchId: string;
@@ -160,6 +170,10 @@ export function restorePmtuPackage(input: {
     "schedule/baselines.json",
     pmtuBaselinesArraySchema
   );
+  // Optional: packages from before 1.8.0 have no saved views.
+  const viewsIn = unpacked.files.has("schedule/views.json")
+    ? readPmtuJson(unpacked, "schedule/views.json", pmtuViewsArraySchema)
+    : [];
   readPmtuJson(unpacked, "files/index.json", pmtuFilesIndexSchema);
 
   const warnings: string[] = [];
@@ -407,6 +421,33 @@ export function restorePmtuPackage(input: {
     baselines += 1;
   }
 
+  // Saved views: shared ones come back for the team (a same-named shared
+  // view on the project takes the package's settings); a private one goes
+  // back to the person with that name in this organisation, or is skipped.
+  let views = 0;
+  for (const v of viewsIn) {
+    const settings = remapResourceFilter(parseViewSettings(v.settings), resMap);
+    const owner = v.shared ? input.actor.id : (matchUser(org_id, v.owner_name)?.id ?? null);
+    if (!owner) {
+      warnings.push(`Skipped private view "${v.name}": its owner is not in this organisation.`);
+      continue;
+    }
+    const same = listProjectViews(project_id).find(
+      (x) =>
+        x.shared === v.shared &&
+        (v.shared || x.owner === owner) &&
+        x.name.toLowerCase() === v.name.trim().toLowerCase()
+    );
+    if (same) {
+      updateScheduleView(same.id, { settings });
+    } else if (!viewNameTaken({ projectId: project_id, name: v.name, shared: v.shared, owner })) {
+      createScheduleView({ org_id, project_id, name: v.name, owner, shared: v.shared, settings });
+    } else {
+      continue;
+    }
+    views += 1;
+  }
+
   const span = scheduleDateSpan(listTasks(project_id));
   if (span.start || span.end) {
     setProjectDates(project_id, {
@@ -445,6 +486,7 @@ export function restorePmtuPackage(input: {
     resources,
     assignments,
     baselines,
+    views,
     replaced,
     warnings,
     batchId,

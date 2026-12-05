@@ -27,6 +27,8 @@ export const PMTU_V1_PATHS = [
   "schedule/resources.json",
   "schedule/assignments.json",
   "schedule/baselines.json",
+  /** Saved Gantt views (1.8.0+); optional, older packages have none. */
+  "schedule/views.json",
   "files/index.json",
 ] as const;
 

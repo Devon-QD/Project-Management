@@ -23,6 +23,15 @@ import {
   zipUnsafeForTests,
 } from "@/modules/schedule/pmtu/zip-safe";
 import { sha256Digest } from "@/modules/schedule/pmtu/checksum";
+import { encodeJsonForPack } from "@/modules/schedule/pmtu/unpack";
+import { DEMO_ORG_ID } from "@/lib/permissions";
+import { REPLACE_CONFIRM_TEXT } from "@/modules/schedule/import/types";
+import { defaultViewSettings } from "@/modules/schedule/view-settings";
+import {
+  createScheduleView,
+  listProjectViews,
+  updateScheduleView,
+} from "@/modules/schedule/views-store";
 
 function seedProject(stamp: string) {
   const { project } = createProjectFromWizard({
@@ -220,5 +229,123 @@ describe("pmtu pack/unpack", () => {
     const bad = zipEntries(files);
     expect(() => unpackPmtu(bad)).toThrow(/Checksum mismatch/);
     expect(sha256Digest(tampered)).not.toBe(sha256Digest(tasks));
+  });
+
+  it("keeps saved views: shared for the team, private back to their owner", () => {
+    const KEVIN = "00000000-0000-4000-8000-000000000102";
+    const { project } = createProjectFromWizard({
+      org_id: DEMO_ORG_ID,
+      name: `PMTU views ${Date.now()}`,
+      creator: { id: KEVIN, name: "Kevin Ramdial" },
+    });
+    const crane = crypto.randomUUID();
+    addResource({
+      id: crane,
+      org_id: project.org_id,
+      project_id: project.id,
+      msp_uid: 7,
+      name: "Crane",
+      type: "work",
+      user_id: null,
+      calendar_id: null,
+    });
+    createTask({
+      org_id: project.org_id,
+      project_id: project.id,
+      title: "Lift steel",
+      start_date: "2026-05-04",
+      end_date: "2026-05-15",
+    });
+    const meeting = {
+      ...defaultViewSettings(),
+      zoom: "month" as const,
+      columns: ["start" as const, "finish" as const],
+      window: { from: "2026-05-01", to: "2026-07-31" },
+    };
+    const base = { org_id: project.org_id, project_id: project.id };
+    createScheduleView({ ...base, name: "Site meeting", owner: KEVIN, shared: true, settings: meeting });
+    createScheduleView({
+      ...base,
+      name: "Crane",
+      owner: KEVIN,
+      shared: true,
+      settings: { ...meeting, filter: `res:${crane}` },
+    });
+    createScheduleView({ ...base, name: "Kevin's", owner: KEVIN, shared: false, settings: meeting });
+    createScheduleView({ ...base, name: "Gone", owner: "left-the-company", shared: false, settings: meeting });
+
+    const packed = packPmtuSchedule(project);
+    expect(packed.manifest.contents).toContain("schedule/views.json");
+    const raw = new TextDecoder().decode(unpackPmtu(packed.bytes).files.get("schedule/views.json")!);
+    // Names, never user ids; a private view with no owner left is not packed.
+    expect(raw).not.toContain(KEVIN);
+    expect(raw).toContain("Kevin Ramdial");
+    expect(raw).not.toContain("Gone");
+
+    const restored = restorePmtuPackage({
+      archive: packed.bytes,
+      org_id: DEMO_ORG_ID,
+      actor: { id: "restorer", name: "Rita" },
+      mode: "create",
+    });
+    expect(restored.views).toBe(3);
+    const views = listProjectViews(restored.project.id);
+    const byName = new Map(views.map((v) => [v.name, v]));
+    expect(byName.get("Site meeting")).toMatchObject({ shared: true, owner: "restorer", settings: meeting });
+    expect(byName.get("Kevin's")).toMatchObject({ shared: false, owner: KEVIN });
+    const newCrane = listResources(restored.project.id).find((r) => r.name === "Crane")!;
+    expect(byName.get("Crane")?.settings.filter).toBe(`res:${newCrane.id}`);
+
+    // Another organisation: Kevin isn't there, so his private view is skipped.
+    const other = restorePmtuPackage({
+      archive: packed.bytes,
+      org_id: "org-pmtu-elsewhere",
+      actor: { id: "x", name: "X" },
+      mode: "create",
+    });
+    expect(other.views).toBe(2);
+    expect(other.warnings).toContain(
+      'Skipped private view "Kevin\'s": its owner is not in this organisation.'
+    );
+
+    // Restoring over the project again refreshes same-named views, no duplicates.
+    const site = byName.get("Site meeting")!;
+    updateScheduleView(site.id, { settings: { ...meeting, zoom: "day" } });
+    const again = restorePmtuPackage({
+      archive: packed.bytes,
+      org_id: DEMO_ORG_ID,
+      actor: { id: "restorer", name: "Rita" },
+      mode: "update",
+      projectId: restored.project.id,
+      replaceConfirm: REPLACE_CONFIRM_TEXT,
+    });
+    expect(again.views).toBe(3);
+    const after = listProjectViews(restored.project.id);
+    expect(after).toHaveLength(3);
+    expect(after.find((v) => v.name === "Site meeting")?.settings.zoom).toBe("month");
+  });
+
+  it("restores packages from before saved views (no views.json)", () => {
+    const project = seedProject(`V${Date.now()}`);
+    const packed = packPmtuSchedule(project);
+    const unpacked = unpackPmtu(packed.bytes);
+    const files: Record<string, Uint8Array> = {};
+    for (const [k, v] of unpacked.files) {
+      if (k !== "schedule/views.json" && k !== "manifest.json") files[k] = v;
+    }
+    const manifest = { ...unpacked.manifest, appVersion: "1.7.0" };
+    manifest.contents = manifest.contents.filter((c) => c !== "schedule/views.json");
+    const { ["schedule/views.json"]: _dropped, ...checksums } = manifest.checksums;
+    void _dropped;
+    manifest.checksums = checksums;
+    const old = zipEntries({ "manifest.json": encodeJsonForPack(manifest), ...files });
+    const restored = restorePmtuPackage({
+      archive: old,
+      org_id: "org-pmtu-1",
+      actor: { id: "user-pmtu", name: "Pat" },
+      mode: "create",
+    });
+    expect(restored.views).toBe(0);
+    expect(restored.created).toBe(2);
   });
 });
