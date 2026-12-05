@@ -3,6 +3,7 @@ import { PageHeader } from "@/components/page-header";
 import { PageShell } from "@/components/page-shell";
 import { requireSession } from "@/modules/auth/actions";
 import { listCostCodesAction } from "@/modules/budget/actions";
+import { canManageCostCodes } from "@/modules/budget/can-manage-cost-codes";
 import { CreateCostCodeForm } from "@/modules/budget/create-cost-code-form";
 
 export default async function CostCodesPage() {
@@ -16,9 +17,7 @@ export default async function CostCodesPage() {
         title="Cost codes"
         description="Organisation cost code catalogue for budgets and POs."
       />
-      {session.role_name === "Admin" || session.role_name === "Project Manager" ? (
-        <CreateCostCodeForm />
-      ) : null}
+      {canManageCostCodes(session) ? <CreateCostCodeForm /> : null}
       <table className="w-full text-left text-sm">
         <thead>
           <tr className="border-b">

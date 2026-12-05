@@ -4,8 +4,12 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { logAudit } from "@/lib/audit/log";
-import { requirePermission } from "@/lib/permissions/check";
+import {
+  PermissionDeniedError,
+  requirePermission,
+} from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
+import { COST_CODE_MANAGE_PERMISSION } from "@/modules/budget/can-manage-cost-codes";
 import {
   conflictResult,
   isStaleStamp,
@@ -34,7 +38,17 @@ export async function listCostCodesAction() {
 
 export async function createCostCodeAction(formData: FormData) {
   const session = await requireSession();
-  await requirePermission(session, "budget.manage");
+  try {
+    await requirePermission(session, COST_CODE_MANAGE_PERMISSION);
+  } catch (e) {
+    if (e instanceof PermissionDeniedError) {
+      return {
+        ok: false as const,
+        error: "You don't have permission to add cost codes.",
+      };
+    }
+    throw e;
+  }
   const parsed = z
     .object({
       code: z.string().min(1).max(40),
@@ -46,7 +60,9 @@ export async function createCostCodeAction(formData: FormData) {
       name: String(formData.get("name") ?? ""),
       category: String(formData.get("category") ?? ""),
     });
-  if (!parsed.success) return { ok: false as const, error: "Invalid" };
+  if (!parsed.success) {
+    return { ok: false as const, error: "Enter a code and a name." };
+  }
   const row = createCostCode({
     org_id: session.org_id,
     ...parsed.data,
