@@ -111,6 +111,13 @@ export type Task = {
   constraint_type?: string | null;
   constraint_date?: string | null;
   /**
+   * Deadline (date-only). Unlike a constraint it never moves the task; CPM
+   * caps the late finish with it, so float goes negative when the task is
+   * planned to finish after it. A contract deadline (`contract_deadline_id`)
+   * takes precedence: see `lib/schedule/deadline`.
+   */
+  deadline?: string | null;
+  /**
    * The task's own cost figure (not a budget line). Cost loading counts it
    * only when the task's resources give it no cost.
    */
@@ -366,6 +373,7 @@ export function createTask(input: {
   calendar_id?: string | null;
   constraint_type?: string | null;
   constraint_date?: string | null;
+  deadline?: string | null;
   cost_amount?: number | null;
   cost_code_id?: string | null;
   custom_fields?: Record<string, string>;
@@ -435,6 +443,7 @@ export function createTask(input: {
     calendar_id: input.calendar_id ?? null,
     constraint_type: input.constraint_type ?? "ASAP",
     constraint_date: input.constraint_date ?? null,
+    deadline: input.deadline ?? null,
     cost_amount: input.cost_amount ?? null,
     ...(input.cost_code_id ? { cost_code_id: input.cost_code_id } : {}),
     custom_fields: input.custom_fields ?? {},

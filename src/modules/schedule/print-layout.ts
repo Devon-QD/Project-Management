@@ -71,6 +71,7 @@ const COLUMN_MM: Record<GanttColumn, number> = {
   assignee: 9,
   start: 16,
   finish: 16,
+  deadline: 16,
   duration: 10,
 };
 

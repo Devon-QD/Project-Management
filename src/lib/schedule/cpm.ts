@@ -29,6 +29,13 @@ export type CpmTask = {
   /** Typed predecessor links with lag (days). */
   links?: CpmLink[];
   constraint?: CpmConstraint;
+  /**
+   * Deadline as a finish offset (same units as a "finish no later than"
+   * constraint, see {@link cpmDeadlineOffset}). Unlike a constraint it never
+   * moves the task: it only caps the late finish, so total float goes
+   * negative when the task is planned to finish after it (as in Project).
+   */
+  deadline?: number | null;
 };
 
 export type CpmResult = {
@@ -171,6 +178,10 @@ export function computeCpm(tasks: CpmTask[]): CpmResult[] {
         finish = Math.min(finish, req);
       }
       finish = clampLateFinish(byId.get(id)!, finish, d);
+      const deadline = byId.get(id)!.deadline;
+      if (deadline != null && Number.isFinite(deadline)) {
+        finish = Math.min(finish, Number(deadline));
+      }
       lf.set(id, finish);
       ls.set(id, finish - d);
       remainingB.delete(id);
@@ -182,6 +193,9 @@ export function computeCpm(tasks: CpmTask[]): CpmResult[] {
     const lateS = ls.get(t.id);
     const lateF = lf.get(t.id);
     if (lateS == null || lateF == null) continue;
+    // A deadline pulls an ALAP task in to finish on it (as in Project), but
+    // never earlier than its predecessors allow.
+    if (lateS < (es.get(t.id) ?? 0)) continue;
     es.set(t.id, lateS);
     ef.set(t.id, lateF);
   }
@@ -220,7 +234,9 @@ export function computeCpm(tasks: CpmTask[]): CpmResult[] {
       lf: lateF,
       slack,
       freeFloat,
-      critical: slack === 0,
+      // Negative float (a missed deadline or "no later than" date) is
+      // critical too, as in Project.
+      critical: slack <= 0,
     };
   });
 }
@@ -288,6 +304,19 @@ export function cpmConstraintOffset(
     finish ? addDaysIso(date, 1) : date.slice(0, 10),
     calendar
   );
+}
+
+/**
+ * A deadline date as a CPM finish offset from `origin`: the same rule as a
+ * "finish no later than" date, so a task finishing on its deadline has zero
+ * float from it and one finishing a working day later has −1.
+ */
+export function cpmDeadlineOffset(
+  origin: string,
+  date: string | null | undefined,
+  calendar?: WorkCalendar | null
+): number | null {
+  return cpmConstraintOffset(origin, "FNLT", date, calendar);
 }
 
 export function addDaysIso(start: string, days: number) {

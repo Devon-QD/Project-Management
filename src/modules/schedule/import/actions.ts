@@ -12,6 +12,8 @@ import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
 import { requirePermission } from "@/lib/permissions/check";
 import { isUpload } from "@/lib/files/store";
 import type { WorkCalendar } from "@/lib/working-days";
+import { deadlineDate } from "@/lib/schedule/deadline";
+import { contractDeadlineDates } from "@/modules/schedule/deadlines";
 import { requireSession } from "@/modules/auth/actions";
 import { SampleQaProjectError } from "@/lib/persistence/state";
 import {
@@ -731,6 +733,8 @@ export async function exportScheduleXmlAction(projectId: string) {
     ];
   });
   const taskById = new Map(tasks.map((x) => [x.id, x]));
+  // Contract-generated tasks export their contract deadline, as the Gantt shows it.
+  const contractDeadlines = contractDeadlineDates(tasks);
   const exportTasks = tasksToExportShape(tasks, idToUid).map((t) => {
     const calendarId = taskById.get(t.id)?.calendar_id;
     const own = taskById.get(t.id)?.cost_amount ?? null;
@@ -743,6 +747,7 @@ export async function exportScheduleXmlAction(projectId: string) {
       calendarUid: calendarId ? calUidById.get(calendarId) : undefined,
       cost_amount: total,
       fixed_cost: fixed,
+      deadline: deadlineDate(taskById.get(t.id) ?? t, contractDeadlines),
     };
   });
   const xml = exportMspXml({

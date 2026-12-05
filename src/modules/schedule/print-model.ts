@@ -26,6 +26,8 @@ export function printRows(input: {
   actorId?: string;
   /** Resource id → its task ids (from the overallocation result). */
   resourceTasks?: Record<string, string[]>;
+  /** The task's deadline, its contract's when it has one (`deadlineOf`). */
+  deadline?: (task: Task) => string | null;
 }): GanttRow[] {
   const { settings, today } = input;
   const base =
@@ -36,7 +38,13 @@ export function printRows(input: {
   const resourceTaskIds = settings.filter.startsWith("res:")
     ? new Set(input.resourceTasks?.[settings.filter.slice(4)] ?? [])
     : undefined;
-  const ctx = { today, critical: input.critical, actorId: input.actorId, resourceTaskIds };
+  const ctx = {
+    today,
+    critical: input.critical,
+    actorId: input.actorId,
+    resourceTaskIds,
+    deadline: input.deadline,
+  };
   const ids = new Set(
     buildGanttRows(base, new Set())
       .filter((r) => rowMatches(settings.filter!, r, ctx))

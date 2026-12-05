@@ -190,6 +190,11 @@ export type CanonicalTask = {
   baselineFinish: string | null;
   constraintType: number | null;
   constraintDate: string | null;
+  /**
+   * Microsoft Project `<Deadline>` (YYYY-MM-DD). Null = the file says none;
+   * absent = the format has no deadlines (re-import keeps ours).
+   */
+  deadline?: string | null;
   cost: number | null;
   customFields: Record<string, string>;
   actualStart?: string | null;
@@ -467,6 +472,12 @@ export const MSP_FIELD_MAP: FieldMapRow[] = [
   {
     source: "ConstraintType / ConstraintDate",
     target: "Constraint",
+    required: false,
+    remappable: false,
+  },
+  {
+    source: "Deadline",
+    target: "Deadline (marker on the Gantt)",
     required: false,
     remappable: false,
   },

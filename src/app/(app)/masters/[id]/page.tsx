@@ -73,6 +73,7 @@ export default async function MasterGanttPage({ params }: Props) {
         projectId={id}
         initialTasks={data.tasks}
         initialCpm={data.cpm}
+        initialContractDeadlines={data.contractDeadlines}
         initialBaselines={data.baselines}
         contractMilestones={data.contractMilestones}
         canEdit={false}

@@ -194,6 +194,10 @@ function fieldChanges(
       ? `${t.constraintType ?? ""}:${t.constraintDate ?? ""}`
       : "";
   push("constraint", liveC, fileC);
+  // Formats without deadlines (CSV, P6) leave ours alone.
+  if (t.deadline !== undefined) {
+    push("deadline", live.deadline ?? "", t.deadline ?? "");
+  }
 
   const liveNotes = (live.description ?? "").trim();
   const fileNotes = (t.notes ?? "").trim();

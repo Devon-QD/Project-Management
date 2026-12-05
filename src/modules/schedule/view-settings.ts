@@ -20,9 +20,19 @@ export const GANTT_COLUMNS = [
   "assignee",
   "start",
   "finish",
+  "deadline",
   "duration",
 ] as const;
 export type GanttColumn = (typeof GANTT_COLUMNS)[number];
+
+/**
+ * Columns a fresh Gantt shows: every column except Deadline (1.15), which
+ * people turn on. Views saved before it existed list their own columns, so
+ * they keep looking the same.
+ */
+export const DEFAULT_GANTT_COLUMNS: readonly GanttColumn[] = GANTT_COLUMNS.filter(
+  (c) => c !== "deadline"
+);
 
 export const GANTT_COLUMN_LABEL: Record<GanttColumn, string> = {
   status: "Status",
@@ -31,6 +41,7 @@ export const GANTT_COLUMN_LABEL: Record<GanttColumn, string> = {
   assignee: "Who",
   start: "Start",
   finish: "Finish",
+  deadline: "Deadline",
   duration: "Duration",
 };
 
@@ -42,6 +53,7 @@ const COLUMN_PX: Record<GanttColumn, number> = {
   assignee: 34,
   start: 70,
   finish: 70,
+  deadline: 70,
   duration: 44,
 };
 const TASK_MIN_PX = 200;
@@ -57,6 +69,7 @@ const CHIP_FILTERS = [
   "critical",
   "mine",
   "next2w",
+  "missed_deadline",
 ] as const;
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -90,7 +103,7 @@ export const DEFAULT_VIEW_SETTINGS: GanttViewSettings = Object.freeze({
   filter: null,
   horizon: "full",
   zoom: "week",
-  columns: [...GANTT_COLUMNS],
+  columns: [...DEFAULT_GANTT_COLUMNS],
   window: { from: null, to: null },
   baseline: true,
   critical: true,
@@ -150,7 +163,7 @@ function pick<T>(schema: z.ZodType<T>, value: unknown, fallback: T): T {
 
 /** Visible columns in canonical order, without repeats or unknown keys. */
 export function normalizeColumns(raw: unknown): GanttColumn[] {
-  if (!Array.isArray(raw)) return [...GANTT_COLUMNS];
+  if (!Array.isArray(raw)) return [...DEFAULT_GANTT_COLUMNS];
   const want = new Set(raw.filter((c): c is GanttColumn => GANTT_COLUMNS.includes(c)));
   return GANTT_COLUMNS.filter((c) => want.has(c));
 }

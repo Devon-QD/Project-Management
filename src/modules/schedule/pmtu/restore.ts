@@ -374,6 +374,7 @@ export function restorePmtuPackage(input: {
       calendar_id: t.calendar_id ? (calMap.get(t.calendar_id) ?? null) : null,
       constraint_type: t.constraint_type ?? "ASAP",
       constraint_date: t.constraint_date ?? null,
+      deadline: t.deadline ?? null,
       cost_amount: t.cost_amount ?? null,
       custom_fields: t.custom_fields ?? {},
       actual_start: t.actual_start ?? null,

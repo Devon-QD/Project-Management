@@ -21,6 +21,7 @@ import { tzDateIso } from "@/lib/schedule/progress";
 import { requireSession } from "@/modules/auth/actions";
 import { contractMilestones } from "@/modules/contracts/gantt-milestones";
 import { getPrimaryContract } from "@/modules/contracts/store";
+import { contractDeadlineDates } from "@/modules/schedule/deadlines";
 import { listProjectPackagesAction } from "@/modules/procurement/packages/actions";
 import { PROCUREMENT_PHASES } from "@/modules/procurement/packages/phases";
 import { procurementEnabled } from "@/modules/projects/procurement-module";
@@ -220,6 +221,7 @@ export async function getMasterGanttAction(id: string) {
     string,
     ReturnType<typeof memoTaskWorkCalendar>
   >();
+  const contractDeadlines = contractDeadlineDates(allTasks);
   const cpm = computeMasterCpm(allTasks, links, (t) => {
     let calFor = calByProject.get(t.project_id);
     if (!calFor) {
@@ -227,7 +229,7 @@ export async function getMasterGanttAction(id: string) {
       calByProject.set(t.project_id, calFor);
     }
     return calFor(t.calendar_id);
-  });
+  }, contractDeadlines);
   const overlay = computeInterfaceOverlay(allTasks, links);
   const kpis = projectKpis(allTasks);
   const projectIds = groups.map((g) => g.projectId);
@@ -242,6 +244,7 @@ export async function getMasterGanttAction(id: string) {
     groups,
     tasks: allTasks,
     cpm,
+    contractDeadlines,
     baselines: allBaselines,
     contractMilestones: allMilestones,
     interfaceLinks: links,

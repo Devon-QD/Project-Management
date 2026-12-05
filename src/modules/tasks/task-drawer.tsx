@@ -26,6 +26,9 @@ import { MentionTextarea } from "@/components/mentions/mention-textarea";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { formatDayMonth } from "@/lib/format";
+import { deadlineStatus } from "@/lib/schedule/deadline";
+import type { WorkCalendar } from "@/lib/working-days";
 import {
   clearOverdueFlagAction,
   deleteTaskAction,
@@ -168,6 +171,9 @@ export function TaskDrawer({
   const [resources, setResources] = useState<ScheduleResource[]>([]);
   const [assignments, setAssignments] = useState<ScheduleAssignment[]>([]);
   const [costCodes, setCostCodes] = useState<{ id: string; code: string; name: string }[]>([]);
+  /** The contract deadline's date for contract-generated tasks ("from contract"). */
+  const [contractDeadline, setContractDeadline] = useState<string | null>(null);
+  const [workCalendar, setWorkCalendar] = useState<WorkCalendar | null>(null);
   const { byId } = useMentionDirectory();
   const [pending, start] = useTransition();
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -205,6 +211,8 @@ export function TaskDrawer({
         setResources(data.resources ?? []);
         setAssignments(data.assignments ?? []);
         setCostCodes(data.costCodes ?? []);
+        setContractDeadline(data.contractDeadline ?? null);
+        setWorkCalendar(data.workCalendar ?? null);
       }
     });
   }, [taskId]);
@@ -948,6 +956,26 @@ export function TaskDrawer({
             />
             Milestone
           </label>
+          <DeadlineField
+            task={task}
+            contractDeadline={contractDeadline}
+            workCalendar={workCalendar}
+            disabled={!canEdit || pending}
+            onSave={(deadline) => {
+              if (deadline === (task.deadline ?? null)) return;
+              start(async () => {
+                const res = await updateTaskAction({
+                  taskId: task.id,
+                  version: task.version,
+                  deadline,
+                });
+                if (res.ok) {
+                  setTask(res.task);
+                  onUpdated(res.task);
+                } else noteSaveError(res);
+              });
+            }}
+          />
           <div className="grid grid-cols-2 gap-2">
             <label className="grid gap-1 text-xs">
               <span className="text-muted-foreground font-semibold uppercase">
@@ -1749,6 +1777,83 @@ export function TaskDrawer({
           />
         </section>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Deadline (1.15): a date the task should finish by. It never moves the
+ * task; the words say how the planned finish sits against it. A task made
+ * from a contract deadline shows that date instead, "from contract".
+ */
+function DeadlineField({
+  task,
+  contractDeadline,
+  workCalendar,
+  disabled,
+  onSave,
+}: {
+  task: Task;
+  contractDeadline: string | null;
+  workCalendar: WorkCalendar | null;
+  disabled: boolean;
+  onSave: (deadline: string | null) => void;
+}) {
+  const fromContract = Boolean(task.contract_deadline_id && contractDeadline);
+  const deadline = fromContract ? contractDeadline : (task.deadline ?? null);
+  const status = deadline
+    ? deadlineStatus({
+        deadline,
+        finish: task.end_date,
+        actualFinish: task.actual_finish ?? null,
+        done: task.status === "done" || task.progress >= 100,
+        calendar: workCalendar,
+      })
+    : null;
+  const late = status?.state === "late" || status?.state === "missed";
+  return (
+    <div className="grid grid-cols-2 items-end gap-2">
+      <label
+        className="grid gap-1 text-xs"
+        title="A date the task should finish by. Unlike a constraint it never moves the task; the Gantt marks it and float goes negative when the task would finish after it."
+      >
+        <span className="text-muted-foreground font-semibold uppercase">
+          Deadline
+        </span>
+        {fromContract ? (
+          <span
+            data-testid="task-deadline-contract"
+            className="border-input bg-muted/40 flex h-8 items-center gap-1.5 rounded-md border px-2"
+          >
+            <span className="tabular-nums">{formatDayMonth(deadline)}</span>
+            <span className="text-muted-foreground">from contract</span>
+          </span>
+        ) : (
+          <Input
+            type="date"
+            aria-label="Deadline"
+            className="h-8 rounded-md"
+            key={`${task.id}-dl-${task.version}`}
+            defaultValue={task.deadline ?? ""}
+            disabled={disabled}
+            onBlur={(e) => onSave(e.target.value || null)}
+          />
+        )}
+      </label>
+      <p
+        data-testid="task-deadline-status"
+        data-state={status?.state ?? "none"}
+        className={cn(
+          "pb-2 text-xs",
+          late ? "text-status-delayed font-semibold" : "text-muted-foreground"
+        )}
+      >
+        {status
+          ? status.text
+          : deadline
+            ? "No finish date yet"
+            : "No deadline"}
+      </p>
     </div>
   );
 }

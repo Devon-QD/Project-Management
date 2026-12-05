@@ -8,10 +8,12 @@ import {
   addDaysIso,
   computeCpm,
   cpmConstraintOffset,
+  cpmDeadlineOffset,
   cpmDurationDays,
   cpmLinks,
   durationDays,
 } from "@/lib/schedule/cpm";
+import { deadlineDate } from "@/lib/schedule/deadline";
 import {
   LEVEL_MODES,
   levelResources,
@@ -29,6 +31,7 @@ import { canViewProject, canWriteProject } from "@/lib/permissions/project-acl";
 import { requireSession } from "@/modules/auth/actions";
 import { getProject, listProjects } from "@/modules/projects/store";
 import { createBaseline, listBaselines } from "@/modules/schedule/baselines";
+import { contractDeadlineDates } from "@/modules/schedule/deadlines";
 import {
   getCalendar,
   listAssignments,
@@ -81,6 +84,8 @@ export async function getGanttAction(projectId: string) {
     .filter((d): d is string => Boolean(d))
     .sort()[0];
   const calFor = memoTaskWorkCalendar(projectId);
+  /** Tasks generated from a contract deadline work to its date ("from contract"). */
+  const contractDeadlines = contractDeadlineDates(tasks);
   const cpm = computeCpm(
     tasks.map((t) => ({
       id: t.id,
@@ -101,6 +106,13 @@ export async function getGanttAction(projectId: string) {
             )
           : null,
       },
+      deadline: origin
+        ? cpmDeadlineOffset(
+            origin,
+            deadlineDate(t, contractDeadlines),
+            calFor(t.calendar_id)
+          )
+        : null,
     }))
   );
   const overallocation = resourceOverallocation({
@@ -116,6 +128,7 @@ export async function getGanttAction(projectId: string) {
     workCalendar: projectWorkCalendar(projectId),
     overallocation,
     atRiskReasons,
+    contractDeadlines,
   };
 }
 
@@ -218,7 +231,11 @@ function dayOf(value: string | Date | null | undefined): string | null {
   return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : null;
 }
 
-function levelTask(t: Task, calFor: ReturnType<typeof memoTaskWorkCalendar>): LevelTask {
+function levelTask(
+  t: Task,
+  calFor: ReturnType<typeof memoTaskWorkCalendar>,
+  contractDeadlines: Record<string, string>
+): LevelTask {
   return {
     id: t.id,
     title: t.title,
@@ -238,6 +255,7 @@ function levelTask(t: Task, calFor: ReturnType<typeof memoTaskWorkCalendar>): Le
     date_locked: t.date_locked ?? null,
     contract_deadline_id: t.contract_deadline_id ?? null,
     is_time_bar: t.is_time_bar ?? null,
+    deadline: deadlineDate(t, contractDeadlines),
   };
 }
 
@@ -357,7 +375,9 @@ export async function levelProjectAction(input: {
   const from = parsed.data.from || null;
   const to = parsed.data.to || null;
   const calFor = memoTaskWorkCalendar(projectId);
-  const tasks = listTasks(projectId).map((t) => levelTask(t, calFor));
+  const projectTasks = listTasks(projectId);
+  const contractDeadlines = contractDeadlineDates(projectTasks);
+  const tasks = projectTasks.map((t) => levelTask(t, calFor, contractDeadlines));
   const calendars = overallocCalendars();
   const resources = listResources(projectId).map((r) => ({
     id: r.id,

@@ -76,6 +76,7 @@ export default async function SchedulePrintPage({ params, searchParams }: Props)
       company={orgDisplayName(session.org_id)}
       tasks={data.tasks}
       cpm={data.cpm}
+      contractDeadlines={data.contractDeadlines}
       baselines={data.baselines}
       workCalendar={data.workCalendar}
       contractMilestones={contractMilestones(getPrimaryContract(id))}

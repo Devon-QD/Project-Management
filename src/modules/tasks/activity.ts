@@ -376,6 +376,7 @@ export const TASK_FIELD_LABEL: Record<string, string> = {
   calendar_id: "Calendar",
   constraint_type: "Constraint",
   constraint_date: "Constraint date",
+  deadline: "Deadline",
   cost_amount: "Fixed cost",
   cost_code_id: "Cost code",
   actual_start: "Actual start",

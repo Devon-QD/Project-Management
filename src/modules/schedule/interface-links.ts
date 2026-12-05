@@ -1,4 +1,5 @@
-import { addDaysIso, computeCpm, cpmDurationDays, cpmConstraintOffset, cpmLinks, type CpmResult } from "@/lib/schedule/cpm";
+import { addDaysIso, computeCpm, cpmDurationDays, cpmConstraintOffset, cpmDeadlineOffset, cpmLinks, type CpmResult } from "@/lib/schedule/cpm";
+import { deadlineDate } from "@/lib/schedule/deadline";
 import type { WorkCalendar } from "@/lib/working-days";
 import {
   DEPENDENCY_TYPES,
@@ -261,7 +262,9 @@ export type MasterCpmTaskCal = (task: Task) => WorkCalendar | null | undefined;
 export function computeMasterCpm(
   tasks: Task[],
   links: Pick<MasterInterfaceLink, "pred_task_id" | "succ_task_id" | "type" | "lag_days">[],
-  calendarOf?: MasterCpmTaskCal
+  calendarOf?: MasterCpmTaskCal,
+  /** Task id → contract deadline date (`contractDeadlineDates`). */
+  contractDeadlines?: Readonly<Record<string, string>> | null
 ): CpmResult[] {
   if (!tasks.length) return [];
   const origin = tasks
@@ -289,6 +292,13 @@ export function computeMasterCpm(
             )
           : null,
       },
+      deadline: origin
+        ? cpmDeadlineOffset(
+            origin,
+            deadlineDate(t, contractDeadlines),
+            calendarOf?.(t) ?? null
+          )
+        : null,
     }))
   );
 }

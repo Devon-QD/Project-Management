@@ -25,7 +25,46 @@ function project() {
   }).project;
 }
 
+/** The sample with a <Deadline> on Piling (finishes 20 Feb). */
+function sampleWithDeadline(stamp: string, deadline: string) {
+  return sampleMspXml(stamp).replace(
+    "<ConstraintDate>2026-02-09T08:00:00</ConstraintDate>",
+    `<ConstraintDate>2026-02-09T08:00:00</ConstraintDate>\n      <Deadline>${deadline}T17:00:00</Deadline>`
+  );
+}
+
 describe("MSP XML apply", () => {
+  it("imports <Deadline> onto the task, and a match re-import updates or clears it", () => {
+    const p = project();
+    const parsed = parseMspProject(sampleWithDeadline("Dl", "2026-02-18"));
+    expect(parsed.unsupported.some((u) => /deadline/i.test(u.field))).toBe(false);
+    applyCanonical({
+      org_id: "org-1",
+      project_id: p.id,
+      filename: "dl.xml",
+      actor: { id: "user-1", name: "Pat" },
+      parsed,
+    });
+    const pile = () => listTasks(p.id).find((t) => t.title === "Dl Piling")!;
+    expect(pile().deadline).toBe("2026-02-18");
+    expect(listTasks(p.id).find((t) => t.title === "Dl Mobilise")!.deadline).toBeNull();
+
+    const match = (xml: string) =>
+      applyCanonical({
+        org_id: "org-1",
+        project_id: p.id,
+        filename: "again.xml",
+        actor: { id: "user-1", name: "Pat" },
+        parsed: parseMspProject(xml),
+        mode: "match",
+      });
+    match(sampleWithDeadline("Dl", "2026-02-27"));
+    expect(pile().deadline).toBe("2026-02-27");
+    // The file now has no deadline on Piling: Project removed it.
+    match(sampleMspXml("Dl"));
+    expect(pile().deadline).toBeNull();
+  });
+
   it("creates an editable outline with predecessors, calendar, resource and baseline", () => {
     const p = project();
     const parsed = parseMspProject(sampleMspXml("App"));

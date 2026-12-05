@@ -2,7 +2,7 @@
  * Summary-strip numbers and the quick filters they drive.
  * Pure (no React) so the counts and the filtered Gantt always agree.
  */
-import { barTone, type GanttRow } from "@/modules/schedule/gantt-model";
+import { barTone, isoToDay, type GanttRow } from "@/modules/schedule/gantt-model";
 import type { Task } from "@/modules/tasks/store";
 
 export type QuickFilter =
@@ -13,6 +13,7 @@ export type QuickFilter =
   | "critical"
   | "mine"
   | "next2w"
+  | "missed_deadline"
   | `res:${string}`;
 
 export const AT_RISK_WINDOW_DAYS = 14;
@@ -26,6 +27,7 @@ export const FILTER_CHIPS: { key: QuickFilter; label: string }[] = [
   { key: "overdue", label: "Overdue" },
   { key: "at_risk", label: "At risk" },
   { key: "next2w", label: "Next 2 weeks" },
+  { key: "missed_deadline", label: "Missed deadline" },
 ];
 
 export function filterLabel(f: QuickFilter, resourceName?: string): string {
@@ -59,6 +61,20 @@ export function isAtRiskRow(r: GanttRow, today: number) {
   return expected - r.progress > AT_RISK_SLACK_POINTS;
 }
 
+/**
+ * Planned (or did) finish after its deadline. Done tasks count too: a
+ * deadline finished late stays missed. Cancelled and N/A tasks do not.
+ */
+export function isMissedDeadlineRow(
+  r: GanttRow,
+  deadlineOf?: (task: Task) => string | null
+): boolean {
+  if (!r.span || r.task.status === "cancelled" || r.task.status === "na") return false;
+  const deadline = deadlineOf ? deadlineOf(r.task) : (r.task.deadline ?? null);
+  if (!deadline) return false;
+  return r.span.end > isoToDay(deadline);
+}
+
 export function rowMatches(
   f: QuickFilter,
   r: GanttRow,
@@ -67,6 +83,8 @@ export function rowMatches(
     critical: (id: string) => boolean;
     actorId?: string;
     resourceTaskIds?: ReadonlySet<string>;
+    /** The task's deadline (its contract's when it has one); see `deadlineOf`. */
+    deadline?: (task: Task) => string | null;
   }
 ): boolean {
   // Summaries only ever appear as context for a matching child.
@@ -91,6 +109,8 @@ export function rowMatches(
         r.span.start <= ctx.today + AT_RISK_WINDOW_DAYS &&
         r.span.end >= ctx.today
       );
+    case "missed_deadline":
+      return isMissedDeadlineRow(r, ctx.deadline);
     default:
       return ctx.resourceTaskIds?.has(r.task.id) ?? false;
   }

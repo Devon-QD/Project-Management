@@ -58,7 +58,9 @@ import {
   listAssignments,
   listCalendars,
   listResources,
+  taskWorkCalendar,
 } from "@/modules/schedule/import/store";
+import { contractDeadlineDates } from "@/modules/schedule/deadlines";
 import { processMentions } from "@/modules/mentions/service";
 import { notifyTaskUpdated } from "@/modules/notifications/engine";
 import { taskAuditChanges } from "@/modules/tasks/activity-server";
@@ -103,6 +105,13 @@ export async function getTaskDrawerAction(taskId: string) {
     /** Audited edits on the task, in words, for the activity timeline. */
     changes: await taskAuditChanges(session.org_id, taskId),
     calendars: listCalendars(task.project_id),
+    /**
+     * The contract deadline's date when the task was generated from one
+     * (shown as the task's deadline, "from contract"); else null.
+     */
+    contractDeadline: contractDeadlineDates([task])[task.id] ?? null,
+    /** The task's working calendar, for "N working days" in the deadline words. */
+    workCalendar: taskWorkCalendar(task.project_id, task.calendar_id),
     resources: listResources(task.project_id),
     assignments: listAssignments(task.project_id, task.id),
     /** This org's budget cost codes, for the task's cost code picker. */
@@ -129,6 +138,8 @@ export async function updateTaskAction(input: {
   calendar_id?: string | null;
   constraint_type?: string | null;
   constraint_date?: string | null;
+  /** Deadline (YYYY-MM-DD) or null to clear. Audited like every task edit. */
+  deadline?: string | null;
   cost_amount?: number | null;
   /** Budget cost code for the task's schedule cost (this org's codes only). */
   cost_code_id?: string | null;

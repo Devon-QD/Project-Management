@@ -283,6 +283,80 @@ describe("levelResources: within float never moves the finish", () => {
     expect(r.finish.days).toBe(0);
   });
 
+  it("never pushes a task past its deadline: it is listed as a conflict instead", () => {
+    // A is under way, so B is the one to move; without the deadline it would
+    // slide into the float to 8–12 Feb.
+    const tasks = [
+      task("a", "2027-02-01", "2027-02-05", { status: "in_progress", progress: 20 }),
+      task("b", "2027-02-01", "2027-02-05", { deadline: "2027-02-10" }),
+      task("long", "2027-02-01", "2027-02-12"),
+    ];
+    const r = level(tasks, on("crew", "a", "b"), "within_float");
+    expect(moveOf(r, "b")).toBeUndefined();
+    expect(r.conflicts).toHaveLength(1);
+    expect(r.conflicts[0]).toMatchObject({ taskId: "b", first: "2027-02-01", last: "2027-02-05", days: 5 });
+    expect(r.conflicts[0]!.reason).toBe(
+      "Can't fit 'B' without pushing it past its deadline (10 Feb 2027). Crane crew is busy on 'A'."
+    );
+    expect(r.finish.days).toBe(0);
+  });
+
+  it("uses float up to the deadline, and a deadline on the finish day still allows the move", () => {
+    const tasks = [
+      task("a", "2027-02-01", "2027-02-05", { status: "in_progress", progress: 20 }),
+      task("b", "2027-02-01", "2027-02-05", { deadline: "2027-02-12" }),
+      task("long", "2027-02-01", "2027-02-19"),
+    ];
+    const r = level(tasks, on("crew", "a", "b"), "within_float");
+    expect(moveOf(r, "b")!.to).toEqual({ start: "2027-02-08", finish: "2027-02-12" });
+    expect(r.conflicts).toEqual([]);
+  });
+
+  it("protects a successor's deadline: a predecessor is not delayed into it", () => {
+    // C follows B and must finish by 12 Feb. A is under way, so only B could
+    // move, and moving B a week would push C to 15–19 Feb.
+    const tasks = [
+      task("a", "2027-02-01", "2027-02-05", { status: "in_progress", progress: 20 }),
+      task("b", "2027-02-01", "2027-02-05"),
+      task("c", "2027-02-08", "2027-02-12", { links: [{ id: "b" }], deadline: "2027-02-12" }),
+      task("long", "2027-02-01", "2027-02-26"),
+    ];
+    const r = level(tasks, on("crew", "a", "b"), "within_float");
+    expect(moveOf(r, "b")).toBeUndefined();
+    expect(moveOf(r, "c")).toBeUndefined();
+    expect(r.conflicts[0]!.reason).toBe(
+      "Can't fit 'B' without pushing 'C' past its deadline (12 Feb 2027). Crane crew is busy on 'A'."
+    );
+  });
+
+  it("a tight deadline goes first: the task with more float gives way", () => {
+    // Same dates and crew; B's successor C must finish by 12 Feb, so B has no
+    // float and A (plenty before 'long' ends) is the one delayed.
+    const tasks = [
+      task("a", "2027-02-01", "2027-02-05"),
+      task("b", "2027-02-01", "2027-02-05"),
+      task("c", "2027-02-08", "2027-02-12", { links: [{ id: "b" }], deadline: "2027-02-12" }),
+      task("long", "2027-02-01", "2027-02-26"),
+    ];
+    const r = level(tasks, on("crew", "a", "b"), "within_float");
+    expect(r.moves.map((m) => m.taskId)).toEqual(["a"]);
+    expect(moveOf(r, "a")!.to).toEqual({ start: "2027-02-08", finish: "2027-02-12" });
+    expect(r.conflicts).toEqual([]);
+  });
+
+  it("allow_finish may slide past a deadline, and says so", () => {
+    const tasks = [
+      task("a", "2027-02-01", "2027-02-05"),
+      task("b", "2027-02-01", "2027-02-05", { deadline: "2027-02-10" }),
+    ];
+    const r = level(tasks, on("crew", "a", "b"), "allow_finish");
+    const b = moveOf(r, "b")!;
+    expect(b.to).toEqual({ start: "2027-02-08", finish: "2027-02-12" });
+    expect(b.reason).toBe(
+      "Delayed 5 working days: Crane crew busy on 'A'. Now finishes after its deadline (10 Feb 2027)"
+    );
+  });
+
   it("never moves the finish on a busy random programme", () => {
     // A seeded spread of tasks over three crews with chains between some.
     let seed = 7;

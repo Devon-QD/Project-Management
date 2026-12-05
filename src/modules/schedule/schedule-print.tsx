@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { ArrowLeft, Printer } from "lucide-react";
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { CpmResult } from "@/lib/schedule/cpm";
+import { deadlineDate } from "@/lib/schedule/deadline";
 import type { WorkCalendar } from "@/lib/working-days";
 import type { Baseline } from "@/modules/schedule/baselines";
-import { filterLabel } from "@/modules/schedule/gantt-filters";
+import { filterLabel, isMissedDeadlineRow } from "@/modules/schedule/gantt-filters";
 import {
   PRIORITY_LABEL,
   STATUS_LABEL,
@@ -58,6 +59,8 @@ type Props = {
   company: string;
   tasks: Task[];
   cpm: CpmResult[];
+  /** Task id → contract deadline date (getGanttAction). */
+  contractDeadlines?: Record<string, string>;
   baselines: Baseline[];
   workCalendar: WorkCalendar | null;
   contractMilestones: { id: string; label: string; date: string }[];
@@ -95,6 +98,7 @@ const SOFT = "#e5e7eb";
 const CRIT = "#dc2626";
 const DATA_DATE = "#2563eb";
 const CONTRACT = "#7c3aed";
+const DEADLINE_OK = "#16a34a";
 const PT_MM = 25.4 / 72;
 const PX_PER_MM = 96 / 25.4;
 
@@ -105,6 +109,7 @@ const COLUMN_HEAD: Record<GanttColumn, string> = {
   assignee: "Who",
   start: "Start",
   finish: "Finish",
+  deadline: "Deadline",
   duration: "Dur",
 };
 
@@ -151,6 +156,11 @@ export function SchedulePrint(props: Props) {
 
   const dataDay = isoToDay(/^\d{4}-\d{2}-\d{2}$/.test(dataDate) ? dataDate : props.today);
   const cpmMap = useMemo(() => new Map(props.cpm.map((c) => [c.id, c])), [props.cpm]);
+  const contractDeadlines = props.contractDeadlines;
+  const deadlineFor = useCallback(
+    (t: Task) => deadlineDate(t, contractDeadlines),
+    [contractDeadlines]
+  );
   const rows = useMemo(
     () =>
       printRows({
@@ -160,8 +170,9 @@ export function SchedulePrint(props: Props) {
         critical: (id) => Boolean(cpmMap.get(id)?.critical),
         actorId: props.actorId,
         resourceTasks: props.resourceTasks,
+        deadline: deadlineFor,
       }),
-    [props.tasks, settings, dataDay, cpmMap, props.actorId, props.resourceTasks]
+    [props.tasks, settings, dataDay, cpmMap, props.actorId, props.resourceTasks, deadlineFor]
   );
   const range = useMemo(() => printRange(rows, settings, dataDay), [rows, settings, dataDay]);
   const layout = useMemo(
@@ -237,6 +248,7 @@ export function SchedulePrint(props: Props) {
     baselineById,
     workCalendar: props.workCalendar,
     contractMilestones: props.contractMilestones,
+    deadlineFor,
   };
 
   return (
@@ -359,7 +371,12 @@ export function SchedulePrint(props: Props) {
               <HeaderBand {...common} page={page} />
               <BodyBand {...common} page={page} />
               <div aria-hidden />
-              <Legend settings={settings} contract={props.contractMilestones.length > 0} layout={layout} />
+              <Legend
+                settings={settings}
+                contract={props.contractMilestones.length > 0}
+                deadlines={rows.some((row) => deadlineFor(row.task))}
+                layout={layout}
+              />
               <TitleBlock
                 company={props.company}
                 project={props.project}
@@ -391,6 +408,7 @@ type BandProps = {
   baselineById: Map<string, { start: string | null; end: string | null }>;
   workCalendar: WorkCalendar | null;
   contractMilestones: { id: string; label: string; date: string }[];
+  deadlineFor: (t: Task) => string | null;
 };
 
 function tableTemplate(layout: PrintLayout) {
@@ -484,8 +502,10 @@ function BodyBand(p: BandProps) {
   );
 }
 
-function TableRow({ row, layout, settings, cpmMap, dataDay }: BandProps & { row: GanttRow }) {
+function TableRow({ row, layout, settings, cpmMap, dataDay, deadlineFor }: BandProps & { row: GanttRow }) {
   const t = row.task;
+  const deadline = deadlineFor(t);
+  const deadlineDay = deadline ? isoToDay(deadline) : null;
   const crit = settings.critical && Boolean(cpmMap.get(t.id)?.critical);
   const tone = barTone(t.status, row.span, row.progress, dataDay);
   const cells: Record<GanttColumn, ReactNode> = {
@@ -508,6 +528,17 @@ function TableRow({ row, layout, settings, cpmMap, dataDay }: BandProps & { row:
     assignee: <span title={t.assignee_name ?? undefined}>{initials(t.assignee_name) || "–"}</span>,
     start: <span>{row.span ? shortDay(row.span.start) : "—"}</span>,
     finish: <span>{row.span ? shortDay(row.span.end) : "—"}</span>,
+    deadline: (
+      <span
+        style={
+          deadlineDay != null && isMissedDeadlineRow(row, deadlineFor)
+            ? { color: CRIT, fontWeight: 700 }
+            : undefined
+        }
+      >
+        {deadlineDay != null ? shortDay(deadlineDay) : "—"}
+      </span>
+    ),
     duration: (
       <span className="sp-num">{row.span ? `${row.span.end - row.span.start + 1}d` : "—"}</span>
     ),
@@ -547,6 +578,7 @@ function Chart({
   baselineById,
   workCalendar,
   contractMilestones,
+  deadlineFor,
 }: BandProps & { pageRows: GanttRow[] }) {
   const w = layout.timelineMm;
   const h = layout.bodyMm;
@@ -588,6 +620,23 @@ function Chart({
             />
           );
         }
+      }
+    }
+    // Deadline: a down-arrow at the end of its day, red when the bar finishes after it.
+    const deadline = deadlineFor(t);
+    if (deadline) {
+      const dDay = isoToDay(deadline);
+      if (dDay >= page.dayStart && dDay <= page.dayEnd) {
+        const dx = x(dDay + 1);
+        const s = r * 0.18;
+        bars.push(
+          <path
+            key={`d-${t.id}`}
+            data-print-deadline={t.id}
+            d={`M ${dx - s} ${y0 + r * 0.02} h ${2 * s} l ${-s} ${s * 1.3} z`}
+            fill={isMissedDeadlineRow(row, deadlineFor) ? CRIT : DEADLINE_OK}
+          />
+        );
       }
     }
     if (!row.span) return;
@@ -775,10 +824,13 @@ function Swatch({ children, w = 6 }: { children: ReactNode; w?: number }) {
 function Legend({
   settings,
   contract,
+  deadlines,
   layout,
 }: {
   settings: GanttViewSettings;
   contract: boolean;
+  /** Some printed task has a deadline. */
+  deadlines: boolean;
   layout: PrintLayout;
 }) {
   const items: { label: string; node: ReactNode }[] = [
@@ -824,6 +876,17 @@ function Legend({
   items.push({ label: "Data date", node: <Swatch w={2}><rect x={0.8} y={0} width={0.4} height={3} fill={DATA_DATE} /></Swatch> });
   if (layout.mmPerDay >= 0.8) {
     items.push({ label: "Non-working day", node: <Swatch w={3}><rect x={0} y={0} width={3} height={3} fill="#f3f4f6" stroke={SOFT} strokeWidth={0.1} /></Swatch> });
+  }
+  if (deadlines) {
+    items.push({
+      label: "Deadline (red: finishes after it)",
+      node: (
+        <Swatch w={5}>
+          <path d="M 0.2 0.6 h 1.8 l -0.9 1.4 z" fill={DEADLINE_OK} />
+          <path d="M 2.8 0.6 h 1.8 l -0.9 1.4 z" fill={CRIT} />
+        </Swatch>
+      ),
+    });
   }
   if (contract) {
     items.push({

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { buildGanttRows, isoToDay } from "@/modules/schedule/gantt-model";
 import {
   isAtRiskRow,
+  isMissedDeadlineRow,
   keepWithAncestors,
   rowMatches,
   scheduleStats,
@@ -79,6 +80,34 @@ describe("quick filters", () => {
     const c = { ...ctx, resourceTaskIds: new Set(["fine"]) };
     expect(rowMatches("res:r1", row("fine"), c)).toBe(true);
     expect(rowMatches("res:r1", row("late"), c)).toBe(false);
+  });
+
+  it("missed deadline: finishes after its deadline, a contract's taking precedence", () => {
+    const dl = [
+      t({ id: "dl-late", start_date: "2027-03-01", end_date: "2027-03-12", deadline: "2027-03-10" }),
+      t({ id: "dl-on", start_date: "2027-03-01", end_date: "2027-03-10", deadline: "2027-03-10" }),
+      t({ id: "dl-done-late", start_date: "2027-03-01", end_date: "2027-03-12", deadline: "2027-03-10", status: "done", progress: 100 }),
+      t({ id: "dl-cancelled", start_date: "2027-03-01", end_date: "2027-03-12", deadline: "2027-03-10", status: "cancelled" }),
+      t({ id: "dl-none", start_date: "2027-03-01", end_date: "2027-03-12" }),
+      // Own deadline is fine, but the contract's (earlier) one is missed.
+      t({ id: "dl-contract", start_date: "2027-03-01", end_date: "2027-03-12", deadline: "2027-03-20", contract_deadline_id: "cd-1" }),
+      t({ id: "dl-parent" }),
+      t({ id: "dl-child", parent_id: "dl-parent", start_date: "2027-03-01", end_date: "2027-03-12", deadline: "2027-03-05" }),
+    ];
+    const dlRows = buildGanttRows(dl, new Set());
+    const r = (id: string) => dlRows.find((x) => x.task.id === id)!;
+    const contract: Record<string, string> = { "dl-contract": "2027-03-11" };
+    const c = {
+      ...ctx,
+      deadline: (task: Task) =>
+        task.contract_deadline_id && contract[task.id] ? contract[task.id]! : (task.deadline ?? null),
+    };
+    const hits = dlRows.filter((x) => rowMatches("missed_deadline", x, c)).map((x) => x.task.id);
+    expect(hits).toEqual(["dl-late", "dl-done-late", "dl-contract", "dl-child"]);
+    expect(isMissedDeadlineRow(r("dl-on"))).toBe(false);
+    // Without a lookup the task's own deadline is used.
+    expect(isMissedDeadlineRow(r("dl-contract"))).toBe(false);
+    expect(isMissedDeadlineRow(r("dl-late"))).toBe(true);
   });
 
   it("keeps ancestors so the outline still reads", () => {

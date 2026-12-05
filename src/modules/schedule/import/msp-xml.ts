@@ -80,8 +80,8 @@ const MAPPED_TASK = new Set([
   "CreateDate",
   "Active",
   "Manual",
-  // Reported in plain language by noteMspTaskQuirks instead of as raw tags.
   "Deadline",
+  // Reported in plain language by noteMspTaskQuirks instead of as raw tags.
   "DurationFormat",
   "Recurring",
 ]);
@@ -537,10 +537,6 @@ function noteMspTaskQuirks(
   if (tag(block, "Manual") === "1") {
     bump(into, "task", "Manually scheduled tasks (file dates kept; our schedule may move them)", name);
   }
-  const deadline = tag(block, "Deadline");
-  if (deadline) {
-    bump(into, "task", "Deadlines (not shown on the Gantt)", `${name}: ${deadline.slice(0, 10)}`);
-  }
   if (tag(block, "Recurring") === "1") {
     bump(into, "task", "Recurring tasks (imported as one task)", name);
   }
@@ -692,6 +688,7 @@ function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
         ? num(tag(block, "ConstraintType"))
         : null,
     constraintDate: toIsoDate(tag(block, "ConstraintDate")),
+    deadline: toIsoDate(tag(own, "Deadline")),
     cost: mspMoney(costRaw),
     customFields,
     actualStart: toIsoDate(tag(block, "ActualStart")),
@@ -987,6 +984,8 @@ export type ExportInput = {
     baseline_due: string | null;
     constraint_type?: string | null;
     constraint_date?: string | null;
+    /** Deadline (YYYY-MM-DD); written as `<Deadline>` at the end of that day. */
+    deadline?: string | null;
     /** Total cost (currency units): resources × rates, else the task's own figure. */
     cost_amount?: number | null;
     /** The part of the cost that is the task's own figure (Microsoft Project FixedCost). */
@@ -1085,6 +1084,10 @@ ${days}
           ? `\n        <ConstraintDate>${isoDateTime(t.constraint_date)}</ConstraintDate>`
           : ""
       }`;
+      // Project stores a deadline as the end of that working day.
+      const deadline = t.deadline
+        ? `\n        <Deadline>${isoDateTime(t.deadline.slice(0, 10), "17:00:00")}</Deadline>`
+        : "";
       const cost =
         (t.cost_amount != null && Number.isFinite(t.cost_amount)
           ? `\n        <Cost>${mspMoneyTag(t.cost_amount)}</Cost>`
@@ -1136,7 +1139,7 @@ ${days}
         <EffortDriven>${t.effort_driven || effortType === "fixed_work" ? 1 : 0}</EffortDriven>
         <PercentComplete>${Math.round(t.progress)}</PercentComplete>
         <Summary>${t.summary ? 1 : 0}</Summary>
-        <Milestone>${t.milestone ? 1 : 0}</Milestone>${notes}${cal}${constraint}${cost}${actual}
+        <Milestone>${t.milestone ? 1 : 0}</Milestone>${notes}${cal}${constraint}${deadline}${cost}${actual}
 ${preds}${base}
       </Task>`;
     })
@@ -1390,6 +1393,7 @@ export function tasksToExportShape(
     baseline_due: t.baseline_due ?? null,
     constraint_type: t.constraint_type ?? null,
     constraint_date: t.constraint_date ?? null,
+    deadline: t.deadline ?? null,
     cost_amount: t.cost_amount ?? null,
     actual_start: t.actual_start ?? null,
     actual_finish: t.actual_finish ?? null,

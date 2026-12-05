@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { GANTT_COLUMNS } from "@/modules/schedule/view-settings";
+import { DEFAULT_GANTT_COLUMNS } from "@/modules/schedule/view-settings";
 import {
   MAX_PRINT_PAGES,
   MM_PER_PX,
@@ -14,7 +14,8 @@ import {
   type Paper,
 } from "@/modules/schedule/print-layout";
 
-const ALL = [...GANTT_COLUMNS];
+/** The default table (every column but the optional Deadline). */
+const ALL = [...DEFAULT_GANTT_COLUMNS];
 const range = (days: number, start = 20_000) => ({ start, end: start + days - 1 });
 
 describe("paper", () => {

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { isoToDay } from "@/modules/schedule/gantt-model";
 import {
+  DEFAULT_GANTT_COLUMNS,
   DEFAULT_VIEW_SETTINGS,
   GANTT_COLUMNS,
   defaultViewSettings,
@@ -22,7 +23,7 @@ describe("view settings schema", () => {
       filter: null,
       horizon: "full",
       zoom: "week",
-      columns: [...GANTT_COLUMNS],
+      columns: [...DEFAULT_GANTT_COLUMNS],
       window: { from: null, to: null },
       baseline: true,
       critical: true,
@@ -34,7 +35,7 @@ describe("view settings schema", () => {
     const a = defaultViewSettings();
     a.columns.pop();
     a.window.from = "2026-01-01";
-    expect(DEFAULT_VIEW_SETTINGS.columns).toHaveLength(GANTT_COLUMNS.length);
+    expect(DEFAULT_VIEW_SETTINGS.columns).toHaveLength(DEFAULT_GANTT_COLUMNS.length);
     expect(DEFAULT_VIEW_SETTINGS.window.from).toBeNull();
   });
 
@@ -110,7 +111,27 @@ describe("view settings schema", () => {
       "finish",
     ]);
     expect(parseViewSettings({ columns: [] }).columns).toEqual([]);
-    expect(normalizeColumns(undefined)).toEqual([...GANTT_COLUMNS]);
+    expect(normalizeColumns(undefined)).toEqual([...DEFAULT_GANTT_COLUMNS]);
+  });
+
+  it("offers Deadline as an optional column, off by default and kept in table order", () => {
+    expect(GANTT_COLUMNS).toContain("deadline");
+    expect(DEFAULT_GANTT_COLUMNS).not.toContain("deadline");
+    expect(DEFAULT_GANTT_COLUMNS).toEqual(GANTT_COLUMNS.filter((c) => c !== "deadline"));
+    // A view saved before 1.15 lists its own columns: no Deadline appears.
+    expect(parseViewSettings({ columns: ["start", "finish", "duration"] }).columns).toEqual([
+      "start",
+      "finish",
+      "duration",
+    ]);
+    // Turned on, it sits between Finish and Duration.
+    expect(normalizeColumns(["duration", "deadline", "finish"])).toEqual(["finish", "deadline", "duration"]);
+    expect(settingsForSave({ columns: ["deadline"] }).columns).toEqual(["deadline"]);
+  });
+
+  it("saves and reads the Missed deadline filter", () => {
+    expect(parseViewSettings({ filter: "missed_deadline" }).filter).toBe("missed_deadline");
+    expect(settingsForSave({ filter: "missed_deadline" }).filter).toBe("missed_deadline");
   });
 
   it("swaps a back-to-front date window and keeps one-sided windows", () => {
@@ -146,10 +167,16 @@ describe("view settings schema", () => {
 describe("applying settings to the Gantt", () => {
   it("lays the table out from the chosen columns", () => {
     // Every column: the Gantt's original fixed layout.
-    expect(tableColumnsLayout(GANTT_COLUMNS)).toEqual({
-      columns: [...GANTT_COLUMNS],
+    expect(tableColumnsLayout(DEFAULT_GANTT_COLUMNS)).toEqual({
+      columns: [...DEFAULT_GANTT_COLUMNS],
       template: "minmax(200px,1fr) 88px 100px 44px 34px 70px 70px 44px",
       minWidth: 740,
+    });
+    // Deadline adds one 70px date column after Finish.
+    expect(tableColumnsLayout(GANTT_COLUMNS)).toEqual({
+      columns: [...GANTT_COLUMNS],
+      template: "minmax(200px,1fr) 88px 100px 44px 34px 70px 70px 70px 44px",
+      minWidth: 810,
     });
     const slim = tableColumnsLayout(["finish", "start"]);
     expect(slim.template).toBe("minmax(200px,1fr) 70px 70px");

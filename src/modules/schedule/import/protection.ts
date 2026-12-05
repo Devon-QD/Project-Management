@@ -23,6 +23,7 @@ export const SCHEDULE_DIFF_FIELDS = [
   "wbs",
   "milestone",
   "constraint",
+  "deadline",
   "notes",
 ] as const;
 export type ScheduleDiffField = (typeof SCHEDULE_DIFF_FIELDS)[number];

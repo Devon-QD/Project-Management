@@ -60,6 +60,7 @@ export default async function ProjectGanttPopoutPage({ params }: Props) {
       projectId={id}
       initialTasks={data.tasks}
       initialCpm={data.cpm}
+      initialContractDeadlines={data.contractDeadlines}
       initialBaselines={data.baselines}
       contractMilestones={milestones}
       canEdit={

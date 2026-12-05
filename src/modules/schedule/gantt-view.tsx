@@ -45,6 +45,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { CpmResult } from "@/lib/schedule/cpm";
+import {
+  deadlineOf,
+  deadlineStatus,
+  type ResolvedDeadline,
+} from "@/lib/schedule/deadline";
 import type { OverallocResult } from "@/lib/schedule/overallocation";
 import type { WorkCalendar } from "@/lib/working-days";
 import { cn } from "@/lib/utils";
@@ -121,6 +126,7 @@ import {
   FILTER_CHIPS,
   filterLabel,
   keepWithAncestors,
+  isMissedDeadlineRow,
   rowMatches,
   scheduleStats,
   timeLeftLabel,
@@ -136,6 +142,7 @@ import {
 } from "@/modules/schedule/resources-drawer";
 import { WhatIfPanel } from "@/modules/schedule/what-if-panel";
 import {
+  DEFAULT_GANTT_COLUMNS,
   GANTT_COLUMNS,
   GANTT_COLUMN_LABEL,
   defaultViewSettings,
@@ -233,6 +240,8 @@ type Props = {
   projectId: string;
   initialTasks: Task[];
   initialCpm: CpmResult[];
+  /** Task id → contract deadline date, for contract-generated tasks (getGanttAction). */
+  initialContractDeadlines?: Record<string, string>;
   initialBaselines: Baseline[];
   contractMilestones?: GanttContractMilestone[];
   canEdit: boolean;
@@ -296,8 +305,10 @@ const COLUMN_HEAD: Record<GanttColumn, string> = {
   assignee: "Who",
   start: "Start",
   finish: "Finish",
+  deadline: "Deadline",
   duration: "Dur",
 };
+const EMPTY_DEADLINES: Record<string, string> = {};
 
 const TONE_FILL: Record<BarTone, string> = {
   done: "bg-health-on-track",
@@ -394,6 +405,7 @@ export function GanttView({
   projectId,
   initialTasks,
   initialCpm,
+  initialContractDeadlines = EMPTY_DEADLINES,
   initialBaselines,
   contractMilestones = [],
   canEdit,
@@ -428,6 +440,7 @@ export function GanttView({
         setTasks={setTasks}
         undoEpoch={undoEpoch}
         initialCpm={initialCpm}
+        initialContractDeadlines={initialContractDeadlines}
         initialBaselines={initialBaselines}
         contractMilestones={contractMilestones}
         canEdit={canEdit && variant !== "master" && variant !== "master-popout"}
@@ -456,6 +469,7 @@ function GanttViewInner({
   setTasks,
   undoEpoch,
   initialCpm,
+  initialContractDeadlines,
   initialBaselines,
   contractMilestones,
   canEdit,
@@ -479,6 +493,7 @@ function GanttViewInner({
   setTasks: Dispatch<SetStateAction<Task[]>>;
   undoEpoch: number;
   initialCpm: CpmResult[];
+  initialContractDeadlines: Record<string, string>;
   initialBaselines: Baseline[];
   contractMilestones: GanttContractMilestone[];
   canEdit: boolean;
@@ -501,6 +516,7 @@ function GanttViewInner({
   const isMaster = variant === "master" || variant === "master-popout";
   const popoutKind: GanttPopoutKind = isMaster ? "master" : "project";
   const [cpm, setCpm] = useState(initialCpm);
+  const [contractDeadlines, setContractDeadlines] = useState(initialContractDeadlines);
   const [baselines, setBaselines] = useState(initialBaselines);
   const [overallocation, setOverallocation] = useState(
     initialOverallocation ?? { cells: [], over: [] }
@@ -522,7 +538,7 @@ function GanttViewInner({
   const [showBaseline, setShowBaseline] = useState(true);
   const [showOverlay, setShowOverlay] = useState(true);
   /** Optional table columns shown (Task is always there). */
-  const [tableCols, setTableCols] = useState<GanttColumn[]>(() => [...GANTT_COLUMNS]);
+  const [tableCols, setTableCols] = useState<GanttColumn[]>(() => [...DEFAULT_GANTT_COLUMNS]);
   /** Fixed chart dates (full programme only); null ends follow the programme. */
   const [dateWindow, setDateWindow] = useState<GanttDateWindow>({ from: null, to: null });
   /** Saved view picked from the Views menu; null = this browser's own default. */
@@ -619,6 +635,11 @@ function GanttViewInner({
     (id: string) => Boolean(cpmMap.get(id)?.critical),
     [cpmMap]
   );
+  /** The deadline a task works to: its contract's, else its own. */
+  const deadlineFor = useCallback(
+    (t: Task): ResolvedDeadline | null => deadlineOf(t, contractDeadlines),
+    [contractDeadlines]
+  );
   const resourceTaskIds = useMemo(() => {
     if (!quickFilter?.startsWith("res:")) return undefined;
     return new Set(overallocation.resourceTasks?.[quickFilter.slice(4)] ?? []);
@@ -630,6 +651,7 @@ function GanttViewInner({
       critical: isCritical,
       actorId,
       resourceTaskIds,
+      deadline: (t: Task) => deadlineFor(t)?.date ?? null,
     };
     const ids = new Set(
       baseAllRows
@@ -637,7 +659,7 @@ function GanttViewInner({
         .map((r) => r.task.id)
     );
     return { tasks: keepWithAncestors(baseTasks, ids), matches: ids.size };
-  }, [quickFilter, baseTasks, baseAllRows, todayIso, isCritical, actorId, resourceTaskIds]);
+  }, [quickFilter, baseTasks, baseAllRows, todayIso, isCritical, actorId, resourceTaskIds, deadlineFor]);
   const displayTasks = filtered.tasks;
   const collapsedBeforeFilter = useRef<Set<string> | null>(null);
   /** Filtering opens every branch (matches would hide under collapsed parents); clearing restores it. */
@@ -1080,6 +1102,7 @@ function GanttViewInner({
         if (!data) return;
         setTasks(data.tasks);
         setCpm(data.cpm);
+        setContractDeadlines(data.contractDeadlines);
         setBaselines(data.baselines);
         setInterfaceLinks(data.interfaceLinks);
         setCpmOverlay(data.overlay);
@@ -1089,6 +1112,7 @@ function GanttViewInner({
       const data = await getGanttAction(projectId);
       setTasks(data.tasks);
       setCpm(data.cpm);
+      setContractDeadlines(data.contractDeadlines);
       setBaselines(data.baselines);
       if (data.overallocation) setOverallocation(data.overallocation);
       setAtRiskReasons(data.atRiskReasons);
@@ -1130,6 +1154,7 @@ function GanttViewInner({
           if (!data) return;
           setTasks(data.tasks);
           setCpm(data.cpm);
+          setContractDeadlines(data.contractDeadlines);
           setBaselines(data.baselines);
           setInterfaceLinks(data.interfaceLinks);
           setCpmOverlay(data.overlay);
@@ -1139,6 +1164,7 @@ function GanttViewInner({
         const data = await getGanttAction(projectId);
         setTasks(data.tasks);
         setCpm(data.cpm);
+        setContractDeadlines(data.contractDeadlines);
         setBaselines(data.baselines);
         if (data.overallocation) setOverallocation(data.overallocation);
         setAtRiskReasons(data.atRiskReasons);
@@ -1738,6 +1764,16 @@ function GanttViewInner({
         base?.end_date && t.end_date
           ? isoToDay(t.end_date) - isoToDay(base.end_date)
           : null;
+      const hoverDeadline = deadlineFor(t);
+      const hoverDeadlineStatus = hoverDeadline
+        ? deadlineStatus({
+            deadline: hoverDeadline.date,
+            finish: row.span ? dayToIso(row.span.end) : t.end_date,
+            actualFinish: t.actual_finish ?? null,
+            done: t.status === "done" || t.progress >= 100,
+            calendar: workCalendar,
+          })
+        : null;
       return (
         <>
           <div className="flex items-start justify-between gap-3">
@@ -1784,6 +1820,16 @@ function GanttViewInner({
             <dd>
               {st.calendarDays} days · {st.workingDays} working
             </dd>
+            {hoverDeadline ? (
+              <>
+                <dt className="text-muted-foreground">Deadline</dt>
+                <dd data-testid="gantt-hover-deadline">
+                  {formatDay(isoToDay(hoverDeadline.date))}
+                  {hoverDeadline.source === "contract" ? " (from contract)" : ""}
+                  {hoverDeadlineStatus ? ` · ${hoverDeadlineStatus.text}` : ""}
+                </dd>
+              </>
+            ) : null}
             {parent ? (
               <>
                 <dt className="text-muted-foreground">Parent</dt>
@@ -1809,7 +1855,9 @@ function GanttViewInner({
                 <dt className="text-muted-foreground">CPM</dt>
                 <dd data-free-float={meta.freeFloat}>
                   {meta.critical
-                    ? "Critical path"
+                    ? meta.slack < 0
+                      ? `Critical path · ${meta.slack}d total slack`
+                      : "Critical path"
                     : `${meta.slack}d total slack`}
                   {` · ${meta.freeFloat}d free float`}
                 </dd>
@@ -1951,6 +1999,31 @@ function GanttViewInner({
     }
     const left = x(barStart);
     const width = Math.max(px, (barEnd - barStart + 1) * px);
+    // Deadline: a down-arrow at the end of its day, red once the bar
+    // (as dragged) finishes after it.
+    const dl = deadlineFor(t);
+    const dlDay = dl ? isoToDay(dl.date) : null;
+    const dlMissed =
+      dlDay != null && barEnd > dlDay && t.status !== "cancelled" && t.status !== "na";
+    const deadlineMark =
+      dl && dlDay != null ? (
+        <span
+          role="img"
+          data-testid={`gantt-deadline-${t.id}`}
+          data-missed={dlMissed ? "true" : "false"}
+          aria-label={`Deadline ${formatDay(dlDay)}${dl.source === "contract" ? " (from contract)" : ""}${dlMissed ? ": finishes after it" : ""}`}
+          title={`Deadline ${formatDay(dlDay)}${dl.source === "contract" ? " (from contract)" : ""}${dlMissed ? " · finishes after it" : ""}`}
+          className={cn(
+            "absolute top-0 z-20 -translate-x-1/2",
+            dlMissed ? "text-status-delayed" : "text-status-complete"
+          )}
+          style={{ left: x(dlDay + 1) }}
+        >
+          <svg width="10" height="7" viewBox="0 0 10 7" aria-hidden className="block">
+            <path d="M0 0h10L5 7z" fill="currentColor" />
+          </svg>
+        </span>
+      ) : null;
     const resizable =
       canEdit && !row.hasChildren && !!t.start_date && !!t.end_date && !t.date_locked;
     const live = t.status === "in_progress";
@@ -2053,6 +2126,7 @@ function GanttViewInner({
           {baseBar}
           {overlayBar}
           {whatIfBar}
+          {deadlineMark}
           <div
             role="button"
             tabIndex={0}
@@ -2082,6 +2156,7 @@ function GanttViewInner({
           {baseBar}
           {overlayBar}
           {whatIfBar}
+          {deadlineMark}
           <div
             role="button"
             tabIndex={0}
@@ -2121,6 +2196,7 @@ function GanttViewInner({
         {baseBar}
         {overlayBar}
         {whatIfBar}
+        {deadlineMark}
         <div
           role="button"
           tabIndex={0}
@@ -2281,6 +2357,7 @@ function GanttViewInner({
           assignee: <span />,
           start: <DateCell day={line.span?.start} />,
           finish: <DateCell day={line.span?.end} />,
+          deadline: <span />,
           duration: (
             <span className="text-muted-foreground pr-3 text-right tabular-nums">
               {line.pct}%
@@ -2324,6 +2401,7 @@ function GanttViewInner({
           assignee: <span />,
           start: <DateCell day={span?.start} />,
           finish: <DateCell day={span?.end} />,
+          deadline: <span />,
           duration: (
             <span
               className="text-muted-foreground pr-3 text-right tabular-nums"
@@ -2461,6 +2539,13 @@ function GanttViewInner({
         ),
         start: <DateCell day={row.span?.start} />,
         finish: <DateCell day={row.span?.end} />,
+        deadline: (
+          <DeadlineCell
+            taskId={t.id}
+            deadline={deadlineFor(t)}
+            missed={isMissedDeadlineRow(row, (task) => deadlineFor(task)?.date ?? null)}
+          />
+        ),
         duration: (
           <span
             className="text-muted-foreground pr-3 text-right tabular-nums"
@@ -3866,6 +3951,34 @@ function Caret({ open }: { open: boolean }) {
     >
       <path d="M3 1 L7 5 L3 9 z" fill="currentColor" />
     </svg>
+  );
+}
+
+/** Deadline column: the date, red when the task finishes after it. */
+function DeadlineCell({
+  taskId,
+  deadline,
+  missed,
+}: {
+  taskId: string;
+  deadline: ResolvedDeadline | null;
+  missed: boolean;
+}) {
+  if (!deadline) return <span className="text-muted-foreground">—</span>;
+  return (
+    <span
+      data-testid={`gantt-deadline-cell-${taskId}`}
+      data-missed={missed ? "true" : "false"}
+      className={cn("flex items-center gap-0.5", missed && "text-status-delayed font-semibold")}
+      title={`${deadline.source === "contract" ? "Contract deadline" : "Deadline"}${missed ? " · finishes after it" : ""}`}
+    >
+      <DateCell day={isoToDay(deadline.date)} />
+      {deadline.source === "contract" ? (
+        <span aria-label="from contract" className="text-muted-foreground text-[9px]">
+          C
+        </span>
+      ) : null}
+    </span>
   );
 }
 

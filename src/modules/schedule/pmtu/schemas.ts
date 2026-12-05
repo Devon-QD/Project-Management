@@ -54,6 +54,7 @@ export const pmtuTaskSchema = z.object({
   calendar_id: z.string().nullable().optional(),
   constraint_type: z.string().nullable().optional(),
   constraint_date: z.string().nullable().optional(),
+  deadline: z.string().nullable().optional(),
   cost_amount: z.number().nullable().optional(),
   actual_start: z.string().nullable().optional(),
   actual_finish: z.string().nullable().optional(),

@@ -529,6 +529,11 @@ export const ENTITY_SPECS: EntitySpec[] = [
       calendar_id: "text",
       constraint_type: "text",
       constraint_date: "date",
+      /**
+       * Project-style deadline (1.15): never moves the task, only caps its
+       * late finish so float goes negative when it would finish after it.
+       */
+      deadline: "date",
       cost_amount: "float",
       actual_start: "date",
       actual_finish: "date",

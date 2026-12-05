@@ -47,9 +47,12 @@
  * ## Modes
  *
  * - `within_float`: the project finish never moves. Every task gets a latest
- *   start (a backward pass from the finish, protected tasks and "no later
- *   than" dates); a task that cannot fit before it stays put and is listed as
- *   a conflict.
+ *   start (a backward pass from the finish, protected tasks, "no later
+ *   than" dates and deadlines); a task that cannot fit before it stays put
+ *   and is listed as a conflict. A deadline is protected here: levelling
+ *   never pushes a task (or a predecessor that would push it) past it.
+ * - Deadlines are softer than "no later than" dates: in `allow_finish` a
+ *   task may still slide past one, and its move says so.
  * - `allow_finish`: tasks slide as far as they need, except past a protected
  *   task or a "no later than" date.
  */
@@ -99,6 +102,8 @@ export type LevelTask = {
   date_locked?: boolean | null;
   contract_deadline_id?: string | null;
   is_time_bar?: boolean | null;
+  /** Deadline (YYYY-MM-DD), the contract's when the task has one. Never moves the task. */
+  deadline?: string | null;
 };
 
 export type LevelResource = {
@@ -241,6 +246,13 @@ function validIso(v: string | null | undefined): v is string {
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const quote = (s: string) => `'${s}'`;
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "8 Feb 2027" (no locale or time zone involved). */
+function dayLabel(iso: string): string {
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  return `${d} ${MONTHS[(m ?? 1) - 1]} ${y}`;
+}
+
 const PRIORITY_RANK: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 
 function linkTypeOf(raw: string | null | undefined): LinkType {
@@ -377,7 +389,8 @@ type Bound =
   | { kind: "none" }
   | { kind: "finish" }
   | { kind: "fixed"; node: Node }
-  | { kind: "constraint"; node: Node; type: "SNLT" | "FNLT" };
+  | { kind: "constraint"; node: Node; type: "SNLT" | "FNLT" }
+  | { kind: "deadline"; node: Node };
 
 type Node = {
   t: LevelTask;
@@ -748,9 +761,16 @@ export function levelResources(input: LevelInput): LevelResult {
 
   const projectFinish = list.length ? Math.max(...list.map((n) => n.fDay)) : null;
 
-  // Total float: latest start before the finish moves.
+  // Total float: latest start before the finish moves or a deadline is
+  // missed (as Project's total slack counts deadlines), so tasks with a
+  // tight deadline are placed first.
   if (projectFinish != null) {
-    for (const n of list) n.floatUb = latestForFinish(n, projectFinish);
+    for (const n of list) {
+      n.floatUb = latestForFinish(n, projectFinish);
+      if (validIso(n.t.deadline)) {
+        n.floatUb = Math.min(n.floatUb, latestForFinish(n, dayNum(n.t.deadline)));
+      }
+    }
     backward("floatUb", null);
   }
 
@@ -768,6 +788,9 @@ export function levelResources(input: LevelInput): LevelResult {
       const cd = dayNum(n.t.constraint_date);
       if (c === "SNLT") set(latestForStart(n, cd), { kind: "constraint", node: n, type: "SNLT" });
       if (c === "FNLT") set(latestForFinish(n, cd), { kind: "constraint", node: n, type: "FNLT" });
+    }
+    if (mode === "within_float" && validIso(n.t.deadline)) {
+      set(latestForFinish(n, dayNum(n.t.deadline)), { kind: "deadline", node: n });
     }
     if (mode === "within_float" && projectFinish != null) {
       set(latestForFinish(n, projectFinish), { kind: "finish" });
@@ -927,6 +950,11 @@ export function levelResources(input: LevelInput): LevelResult {
       : null;
     const waits = fromLogic ? `waits for ${quote(n.esFrom!.title)}, which moved` : null;
     const why = [waits, busy].filter(Boolean).join(", and ");
+    // allow_finish may slide a task past its deadline; say so.
+    const pastDeadline =
+      validIso(n.t.deadline) && n.pF > dayNum(n.t.deadline) && n.fDay <= dayNum(n.t.deadline)
+        ? `. Now finishes after its deadline (${dayLabel(n.t.deadline)})`
+        : "";
     moves.push({
       taskId: n.id,
       title: n.title,
@@ -940,7 +968,7 @@ export function levelResources(input: LevelInput): LevelResult {
       blockedByTitle: block?.holder?.title ?? null,
       waitsForId: fromLogic ? n.esFrom!.id : null,
       waitsForTitle: fromLogic ? n.esFrom!.title : null,
-      reason: `Delayed ${plural(days, "working day")}${why ? `: ${why}` : ""}`,
+      reason: `Delayed ${plural(days, "working day")}${why ? `: ${why}` : ""}${pastDeadline}`,
     });
   }
   moves.sort((a, b) => a.from.start.localeCompare(b.from.start) || a.title.localeCompare(b.title) || a.taskId.localeCompare(b.taskId));
@@ -975,6 +1003,11 @@ export function levelResources(input: LevelInput): LevelResult {
       return f.node === n
         ? `${quote(n.title)} ${FIXED_PHRASE[f.node.fixed ?? "date_locked"]}, so it can't move.${busy}`
         : `Can't fit ${quote(n.title)} without moving ${quote(f.node.title)}, which ${FIXED_PHRASE[f.node.fixed ?? "date_locked"]}.${busy}`;
+    }
+    if (f.kind === "deadline") {
+      return f.node === n
+        ? `Can't fit ${quote(n.title)} without pushing it past its deadline (${dayLabel(f.node.t.deadline!)}).${busy}`
+        : `Can't fit ${quote(n.title)} without pushing ${quote(f.node.title)} past its deadline (${dayLabel(f.node.t.deadline!)}).${busy}`;
     }
     const label = f.type === "SNLT" ? "start no later than" : "finish no later than";
     return f.node === n

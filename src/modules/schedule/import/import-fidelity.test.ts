@@ -158,7 +158,7 @@ describe("what will look different", () => {
     const items = describeDifferences({
       unsupported: [
         { area: "task", field: "ActualCost", count: 40, sample: null },
-        { area: "task", field: "Deadlines (not shown on the Gantt)", count: 2, sample: "Roof: 2026-05-01" },
+        { area: "task", field: "Recurring tasks (imported as one task)", count: 2, sample: "Site meeting" },
         { area: "task", field: "Lag converted to whole working days", count: 3, sample: null },
         { area: "task", field: "Calendars", count: 1, sample: "column not in file" },
         { area: "task", field: "Text1", count: 9, sample: "A" },
@@ -166,7 +166,7 @@ describe("what will look different", () => {
     });
     expect(items.map((i) => [i.impact, i.title])).toEqual([
       ["visible", "Some link lags were converted"],
-      ["visible", "Deadlines"],
+      ["visible", "Recurring tasks"],
       ["kept", "Custom fields"],
       ["kept", "Optional columns missing"],
       ["ignored", "Data EdgeProjects does not use"],

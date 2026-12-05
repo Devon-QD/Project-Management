@@ -250,6 +250,7 @@ function criticalTaskCount(parsed: CanonicalSchedule): number {
         type: cstr,
         offset: t.constraintDate ? dayDelta(origin, t.constraintDate) : null,
       },
+      deadline: t.deadline ? dayDelta(origin, t.deadline) : null,
     };
   });
   try {

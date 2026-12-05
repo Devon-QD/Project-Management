@@ -59,6 +59,7 @@ function toExport(parsed: CanonicalSchedule): Parameters<typeof exportMspXml>[0]
       baseline_start: t.baselineStart,
       baseline_due: t.baselineFinish,
       constraint_date: t.constraintDate,
+      deadline: t.deadline ?? null,
       cost_amount: t.cost,
       actual_start: t.actualStart ?? null,
       actual_finish: t.actualFinish ?? null,
@@ -158,6 +159,67 @@ describe("export → re-import keeps what the Gantt shows", () => {
     ]);
     // A task with no work hours writes no <Work> and reads back as none.
     expect(again.tasks.find((t) => t.uid === input.tasks[3]!.uid)?.workHours ?? null).toBeNull();
+  });
+
+  it("keeps deadlines both ways (Project XML <Deadline>)", () => {
+    const base = load("mpxj/task-links-project2019-mspdi.xml");
+    const input = toExport(base);
+    const [a, b, c] = input.tasks;
+    // One before its task's finish (missed), one after it, one on a milestone-style task.
+    Object.assign(a!, { deadline: "2026-01-02" });
+    Object.assign(b!, { deadline: "2027-06-30" });
+    Object.assign(c!, { deadline: c!.end_date });
+    const xml = exportMspXml(input);
+    // Project stores a deadline as the end of that working day.
+    expect(xml).toContain("<Deadline>2026-01-02T17:00:00</Deadline>");
+    expect(xml).toContain("<Deadline>2027-06-30T17:00:00</Deadline>");
+    // Tasks without one write no tag.
+    expect(xml.match(/<Deadline>/g)).toHaveLength(3);
+
+    const again = parseMspProject(xml);
+    const byUid = new Map(again.tasks.map((t) => [t.uid, t]));
+    expect(byUid.get(a!.uid)?.deadline).toBe("2026-01-02");
+    expect(byUid.get(b!.uid)?.deadline).toBe("2027-06-30");
+    expect(byUid.get(c!.uid)?.deadline).toBe(c!.end_date);
+    expect(again.tasks.filter((t) => t.deadline).map((t) => t.uid).sort()).toEqual(
+      [a!.uid, b!.uid, c!.uid].sort()
+    );
+    // Read into the field, so no longer listed as "will look different".
+    expect(again.unsupported.some((u) => /deadline/i.test(u.field))).toBe(false);
+    expect(again.mapping.some((m) => m.source === "Deadline")).toBe(true);
+    // A second trip changes nothing, and the dates the Gantt shows stay put.
+    const third = parseMspProject(exportMspXml(toExport(again)));
+    expect(third.tasks.map((t) => [t.uid, t.deadline ?? null])).toEqual(
+      again.tasks.map((t) => [t.uid, t.deadline ?? null])
+    );
+    expect(view(again)).toEqual(view(base));
+  });
+
+  it("reads a Project-written <Deadline> (any time of day) into the field", () => {
+    const xml = `<Project xmlns="http://schemas.microsoft.com/project">
+      <Name>Deadlines</Name>
+      <Tasks>
+        <Task><UID>1</UID><ID>1</ID><Name>Roof</Name><OutlineLevel>1</OutlineLevel>
+          <Start>2026-04-20T08:00:00</Start><Finish>2026-05-08T17:00:00</Finish>
+          <Deadline>2026-05-01T17:00:00</Deadline>
+          <Baseline><Number>0</Number><Start>2026-04-20T08:00:00</Start><Finish>2026-05-08T17:00:00</Finish></Baseline>
+        </Task>
+        <Task><UID>2</UID><ID>2</ID><Name>Handover</Name><OutlineLevel>1</OutlineLevel>
+          <Start>2026-05-11T08:00:00</Start><Finish>2026-05-11T08:00:00</Finish><Milestone>1</Milestone>
+          <Deadline>2026-05-15T08:00:00</Deadline>
+        </Task>
+        <Task><UID>3</UID><ID>3</ID><Name>Snag</Name><OutlineLevel>1</OutlineLevel>
+          <Start>2026-05-11T08:00:00</Start><Finish>2026-05-12T17:00:00</Finish>
+        </Task>
+      </Tasks>
+    </Project>`;
+    const parsed = parseMspProject(xml);
+    expect(parsed.tasks.map((t) => [t.name, t.deadline])).toEqual([
+      ["Roof", "2026-05-01"],
+      ["Handover", "2026-05-15"],
+      ["Snag", null],
+    ]);
+    expect(parsed.unsupported.filter((u) => /deadline/i.test(u.field))).toEqual([]);
   });
 
   it("keeps costs, rates, cost per use and rate tables", () => {

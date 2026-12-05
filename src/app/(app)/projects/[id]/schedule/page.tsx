@@ -118,6 +118,7 @@ export default async function ProjectSchedulePage({
         projectId={id}
         initialTasks={data.tasks}
         initialCpm={data.cpm}
+        initialContractDeadlines={data.contractDeadlines}
         initialBaselines={data.baselines}
         contractMilestones={milestones}
         canEdit={canEdit}

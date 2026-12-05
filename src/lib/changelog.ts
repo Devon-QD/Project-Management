@@ -15,6 +15,21 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.15.0",
+    date: "2026-12-05",
+    title: "Task deadlines",
+    highlights: [
+      "Give a task a deadline in the task panel: the date it should be finished by. Unlike a constraint, a deadline never moves the task. Next to it the panel says in plain words how the finish sits against it, for example \"Finishes 3 working days after its deadline\" or \"Finishes on its deadline\", counting working days on the task's calendar.",
+      "The Gantt marks each deadline with a small down arrow: green while the task finishes on or before it, red once the bar finishes after it. Drag a bar past its deadline and the arrow turns red straight away. Hover a bar to see its deadline and how it stands.",
+      "Tasks made from a contract deadline work to that deadline's date, shown in the task panel as \"from contract\". To change it, change the contract deadline.",
+      "Critical path: a task planned to finish after its deadline now has negative float (hover the bar to see, for example, \"-3d total slack\") and counts as critical, along with the tasks leading up to it, as in Microsoft Project.",
+      "New Missed deadline filter under Show, which saved views remember. A Deadline column is available under Show → Columns (off unless you turn it on), and printed schedules show the column and the arrows.",
+      "Levelling within float never pushes a task past its deadline. If it would have to, the preview names the task and the deadline instead. When levelling may move the finish date, the preview says which tasks now finish after their deadline.",
+      "Microsoft Project XML: deadlines are imported and exported, so they survive a round trip. Re-importing an updated file lists changed deadlines with the other changes, and the import summary no longer says deadlines are not shown.",
+      "Schedule backups (.pmtu) keep each task's deadline.",
+    ],
+  },
+  {
     version: "1.14.0",
     date: "2026-12-05",
     title: "Meeting notes and previews",

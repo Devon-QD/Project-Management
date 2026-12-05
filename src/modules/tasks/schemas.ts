@@ -73,6 +73,8 @@ export const updateTaskSchema = z.object({
     .nullable()
     .optional(),
   constraint_date: isoDate.nullable().optional(),
+  /** Never moves the task; CPM float goes negative when it finishes after it. */
+  deadline: isoDate.nullable().optional(),
   cost_amount: z.number().min(0).nullable().optional(),
   cost_code_id: z.string().trim().min(1).max(64).nullable().optional(),
   actual_start: isoDate.nullable().optional(),
@@ -180,6 +182,7 @@ export type TaskPatch = Pick<
   | "calendar_id"
   | "constraint_type"
   | "constraint_date"
+  | "deadline"
   | "cost_amount"
   | "cost_code_id"
   | "actual_start"

@@ -147,6 +147,8 @@ export function compareCanonicalToCpm(
       milestone: zeroLength(t),
       links,
       constraint,
+      // Caps late dates only (and pulls an ALAP task in to finish on it).
+      deadline: t.deadline ? axis.index(addDaysIso(t.deadline.slice(0, 10), 1)) : null,
     };
   });
 

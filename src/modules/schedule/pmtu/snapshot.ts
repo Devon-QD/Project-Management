@@ -66,6 +66,8 @@ export type PmtuTaskRow = {
   calendar_id: string | null;
   constraint_type: string | null;
   constraint_date: string | null;
+  /** Optional: files from before 1.15 have none. */
+  deadline?: string | null;
   cost_amount: number | null;
   actual_start: string | null;
   actual_finish: string | null;
@@ -247,6 +249,7 @@ function taskRow(t: Task): PmtuTaskRow {
     calendar_id: t.calendar_id ?? null,
     constraint_type: t.constraint_type ?? null,
     constraint_date: t.constraint_date ?? null,
+    deadline: t.deadline ?? null,
     cost_amount: t.cost_amount ?? null,
     actual_start: t.actual_start ?? null,
     actual_finish: t.actual_finish ?? null,
