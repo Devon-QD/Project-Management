@@ -365,7 +365,9 @@ describe("dependencies, override and overdue flag", () => {
     });
     expect(ab.ok).toBe(true);
     if (!ab.ok) return;
-    expect(ab.task.dependencies).toEqual([{ depends_on_task_id: a.id, type: "SS", lag_days: 2 }]);
+    expect(ab.task.dependencies).toEqual([
+      expect.objectContaining({ depends_on_task_id: a.id, type: "SS", lag_days: 2 }),
+    ]);
     expect(audit.some((r) => r.action === "dependencies_changed")).toBe(true);
 
     await setTaskDependenciesAction({

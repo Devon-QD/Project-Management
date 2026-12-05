@@ -1,9 +1,7 @@
 import { expect, test } from "@playwright/test";
 import path from "node:path";
 
-const MEDIA = path.join(
-  "/Users/devon/Library/Application Support/Cursor/AgentStores/cursor_agent_stores/bc-26016d9d-ff58-41a4-862b-dafc52f5287c/files/media"
-);
+const MEDIA = path.join(process.cwd(), "test-results", "media");
 
 async function loginD3serv(page: import("@playwright/test").Page) {
   await page.goto("/login");
@@ -91,10 +89,11 @@ test.describe("Interop eight consider items", () => {
     await expect(page.getByLabel("Actual start")).toBeVisible({
       timeout: 10_000,
     });
-    await page.getByRole("button", { name: "Export XML" }).click();
+    await page.getByTestId("schedule-export-menu").click();
+    await page.getByRole("menuitem", { name: /MS Project \/ P6 file/ }).click();
     await expect(page.locator("[data-export-confirm]")).toBeVisible();
     await expect(page.locator("[data-export-confirm]")).toContainText(
-      /Stays in PM-TU/i
+      /Stays in EdgeProjects/i
     );
     await page.screenshot({
       path: path.join(MEDIA, "interop-eight.png"),

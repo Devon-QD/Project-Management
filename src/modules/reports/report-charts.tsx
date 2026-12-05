@@ -1,3 +1,5 @@
+import { useId } from "react";
+
 import { formatMoney } from "@/lib/format";
 import { isoDay } from "@/lib/schedule/progress";
 import type { LedgerLine } from "@/modules/budget/ledger";
@@ -7,7 +9,8 @@ import type { ProjectReportData, StatusCount } from "@/modules/reports/types";
 /**
  * Inline-SVG charts for the project report. Server-rendered (no JS), themed
  * through `--rpt-*` CSS variables, and print-safe: series differ by dash and
- * hatch pattern as well as colour, with dark outlines.
+ * hatch pattern as well as colour, with dark outlines. Soft fills + CSS
+ * motion for screen; print and prefers-reduced-motion keep the final frame.
  */
 
 const ddmm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
@@ -34,6 +37,58 @@ function tickAnchor(i: number, n: number) {
   return n > 1 && i === 0 ? "start" : n > 1 && i === n - 1 ? "end" : "middle";
 }
 
+/** Close an open polyline into a soft area down to the baseline. */
+function areaFromLine(line: string, xFirst: number, xLast: number, yBase: number) {
+  if (!line) return "";
+  return `${line}L${xLast.toFixed(1)},${yBase.toFixed(1)}L${xFirst.toFixed(1)},${yBase.toFixed(1)}Z`;
+}
+
+type ChartPaintIds = {
+  actual: string;
+  planned: string;
+  committed: string;
+  barActual: string;
+  hatch: string;
+};
+
+function ChartDefs({ ids }: { ids: ChartPaintIds }) {
+  return (
+    <defs>
+      <linearGradient id={ids.actual} x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" className="rpt-grad-actual-top" />
+        <stop offset="100%" className="rpt-grad-actual-bot" />
+      </linearGradient>
+      <linearGradient id={ids.planned} x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" className="rpt-grad-planned-top" />
+        <stop offset="100%" className="rpt-grad-planned-bot" />
+      </linearGradient>
+      <linearGradient id={ids.committed} x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" className="rpt-grad-committed-top" />
+        <stop offset="100%" className="rpt-grad-committed-bot" />
+      </linearGradient>
+      <linearGradient id={ids.barActual} x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0%" className="rpt-grad-bar-actual-start" />
+        <stop offset="100%" className="rpt-grad-bar-actual-end" />
+      </linearGradient>
+      <pattern id={ids.hatch} width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+        <rect width="5" height="5" className="rpt-hatch-bg" />
+        <line x1="0" y1="0" x2="0" y2="5" className="rpt-hatch-line" />
+      </pattern>
+    </defs>
+  );
+}
+
+function useChartPaintIds(): ChartPaintIds {
+  const uid = useId().replace(/:/g, "");
+  return {
+    actual: `rpt-ga-${uid}`,
+    planned: `rpt-gp-${uid}`,
+    committed: `rpt-gc-${uid}`,
+    barActual: `rpt-gba-${uid}`,
+    hatch: `rpt-hatch-${uid}`,
+  };
+}
+
 export function SCurveChart({
   curve,
   history,
@@ -43,26 +98,34 @@ export function SCurveChart({
   history: ProjectReportData["schedule"]["history"];
   asOf: string;
 }) {
+  const ids = useChartPaintIds();
   if (!curve.length) return <p className="rpt-empty">No dated tasks, so there is no S-curve yet.</p>;
   const W = 640;
-  const H = 230;
-  const m = { l: 36, r: 14, t: 10, b: 26 };
+  const H = 248;
+  const m = { l: 42, r: 18, t: 16, b: 32 };
   const d0 = isoDay(curve[0]!.date);
   const d1 = Math.max(isoDay(curve[curve.length - 1]!.date), d0 + 1);
   const x = (iso: string) => m.l + ((isoDay(iso) - d0) / (d1 - d0)) * (W - m.l - m.r);
   const y = (pct: number) => m.t + (1 - pct / 100) * (H - m.t - m.b);
+  const yBase = y(0);
   const planned = curve.map((p, i) => `${i ? "L" : "M"}${x(p.date).toFixed(1)},${y(p.planned).toFixed(1)}`).join("");
   const act = curve.filter((p) => p.actual != null);
   const actual = act.map((p, i) => `${i ? "L" : "M"}${x(p.date).toFixed(1)},${y(p.actual!).toFixed(1)}`).join("");
+  const plannedArea = areaFromLine(planned, x(curve[0]!.date), x(curve[curve.length - 1]!.date), yBase);
+  const actualArea =
+    act.length > 1
+      ? areaFromLine(actual, x(act[0]!.date), x(act[act.length - 1]!.date), yBase)
+      : "";
   const xt = ticks(d0, d1, 6);
   const asOfX = isoDay(asOf) >= d0 && isoDay(asOf) <= d1 ? x(asOf) : null;
   return (
-    <figure className="rpt-chart">
+    <figure className="rpt-chart rpt-chart--animate">
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="S-curve: planned versus actual percent complete">
+        <ChartDefs ids={ids} />
         {[0, 25, 50, 75, 100].map((v) => (
           <g key={v}>
             <line x1={m.l} x2={W - m.r} y1={y(v)} y2={y(v)} className="rpt-grid" />
-            <text x={m.l - 6} y={y(v) + 3} textAnchor="end" className="rpt-axis">
+            <text x={m.l - 8} y={y(v) + 3} textAnchor="end" className="rpt-axis">
               {v}%
             </text>
           </g>
@@ -70,17 +133,19 @@ export function SCurveChart({
         {xt.map((d, i, all) => {
           const iso = new Date(d * 86_400_000).toISOString().slice(0, 10);
           return (
-            <text key={d} x={x(iso)} y={H - 8} textAnchor={tickAnchor(i, all.length)} className="rpt-axis">
+            <text key={d} x={x(iso)} y={H - 10} textAnchor={tickAnchor(i, all.length)} className="rpt-axis">
               {ddmmyy(iso)}
             </text>
           );
         })}
+        {plannedArea ? <path d={plannedArea} className="rpt-area rpt-area--planned" fill={`url(#${ids.planned})`} /> : null}
+        {actualArea ? <path d={actualArea} className="rpt-area rpt-area--actual" fill={`url(#${ids.actual})`} /> : null}
         {asOfX != null ? (
           <g>
             <line x1={asOfX} x2={asOfX} y1={m.t} y2={H - m.b} className="rpt-asof" />
             <text
-              x={asOfX > W - m.r - 40 ? asOfX - 3 : asOfX + 3}
-              y={m.t + 9}
+              x={asOfX > W - m.r - 40 ? asOfX - 4 : asOfX + 4}
+              y={m.t + 10}
               textAnchor={asOfX > W - m.r - 40 ? "end" : "start"}
               className="rpt-axis rpt-axis--strong"
             >
@@ -91,12 +156,12 @@ export function SCurveChart({
         <path d={planned} className="rpt-line rpt-line--planned" />
         {actual ? <path d={actual} className="rpt-line rpt-line--actual" /> : null}
         {act.length ? (
-          <circle cx={x(act[act.length - 1]!.date)} cy={y(act[act.length - 1]!.actual!)} r={4} className="rpt-dot rpt-dot--actual" />
+          <circle cx={x(act[act.length - 1]!.date)} cy={y(act[act.length - 1]!.actual!)} r={4.5} className="rpt-dot rpt-dot--actual" />
         ) : null}
         {history
           .filter((h) => isoDay(h.date) >= d0 && isoDay(h.date) <= d1)
           .map((h) => (
-            <rect key={h.date} x={x(h.date) - 3} y={y(h.pct) - 3} width={6} height={6} className="rpt-dot rpt-dot--history" />
+            <rect key={h.date} x={x(h.date) - 3} y={y(h.pct) - 3} width={6} height={6} rx={1} className="rpt-dot rpt-dot--history" />
           ))}
       </svg>
       <figcaption className="rpt-legend">
@@ -109,43 +174,39 @@ export function SCurveChart({
 }
 
 export function CostByCodeChart({ lines }: { lines: LedgerLine[] }) {
+  const ids = useChartPaintIds();
   if (!lines.length) return <p className="rpt-empty">No budget lines or coded costs.</p>;
   const W = 640;
-  const row = 34;
-  const m = { l: 150, r: 70, t: 6, b: 22 };
+  const row = 40;
+  const m = { l: 158, r: 74, t: 10, b: 28 };
   const H = m.t + m.b + row * lines.length;
   const max = niceMax(Math.max(...lines.flatMap((l) => [l.revised, l.committed, l.actual])));
   const x = (v: number) => m.l + (v / max) * (W - m.l - m.r);
-  const bars: { key: "revised" | "committed" | "actual"; cls: string }[] = [
+  const bars: { key: "revised" | "committed" | "actual"; cls: string; fill?: string }[] = [
     { key: "revised", cls: "rpt-bar--revised" },
-    { key: "committed", cls: "rpt-bar--committed" },
-    { key: "actual", cls: "rpt-bar--actual" },
+    { key: "committed", cls: "rpt-bar--committed", fill: `url(#${ids.hatch})` },
+    { key: "actual", cls: "rpt-bar--actual", fill: `url(#${ids.barActual})` },
   ];
   return (
-    <figure className="rpt-chart">
+    <figure className="rpt-chart rpt-chart--animate">
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Budget, committed and actual by cost code">
-        <defs>
-          <pattern id="rpt-hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-            <rect width="5" height="5" className="rpt-hatch-bg" />
-            <line x1="0" y1="0" x2="0" y2="5" className="rpt-hatch-line" />
-          </pattern>
-        </defs>
+        <ChartDefs ids={ids} />
         {ticks(0, max, 5).map((v) => (
           <g key={v}>
             <line x1={x(v)} x2={x(v)} y1={m.t} y2={H - m.b} className="rpt-grid" />
-            <text x={x(v)} y={H - 6} textAnchor="middle" className="rpt-axis">
+            <text x={x(v)} y={H - 8} textAnchor="middle" className="rpt-axis">
               {compact(v)}
             </text>
           </g>
         ))}
         {lines.map((l, i) => {
-          const top = m.t + i * row + 4;
+          const top = m.t + i * row + 6;
           return (
-            <g key={l.id}>
-              <text x={m.l - 8} y={top + 11} textAnchor="end" className="rpt-axis rpt-axis--strong">
+            <g key={l.id} className="rpt-bar-group" style={{ ["--rpt-i" as string]: i }}>
+              <text x={m.l - 10} y={top + 12} textAnchor="end" className="rpt-axis rpt-axis--strong">
                 {l.code}
               </text>
-              <text x={m.l - 8} y={top + 22} textAnchor="end" className="rpt-axis">
+              <text x={m.l - 10} y={top + 24} textAnchor="end" className="rpt-axis">
                 {l.name.length > 20 ? `${l.name.slice(0, 19)}…` : l.name}
                 {l.unbudgeted ? " *" : ""}
               </text>
@@ -153,13 +214,15 @@ export function CostByCodeChart({ lines }: { lines: LedgerLine[] }) {
                 <rect
                   key={b.key}
                   x={m.l}
-                  y={top + j * 9}
+                  y={top + j * 10}
                   width={Math.max(0.5, x(l[b.key]) - m.l)}
                   height={8}
+                  rx={1}
                   className={`rpt-bar ${b.cls}`}
+                  fill={b.fill}
                 />
               ))}
-              <text x={x(Math.max(l.revised, l.committed, l.actual)) + 4} y={top + 16} className="rpt-axis">
+              <text x={x(Math.max(l.revised, l.committed, l.actual)) + 6} y={top + 18} className="rpt-axis">
                 {compact(l.actual)}
               </text>
             </g>
@@ -189,12 +252,13 @@ export function CostTrendChart({
   bac: number;
   asOf: string;
 }) {
+  const ids = useChartPaintIds();
   const dates = [...trend.map((t) => t.date), ...pvCurve.map((p) => p.date), asOf].sort();
   if (!trend.length && !pvCurve.length)
     return <p className="rpt-empty">No cost entries, commitments or planned value yet.</p>;
   const W = 640;
-  const H = 230;
-  const m = { l: 62, r: 14, t: 10, b: 26 };
+  const H = 248;
+  const m = { l: 68, r: 18, t: 16, b: 32 };
   const d0 = isoDay(dates[0]!);
   const d1 = Math.max(isoDay(dates[dates.length - 1]!), d0 + 1);
   const max = niceMax(
@@ -202,6 +266,7 @@ export function CostTrendChart({
   );
   const x = (iso: string) => m.l + ((isoDay(iso) - d0) / (d1 - d0)) * (W - m.l - m.r);
   const y = (v: number) => m.t + (1 - v / max) * (H - m.t - m.b);
+  const yBase = y(0);
   const step = (pts: { date: string; v: number }[]) => {
     if (!pts.length) return "";
     let d = `M${x(pts[0]!.date).toFixed(1)},${y(0).toFixed(1)}`;
@@ -212,15 +277,29 @@ export function CostTrendChart({
     }
     return d + `L${x(asOf > pts[pts.length - 1]!.date ? asOf : pts[pts.length - 1]!.date).toFixed(1)},${y(prev).toFixed(1)}`;
   };
+  const stepArea = (pts: { date: string; v: number }[]) => {
+    const line = step(pts);
+    if (!line || !pts.length) return "";
+    const x0 = x(pts[0]!.date);
+    const x1 = x(asOf > pts[pts.length - 1]!.date ? asOf : pts[pts.length - 1]!.date);
+    return `${line}L${x1.toFixed(1)},${yBase.toFixed(1)}L${x0.toFixed(1)},${yBase.toFixed(1)}Z`;
+  };
   const pv = pvCurve.map((p, i) => `${i ? "L" : "M"}${x(p.date).toFixed(1)},${y(p.pv).toFixed(1)}`).join("");
+  const pvArea =
+    pvCurve.length > 1
+      ? areaFromLine(pv, x(pvCurve[0]!.date), x(pvCurve[pvCurve.length - 1]!.date), yBase)
+      : "";
+  const actualLine = step(trend.map((t) => ({ date: t.date, v: t.actual })));
+  const committedLine = step(trend.map((t) => ({ date: t.date, v: t.committed })));
   const ax = x(asOf);
   return (
-    <figure className="rpt-chart">
+    <figure className="rpt-chart rpt-chart--animate">
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Cost trend: planned value, actual and committed">
+        <ChartDefs ids={ids} />
         {ticks(0, max, 5).map((v) => (
           <g key={v}>
             <line x1={m.l} x2={W - m.r} y1={y(v)} y2={y(v)} className="rpt-grid" />
-            <text x={m.l - 6} y={y(v) + 3} textAnchor="end" className="rpt-axis">
+            <text x={m.l - 8} y={y(v) + 3} textAnchor="end" className="rpt-axis">
               {compact(v)}
             </text>
           </g>
@@ -228,23 +307,38 @@ export function CostTrendChart({
         {ticks(d0, d1, 6).map((d, i, all) => {
           const iso = new Date(d * 86_400_000).toISOString().slice(0, 10);
           return (
-            <text key={d} x={x(iso)} y={H - 8} textAnchor={tickAnchor(i, all.length)} className="rpt-axis">
+            <text key={d} x={x(iso)} y={H - 10} textAnchor={tickAnchor(i, all.length)} className="rpt-axis">
               {ddmmyy(iso)}
             </text>
           );
         })}
+        {pvArea ? <path d={pvArea} className="rpt-area rpt-area--planned" fill={`url(#${ids.planned})`} /> : null}
+        {trend.length ? (
+          <path
+            d={stepArea(trend.map((t) => ({ date: t.date, v: t.committed })))}
+            className="rpt-area rpt-area--committed"
+            fill={`url(#${ids.committed})`}
+          />
+        ) : null}
+        {trend.length ? (
+          <path
+            d={stepArea(trend.map((t) => ({ date: t.date, v: t.actual })))}
+            className="rpt-area rpt-area--actual"
+            fill={`url(#${ids.actual})`}
+          />
+        ) : null}
         {bac > 0 ? (
           <g>
             <line x1={m.l} x2={W - m.r} y1={y(bac)} y2={y(bac)} className="rpt-line rpt-line--bac" />
-            <text x={W - m.r - 2} y={y(bac) - 4} textAnchor="end" className="rpt-axis rpt-axis--strong">
+            <text x={W - m.r - 2} y={y(bac) - 5} textAnchor="end" className="rpt-axis rpt-axis--strong">
               BAC {compact(bac)}
             </text>
           </g>
         ) : null}
         <line x1={ax} x2={ax} y1={m.t} y2={H - m.b} className="rpt-asof" />
         {pv ? <path d={pv} className="rpt-line rpt-line--planned" /> : null}
-        <path d={step(trend.map((t) => ({ date: t.date, v: t.committed })))} className="rpt-line rpt-line--committed" />
-        <path d={step(trend.map((t) => ({ date: t.date, v: t.actual })))} className="rpt-line rpt-line--actual" />
+        {committedLine ? <path d={committedLine} className="rpt-line rpt-line--committed" /> : null}
+        {actualLine ? <path d={actualLine} className="rpt-line rpt-line--actual" /> : null}
         <path d={`M${ax},${y(ev) - 6}l6,6l-6,6l-6,-6z`} className="rpt-dot rpt-dot--ev" />
       </svg>
       <figcaption className="rpt-legend">
@@ -261,13 +355,13 @@ const DONUT_TONES = ["rpt-seg-1", "rpt-seg-2", "rpt-seg-3", "rpt-seg-4", "rpt-se
 
 export function Donut({ title, items }: { title: string; items: StatusCount[] }) {
   const total = items.reduce((s, i) => s + i.count, 0);
-  const R = 42;
+  const R = 40;
   const C = 2 * Math.PI * R;
   let offset = 0;
   return (
-    <figure className="rpt-donut">
-      <svg viewBox="0 0 110 110" role="img" aria-label={`${title}: ${total} total`}>
-        <circle cx="55" cy="55" r={R} className="rpt-donut-track" />
+    <figure className="rpt-donut rpt-chart--animate">
+      <svg viewBox="0 0 120 120" role="img" aria-label={`${title}: ${total} total`}>
+        <circle cx="60" cy="60" r={R} className="rpt-donut-track" />
         {total > 0
           ? items.map((it, i) => {
               if (!it.count) return null;
@@ -275,23 +369,24 @@ export function Donut({ title, items }: { title: string; items: StatusCount[] })
               const el = (
                 <circle
                   key={it.status}
-                  cx="55"
-                  cy="55"
+                  cx="60"
+                  cy="60"
                   r={R}
                   className={`rpt-donut-seg ${DONUT_TONES[i % DONUT_TONES.length]}`}
                   strokeDasharray={`${len} ${C - len}`}
                   strokeDashoffset={-offset}
-                  transform="rotate(-90 55 55)"
+                  transform="rotate(-90 60 60)"
+                  style={{ ["--rpt-seg-len" as string]: len, ["--rpt-seg-gap" as string]: C - len, ["--rpt-i" as string]: i }}
                 />
               );
               offset += len;
               return el;
             })
           : null}
-        <text x="55" y="55" textAnchor="middle" className="rpt-donut-total">
+        <text x="60" y="58" textAnchor="middle" className="rpt-donut-total">
           {total}
         </text>
-        <text x="55" y="70" textAnchor="middle" className="rpt-axis">
+        <text x="60" y="74" textAnchor="middle" className="rpt-axis">
           total
         </text>
       </svg>
@@ -314,8 +409,8 @@ export function MiniGantt({ gantt, asOf }: { gantt: ProjectReportData["schedule"
   if (!gantt.rows.length || !gantt.from || !gantt.to)
     return <p className="rpt-empty">No dated tasks to chart.</p>;
   const W = 640;
-  const rowH = 17;
-  const m = { l: 190, r: 10, t: 18, b: 6 };
+  const rowH = 19;
+  const m = { l: 196, r: 12, t: 22, b: 8 };
   const H = m.t + m.b + rowH * gantt.rows.length;
   const starts = gantt.rows.flatMap((r) => [r.start, r.baseStart]).filter(Boolean) as string[];
   const ends = gantt.rows.flatMap((r) => [r.end, r.baseEnd]).filter(Boolean) as string[];
@@ -329,9 +424,9 @@ export function MiniGantt({ gantt, asOf }: { gantt: ProjectReportData["schedule"
   }
   const asOfDay = isoDay(asOf);
   return (
-    <figure className="rpt-chart">
+    <figure className="rpt-chart rpt-chart--animate">
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Schedule snapshot (Gantt)">
-        <text x={m.l} y={11} className="rpt-axis">
+        <text x={m.l} y={13} className="rpt-axis">
           {ddmmyy(gantt.from)}
         </text>
         {months.map((d) => {
@@ -339,7 +434,7 @@ export function MiniGantt({ gantt, asOf }: { gantt: ProjectReportData["schedule"
           return (
             <g key={d}>
               <line x1={x(d)} x2={x(d)} y1={m.t - 4} y2={H - m.b} className="rpt-grid" />
-              <text x={x(d) + 2} y={11} className="rpt-axis">
+              <text x={x(d) + 3} y={13} className="rpt-axis">
                 {ddmm(iso)}
               </text>
             </g>
@@ -353,29 +448,30 @@ export function MiniGantt({ gantt, asOf }: { gantt: ProjectReportData["schedule"
           const bs = r.baseStart ? isoDay(r.baseStart) : null;
           const be = r.baseEnd ? isoDay(r.baseEnd) + 1 : null;
           return (
-            <g key={r.id}>
+            <g key={r.id} className="rpt-gantt-row" style={{ ["--rpt-i" as string]: i }}>
               {i % 2 ? <rect x={0} y={top} width={W} height={rowH} className="rpt-row-alt" /> : null}
-              <text x={6} y={top + 12} className={`rpt-axis ${r.summary ? "rpt-axis--strong" : ""}`} xmlSpace="preserve">
+              <text x={8} y={top + 13} className={`rpt-axis ${r.summary ? "rpt-axis--strong" : ""}`} xmlSpace="preserve">
                 {label.length > 30 ? `${label.slice(0, 29)}…` : label}
               </text>
               {bs != null && be != null ? (
-                <rect x={x(bs)} y={top + 12} width={Math.max(1, x(be) - x(bs))} height={3} className="rpt-gantt-base" />
+                <rect x={x(bs)} y={top + 13} width={Math.max(1, x(be) - x(bs))} height={3} rx={0.5} className="rpt-gantt-base" />
               ) : null}
               {s != null && e != null ? (
                 r.summary ? (
-                  <rect x={x(s)} y={top + 4} width={Math.max(1, x(e) - x(s))} height={5} className="rpt-gantt-summary" />
+                  <rect x={x(s)} y={top + 5} width={Math.max(1, x(e) - x(s))} height={5} rx={0.5} className="rpt-gantt-summary" />
                 ) : s === e - 1 && r.start === r.end ? (
-                  <path d={`M${x(s)},${top + 2}l5,6l-5,6l-5,-6z`} className={`rpt-gantt-ms ${r.critical ? "rpt-gantt--critical" : ""}`} />
+                  <path d={`M${x(s)},${top + 3}l5,6l-5,6l-5,-6z`} className={`rpt-gantt-ms ${r.critical ? "rpt-gantt--critical" : ""}`} />
                 ) : (
                   <g>
                     <rect
                       x={x(s)}
-                      y={top + 3}
+                      y={top + 4}
                       width={Math.max(2, x(e) - x(s))}
-                      height={9}
+                      height={10}
+                      rx={1}
                       className={`rpt-gantt-bar rpt-gantt--${r.status} ${r.critical ? "rpt-gantt--critical" : ""} ${r.atRisk ? "rpt-gantt--at-risk" : ""}`}
                     />
-                    <rect x={x(s)} y={top + 3} width={Math.max(0, ((x(e) - x(s)) * r.progress) / 100)} height={9} className="rpt-gantt-progress" />
+                    <rect x={x(s)} y={top + 4} width={Math.max(0, ((x(e) - x(s)) * r.progress) / 100)} height={10} rx={1} className="rpt-gantt-progress" />
                   </g>
                 )
               ) : null}

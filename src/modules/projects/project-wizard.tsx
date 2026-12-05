@@ -213,7 +213,7 @@ export function ProjectWizard({ templates, fieldDefs, clients }: Props) {
         </div>
 
         {isBlank ? (
-          <div className="grid gap-3 rounded-md border p-3">
+          <div className="grid gap-3 rounded-lg border p-3">
             <div>
               <h3 className="font-medium">Starter tasks</h3>
               <p className="text-muted-foreground text-xs">

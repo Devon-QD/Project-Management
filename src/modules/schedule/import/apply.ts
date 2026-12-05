@@ -1,3 +1,4 @@
+import { snapshotForChange, summarizeImportChange } from "@/modules/schedule/import/change-summary";
 import { saveBuffer } from "@/lib/files/store";
 import { listLocalUsers } from "@/lib/auth/local-users";
 import { persistGlobal } from "@/lib/persistence/state";
@@ -14,12 +15,14 @@ import type {
   ImportMode,
 } from "@/modules/schedule/import/types";
 import { REPLACE_CONFIRM_TEXT } from "@/modules/schedule/import/types";
+import { isMspUnassignedResourceUid } from "@/modules/schedule/import/msp-xml";
 import { stashUnsupportedJson } from "@/modules/schedule/import/unsupported-stash";
 import {
   addAssignment,
   addCalendar,
   addImportBatch,
   addResource,
+  seedResourceRates,
   lastImportBatch,
   listAssignments,
   listCalendars,
@@ -28,11 +31,15 @@ import {
   removeAssignments,
   removeCalendars,
   removeResources,
+  setAssignmentDays,
   setTaskAssignments,
   updateCalendar,
   type ScheduleCalendar,
   type ScheduleResource,
 } from "@/modules/schedule/import/store";
+import { listTaskSegments, setTaskSegments } from "@/modules/schedule/segments-store";
+import type { TaskSegment } from "@/lib/schedule/segments";
+import { wouldCreateCycle } from "@/modules/tasks/dependencies";
 import {
   createTask,
   forceSoftDeleteImportedTask,
@@ -43,6 +50,7 @@ import {
   type TaskDependency,
 } from "@/modules/tasks/store";
 import { outlineCodesFromLevels } from "@/modules/tasks/wbs";
+import { linkImportedSeries, pruneOrphanRecurrences } from "@/modules/schedule/recurrence-store";
 
 export type ApplyResult = {
   created: number;
@@ -87,9 +95,12 @@ function snapshotTask(t: Task): Record<string, unknown> {
     calendar_id: t.calendar_id ?? null,
     constraint_type: t.constraint_type ?? null,
     constraint_date: t.constraint_date ?? null,
+    deadline: t.deadline ?? null,
     cost_amount: t.cost_amount ?? null,
     custom_fields: t.custom_fields ?? {},
     dependencies: t.dependencies ?? [],
+    recurrence_id: t.recurrence_id ?? null,
+    occurrence_index: t.occurrence_index ?? null,
     assignee_id: t.assignee_id,
     assignee_name: t.assignee_name,
     import_uid: t.import_uid ?? null,
@@ -97,6 +108,11 @@ function snapshotTask(t: Task): Record<string, unknown> {
     baseline_due: t.baseline_due ?? null,
     actual_start: t.actual_start ?? null,
     actual_finish: t.actual_finish ?? null,
+    effort_type: t.effort_type ?? null,
+    effort_driven: t.effort_driven ?? null,
+    work_hours: t.work_hours ?? null,
+    // A split task's pieces: an import undo puts them back.
+    segments: listTaskSegments(t.id).map((x) => ({ start: x.start, finish: x.finish, reason: x.reason ?? null, source: x.source ?? null })),
   };
 }
 
@@ -141,7 +157,8 @@ function writeApplySnapshot(input: {
   }
 }
 
-function findMatch(
+/** Match live tasks by WBS first, then `import_uid`. Shared with match-mode diff. */
+export function findMatch(
   live: Task[],
   t: { uid: number; wbs: string },
   claimed: Set<string>
@@ -171,6 +188,7 @@ export function applyCanonical(input: {
   const mode: ImportMode = input.mode ?? "append";
   const warnings = [...parsed.warnings];
   const batchId = crypto.randomUUID();
+  const tasksBefore = snapshotForChange(listTasks(project_id));
 
   if (mode === "replace") {
     if (input.replaceConfirm !== REPLACE_CONFIRM_TEXT) {
@@ -298,8 +316,17 @@ export function applyCanonical(input: {
         r.calendarUid != null ? (calIdByUid.get(r.calendarUid) ?? null) : null,
       max_units: r.maxUnits,
       standard_rate: r.standardRate,
+      cost_per_use: r.costPerUse ?? null,
     };
     addResource(row);
+    seedResourceRates(
+      { ...row, org_id },
+      r.rates?.map((x) => ({
+        effective_from: x.effectiveFrom,
+        standard_rate: x.standardRate,
+        overtime_rate: x.overtimeRate,
+      }))
+    );
     resIdByUid.set(r.uid, id);
     resourceIds.push(id);
     resourceRows.push(row);
@@ -350,10 +377,16 @@ export function applyCanonical(input: {
         calendar_id,
         constraint_type: constraintFromMsp(t.constraintType),
         constraint_date: t.constraintDate,
+        // Only what the file states: formats without deadlines keep ours.
+        deadline: t.deadline,
         cost_amount: t.cost,
         custom_fields: { ...(match.custom_fields ?? {}), ...t.customFields },
         actual_start: t.actualStart ?? match.actual_start ?? null,
         actual_finish: t.actualFinish ?? match.actual_finish ?? null,
+        // Only what the file states; a CSV without task types keeps ours.
+        effort_type: t.effortType ?? undefined,
+        effort_driven: t.effortDriven ?? undefined,
+        work_hours: t.workHours ?? undefined,
         baseline_start: t.baselineStart ?? start ?? match.baseline_start,
         baseline_due: t.baselineFinish ?? finish ?? match.baseline_due,
         import_uid: String(t.uid),
@@ -381,10 +414,14 @@ export function applyCanonical(input: {
       calendar_id,
       constraint_type: constraintFromMsp(t.constraintType),
       constraint_date: t.constraintDate,
+      deadline: t.deadline ?? null,
       cost_amount: t.cost,
       custom_fields: t.customFields,
       actual_start: t.actualStart ?? null,
       actual_finish: t.actualFinish ?? null,
+      effort_type: t.effortType ?? undefined,
+      effort_driven: t.effortDriven ?? undefined,
+      work_hours: t.workHours ?? null,
       baseline_start: t.baselineStart ?? start,
       baseline_due: t.baselineFinish ?? finish,
       source_type: parsed.format,
@@ -396,31 +433,61 @@ export function applyCanonical(input: {
     created.push(row);
   }
 
+  // Build deps with cycle skip (doc: circular_link never applies silently).
+  const depGraph = [...idByUid.entries()].map(([, id]) => ({
+    id,
+    dependencies: [] as TaskDependency[],
+  }));
+  const depNode = new Map(depGraph.map((g) => [g.id, g]));
   for (const t of parsed.tasks) {
     const id = idByUid.get(t.uid);
     if (!id) continue;
     const deps: TaskDependency[] = [];
     const seen = new Set<string>();
+    const node = depNode.get(id);
     for (const p of t.predecessors) {
       const predId = idByUid.get(p.uid);
       if (!predId || predId === id || seen.has(predId)) continue;
+      if (wouldCreateCycle(depGraph, id, predId)) {
+        warnings.push(
+          `Skipped circular link: UID ${p.uid} → UID ${t.uid} (“${t.name}”).`
+        );
+        continue;
+      }
       seen.add(predId);
-      deps.push({
+      const link: TaskDependency = {
         depends_on_task_id: predId,
         type: p.type,
         lag_days: p.lagDays,
-      });
+      };
+      deps.push(link);
+      node?.dependencies.push(link);
     }
     updateTask(id, { dependencies: deps });
+  }
+
+  // Split tasks: the pieces the file shows (formats that cannot say keep ours).
+  for (const t of parsed.tasks) {
+    const id = idByUid.get(t.uid);
+    if (!id || t.segments === undefined) continue;
+    if (!created.some((c) => c.id === id) && !updated.some((u) => u.id === id)) continue;
+    setTaskSegments({ id, org_id, project_id }, t.segments.length >= 2 ? t.segments : []);
   }
 
   const assignmentIds: string[] = [];
   const firstWork = new Map<string, ScheduleResource>();
   const assignedTasks = new Set<string>();
+  let skippedMissingResource = 0;
+  const missingResourceUids = new Set<number>();
   for (const a of parsed.assignments) {
     const taskId = idByUid.get(a.taskUid);
     const resourceId = resIdByUid.get(a.resourceUid);
-    if (!taskId || !resourceId) continue;
+    if (!taskId) continue;
+    if (!resourceId) {
+      skippedMissingResource += 1;
+      if (missingResourceUids.size < 8) missingResourceUids.add(a.resourceUid);
+      continue;
+    }
     if (mode === "match" && !assignedTasks.has(taskId)) {
       setTaskAssignments(project_id, taskId, []);
       assignedTasks.add(taskId);
@@ -431,12 +498,26 @@ export function applyCanonical(input: {
       task_id: taskId,
       resource_id: resourceId,
       units: a.units,
+      work_hours: a.workHours ?? null,
+      ...(a.contour && a.contour !== "flat" ? { contour: a.contour } : {}),
     });
+    if (a.days?.length) setAssignmentDays({ ...row, org_id }, a.days);
     assignmentIds.push(row.id);
     assignedTasks.add(taskId);
     const res = resourceRows.find((r) => r.id === resourceId);
-    if (res?.type === "work" && !firstWork.has(taskId))
+    // MSP unassigned sentinel is a schedule placeholder — never invent a user assignee.
+    if (
+      res?.type === "work" &&
+      !firstWork.has(taskId) &&
+      !isMspUnassignedResourceUid(res.msp_uid ?? Number.NaN)
+    ) {
       firstWork.set(taskId, res);
+    }
+  }
+  if (skippedMissingResource > 0) {
+    warnings.push(
+      `Skipped ${skippedMissingResource} assignment(s) with missing resource UID(s): ${[...missingResourceUids].join(", ")}.`
+    );
   }
   for (const [taskId, res] of firstWork) {
     const user = res.user_id
@@ -446,6 +527,26 @@ export function applyCanonical(input: {
       assignee_id: user?.id ?? null,
       assignee_name: user?.full_name ?? res.name,
     });
+  }
+
+  // Recurring tasks: each recurring summary becomes a series over the
+  // occurrence subtasks the file has, keeping the file's dates.
+  for (const t of importTasks) {
+    if (!t.recurring) continue;
+    const summaryId = idByUid.get(t.uid);
+    if (!summaryId) continue;
+    const res = linkImportedSeries({
+      org_id,
+      project_id,
+      summaryTaskId: summaryId,
+      recurringData: t.recurringData ?? null,
+      actor: input.actor,
+    });
+    if (!res.ok) {
+      warnings.push(
+        `“${t.name}” is a recurring task in the file, but ${res.reason}, so it imported as a summary task with its subtasks.`
+      );
+    }
   }
 
   const live = listTasks(project_id).filter(
@@ -484,6 +585,7 @@ export function applyCanonical(input: {
     updated_task_ids: updated.map((t) => t.id),
     updated_snapshots: updatedSnapshots,
     unsupported_stash: stashUnsupportedJson(parsed.unsupported),
+    change_summary: JSON.stringify(summarizeImportChange(tasksBefore, listTasks(project_id))),
   });
   const msp = parsed.format === "msp_xml" || parsed.format === "mpp";
   if (msp && parsed.name.trim() && (mode === "replace" || mode === "match")) {
@@ -524,12 +626,16 @@ export function undoLastImport(projectId: string) {
   }
   if (batch.updated_snapshots) {
     for (const [id, snap] of Object.entries(batch.updated_snapshots)) {
-      updateTask(id, snap as Partial<Task>);
+      const { segments, ...fields } = snap as Partial<Task> & { segments?: TaskSegment[] };
+      const res = updateTask(id, fields as Partial<Task>);
+      // Pieces as they were (snapshots from before 1.19 have none to restore).
+      if (Array.isArray(segments) && res.ok) setTaskSegments(res.task, segments);
     }
   }
   if (batch.replaced_task_ids?.length) {
     for (const id of batch.replaced_task_ids) restoreTask(id);
   }
+  pruneOrphanRecurrences(projectId);
   removeAssignments(batch.assignment_ids);
   removeResources(batch.resource_ids);
   removeCalendars(batch.calendar_ids);

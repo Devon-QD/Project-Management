@@ -73,7 +73,7 @@ export function PaymentsClient({
         </p>
         {(side === "contractor" || side === "employer") && (
           <form
-            className="grid gap-3 rounded-none border p-4 sm:grid-cols-3"
+            className="grid gap-3 rounded-lg border p-4 sm:grid-cols-3"
             action={(fd) => {
               start(async () => {
                 const res = await submitStatementAction(projectId, fd);
@@ -99,7 +99,7 @@ export function PaymentsClient({
             </Field>
             <Field label="Kind">
               <select
-                className="border-input w-full rounded-none border px-2 py-1.5 text-sm"
+                className="border-input w-full rounded-md border px-2 py-1.5 text-sm"
                 name="statement_kind"
                 defaultValue="interim"
               >
@@ -294,7 +294,7 @@ export function PaymentsClient({
         <h3 className="text-sm font-semibold">Securities &amp; guarantees</h3>
         <p className="text-muted-foreground text-xs">Cl. 4.2 / 14.2 expiry alerts. Clause refs only.</p>
         <form
-          className="grid gap-3 rounded-none border p-4 sm:grid-cols-3"
+          className="grid gap-3 rounded-lg border p-4 sm:grid-cols-3"
           action={(fd) => {
             start(async () => {
               const res = await recordSecurityAction(projectId, fd);
@@ -305,7 +305,7 @@ export function PaymentsClient({
         >
           <Field label="Kind">
             <select
-              className="border-input w-full rounded-none border px-2 py-1.5 text-sm"
+              className="border-input w-full rounded-md border px-2 py-1.5 text-sm"
               name="kind"
               defaultValue="performance"
             >
@@ -356,7 +356,7 @@ export function PaymentsClient({
       <section className="space-y-3">
         <h3 className="text-sm font-semibold">Extension of Time</h3>
         <form
-          className="flex flex-wrap items-end gap-3 rounded-none border p-4"
+          className="flex flex-wrap items-end gap-3 rounded-lg border p-4"
           action={(fd) => {
             start(async () => {
               const res = await grantEotAction(projectId, fd);
@@ -407,7 +407,7 @@ function VariationsPanel({
         Cl. 13 register on the existing change-order records. Approval still revises budget.
       </p>
       <form
-        className="grid gap-3 rounded-none border p-4 sm:grid-cols-3"
+        className="grid gap-3 rounded-lg border p-4 sm:grid-cols-3"
         action={(fd) => {
           start(async () => {
             const res = await recordVariationAction(projectId, fd);
@@ -427,7 +427,7 @@ function VariationsPanel({
         </Field>
         <Field label="Type">
           <select
-            className="border-input w-full rounded-none border px-2 py-1.5 text-sm"
+            className="border-input w-full rounded-md border px-2 py-1.5 text-sm"
             name="variation_kind"
             defaultValue={side === "contractor" ? "contractor_proposal" : "instruction"}
           >

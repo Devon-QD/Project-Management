@@ -1,0 +1,102 @@
+{
+  "format": "p6_xml",
+  "taskCount": 12,
+  "linkCount": 0,
+  "calendars": 1,
+  "resources": [],
+  "tasks": [
+    {
+      "name": "Duration 0%",
+      "wbs": "A1000",
+      "outline": 1,
+      "start": "2015-02-24",
+      "finish": "2015-07-13"
+    },
+    {
+      "name": "Duration 25%",
+      "wbs": "A1010",
+      "outline": 1,
+      "start": "2015-02-24",
+      "finish": "2015-06-08",
+      "percent": 25
+    },
+    {
+      "name": "Duration 75%",
+      "wbs": "A1020",
+      "outline": 1,
+      "start": "2015-02-24",
+      "finish": "2015-03-30",
+      "percent": 75
+    },
+    {
+      "name": "Duration 100%",
+      "wbs": "A1030",
+      "outline": 1,
+      "start": "2015-02-24",
+      "finish": "2015-02-24",
+      "percent": 100
+    },
+    {
+      "name": "Physical 0%",
+      "wbs": "A1040",
+      "outline": 1,
+      "start": "2015-02-24",
+      "finish": "2015-07-13"
+    },
+    {
+      "name": "Physical 25%",
+      "wbs": "A1050",
+      "outline": 1,
+      "start": "2015-02-24",
+      "finish": "2015-07-13",
+      "percent": 25
+    },
+    {
+      "name": "Physical 75%",
+      "wbs": "A1060",
+      "outline": 1,
+      "start": "2015-02-24",
+      "finish": "2015-07-13",
+      "percent": 75
+    },
+    {
+      "name": "Physical 100%",
+      "wbs": "A1070",
+      "outline": 1,
+      "start": "2015-02-24",
+      "finish": "2015-07-13",
+      "percent": 100
+    },
+    {
+      "name": "Units 0%",
+      "wbs": "A1080",
+      "outline": 1,
+      "start": "2015-02-24",
+      "finish": "2015-07-13"
+    },
+    {
+      "name": "Units 25%",
+      "wbs": "A1090",
+      "outline": 1,
+      "start": "2015-02-24",
+      "finish": "2015-07-13",
+      "percent": 25
+    },
+    {
+      "name": "Units 75%",
+      "wbs": "A1100",
+      "outline": 1,
+      "start": "2015-02-24",
+      "finish": "2015-07-13",
+      "percent": 75
+    },
+    {
+      "name": "Units 100%",
+      "wbs": "A1110",
+      "outline": 1,
+      "start": "2015-02-24",
+      "finish": "2015-07-13",
+      "percent": 100
+    }
+  ]
+}

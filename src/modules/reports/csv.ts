@@ -21,8 +21,22 @@ export const REPORT_CSV_TABLES = [
   "claims",
   "interfaces",
   "overallocation",
+  "people_workload",
+  "completed_in_period",
   "taking_over",
+  "deadlines",
+  "pauses",
+  "hours",
+  "recurring",
 ] as const satisfies readonly ReportCsvTable[];
+
+const DEADLINE_STATE: Record<string, string> = {
+  late: "Late",
+  missed: "Missed",
+  on: "On its deadline",
+  early: "Before its deadline",
+  met: "Met",
+};
 
 /** CSV for one report table, from the saved snapshot (amounts in TT$). */
 export function reportTableCsv(d: ProjectReportData, table: ReportCsvTable): string {
@@ -44,9 +58,21 @@ export function reportTableCsv(d: ProjectReportData, table: ReportCsvTable): str
           r.atRisk ? "yes" : "no",
         ])
       );
-    case "budget":
+    case "budget": {
+      const sched = d.cost.scheduleCost;
       return toCsv(
-        ["Cost code", "Name", "Original", "Revised", "Committed", "Actual", "Forecast", "Available", "Budget line"],
+        [
+          "Cost code",
+          "Name",
+          "Original",
+          "Revised",
+          "Committed",
+          "Actual",
+          "Forecast",
+          "Available",
+          "Budget line",
+          ...(sched ? ["Schedule cost"] : []),
+        ],
         d.cost.lines.map((l) => [
           l.code,
           l.name,
@@ -57,8 +83,10 @@ export function reportTableCsv(d: ProjectReportData, table: ReportCsvTable): str
           l.forecast,
           l.available,
           l.unbudgeted ? "missing" : "yes",
+          ...(sched ? [sched.byCostCodeId[l.cost_code_id] ?? 0] : []),
         ])
       );
+    }
     case "change_orders":
       return toCsv(
         ["Number", "Title", "Cost code", "Status", "Amount", "Schedule days"],
@@ -263,6 +291,31 @@ export function reportTableCsv(d: ProjectReportData, table: ReportCsvTable): str
           c.maxUnits,
         ])
       );
+    case "people_workload":
+      return toCsv(
+        ["Person", "Load hours", "Capacity hours", "Load %", "Band", "Tasks"],
+        (d.schedule.peopleWorkload ?? []).map((p) => [
+          p.personName,
+          p.loadHours,
+          p.capacityHours ?? "",
+          p.pct ?? "",
+          p.band,
+          p.taskCount,
+        ])
+      );
+    case "completed_in_period":
+      return toCsv(
+        ["WBS", "Task", "Completed on", "Status", "Start", "Finish", "Progress %"],
+        (d.schedule.completedInPeriod ?? []).map((t) => [
+          t.wbs ?? "",
+          t.title,
+          t.completedOn,
+          t.status,
+          t.start,
+          t.end,
+          t.progress,
+        ])
+      );
     case "taking_over":
       return toCsv(
         ["Kind", "Number / status", "Start", "End", "Notes"],
@@ -283,5 +336,74 @@ export function reportTableCsv(d: ProjectReportData, table: ReportCsvTable): str
           ]),
         ]
       );
+    case "deadlines":
+      return toCsv(
+        ["WBS", "Task", "Deadline", "From", "Finish", "State", "Working days", "Critical", "How it stands"],
+        (d.schedule.deadlines ?? []).map((x) => [
+          x.wbs ?? "",
+          x.title,
+          x.deadline,
+          x.source === "contract" ? "contract" : "task",
+          x.finish ?? "",
+          DEADLINE_STATE[x.state] ?? x.state,
+          x.days,
+          x.critical ? "yes" : "no",
+          x.text,
+        ])
+      );
+    case "recurring":
+      return toCsv(
+        ["WBS", "Recurring task", "Pattern", "Occurrences", "Done", "Due in period", "Done in period", "Overdue", "Overdue occurrences", "Next 3 weeks", "Next", "Next date"],
+        (d.schedule.recurring ?? []).map((x) => [
+          x.wbs ?? "",
+          x.title,
+          x.pattern,
+          x.total,
+          x.done,
+          x.dueInPeriod,
+          x.doneInPeriod,
+          x.overdue,
+          x.overdueTitles.join("; "),
+          x.upcoming,
+          x.next?.title ?? "",
+          x.next?.date ?? "",
+        ])
+      );
+    case "pauses":
+      return toCsv(
+        ["WBS", "Task", "Paused from", "Paused to", "Working days", "Why", "By", "When", "Task finish", "Critical"],
+        (d.schedule.pauses ?? []).map((x) => [
+          x.wbs ?? "",
+          x.title,
+          x.from,
+          x.to,
+          x.days,
+          x.reason ?? "",
+          x.byLevelling ? "levelling" : "planner",
+          x.when,
+          x.finish ?? "",
+          x.critical ? "yes" : "no",
+        ])
+      );
+    case "hours": {
+      const h = d.schedule.hours;
+      if (!h) return toCsv(["Resource", "Planned hours", "Actual hours", "Difference", "Planned cost", "Over-allocated days"], []);
+      return toCsv(
+        ["Resource", "Planned hours", "Actual hours", "Difference", "Planned cost", "Over-allocated days"],
+        [
+          ...h.rows.map((r) => [
+            r.resourceName,
+            r.plannedHours,
+            r.actualHours,
+            Math.round((r.actualHours - r.plannedHours) * 10) / 10,
+            r.plannedCost,
+            r.overDays,
+          ]),
+          ...(h.unmatchedActualHours > 0
+            ? [["Booked under other names", "", h.unmatchedActualHours, "", "", ""]]
+            : []),
+        ]
+      );
+    }
   }
 }

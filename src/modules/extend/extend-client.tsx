@@ -39,7 +39,7 @@ export function ExtendClient({
     return (TABS as readonly string[]).includes(t ?? "") ? (t as (typeof TABS)[number]) : "portals";
   });
   const [data, setData] = useState(initial);
-  const [alertBody, setAlertBody] = useState("Site alert from PM-TU");
+  const [alertBody, setAlertBody] = useState("Site alert from EdgeProjects");
   const [pending, start] = useTransition();
   const canEdit = role !== "Viewer";
   const canIntegrations = role === "Admin";

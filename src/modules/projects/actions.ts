@@ -48,7 +48,10 @@ import {
 import { projectProcurementFootprint } from "@/modules/projects/procurement-module";
 import { deletePackagesForProject } from "@/modules/procurement/packages/store";
 import { createTasksFromTemplate } from "@/modules/tasks/store";
-import { resolveLiveProject } from "@/lib/live/resolve-project";
+import {
+  commitLiveProject,
+  resolveLiveProject,
+} from "@/lib/live/resolve-project";
 import {
   ensureSqlSotHydrated,
   flushPersistence,
@@ -289,9 +292,18 @@ export async function createProjectAction(formData: FormData) {
   // /projects is the home list (Portfolio merged here).
   revalidatePath("/");
   revalidatePath("/projects");
-  await flushPersistence(null);
+  revalidatePath(`/projects/${project.id}`);
+  revalidatePath(`/projects/${project.id}/dashboard`);
+  // Hard-nav to /projects/{id}/dashboard must see SQL on every worker.
+  if (!(await commitLiveProject(project.id))) {
+    return {
+      ok: false as const,
+      error:
+        "Project was saved but peers are still catching up. Open Projects and click it — do not create it again.",
+    };
+  }
 
-  return { ok: true as const, project };
+  return { ok: true as const, project: getProject(project.id) ?? project };
 }
 
 export async function addMemberAction(formData: FormData) {

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { computeCpm } from "@/lib/schedule/cpm";
 import {
+  findDependencyCycles,
   formatLink,
   isBlocked,
   planSuccessorShifts,
@@ -55,6 +56,22 @@ describe("wouldCreateCycle", () => {
   });
   it("allows non-looping links", () => {
     expect(wouldCreateCycle([a, b, c], "c", "a")).toBe(false);
+  });
+});
+
+describe("findDependencyCycles", () => {
+  it("returns empty when the graph is a DAG", () => {
+    const a = task("a");
+    const b = task("b", { dependencies: [dep("a")] });
+    expect(findDependencyCycles([a, b])).toEqual([]);
+  });
+
+  it("finds a mutual loop", () => {
+    const a = task("a", { dependencies: [dep("b")] });
+    const b = task("b", { dependencies: [dep("a")] });
+    const cycles = findDependencyCycles([a, b]);
+    expect(cycles).toHaveLength(1);
+    expect(new Set(cycles[0])).toEqual(new Set(["a", "b"]));
   });
 });
 

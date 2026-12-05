@@ -30,7 +30,14 @@ const initialState: ChangePasswordFormState = {
 
 const minLen = DEFAULT_AUTH_POLICY.password_min_length;
 
-function ChangePasswordDialogForm({ onSuccess }: { onSuccess: () => void }) {
+export function ChangePasswordDialogForm({
+  onSuccess,
+  inPage = false,
+}: {
+  onSuccess: () => void;
+  /** Standalone page (forced change): no dialog footer / cancel button. */
+  inPage?: boolean;
+}) {
   const formRef = useRef<HTMLFormElement>(null);
   const formId = useId();
   const [state, action, pending] = useActionState(
@@ -116,15 +123,24 @@ function ChangePasswordDialogForm({ onSuccess }: { onSuccess: () => void }) {
         ) : null}
       </div>
 
-      <DialogFooter className="-mx-4 -mb-4 mt-1">
-        <DialogClose render={<Button type="button" variant="outline" />}>
-          Cancel
-        </DialogClose>
-        <Button type="submit" form={formId} disabled={pending}>
-          <KeyRound />
-          {pending ? "Saving…" : "Save new password"}
-        </Button>
-      </DialogFooter>
+      {inPage ? (
+        <div className="flex justify-end">
+          <Button type="submit" form={formId} disabled={pending}>
+            <KeyRound />
+            {pending ? "Saving…" : "Save new password"}
+          </Button>
+        </div>
+      ) : (
+        <DialogFooter className="-mx-4 -mb-4 mt-1">
+          <DialogClose render={<Button type="button" variant="outline" />}>
+            Cancel
+          </DialogClose>
+          <Button type="submit" form={formId} disabled={pending}>
+            <KeyRound />
+            {pending ? "Saving…" : "Save new password"}
+          </Button>
+        </DialogFooter>
+      )}
     </form>
   );
 }
@@ -138,11 +154,11 @@ export function ChangePasswordDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-4 rounded-none p-4 sm:max-w-md" showCloseButton>
+      <DialogContent className="gap-4 rounded-md p-4 sm:max-w-md" showCloseButton>
         <DialogHeader>
           <DialogTitle>Change password</DialogTitle>
           <DialogDescription>
-            Update the password used to sign in to PM-TU.
+            Update the password used to sign in to EdgeProjects.
           </DialogDescription>
         </DialogHeader>
         {open ? (

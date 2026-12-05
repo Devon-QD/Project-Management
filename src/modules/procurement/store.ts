@@ -724,7 +724,7 @@ export function renderPoPdfHtml(po: PurchaseOrder) {
   return `<!DOCTYPE html><html><head><title>${po.number}</title>
   <style>body{font-family:Georgia,serif;padding:32px}table{width:100%;border-collapse:collapse}
   th,td{border:1px solid #ccc;padding:8px;text-align:left}</style></head><body>
-  <h1>PM-TU · ${po.number}</h1>
+  <h1>EdgeProjects · ${po.number}</h1>
   <p>Supplier: ${supplier?.name ?? companyDisplayName(po.supplier_id) ?? po.supplier_id}<br/>
   Currency: ${po.currency} @ FX ${po.fx_rate}<br/>
   Expected: ${po.expected_delivery ?? "—"}</p>

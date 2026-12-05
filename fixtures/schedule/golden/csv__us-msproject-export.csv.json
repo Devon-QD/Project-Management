@@ -1,0 +1,73 @@
+{
+  "format": "csv",
+  "taskCount": 7,
+  "linkCount": 7,
+  "calendars": 0,
+  "resources": [],
+  "tasks": [
+    {
+      "name": "Site establishment",
+      "outline": 1,
+      "start": "2026-03-02",
+      "finish": "2026-03-06",
+      "percent": 100
+    },
+    {
+      "name": "Excavation",
+      "outline": 1,
+      "start": "2026-03-09",
+      "finish": "2026-03-18",
+      "percent": 60,
+      "preds": [
+        "Site establishment FS"
+      ]
+    },
+    {
+      "name": "Blinding",
+      "outline": 1,
+      "start": "2026-03-19",
+      "finish": "2026-03-20",
+      "preds": [
+        "Excavation FS+1"
+      ]
+    },
+    {
+      "name": "Rebar fixing",
+      "outline": 1,
+      "start": "2026-03-19",
+      "finish": "2026-03-25",
+      "preds": [
+        "Excavation SS+4"
+      ]
+    },
+    {
+      "name": "Pour footings",
+      "outline": 1,
+      "start": "2026-03-30",
+      "finish": "2026-04-01",
+      "preds": [
+        "Blinding FS",
+        "Rebar fixing FS+2"
+      ]
+    },
+    {
+      "name": "Cure",
+      "outline": 1,
+      "start": "2026-04-02",
+      "finish": "2026-04-08",
+      "preds": [
+        "Pour footings FS+1"
+      ]
+    },
+    {
+      "name": "Foundations complete",
+      "outline": 1,
+      "start": "2026-04-08",
+      "finish": "2026-04-08",
+      "milestone": true,
+      "preds": [
+        "Cure FS"
+      ]
+    }
+  ]
+}

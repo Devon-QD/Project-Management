@@ -7,8 +7,13 @@ import { PageShell } from "@/components/page-shell";
 import { ensureDemoSeed } from "@/lib/demo/seed";
 import { canWriteProject } from "@/lib/permissions/project-acl";
 import { roleHasPermission } from "@/lib/permissions/matrix";
+import {
+  canManageProcurementPhase,
+  sessionRoleNames,
+} from "@/lib/permissions/session-roles";
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { requireSession } from "@/modules/auth/actions";
+import { hasPermission } from "@/lib/permissions/check";
 import {
   getProjectProcurementMetaAction,
   listProjectPackagesAction,
@@ -40,12 +45,18 @@ export default async function ProjectProcurementPage({ params }: Props) {
   const project = await requireProjectOrNotFound(id);
   if (!procurementEnabled(project)) notFound();
 
-  const canWrite =
+  const canCreate =
     canWriteProject(session, id) &&
-    roleHasPermission(session.role_name, "procurement.create");
+    hasPermission(session, "procurement.create", { projectId: id });
+  /** Phase/step state: Admin or Procurement Officer (incl. dual-role). */
+  const canEdit =
+    canWriteProject(session, id) && canManageProcurementPhase(session);
   const canArchive =
     canWriteProject(session, id) &&
-    roleHasPermission(session.role_name, "projects.edit");
+    (roleHasPermission(session.role_name, "projects.edit") ||
+      sessionRoleNames(session).some((r) =>
+        roleHasPermission(r, "projects.edit")
+      ));
   const hubArchived = Boolean(project.procurement_hub_archived_at);
   const openCloseOutPos =
     project.status === "completed"
@@ -98,8 +109,8 @@ export default async function ProjectProcurementPage({ params }: Props) {
         initialPackages={packages}
         meta={meta ?? { tasks: [], costCodes: [] }}
         today={todayInTrinidad()}
-        canCreate={canWrite}
-        canEdit={canWrite}
+        canCreate={canCreate}
+        canEdit={canEdit}
         procurementOnSchedule={procurementOnSchedule(project)}
       />
     </PageShell>

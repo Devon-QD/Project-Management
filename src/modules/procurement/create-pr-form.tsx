@@ -115,7 +115,7 @@ export function AddPRDialog({
       }}
     >
       <DialogContent
-        className="gap-4 rounded-none p-4 sm:max-w-lg"
+        className="gap-4 rounded-md p-4 sm:max-w-lg"
         showCloseButton
         data-testid="add-pr-dialog"
       >
@@ -148,7 +148,7 @@ export function AddPRDialog({
               value={projectId}
               onChange={(e) => setProjectId(e.target.value)}
               disabled={pending}
-              className="rounded-none"
+              className="rounded-md"
             >
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -167,7 +167,7 @@ export function AddPRDialog({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               disabled={pending}
-              className="rounded-none"
+              className="rounded-md"
               data-testid="pr-title"
             />
           </div>
@@ -180,7 +180,7 @@ export function AddPRDialog({
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               disabled={pending}
-              className="rounded-none"
+              className="rounded-md"
               data-testid="pr-description"
             />
           </div>
@@ -196,7 +196,7 @@ export function AddPRDialog({
                 value={qty}
                 onChange={(e) => setQty(e.target.value)}
                 disabled={pending}
-                className="rounded-none"
+                className="rounded-md"
                 aria-label="Quantity"
               />
             </div>
@@ -208,7 +208,7 @@ export function AddPRDialog({
                 value={unit}
                 onChange={(e) => setUnit(e.target.value)}
                 disabled={pending}
-                className="rounded-none"
+                className="rounded-md"
                 aria-label="Unit"
               />
             </div>
@@ -223,7 +223,7 @@ export function AddPRDialog({
                 value={estPrice}
                 onChange={(e) => setEstPrice(e.target.value)}
                 disabled={pending}
-                className="rounded-none"
+                className="rounded-md"
                 aria-label="Estimated unit price TT$"
               />
             </div>
@@ -237,7 +237,7 @@ export function AddPRDialog({
               value={costCodeId}
               onChange={(e) => setCostCodeId(e.target.value)}
               disabled={pending}
-              className="rounded-none"
+              className="rounded-md"
               aria-label="Cost code"
               data-testid="pr-cost-code"
             >
@@ -252,7 +252,7 @@ export function AddPRDialog({
             </Select>
           </div>
         </form>
-        <DialogFooter className="rounded-none">
+        <DialogFooter className="rounded-md">
           <Button
             type="button"
             variant="outline"

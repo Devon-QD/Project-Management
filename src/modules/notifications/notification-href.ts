@@ -38,6 +38,28 @@ export function existingTaskDeepLink(href: string | null | undefined) {
   return null;
 }
 
+/** Digest / filter links that list attention work but do not open one task. */
+export function isAttentionQueueHref(href: string | null | undefined) {
+  if (!href) return false;
+  try {
+    const u = asUrl(href);
+    return (
+      u.searchParams.get("due") === "attention" && !u.searchParams.get("task")
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Tasks drawer deep link for a concrete task entity. */
+export function taskEntityDeepLink(
+  projectId: string,
+  taskId: string,
+  highlight?: string | null
+) {
+  return taskDrawerHref(projectId, taskId, highlight);
+}
+
 function isProjectOverview(href: string, projectId: string) {
   try {
     const u = asUrl(href);
@@ -83,6 +105,26 @@ function mentionCreatedHref(n: NotificationHrefInput): string | null {
   return n.href ?? (projectId ? `/projects/${projectId}/tasks` : null);
 }
 
+function taskEntityHref(n: NotificationHrefInput): string | null {
+  const kept = existingTaskDeepLink(n.href);
+  if (kept) return kept;
+
+  const projectId = n.project_id;
+  if (!projectId) return n.href ?? null;
+
+  if (n.entity_type === "task" && n.entity_id) {
+    return taskDrawerHref(projectId, n.entity_id);
+  }
+  if (n.entity_type === "task_comment" && n.parent_id) {
+    return taskDrawerHref(
+      projectId,
+      n.parent_id,
+      n.entity_id ? `comment-${n.entity_id}` : null
+    );
+  }
+  return n.href ?? null;
+}
+
 export function resolveNotificationHref(
   n: NotificationHrefInput
 ): string | null {
@@ -92,7 +134,10 @@ export function resolveNotificationHref(
       return n.project_id ? projectOverviewHref(n.project_id) : n.href ?? null;
     case "mention.created":
       return mentionCreatedHref(n);
+    case "task.overdue_digest":
+    case "task.updated":
+      return taskEntityHref(n);
     default:
-      return n.href ?? null;
+      return taskEntityHref(n);
   }
 }

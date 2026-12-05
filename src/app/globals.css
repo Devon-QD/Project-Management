@@ -3,13 +3,16 @@
 @import "shadcn/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
+/* motion-safe: / motion-reduce: follow the in-app Animations setting. */
+@custom-variant motion-safe (&:where(html:not([data-motion="reduce"]) *));
+@custom-variant motion-reduce (&:where(html[data-motion="reduce"] *));
 
 /* SPEC §6 design tokens */
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: var(--font-sans);
-  --font-heading: var(--font-heading);
+  --font-heading: var(--font-sans);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -40,6 +43,17 @@
   --color-card-foreground: var(--card-foreground);
   --color-card: var(--card);
   --color-canvas: var(--canvas);
+  /* Soft themes (1.9.0): bg-surface / bg-elevated / bg-field, text tokens, status */
+  --color-surface: var(--bg-surface);
+  --color-elevated: var(--bg-elevated);
+  --color-field: var(--bg-input);
+  --color-border-subtle: var(--border-subtle);
+  --color-text-primary: var(--text-primary);
+  --color-text-secondary: var(--text-secondary);
+  --color-accent-tint: var(--accent-tint);
+  --color-status-on-track: var(--status-on-track);
+  --color-status-blocked: var(--status-blocked);
+  --color-status-presence: var(--status-presence);
   --color-info: var(--info);
   --color-status-not-started: var(--status-not-started);
   --color-status-in-progress: var(--status-in-progress);
@@ -55,7 +69,8 @@
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
+  /* 1.2 keeps dialogs and the sidebar dock at 12px with --radius 0.625rem. */
+  --radius-xl: calc(var(--radius) * 1.2);
   --radius-2xl: calc(var(--radius) * 1.8);
   --text-xs: 0.75rem;
   --text-sm: 0.875rem;
@@ -77,36 +92,58 @@
 }
 
 :root {
+  /* Soft Light (1.9.0) — semantic tokens. The shadcn-style tokens below point
+   * at these, so every screen picks up the soft look without renaming. They
+   * apply under every organisation theme; only --primary follows the theme. */
+  --bg-canvas: #f6f7f9;
+  /* Cards inside panels, wells, inputs */
+  --bg-surface: #eef0f4;
+  /* Panels, drawers, popovers */
+  --bg-elevated: #ffffff;
+  --bg-input: #eef0f4;
+  --border-subtle: rgba(15, 23, 42, 0.08);
+  --text-primary: #111827;
+  --text-secondary: #4b5563;
+  --accent-tint: rgba(217, 119, 6, 0.09);
+  --shadow-elevated: 0 4px 20px rgba(15, 23, 42, 0.05);
+  --status-on-track: #0284c7;
+  --status-at-risk: #d97706;
+  --status-blocked: #e11d48;
+  --status-presence: #059669;
+
   /* Brand — professional teal-green accent (not neon) · Concrete canvas · Caution Yellow */
-  --background: #f3f4f6;
-  --foreground: #1b2635;
-  --card: #ffffff;
-  --card-foreground: #1b2635;
-  --popover: #ffffff;
-  --popover-foreground: #1b2635;
+  --background: var(--bg-canvas);
+  --foreground: var(--text-primary);
+  --card: var(--bg-elevated);
+  --card-foreground: var(--text-primary);
+  --popover: var(--bg-elevated);
+  --popover-foreground: var(--text-primary);
   --primary: #0f766e;
   --brand: #0d9488;
   --primary-foreground: #ffffff;
   --secondary: #1b2635;
   --secondary-foreground: #ffffff;
-  --muted: #e5e7eb;
-  --muted-foreground: #475569;
+  --muted: var(--bg-surface);
+  --muted-foreground: var(--text-secondary);
   --accent: #ffc21a;
   --accent-foreground: #1b2635;
   /* Text on white ≥4.5:1 (WCAG AA). Was #dc2626 (~4.42:1 on KPI tiles). */
   --destructive: #b91c1c;
-  --border: #d1d5db;
-  --input: #d1d5db;
+  --border: var(--border-subtle);
+  /* Form-control outline: a step stronger than dividers so fields stay findable. */
+  --input: color-mix(in srgb, var(--text-primary) 16%, var(--bg-elevated));
   --ring: #0f766e;
-  --canvas: #f3f4f6;
+  --canvas: var(--bg-canvas);
   --info: #2563eb;
   --chart-1: #0d9488;
   --chart-2: #2563eb;
   --chart-3: #16a34a;
   --chart-4: #ffc21a;
   --chart-5: #7c3aed;
+  /* 10px cards and popovers (rounded-lg), 8px controls (rounded-md),
+   * 12px dialogs (rounded-xl). */
   --radius: 0.625rem;
-  /* Frosted green glass sidebar (brand #0f766e, deepened for white-text AA);
+  /* Frosted green glass sidebar (brand var(--primary), deepened for white-text AA);
    * solid fallback here, translucency + gradient via .pm-sidebar */
   --sidebar: #0d6861;
   --sidebar-foreground: #ffffff;
@@ -122,75 +159,102 @@
   --status-in-progress: #2563eb;
   --status-under-review: #7c3aed;
   --status-on-hold: #f59e0b;
-  --status-at-risk: #f26b1d;
+  /* --status-at-risk is the semantic amber above (was #f26b1d, unused). */
   --status-delayed: #dc2626;
   --status-complete: #16a34a;
   --status-cancelled: #475569;
 
-  /* Health RAG (§6.3) */
-  /* Text on white and striped rows (#eaebef) ≥4.5:1 (WCAG AA). */
-  --health-on-track: #166534;
-  --health-at-risk: #9a3412;
-  --health-delayed: #b91c1c;
+  /* Health RAG (§6.3) — the status tokens, mixed toward ink in light mode so
+   * text (and pills tinted up to 15%) stays ≥4.5:1 on white, canvas and
+   * surface. Checked by src/lib/theme/soft-palette.test.ts. */
+  --health-on-track: color-mix(in srgb, var(--status-on-track) 68%, var(--text-primary));
+  --health-at-risk: color-mix(in srgb, var(--status-at-risk) 58%, var(--text-primary));
+  --health-delayed: color-mix(in srgb, var(--status-blocked) 76%, var(--text-primary));
+
+  /* Gantt "breathing" glow colour (gantt.module.css keyframes unchanged). */
+  --gantt-glow: var(--brand);
+  --gantt-glow-risk: var(--status-at-risk);
 
   /* Motion (§6.6) — 150–200ms ease-out for hover / drawer / menu */
   --motion-duration: 180ms;
   --motion-ease: ease-out;
 
-  /* Soft grey elevation — no colored glow (zinc/neutral) */
-  --elevation-float:
-    0 1px 2px rgba(24, 24, 27, 0.06), 0 8px 24px rgba(24, 24, 27, 0.08);
+  /* Soft slate elevation — no colored glow */
+  --elevation-float: 0 1px 2px rgba(15, 23, 42, 0.04), var(--shadow-elevated);
   --elevation-float-hover:
-    0 2px 4px rgba(24, 24, 27, 0.1), 0 14px 32px rgba(24, 24, 27, 0.14);
+    0 2px 4px rgba(15, 23, 42, 0.06), 0 12px 28px -8px rgba(15, 23, 42, 0.14);
   /* Buttons — same deeper float as sidebar v1.0.43+ (downward, not rail-right) */
+  /* Buttons sit almost flat: a hairline lift, no coloured glow. */
   --elevation-btn-float:
-    inset 1px 1px 0 rgba(255, 255, 255, 0.16),
-    0 8px 22px -4px color-mix(in srgb, var(--org-sidebar-glow, #0f766e) 42%, transparent),
-    0 12px 42px -8px rgba(24, 24, 27, 0.3),
-    0 28px 52px -10px rgba(24, 24, 27, 0.32);
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 1px 2px rgba(24, 24, 27, 0.1),
+    0 2px 6px -2px rgba(24, 24, 27, 0.12);
 }
 
 .dark {
-  /* Neutral zinc surfaces — no steel-navy / blue cast; primary stays green */
-  --background: #09090b;
-  --foreground: #fafafa;
-  --card: #18181b;
-  --card-foreground: #fafafa;
-  --popover: #18181b;
-  --popover-foreground: #fafafa;
+  /* Soft Dark (1.9.0) — semantic tokens; see :root. */
+  --bg-canvas: #12141a;
+  --bg-surface: #212530;
+  --bg-elevated: #191c24;
+  --bg-input: #212530;
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --text-primary: #f3f4f6;
+  --text-secondary: #9ca3af;
+  --accent-tint: rgba(245, 158, 11, 0.12);
+  --shadow-elevated: 0 4px 24px rgba(0, 0, 0, 0.32);
+  --status-on-track: #38bdf8;
+  --status-at-risk: #fbbf24;
+  --status-blocked: #fb7185;
+  --status-presence: #34d399;
+
+  /* Health reads straight off the status tokens on the dark canvas. */
+  --health-on-track: var(--status-on-track);
+  --health-at-risk: var(--status-at-risk);
+  --health-delayed: var(--status-blocked);
+
+  /* A lighter glow so the breathing reads on the dark canvas. */
+  --gantt-glow: color-mix(in srgb, var(--brand) 72%, #ffffff);
+  --gantt-glow-risk: var(--status-at-risk);
+
+  /* Neutral surfaces; primary follows the organisation theme */
+  --background: var(--bg-canvas);
+  --foreground: var(--text-primary);
+  --card: var(--bg-elevated);
+  --card-foreground: var(--text-primary);
+  --popover: var(--bg-elevated);
+  --popover-foreground: var(--text-primary);
   --primary: #0f766e;
   --brand: #14b8a6;
   --primary-foreground: #ffffff;
-  --secondary: #27272a;
-  --secondary-foreground: #fafafa;
-  --muted: #27272a;
-  --muted-foreground: #a1a1aa;
+  --secondary: var(--bg-surface);
+  --secondary-foreground: var(--text-primary);
+  --muted: var(--bg-surface);
+  --muted-foreground: var(--text-secondary);
   --accent: #ffc21a;
   --accent-foreground: #18181b;
   --destructive: #dc2626;
-  --border: #3f3f46;
-  --input: #3f3f46;
+  --border: var(--border-subtle);
+  --input: color-mix(in srgb, var(--text-primary) 16%, var(--bg-elevated));
   --ring: #0f766e;
-  --canvas: #09090b;
+  --canvas: var(--bg-canvas);
   --info: #3b82f6;
   /* Dark sidebar stays neutral grey (no green / orange cast) */
-  --sidebar: #18181b;
-  --sidebar-foreground: #fafafa;
+  --sidebar: var(--bg-elevated);
+  --sidebar-foreground: var(--text-primary);
   --sidebar-primary: #71717a;
-  --sidebar-primary-foreground: #fafafa;
-  --sidebar-accent: #27272a;
-  --sidebar-accent-foreground: #fafafa;
-  --sidebar-border: #3f3f46;
+  --sidebar-primary-foreground: var(--text-primary);
+  --sidebar-accent: var(--bg-surface);
+  --sidebar-accent-foreground: var(--text-primary);
+  --sidebar-border: rgba(255, 255, 255, 0.09);
   --sidebar-ring: #71717a;
 
-  --elevation-float:
-    0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 28px rgba(0, 0, 0, 0.45);
+  --elevation-float: 0 1px 2px rgba(0, 0, 0, 0.3), var(--shadow-elevated);
   --elevation-float-hover:
     0 2px 6px rgba(0, 0, 0, 0.4), 0 16px 36px rgba(0, 0, 0, 0.55);
   --elevation-btn-float:
-    inset 1px 1px 0 rgba(255, 255, 255, 0.08),
-    0 8px 24px -4px rgba(0, 0, 0, 0.38),
-    0 12px 46px -8px rgba(0, 0, 0, 0.58);
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 1px 2px rgba(0, 0, 0, 0.4),
+    0 4px 10px -4px rgba(0, 0, 0, 0.45);
 }
 
 @layer components {
@@ -231,28 +295,34 @@
     font-feature-settings: "tnum" 1;
   }
 
+  /* One family (Inter) for headings and text; headings tighten slightly. */
   h1,
   h2,
   h3,
   h4 {
-    font-family: var(--font-heading), ui-sans-serif, system-ui, sans-serif;
+    font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+    letter-spacing: -0.015em;
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    *,
-    *::before,
-    *::after {
-      animation-duration: 0.01ms !important;
-      animation-iteration-count: 1 !important;
-      transition-duration: 0.01ms !important;
-      scroll-behavior: auto !important;
-    }
+  /* Reduced motion. data-motion is set before paint from the in-app
+   * Animations setting (profile menu), defaulting to the device setting, so
+   * key reduced-motion rules off html[data-motion="reduce"], not the media
+   * query (src/lib/layout/motion-pref.ts). */
+  html[data-motion="reduce"],
+  html[data-motion="reduce"] *,
+  html[data-motion="reduce"] *::before,
+  html[data-motion="reduce"] *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
 @layer utilities {
   .font-heading {
-    font-family: var(--font-heading), ui-sans-serif, system-ui, sans-serif;
+    font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+    letter-spacing: -0.015em;
   }
 
   .tabular-nums {
@@ -287,9 +357,9 @@
 
 /* @mentions — chips keep the surrounding font metrics so the editor backdrop lines up */
 .mention-chip {
-  color: #0f766e;
-  background-color: color-mix(in srgb, #0f766e 12%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, #0f766e 28%, transparent);
+  color: var(--primary);
+  background-color: color-mix(in srgb, var(--primary) 12%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 28%, transparent);
   border-radius: 2px;
 }
 .dark .mention-chip {
@@ -298,9 +368,10 @@
   box-shadow: 0 0 0 1px color-mix(in srgb, #14b8a6 35%, transparent);
 }
 .mention-chip[data-self] {
-  color: #ffffff;
-  background-color: #0f766e;
-  box-shadow: 0 0 0 1px #0f766e;
+  /* Follows the theme's button text (near-black on Amber's dark fill). */
+  color: var(--primary-foreground, #ffffff);
+  background-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
 }
 .mention-chip[data-inactive] {
   opacity: 0.65;
@@ -310,8 +381,8 @@
 @keyframes mention-highlight-fade {
   0%,
   60% {
-    background-color: color-mix(in srgb, #0f766e 14%, transparent);
-    outline-color: #0f766e;
+    background-color: color-mix(in srgb, var(--primary) 14%, transparent);
+    outline-color: var(--primary);
   }
   100% {
     background-color: transparent;
@@ -319,7 +390,7 @@
   }
 }
 .mention-highlight {
-  outline: 2px solid #0f766e;
+  outline: 2px solid var(--primary);
   outline-offset: 2px;
   animation: mention-highlight-fade 5s ease-out forwards;
   scroll-margin: 96px;
@@ -329,10 +400,6 @@
   cursor: pointer;
 }
 
-/* Square native buttons. Float/frost is `.pm-btn` in button.css — not sidebar. */
-button:not(.pm-sidebar-collapse) {
-  border-radius: 0;
-}
 
 @keyframes procurement-step-saved-flash {
   0%,
@@ -365,14 +432,333 @@ button:not(.pm-sidebar-collapse) {
   animation: procurement-step-saved-flash 4s ease-out forwards;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .mention-highlight {
-    animation-duration: 0.01s;
-    animation-delay: 4s;
+/* Overdue progress fill — soft breathe (barely noticeable opacity pulse) */
+@keyframes progress-fill-breathe {
+  0%,
+  100% {
+    opacity: 0.78;
   }
-  .procurement-step-saved,
-  .procurement-phase-complete-flash {
-    animation-duration: 0.01s;
-    animation-delay: 4s;
+  50% {
+    opacity: 1;
   }
+}
+.progress-fill-breathe {
+  animation: progress-fill-breathe 3.6s ease-in-out infinite;
+  will-change: opacity;
+}
+
+/* Soft page change: whatever mounts directly in a page slot (the app shell's
+ * main area, the project workspace) fades in: a new page, or a page replacing
+ * its loading skeleton. Opacity only, so fixed-position children stay put. */
+@keyframes pm-page-enter {
+  from {
+    opacity: 0;
+  }
+}
+
+.pm-page-slot > * {
+  animation: pm-page-enter 260ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+/* Task drawer (1.9.0): slides in from the right when it opens and back out on
+ * Close. No backdrop, so the Gantt stays visible. data-enter="instant" skips
+ * the slide when the drawer only swaps tasks. Off under reduced motion. */
+@keyframes pm-drawer-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes pm-drawer-out {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+html:not([data-motion="reduce"]) .pm-drawer[data-state="open"]:not([data-enter="instant"]) {
+  animation: pm-drawer-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html:not([data-motion="reduce"]) .pm-drawer[data-state="closing"] {
+  animation: pm-drawer-out 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  pointer-events: none;
+}
+
+/* Command drawer (1.11.0): status pulse pills on the 1.9.0 status tokens.
+ * The tint and border come from the token; the text mixes it with the page's
+ * text colour so it stays readable in light, dark and Amber. */
+.pm-pulse,
+.pm-pulse-choice {
+  --pulse: var(--status-on-track);
+}
+.pm-pulse[data-pulse="at_risk"],
+.pm-pulse-choice[data-pulse="at_risk"] {
+  --pulse: var(--status-at-risk);
+}
+.pm-pulse[data-pulse="blocked"],
+.pm-pulse-choice[data-pulse="blocked"] {
+  --pulse: var(--status-blocked);
+}
+.pm-pulse {
+  color: color-mix(in srgb, var(--pulse) 64%, var(--text-primary));
+  background-color: color-mix(in srgb, var(--pulse) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--pulse) 45%, transparent);
+}
+.pm-pulse-dot {
+  background-color: var(--pulse);
+}
+/* Composer choice: the picked pulse fills with its tint. */
+.pm-pulse-choice[aria-checked="true"] {
+  border-color: var(--pulse);
+  background-color: color-mix(in srgb, var(--pulse) 14%, transparent);
+  color: color-mix(in srgb, var(--pulse) 64%, var(--text-primary));
+}
+
+/* Needs my input (1.12.0): input request pills, the "This blocks the task"
+ * switch and the inbox's due pills, on the same 1.9.0 status tokens as the
+ * pulse pills (tint and border from the token, text mixed with the page's
+ * text colour so it reads in light, dark and Amber). */
+.pm-request-pill {
+  --pill: var(--status-at-risk);
+  color: color-mix(in srgb, var(--pill) 64%, var(--text-primary));
+  background-color: color-mix(in srgb, var(--pill) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--pill) 45%, transparent);
+}
+.pm-request-pill[data-tone="blocked"],
+.pm-request-pill[data-tone="overdue"] {
+  --pill: var(--status-blocked);
+}
+.pm-request-pill[data-tone="answered"],
+.pm-request-pill[data-tone="later"] {
+  --pill: var(--status-on-track);
+}
+.pm-request-pill[data-tone="acknowledged"] {
+  --pill: var(--status-presence);
+}
+.pm-request-pill[data-tone="cancelled"],
+.pm-request-pill[data-tone="none"] {
+  --pill: var(--status-cancelled);
+}
+.pm-request-dot {
+  background-color: var(--pill);
+}
+
+.pm-block-switch__track {
+  position: relative;
+  display: inline-block;
+  width: 2rem;
+  height: 1.125rem;
+  border-radius: 999px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+.pm-block-switch__thumb {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 0.875rem;
+  height: 0.875rem;
+  border-radius: 999px;
+  background-color: var(--bg-elevated);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.2);
+}
+.pm-block-switch[aria-checked="true"] .pm-block-switch__track {
+  background-color: var(--status-blocked);
+  border-color: var(--status-blocked);
+}
+.pm-block-switch[aria-checked="true"] .pm-block-switch__thumb {
+  transform: translateX(0.875rem);
+}
+.pm-block-switch:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+html:not([data-motion="reduce"]) .pm-block-switch__track,
+html:not([data-motion="reduce"]) .pm-block-switch__thumb {
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* An open blocking request: a quiet rose edge in the timeline and inbox. */
+.pm-request-row[data-status="open"][data-blocking] {
+  box-shadow: inset 2px 0 0 var(--status-blocked);
+  padding-left: 0.375rem;
+}
+
+/* Inbox items leave with a short fade once answered or acknowledged. */
+@keyframes pm-needs-input-out {
+  to {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+}
+html:not([data-motion="reduce"]) .pm-needs-input-leaving {
+  animation: pm-needs-input-out 200ms ease-in forwards;
+}
+
+/* Sidebar Inbox badge: pops when the count changes. */
+@keyframes pm-badge-pop {
+  0% {
+    transform: scale(0.6);
+  }
+  60% {
+    transform: scale(1.15);
+  }
+}
+html:not([data-motion="reduce"]) .pm-inbox-badge[data-bump] {
+  animation: pm-badge-pop 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* New timeline items, replies, key decisions and a new pulse pill ease in
+ * when they mount (a first load, a filter switch, a new post). Opacity and a
+ * few pixels of travel only. Off under reduced motion. */
+@keyframes pm-activity-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@keyframes pm-pulse-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+html:not([data-motion="reduce"]) .pm-activity-enter {
+  animation: pm-activity-in 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+html:not([data-motion="reduce"]) .pm-pulse-enter {
+  animation: pm-pulse-pop 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+html:not([data-motion="reduce"]) .pm-pulse-choice {
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease;
+}
+
+/* Handover and presence (1.13.0). */
+
+/* Project presence: role avatars with a soft emerald dot. The ring is the
+ * page colour so the dot reads as a cut-out in light, dark and Amber. */
+.pm-presence-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background-color: var(--status-presence);
+  box-shadow: 0 0 0 2px var(--background);
+}
+@keyframes pm-presence-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px) scale(0.9);
+  }
+}
+@keyframes pm-presence-ping {
+  0% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.4);
+  }
+}
+html:not([data-motion="reduce"]) .pm-presence-avatar {
+  animation: pm-presence-in 260ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+/* One soft ping when someone arrives, then still. */
+html:not([data-motion="reduce"]) .pm-presence-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-color: var(--status-presence);
+  animation: pm-presence-ping 1.6s ease-out 2 both;
+}
+
+/* Handover card: the soft accent tint, a hairline border, 10px corners. */
+.pm-handover {
+  background-color: var(--accent-tint);
+  border: 1px solid color-mix(in srgb, var(--status-at-risk) 22%, var(--border-subtle));
+}
+.pm-handover-new-dot {
+  background-color: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 22%, transparent);
+}
+/* Collapse: the body folds by its own height (grid rows 1fr → 0fr). */
+.pm-handover-body {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.pm-handover[data-collapsed="true"] .pm-handover-body {
+  grid-template-rows: 0fr;
+}
+.pm-handover-body > * {
+  min-height: 0;
+  overflow: hidden;
+}
+.pm-handover-chevron {
+  transform: rotate(180deg);
+}
+.pm-handover[data-collapsed="true"] .pm-handover-chevron {
+  transform: rotate(0deg);
+}
+html:not([data-motion="reduce"]) .pm-handover-body {
+  transition: grid-template-rows 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+/* Folded content is hidden for real (not only clipped) once the fold ends. */
+.pm-handover[data-collapsed="true"] .pm-handover-body > * {
+  opacity: 0;
+  visibility: hidden;
+}
+html:not([data-motion="reduce"]) .pm-handover-body > * {
+  transition:
+    opacity 200ms ease,
+    visibility 0s linear 0s;
+}
+html:not([data-motion="reduce"]) .pm-handover[data-collapsed="true"] .pm-handover-body > * {
+  transition:
+    opacity 200ms ease,
+    visibility 0s linear 240ms;
+}
+html:not([data-motion="reduce"]) .pm-handover-chevron {
+  transition: transform 200ms ease;
+}
+@keyframes pm-handover-dot {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 22%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 10%, transparent);
+  }
+}
+html:not([data-motion="reduce"]) .pm-handover-new-dot {
+  animation: pm-handover-dot 2.4s ease-in-out 3;
+}
+
+html[data-motion="reduce"] .mention-highlight {
+  animation-duration: 0.01s;
+  animation-delay: 4s;
+}
+
+html[data-motion="reduce"] .procurement-step-saved,
+html[data-motion="reduce"] .procurement-phase-complete-flash {
+  animation-duration: 0.01s;
+  animation-delay: 4s;
+}
+
+html[data-motion="reduce"] .progress-fill-breathe {
+  animation: none;
+  opacity: 1;
 }

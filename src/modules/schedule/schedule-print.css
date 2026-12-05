@@ -1,0 +1,244 @@
+/*
+ * Printed Gantt (/projects/[id]/schedule/print). One stylesheet for the
+ * on-screen preview and the paper / PDF, like reports/report.css: every
+ * sheet is drawn at its real size in mm, the screen only shrinks the
+ * preview, and print always uses the light, high-contrast palette.
+ * The sheet size comes from an @page rule the page writes for the chosen
+ * paper (A3 / A1 / Letter, landscape).
+ */
+
+.sp-root {
+  --sp-ink: #111827;
+  --sp-muted: #4b5563;
+  --sp-line: #9ca3af;
+  --sp-soft: #e5e7eb;
+  --sp-accent: #0f766e;
+  --sp-critical: #dc2626;
+  min-height: 100dvh;
+  background: #d1d5db;
+  color-scheme: light;
+}
+
+.sp-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 16px;
+  background: var(--background);
+  color: var(--foreground);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.sp-toolbar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.sp-toolbar select,
+.sp-toolbar input[type="text"],
+.sp-toolbar input[type="date"] {
+  height: 30px;
+  border: 1px solid var(--input);
+  border-radius: 2px;
+  background: var(--background);
+  color: var(--foreground);
+  padding: 0 6px;
+  font-size: 13px;
+}
+.sp-toolbar .sp-count {
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.sp-pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+  padding: 24px 16px 48px;
+}
+
+.sp-page {
+  box-sizing: border-box;
+  position: relative;
+  overflow: hidden;
+  background: #ffffff;
+  color: var(--sp-ink);
+  font-family: Arial, Helvetica, sans-serif;
+  line-height: 1.15;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.18);
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+.sp-frame {
+  display: grid;
+  height: 100%;
+  border: 0.35mm solid var(--sp-ink);
+}
+.sp-band {
+  display: flex;
+  min-height: 0;
+}
+.sp-table {
+  flex: none;
+  overflow: hidden;
+  border-right: 0.3mm solid var(--sp-ink);
+}
+.sp-grid {
+  display: grid;
+  align-items: center;
+}
+.sp-grid > * {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding: 0 0.8mm;
+}
+.sp-head {
+  border-bottom: 0.3mm solid var(--sp-ink);
+  background: #f3f4f6;
+}
+.sp-head .sp-grid {
+  height: 100%;
+  align-items: end;
+  padding-bottom: 0.8mm;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: var(--sp-muted);
+}
+.sp-row {
+  border-bottom: 0.1mm solid var(--sp-soft);
+}
+.sp-row--summary {
+  font-weight: 700;
+}
+.sp-row--crit .sp-name::after {
+  content: " ★";
+  color: var(--sp-critical);
+}
+.sp-wbs {
+  color: var(--sp-muted);
+  margin-right: 1mm;
+  font-variant-numeric: tabular-nums;
+}
+.sp-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.sp-chart,
+.sp-scale {
+  display: block;
+  flex: none;
+}
+
+.sp-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 4mm;
+  padding: 0 2mm;
+  border-top: 0.3mm solid var(--sp-ink);
+  color: var(--sp-muted);
+  overflow: hidden;
+}
+.sp-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.2mm;
+  white-space: nowrap;
+}
+
+/* Construction-style title block: ruled cells, small caps labels. */
+.sp-title {
+  display: grid;
+  border-top: 0.5mm solid var(--sp-ink);
+}
+.sp-title > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  padding: 1.2mm 2mm;
+  border-left: 0.3mm solid var(--sp-ink);
+  overflow: hidden;
+}
+.sp-title > div:first-child {
+  border-left: 0;
+}
+.sp-tb-label {
+  font-size: 0.78em;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--sp-muted);
+}
+.sp-tb-value {
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sp-tb-company .sp-tb-value {
+  font-size: 1.7em;
+  color: var(--sp-accent);
+  white-space: normal;
+}
+.sp-tb-sub {
+  color: var(--sp-muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sp-tb-page .sp-tb-value {
+  font-size: 1.5em;
+  font-variant-numeric: tabular-nums;
+}
+.sp-empty {
+  padding: 4mm;
+  color: var(--sp-muted);
+  font-style: italic;
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  .sp-root {
+    min-height: 0;
+    background: #ffffff;
+  }
+  .sp-toolbar,
+  [data-sonner-toaster] {
+    display: none !important;
+  }
+  .sp-pages {
+    display: block;
+    padding: 0;
+    gap: 0;
+    zoom: 1 !important;
+  }
+  .sp-page {
+    box-shadow: none;
+    margin: 0;
+    break-after: page;
+    page-break-after: always;
+    break-inside: avoid;
+  }
+  .sp-page:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+  /* Print / PDF: no motion, final state only. */
+  .sp-root * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -25,7 +25,9 @@ export async function markNotificationReadAction(id: string) {
   const session = await requireSession();
   if (markRead(id, session.sub)) {
     markMentionsReadByNotification(session.sub, id);
-    await flushPersistence(null);
+    // Do not await flushPersistence here — it can queue behind live sync and
+    // block openNotification → navigate. requireSession already schedules an
+    // after() flush via trackRequestForPersistence once this action returns.
   }
   return { ok: true as const, unread: unreadCount(session.sub) };
 }

@@ -1,0 +1,10 @@
+WBS,Activity,Start,Finish,Predecessors,Progress
+1,Substructure,02/03/2026,08/04/2026,,
+1.1,Site clearance,02/03/2026,06/03/2026,,100
+1.2,Excavate foundations,09/03/2026,18/03/2026,1.1,60
+1.3,Pour blinding,19/03/2026,20/03/2026,1.2FS+1,0
+1.4,Fix reinforcement,19/03/2026,25/03/2026,1.2SS+3,0
+1.5,Pour footings,30/03/2026,01/04/2026,1.3;1.4FS+2,0
+2,Superstructure,13/04/2026,29/05/2026,,
+2.1,Columns ground floor,13/04/2026,24/04/2026,1.5FS+1w,0
+2.2,Slab ground floor,27/04/2026,08/05/2026,2.1,0

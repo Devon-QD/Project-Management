@@ -16,6 +16,7 @@ import { ReportDocument } from "@/modules/reports/report-document";
 import { ReportSchedulePanel } from "@/modules/reports/report-schedule-panel";
 import { ReportTextEditor } from "@/modules/reports/report-text-editor";
 import { ReportRunPending } from "@/modules/reports/report-run-pending";
+import { resolveLiveReportRun } from "@/modules/reports/resolve-run";
 import { ReportGenerateForm, ReportRunActions } from "@/modules/reports/report-toolbar";
 import { projectTeamEmails } from "@/modules/reports/runner";
 import { listRuns, listSchedules } from "@/modules/reports/store";
@@ -37,8 +38,17 @@ export default async function ProjectReportsPage({ params, searchParams }: Props
   const { run: runParam } = await searchParams;
   const project = await requireProjectOrNotFound(id);
 
+  // After generate, another cluster worker may still have stale report_runs in
+  // RAM. Force SQL on miss so we do not enter ReportRunPending's refresh loop.
+  const liveRun = runParam ? await resolveLiveReportRun(runParam) : null;
+
   const runs = listRuns(id);
-  const requested = runParam ? runs.find((r) => r.id === runParam) ?? null : null;
+  const requested =
+    liveRun && liveRun.project_id === id
+      ? liveRun
+      : runParam
+        ? runs.find((r) => r.id === runParam && r.project_id === id) ?? null
+        : null;
   const selected = requested ?? (runParam ? null : runs.find((r) => r.data) ?? null);
   const canManage = hasPermission(session, "reports.manage");
   const schedule = listSchedules(id).find(

@@ -4,7 +4,7 @@ import { roleHasPermission } from "@/lib/permissions/matrix";
 import { canViewProject } from "@/lib/permissions/project-acl";
 import { getSession } from "@/modules/auth/actions";
 import { getProject } from "@/modules/projects/store";
-import { getRun } from "@/modules/reports/store";
+import { resolveLiveReportRun } from "@/modules/reports/resolve-run";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,7 +23,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ runId: stri
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
   const { runId } = await ctx.params;
-  const run = getRun(runId);
+  const run = await resolveLiveReportRun(runId);
   const project = run ? getProject(run.project_id) : null;
   if (!run?.data || !project || !canViewProject(session, run.project_id)) {
     return NextResponse.json({ error: "Report not found" }, { status: 404 });

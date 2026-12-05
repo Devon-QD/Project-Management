@@ -80,7 +80,7 @@ export function InboxClient({ initial, initialUnread }: Props) {
           Mark all read
         </Button>
       </div>
-      <ul className="divide-y rounded-md border">
+      <ul className="divide-y rounded-lg border">
         {items.length === 0 ? (
           <li className="text-muted-foreground p-4 text-sm">Inbox empty.</li>
         ) : (

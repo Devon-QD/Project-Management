@@ -191,6 +191,6 @@ describe("assessHealth", () => {
       atRiskCount: 1,
     });
     expect(h.health).toBe("green");
-    expect(h.reasons.join(" ")).toMatch(/at risk from late delivery/);
+    expect(h.reasons.join(" ")).toMatch(/flagged at risk/);
   });
 });

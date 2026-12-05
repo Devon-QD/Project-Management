@@ -253,6 +253,35 @@ export function naMatchingScheduleTasks(input: {
   );
 }
 
+/**
+ * Undo schedule sync from Mark phase complete: Done leaves → Todo / 0%.
+ * Only touches matched leaves that are currently Done (leaves N/A alone).
+ */
+export function reopenMatchingScheduleTasks(input: {
+  pkg: ProcurementPackage;
+  doneStepKeys: string[];
+  includePhaseLevel?: boolean;
+  includePackageLink?: boolean;
+}): { reopened: ScheduleLinkMatch[]; skipped: string[] } {
+  const { applied, skipped } = applyMatches(
+    matchScheduleTasks({
+      ...input,
+      includePackageLink: input.includePackageLink === true,
+    }),
+    input.pkg.project_id,
+    (task) => {
+      if (task.status === "na" || task.status === "cancelled") return "already";
+      if (task.status !== "done" && task.progress < 100) return "already";
+      return {
+        status: "todo" as const,
+        progress: 0,
+        actual_finish: null,
+      };
+    }
+  );
+  return { reopened: applied, skipped };
+}
+
 export function phaseIsComplete(pkg: ProcurementPackage, phaseId: PhaseId) {
   const steps = pkg.steps.filter((s) => s.phase_id === phaseId);
   return (

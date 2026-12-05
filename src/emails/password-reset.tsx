@@ -21,10 +21,10 @@ export function PasswordResetEmail({
   return (
     <Html>
       <Head />
-      <Preview>Reset your PM-TU password</Preview>
+      <Preview>Reset your EdgeProjects password</Preview>
       <Body style={{ fontFamily: "Georgia, serif", background: "#f7f4ef" }}>
         <Container style={{ padding: "32px", maxWidth: "520px" }}>
-          <Heading style={{ color: "#1a3a2a" }}>PM-TU</Heading>
+          <Heading style={{ color: "#1a3a2a" }}>EdgeProjects</Heading>
           <Text>Hi {name},</Text>
           <Text>We received a request to reset your password.</Text>
           <Button

@@ -7,6 +7,7 @@ export const PERMISSION_ACTIONS = [
   "delete",
   "approve",
   "export",
+  "import",
   "manage",
 ] as const;
 

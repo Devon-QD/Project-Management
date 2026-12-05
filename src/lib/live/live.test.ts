@@ -36,6 +36,7 @@ describe("live topics", () => {
     expect(topicFromCollection("budget_lines")).toBe("budget");
     expect(topicFromCollection("daily_logs")).toBe("field");
     expect(topicFromCollection("user_sessions")).toBe("my-work");
+    expect(topicFromCollection("users")).toBe("my-work");
     expect(topicFromCollection("unknown")).toBeNull();
   });
 
@@ -75,6 +76,24 @@ describe("live topics", () => {
     );
     expect(events.map((e) => e.topic).sort()).toEqual(["my-work", "schedule"]);
     expect(events.every((e) => e.projectId === "p1")).toBe(true);
+  });
+
+  it("sends meeting-note saves to the notes pane only (no page refreshes)", () => {
+    expect(topicFromCollection("meeting_notes")).toBe("notes");
+    expect(topicFromCollection("meeting_note_task_links")).toBe("notes");
+    const events = eventsFromOps(
+      [
+        {
+          kind: "upsert",
+          spec: { key: "meeting_notes", entityType: "meeting_note", projectField: "project_id" },
+          id: "n1",
+          row: { org_id: "o1", project_id: "p1" },
+        },
+      ],
+      "actor-1"
+    );
+    expect(events.map((e) => e.topic)).toEqual(["notes"]);
+    expect(events[0]?.projectId).toBe("p1");
   });
 
   it("coalesces a schedule tick to one schedule + one my-work event", () => {

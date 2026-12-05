@@ -79,16 +79,138 @@
   box-shadow: 0 1px 2px color-mix(in srgb, var(--primary) 35%, transparent);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .barPulse {
-    animation: gantt-bar-pulse 2.4s ease-in-out infinite;
-  }
+/* Live pulses play unless the Animations setting (or the device) reduces
+ * motion: see src/lib/layout/motion-pref.ts. */
+:global(html:not([data-motion="reduce"])) .barPulse {
+  animation: gantt-bar-pulse 2.4s ease-in-out infinite;
+}
 
-  .fillPulse {
-    animation: gantt-fill-sheen 2.4s ease-in-out infinite;
-  }
+:global(html:not([data-motion="reduce"])) .fillPulse {
+  animation: gantt-fill-sheen 2.4s ease-in-out infinite;
+}
 
-  .todayPing {
-    animation: gantt-today-ping 2s ease-out infinite;
+:global(html:not([data-motion="reduce"])) .todayPing {
+  animation: gantt-today-ping 2s ease-out infinite;
+}
+
+/* Links (1.10.0): soft rounded connectors drawn by gantt-link-layer.tsx.
+ * Colours come from theme tokens so Soft Light, Soft Dark and every org
+ * theme (Amber included) get matching links. Resting links are faint; the
+ * hovered / selected chain is lit. */
+@keyframes gantt-link-flow {
+  to {
+    stroke-dashoffset: -13;
   }
+}
+
+.links {
+  --link-ink: var(--muted-foreground);
+  --link-crit: var(--health-delayed);
+  /* Warm coral between at-risk amber and blocked rose, like the breathing bars. */
+  --link-glow: color-mix(in srgb, var(--status-blocked) 55%, var(--status-at-risk));
+}
+
+.link {
+  color: var(--link-ink);
+  opacity: 0.35;
+  transition: opacity var(--motion-duration) var(--motion-ease);
+}
+
+/* Interface (cross-project) links: dotted, in the theme colour, and a
+ * little stronger at rest than ordinary links. */
+.linkIface {
+  color: var(--primary);
+  opacity: 0.55;
+}
+
+/* Critical links rest a little stronger than 0.35 so the halo still reads. */
+.linkCrit {
+  color: var(--link-crit);
+  opacity: 0.55;
+}
+
+.linkLit {
+  opacity: 1;
+}
+
+.linkLine,
+.linkGlow,
+.linkFlow,
+.linkHit {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.linkLine {
+  stroke: currentColor;
+  stroke-width: 1.3px;
+}
+
+.linkIface .linkLine {
+  stroke-width: 2px;
+}
+
+.linkLit .linkLine {
+  stroke-width: 2px;
+}
+
+.linkLit.linkIface .linkLine {
+  stroke-width: 2.4px;
+}
+
+.linkHead {
+  fill: currentColor;
+}
+
+/* Critical links: a soft layered halo, no SVG filter (cheap on big charts).
+ * A lit chain gets a faint halo in its own colour, so it stands out from
+ * resting links even where it is not critical. */
+.linkGlow {
+  stroke: currentColor;
+  stroke-width: 6px;
+  stroke-opacity: 0.13;
+}
+
+.linkCrit .linkGlow {
+  stroke: var(--link-glow);
+  stroke-opacity: 0.22;
+}
+
+.linkLit.linkCrit .linkGlow {
+  stroke-width: 7px;
+  stroke-opacity: 0.34;
+}
+
+/* Gentle flow from predecessor to successor along the lit chain. Hidden
+ * when the Animations setting (or the device) reduces motion: the chain is
+ * still lit, it just does not move. */
+.linkFlow {
+  display: none;
+  stroke: color-mix(in srgb, var(--bg-elevated) 82%, currentColor);
+  stroke-width: 2px;
+  stroke-dasharray: 3 10;
+}
+
+:global(html:not([data-motion="reduce"])) .linkFlow {
+  display: inline;
+  animation: gantt-link-flow 1.2s linear infinite;
+}
+
+.linkLabel {
+  fill: currentColor;
+  font-size: 9px;
+  font-weight: 700;
+  paint-order: stroke;
+  stroke: var(--background);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+/* Wide invisible stroke so a thin connector is easy to hover. */
+.linkHit {
+  stroke: transparent;
+  stroke-width: 9px;
+  pointer-events: stroke;
+  cursor: help;
 }

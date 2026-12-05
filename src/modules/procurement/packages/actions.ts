@@ -4,7 +4,13 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { ensureDemoSeed } from "@/lib/demo/seed";
-import { requirePermission } from "@/lib/permissions/check";
+import { emitEvent } from "@/lib/events/emit";
+import type { SessionPayload } from "@/lib/auth/session";
+import {
+  PermissionDeniedError,
+  requirePermission,
+} from "@/lib/permissions/check";
+import { canManageProcurementPhase } from "@/lib/permissions/session-roles";
 import { requireSession } from "@/modules/auth/actions";
 import { listCostCodes } from "@/modules/budget/store";
 import {
@@ -16,6 +22,7 @@ import {
   phaseProgress,
   completePhaseSteps,
   setActionableStepsStatus,
+  uncompletePhaseSteps,
   updatePhaseSteps,
   updateStepStatus,
 } from "@/modules/procurement/packages/store";
@@ -48,13 +55,33 @@ import {
   completeMatchingScheduleTasks,
   naMatchingScheduleTasks,
   phaseIsComplete,
+  reopenMatchingScheduleTasks,
   type ScheduleLinkMatch,
 } from "@/modules/procurement/packages/schedule-link";
+
+const PHASE_IDS = ["A", "B", "C", "D", "E", "F", "G", "H"] as const;
+
+const uncompletePhaseSchema = z.object({
+  package_id: z.string().uuid(),
+  phase_id: z.enum(PHASE_IDS),
+  expected_updated_at: z.string().optional(),
+});
 
 async function boot() {
   ensureDemoSeed();
   ensurePackageDemoSeed();
   await reloadSqlCollections(new Set(["procurement_packages"]));
+}
+
+/** Phase/step state changes: Admin or Procurement Officer (dual-role OK). */
+async function requireProcurementPhaseEdit(
+  session: SessionPayload,
+  projectId: string
+) {
+  await requirePermission(session, "procurement.view", { projectId });
+  if (!canManageProcurementPhase(session)) {
+    throw new PermissionDeniedError("procurement.phase");
+  }
 }
 
 function revalidateScheduleSurfaces(projectId: string) {
@@ -344,11 +371,12 @@ export async function updatePackageStepAction(
 ) {
   const session = await requireSession();
   try {
-    await requirePermission(session, "procurement.create", { projectId });
+    await requireProcurementPhaseEdit(session, projectId);
   } catch {
     return {
       ok: false as const,
-      error: "You don't have permission to update procurement steps.",
+      error:
+        "Only Procurement Officers (or Admin) can change procurement phase steps.",
     };
   }
   await boot();
@@ -434,11 +462,12 @@ export async function updatePackagePhaseAction(
 ) {
   const session = await requireSession();
   try {
-    await requirePermission(session, "procurement.create", { projectId });
+    await requireProcurementPhaseEdit(session, projectId);
   } catch {
     return {
       ok: false as const,
-      error: "You don't have permission to update procurement steps.",
+      error:
+        "Only Procurement Officers (or Admin) can change procurement phase steps.",
     };
   }
   await boot();
@@ -506,11 +535,12 @@ export async function completePackagePhaseAction(
 ) {
   const session = await requireSession();
   try {
-    await requirePermission(session, "procurement.create", { projectId });
+    await requireProcurementPhaseEdit(session, projectId);
   } catch {
     return {
       ok: false as const,
-      error: "You don't have permission to update procurement steps.",
+      error:
+        "Only Procurement Officers (or Admin) can mark procurement phases complete.",
     };
   }
   await boot();
@@ -556,6 +586,97 @@ export async function completePackagePhaseAction(
   };
 }
 
+/**
+ * Undo accidental Mark phase complete.
+ * Permission: same as mark complete (Admin or Procurement Officer, dual-role OK).
+ */
+export async function uncompletePackagePhaseAction(
+  projectId: string,
+  formData: FormData
+) {
+  const session = await requireSession();
+  try {
+    await requireProcurementPhaseEdit(session, projectId);
+  } catch {
+    return {
+      ok: false as const,
+      error:
+        "Only Procurement Officers (or Admin) can unmark procurement phases.",
+    };
+  }
+  await boot();
+
+  const expectedRaw = formData.get("expected_updated_at");
+  const parsed = uncompletePhaseSchema.safeParse({
+    package_id: String(formData.get("package_id") ?? ""),
+    phase_id: String(formData.get("phase_id") ?? ""),
+    expected_updated_at:
+      typeof expectedRaw === "string" && expectedRaw.trim()
+        ? expectedRaw.trim()
+        : undefined,
+  });
+  if (!parsed.success) {
+    return { ok: false as const, error: "Unknown phase" };
+  }
+
+  const { package_id: packageId, phase_id: phaseId } = parsed.data;
+  const pkg = getPackage(packageId);
+  if (!pkg || pkg.project_id !== projectId) {
+    return { ok: false as const, error: "Package not found" };
+  }
+  if (
+    isStaleStamp(
+      pkg.updated_at,
+      parsed.data.expected_updated_at ?? expectedStampFromForm(formData)
+    )
+  ) {
+    return conflictResult({ package: pkg });
+  }
+
+  const updated = uncompletePhaseSteps({
+    package_id: packageId,
+    phase_id: phaseId,
+  });
+  if (!updated) {
+    return {
+      ok: false as const,
+      error: "Phase has no completed steps to undo.",
+    };
+  }
+
+  await flushPersistence(null);
+  await reloadSqlCollections(new Set(["tasks"]));
+  const schedule = reopenMatchingScheduleTasks({
+    pkg: updated.pkg,
+    doneStepKeys: updated.reopenedKeys,
+    includePhaseLevel: true,
+    includePackageLink: true,
+  }).reopened;
+  revalidateScheduleSurfaces(projectId);
+  await flushPersistence(null);
+
+  await emitEvent({
+    session,
+    org_id: session.org_id,
+    event_key: "procurement.package_phase_uncompleted",
+    entity_type: "procurement_package",
+    entity_id: packageId,
+    project_id: projectId,
+    payload: {
+      phase_id: phaseId,
+      reopened_keys: updated.reopenedKeys,
+      schedule_task_ids: schedule.map((s) => s.id),
+    },
+  });
+
+  return {
+    ok: true as const,
+    phaseId,
+    statuses: updated.statuses,
+    schedule,
+  };
+}
+
 export async function setProcurementOnScheduleAction(
   projectId: string,
   enabled: boolean
@@ -593,11 +714,12 @@ export async function completeAllPackageStepsAction(
 ) {
   const session = await requireSession();
   try {
-    await requirePermission(session, "procurement.create", { projectId });
+    await requireProcurementPhaseEdit(session, projectId);
   } catch {
     return {
       ok: false as const,
-      error: "You don't have permission to update procurement steps.",
+      error:
+        "Only Procurement Officers (or Admin) can change procurement phase steps.",
     };
   }
   await boot();

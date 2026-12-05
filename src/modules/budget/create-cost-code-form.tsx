@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,13 +10,26 @@ import { createCostCodeAction } from "@/modules/budget/actions";
 export function CreateCostCodeForm() {
   const router = useRouter();
   const [pending, start] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const [formKey, setFormKey] = useState(0);
   return (
     <form
+      key={formKey}
       className="flex max-w-xl flex-wrap gap-2"
       action={(fd) =>
         start(async () => {
-          await createCostCodeAction(fd);
-          router.refresh();
+          try {
+            const res = await createCostCodeAction(fd);
+            if (!res.ok) {
+              setError(res.error);
+              return;
+            }
+            setError(null);
+            setFormKey((k) => k + 1);
+            router.refresh();
+          } catch {
+            setError("Couldn't add the cost code. Try again.");
+          }
         })
       }
     >
@@ -26,6 +39,11 @@ export function CreateCostCodeForm() {
       <Button type="submit" disabled={pending}>
         Add
       </Button>
+      {error ? (
+        <p role="alert" className="text-destructive w-full text-xs">
+          {error}
+        </p>
+      ) : null}
     </form>
   );
 }

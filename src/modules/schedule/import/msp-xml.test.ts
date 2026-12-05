@@ -8,11 +8,13 @@ import { detectImportFormat } from "@/modules/schedule/import/detect";
 import {
   detectMspXml,
   exportMspXml,
+  MSP_UNASSIGNED_RESOURCE_UID,
   mspProjectDisplayName,
   parseMspProject,
   sampleMspXml,
 } from "@/modules/schedule/import/msp-xml";
 import { parseSchedule } from "@/modules/schedule/import/parse";
+import { MAX_IMPORT_TASKS } from "@/modules/schedule/import/types";
 import { mppSidecarStatus } from "@/modules/schedule/import/mpp-sidecar";
 
 const MPP_FIXTURE = path.join(process.cwd(), "fixtures/schedule/mpp9task.mpp");
@@ -82,7 +84,10 @@ describe("MSP XML parse/export", () => {
     expect(
       parsed.calendars[0]?.exceptions.some((e) => e.date === "2026-03-30")
     ).toBe(true);
-    expect(parsed.unsupported.some((u) => u.field === "Work")).toBe(true);
+    // <Work> is mapped now (effort-driven scheduling), not "unsupported".
+    expect(parsed.unsupported.some((u) => u.field === "Work")).toBe(false);
+    expect(mob.workHours).toBe(40);
+    expect(mob.effortType).toBeNull();
     expect(parsed.unsupported.some((u) => u.field === "CurrencyCode")).toBe(
       true
     );
@@ -187,17 +192,177 @@ describe("MSP XML parse/export", () => {
     expect(parsed.name).toBe("Adventure Housing Development");
   });
 
-  it("lists truncation at 500 as unsupported", () => {
-    const tasks = Array.from({ length: 502 }, (_, i) => {
+  it("keeps blank-Name resources via Initials / Type / Resource {uid} and warns on orphan assignments", () => {
+    const xml = `<Project xmlns="http://schemas.microsoft.com/project">
+      <Name>Blank res</Name>
+      <Title>Blank res</Title>
+      <CalendarUID>1</CalendarUID>
+      <Calendars>
+        <Calendar><UID>1</UID><Name>Standard</Name><IsBaseCalendar>1</IsBaseCalendar>
+          <WeekDays>
+            <WeekDay><DayType>2</DayType><DayWorking>1</DayWorking></WeekDay>
+          </WeekDays>
+        </Calendar>
+      </Calendars>
+      <Tasks>
+        <Task><UID>1</UID><ID>1</ID><Name>Task A</Name><OutlineLevel>1</OutlineLevel><WBS>1</WBS>
+          <Start>2026-02-02T08:00:00</Start><Finish>2026-02-06T17:00:00</Finish>
+        </Task>
+        <Task><UID>2</UID><ID>2</ID><Name>Task B</Name><OutlineLevel>1</OutlineLevel><WBS>2</WBS>
+          <Start>2026-02-09T08:00:00</Start><Finish>2026-02-13T17:00:00</Finish>
+        </Task>
+        <Task><UID>3</UID><ID>3</ID><Name>Task C</Name><OutlineLevel>1</OutlineLevel><WBS>3</WBS>
+          <Start>2026-02-16T08:00:00</Start><Finish>2026-02-20T17:00:00</Finish>
+        </Task>
+      </Tasks>
+      <Resources>
+        <Resource><UID>0</UID><Name></Name></Resource>
+        <Resource><UID>1</UID><Name></Name><Initials>SE</Initials><Type>1</Type></Resource>
+        <Resource><UID>2</UID><Name></Name><Type>0</Type></Resource>
+        <Resource><UID>3</UID><Name></Name></Resource>
+        <Resource><UID>4</UID><Name>Named crane</Name><Type>1</Type></Resource>
+      </Resources>
+      <Assignments>
+        <Assignment><UID>1</UID><TaskUID>1</TaskUID><ResourceUID>1</ResourceUID><Units>1</Units></Assignment>
+        <Assignment><UID>2</UID><TaskUID>2</TaskUID><ResourceUID>2</ResourceUID><Units>1</Units></Assignment>
+        <Assignment><UID>3</UID><TaskUID>3</TaskUID><ResourceUID>3</ResourceUID><Units>0.5</Units></Assignment>
+        <Assignment><UID>4</UID><TaskUID>1</TaskUID><ResourceUID>4</ResourceUID><Units>1</Units></Assignment>
+        <Assignment><UID>5</UID><TaskUID>2</TaskUID><ResourceUID>99</ResourceUID><Units>1</Units></Assignment>
+        <Assignment><UID>6</UID><TaskUID>3</TaskUID><ResourceUID>0</ResourceUID><Units>1</Units></Assignment>
+      </Assignments>
+    </Project>`;
+    const parsed = parseMspProject(xml);
+    expect(parsed.resources.map((r) => ({ uid: r.uid, name: r.name, type: r.type }))).toEqual([
+      { uid: 1, name: "SE", type: "work" },
+      { uid: 2, name: "Material", type: "material" },
+      { uid: 3, name: "Resource 3", type: "work" },
+      { uid: 4, name: "Named crane", type: "work" },
+    ]);
+    expect(parsed.assignments).toHaveLength(4);
+    expect(parsed.assignments.map((a) => a.resourceUid).sort()).toEqual([
+      1, 2, 3, 4,
+    ]);
+    expect(
+      parsed.warnings.some(
+        (w) =>
+          /assignment\(s\) reference missing resource/i.test(w) &&
+          w.includes("99") &&
+          w.includes(String(MSP_UNASSIGNED_RESOURCE_UID))
+      )
+    ).toBe(true);
+  });
+
+  it("synthesizes Unassigned for ResourceUID -65535 when Resources has no entry", () => {
+    const xml = `<Project xmlns="http://schemas.microsoft.com/project">
+      <Name>Sentinel only</Name>
+      <Title>Sentinel only</Title>
+      <CalendarUID>1</CalendarUID>
+      <Calendars>
+        <Calendar><UID>1</UID><Name>Standard</Name><IsBaseCalendar>1</IsBaseCalendar>
+          <WeekDays>
+            <WeekDay><DayType>2</DayType><DayWorking>1</DayWorking></WeekDay>
+          </WeekDays>
+        </Calendar>
+      </Calendars>
+      <Tasks>
+        <Task><UID>1</UID><ID>1</ID><Name>Pour slab</Name><OutlineLevel>1</OutlineLevel><WBS>1</WBS>
+          <Start>2026-02-02T08:00:00</Start><Finish>2026-02-06T17:00:00</Finish>
+        </Task>
+        <Task><UID>2</UID><ID>2</ID><Name>Cure</Name><OutlineLevel>1</OutlineLevel><WBS>2</WBS>
+          <Start>2026-02-09T08:00:00</Start><Finish>2026-02-13T17:00:00</Finish>
+        </Task>
+      </Tasks>
+      <Resources>
+        <Resource><UID>0</UID><ID>0</ID><Name></Name><GUID>A0CB8B7E-2A8C-436D-0000-0000000000FF</GUID>
+          <Type>1</Type><IsNull>0</IsNull><Work>PT0H0M0S</Work><AccrueAt>3</AccrueAt>
+        </Resource>
+      </Resources>
+      <Assignments>
+        <Assignment><UID>1</UID><TaskUID>1</TaskUID><ResourceUID>-65535</ResourceUID><Units>1</Units></Assignment>
+        <Assignment><UID>2</UID><TaskUID>2</TaskUID><ResourceUID>-65535</ResourceUID><Units>0.5</Units></Assignment>
+      </Assignments>
+    </Project>`;
+    const parsed = parseMspProject(xml);
+    expect(parsed.resources).toEqual([
+      expect.objectContaining({
+        uid: MSP_UNASSIGNED_RESOURCE_UID,
+        name: "Unassigned",
+        type: "work",
+      }),
+    ]);
+    expect(parsed.assignments).toHaveLength(2);
+    expect(parsed.assignments.every((a) => a.resourceUid === MSP_UNASSIGNED_RESOURCE_UID)).toBe(
+      true
+    );
+    expect(parsed.assignments.map((a) => a.units)).toEqual([1, 0.5]);
+    expect(
+      parsed.warnings.some(
+        (w) =>
+          /unassigned resource/i.test(w) &&
+          w.includes(String(MSP_UNASSIGNED_RESOURCE_UID)) &&
+          /Unassigned/.test(w)
+      )
+    ).toBe(true);
+    expect(
+      parsed.warnings.some((w) => /missing resource UID/i.test(w))
+    ).toBe(false);
+    // UID 0 stub must not inflate resource.* unsupported appendix
+    expect(parsed.unsupported.filter((u) => u.area === "resource")).toEqual([]);
+  });
+
+  it("keeps ResourceUID -65535 when a Resources table entry exists (incl. IsNull)", () => {
+    const xml = `<Project xmlns="http://schemas.microsoft.com/project">
+      <Name>Sentinel row</Name>
+      <Title>Sentinel row</Title>
+      <CalendarUID>1</CalendarUID>
+      <Calendars>
+        <Calendar><UID>1</UID><Name>Standard</Name><IsBaseCalendar>1</IsBaseCalendar>
+          <WeekDays>
+            <WeekDay><DayType>2</DayType><DayWorking>1</DayWorking></WeekDay>
+          </WeekDays>
+        </Calendar>
+      </Calendars>
+      <Tasks>
+        <Task><UID>1</UID><ID>1</ID><Name>Formwork</Name><OutlineLevel>1</OutlineLevel><WBS>1</WBS>
+          <Start>2026-02-02T08:00:00</Start><Finish>2026-02-06T17:00:00</Finish>
+        </Task>
+      </Tasks>
+      <Resources>
+        <Resource><UID>0</UID><Name></Name></Resource>
+        <Resource><UID>-65535</UID><ID>0</ID><Name></Name><IsNull>1</IsNull><Type>1</Type></Resource>
+        <Resource><UID>5</UID><Name>Crane</Name><Type>1</Type></Resource>
+      </Resources>
+      <Assignments>
+        <Assignment><UID>1</UID><TaskUID>1</TaskUID><ResourceUID>-65535</ResourceUID><Units>1</Units></Assignment>
+        <Assignment><UID>2</UID><TaskUID>1</TaskUID><ResourceUID>5</ResourceUID><Units>0.25</Units></Assignment>
+      </Assignments>
+    </Project>`;
+    const parsed = parseMspProject(xml);
+    expect(parsed.resources.map((r) => ({ uid: r.uid, name: r.name }))).toEqual([
+      { uid: MSP_UNASSIGNED_RESOURCE_UID, name: "Unassigned" },
+      { uid: 5, name: "Crane" },
+    ]);
+    expect(parsed.assignments).toHaveLength(2);
+    expect(
+      parsed.assignments.find((a) => a.resourceUid === MSP_UNASSIGNED_RESOURCE_UID)?.units
+    ).toBe(1);
+    expect(parsed.assignments.find((a) => a.resourceUid === 5)?.units).toBe(0.25);
+    expect(
+      parsed.warnings.some((w) => /unassigned resource/i.test(w) && /1 assignment/i.test(w))
+    ).toBe(true);
+  });
+
+  it("lists truncation at the task cap as unsupported", () => {
+    const tasks = Array.from({ length: MAX_IMPORT_TASKS + 2 }, (_, i) => {
       const n = i + 1;
       return `<Task><UID>${n}</UID><ID>${n}</ID><Name>T${n}</Name><OutlineLevel>1</OutlineLevel></Task>`;
     }).join("");
     const parsed = parseMspProject(
       `<Project><Name>Cap</Name><Tasks>${tasks}</Tasks></Project>`
     );
-    expect(parsed.tasks).toHaveLength(500);
+    expect(parsed.tasks).toHaveLength(MAX_IMPORT_TASKS);
     expect(parsed.unsupported.some((u) => u.field === "truncated")).toBe(true);
-    expect(parsed.warnings.some((w) => /500/.test(w))).toBe(true);
+    expect(parsed.warnings.some((w) => w.includes(String(MAX_IMPORT_TASKS)))).toBe(true);
   });
 
   it("exports constraint type and cost", () => {

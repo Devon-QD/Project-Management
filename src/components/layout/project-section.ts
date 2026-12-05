@@ -1,3 +1,5 @@
+import { matchProjectView } from "@/modules/tasks/project-views";
+
 export type ProjectSectionItem = {
   href: string;
   label: string;
@@ -19,7 +21,11 @@ export function isGanttPopoutPath(pathname: string): boolean {
   return /\/projects\/[^/]+\/schedule\/gantt\/?$/.test(pathname);
 }
 
-/** Longest matching tab label for the current project path. */
+/**
+ * Longest matching tab label for the current project path.
+ * Work views without their own project tab (Roadmap / Forecast) use the
+ * view switcher label so the header does not fall back to Overview.
+ */
 export function activeProjectSection(
   pathname: string,
   items: readonly ProjectSectionItem[],
@@ -30,7 +36,10 @@ export function activeProjectSection(
     isTabActive(pathname, t.href, overviewHref)
   );
   matches.sort((a, b) => b.href.length - a.href.length);
-  return matches[0]?.label ?? "Overview";
+  if (matches[0]) return matches[0].label;
+  const view = matchProjectView(pathname);
+  if (view) return view.label;
+  return "Overview";
 }
 
 /** True when a nested PageHeader title restates the active tab. */

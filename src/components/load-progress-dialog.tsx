@@ -101,7 +101,7 @@ export function LoadProgressDialog({
         showCloseButton={false}
         overlayClassName="z-[70] bg-black/40 backdrop-blur-sm"
         viewportClassName="z-[80]"
-        className="panel-float border-border bg-card/95 z-[80] rounded-none shadow-[0_8px_32px_rgba(24,24,27,0.2)] backdrop-blur-[20px] sm:max-w-sm"
+        className="panel-float border-border bg-card/95 z-[80] rounded-md shadow-[0_8px_32px_rgba(24,24,27,0.2)] backdrop-blur-[20px] sm:max-w-sm"
         {...progressAttr}
       >
         <DialogHeader>
@@ -112,11 +112,11 @@ export function LoadProgressDialog({
           <ProgressFill value={pct} layout="inline" label={label} />
         </DialogBody>
         {canCancel ? (
-          <DialogFooter className="rounded-none">
+          <DialogFooter className="rounded-md">
             <Button
               type="button"
               variant="outline"
-              className="rounded-none"
+              className="rounded-md"
               {...cancelAttr}
               onClick={onCancel}
             >

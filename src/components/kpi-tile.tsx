@@ -16,7 +16,7 @@ type KpiTileProps = {
   /** Text or ProgressFill / other node under the value. */
   comparison?: React.ReactNode;
   trend?: "up" | "down" | "flat";
-  /** Kept for callers; health is shown via badges/trends, not a left rail. */
+  /** Colours the dot before the label; without it the dot uses the theme colour. */
   health?: "on_track" | "at_risk" | "delayed";
   href?: string;
   className?: string;
@@ -37,6 +37,7 @@ export function KpiTile({
   value,
   comparison,
   trend,
+  health,
   onClick,
   pressed = false,
   testId,
@@ -55,7 +56,7 @@ export function KpiTile({
     "min-w-0 overflow-hidden",
     onClick && "w-full cursor-pointer text-left",
     pressed &&
-      "bg-muted/55 ring-foreground/25 shadow-[0_2px_4px_rgba(24,24,27,0.1),0_14px_32px_rgba(24,24,27,0.14)] ring-2 ring-inset",
+      "bg-primary/[0.04] ring-primary/55 ring-2 ring-inset",
     className
   );
 
@@ -63,13 +64,26 @@ export function KpiTile({
     <>
       <p
         title={label}
-        className="text-muted-foreground line-clamp-2 text-[11px] font-bold tracking-[0.08em] break-words uppercase"
+        className="text-muted-foreground flex items-start gap-2 text-[11px] font-bold tracking-[0.08em] break-words uppercase"
       >
-        {label}
+        <span
+          aria-hidden
+          className={cn(
+            "mt-[3px] size-2 shrink-0 rounded-full",
+            health === "on_track"
+              ? "bg-health-on-track"
+              : health === "at_risk"
+                ? "bg-health-at-risk"
+                : health === "delayed"
+                  ? "bg-health-delayed"
+                  : "bg-primary"
+          )}
+        />
+        <span className="line-clamp-2">{label}</span>
       </p>
       <FitText
         title={valueTitle}
-        className="font-heading text-foreground mt-2 text-3xl font-extrabold tracking-tight tabular-nums sm:text-4xl"
+        className="font-heading text-foreground mt-2 text-3xl font-semibold tracking-tight tabular-nums"
       >
         {value}
       </FitText>

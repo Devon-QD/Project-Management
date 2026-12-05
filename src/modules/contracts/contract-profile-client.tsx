@@ -30,7 +30,7 @@ export function ContractProfileClient({
   return (
     <div className="grid gap-6 lg:grid-cols-2">
       <form
-        className="space-y-4 rounded-none border p-4"
+        className="space-y-4 rounded-lg border p-4"
         action={(fd) => {
           start(async () => {
             const res = await saveContractProfileAction(projectId, fd);
@@ -45,7 +45,7 @@ export function ContractProfileClient({
         </p>
         <Field label="Form & edition">
           <select
-            className="border-input w-full rounded-none border px-2 py-1.5 text-sm"
+            className="border-input w-full rounded-md border px-2 py-1.5 text-sm"
             name="edition_id"
             defaultValue={contract?.edition_id ?? editions[0]?.id}
             required
@@ -59,7 +59,7 @@ export function ContractProfileClient({
         </Field>
         <Field label="Our side (who we act for)">
           <select
-            className="border-input w-full rounded-none border px-2 py-1.5 text-sm"
+            className="border-input w-full rounded-md border px-2 py-1.5 text-sm"
             name="our_side"
             defaultValue={contract?.our_side ?? "contractor"}
             required
@@ -111,7 +111,7 @@ export function ContractProfileClient({
         </div>
         <Field label={'Contractor\u2019s Rep (task owner)'}>
           <select
-            className="border-input w-full rounded-none border px-2 py-1.5 text-sm"
+            className="border-input w-full rounded-md border px-2 py-1.5 text-sm"
             name="contractors_rep_user_id"
             defaultValue={members[0]?.id ?? ""}
           >
@@ -129,7 +129,7 @@ export function ContractProfileClient({
 
       {contract ? (
         <form
-          className="space-y-4 rounded-none border p-4"
+          className="space-y-4 rounded-lg border p-4"
           action={(fd) => {
             fd.set("contract_id", contract.id);
             start(async () => {
@@ -143,7 +143,7 @@ export function ContractProfileClient({
           <input type="hidden" name="contract_id" value={contract.id} />
           <Field label="Rule">
             <select
-              className="border-input w-full rounded-none border px-2 py-1.5 text-sm"
+              className="border-input w-full rounded-md border px-2 py-1.5 text-sm"
               name="rule_key"
               defaultValue="claim.notice.contractor"
             >
@@ -159,7 +159,7 @@ export function ContractProfileClient({
           </Field>
           <Field label="Source">
             <select
-              className="border-input w-full rounded-none border px-2 py-1.5 text-sm"
+              className="border-input w-full rounded-md border px-2 py-1.5 text-sm"
               name="source"
               defaultValue="particular_conditions"
             >

@@ -2,8 +2,9 @@
 
 import { Download, FileText, Printer, RefreshCw } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useState } from "react";
 
+import { acquireLiveHold } from "@/components/live/live-hold";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -18,6 +19,9 @@ import {
 import { csvTablesFor } from "@/modules/reports/coverage";
 import { pause, useGenerateLoad, usePdfLoad } from "@/modules/reports/generate-load";
 import type { ProjectReportData } from "@/modules/reports/types";
+
+/** Keep hold across navigation until ReportTextEditor (or timeout) takes over. */
+const GENERATE_HOLD_GRACE_MS = 2500;
 
 const DAY = 86_400_000;
 const iso = (d: number) => new Date(d * DAY).toISOString().slice(0, 10);
@@ -64,7 +68,8 @@ export function ReportGenerateForm({
   const [from, setFrom] = useState(defaultFrom);
   const [to, setTo] = useState(defaultTo);
   const [err, setErr] = useState<string | null>(null);
-  const [pending, start] = useTransition();
+  // Local pending — useTransition + router.push flashes projects/[id]/loading.tsx.
+  const [pending, setPending] = useState(false);
   const gen = useGenerateLoad();
   const opts = presets(projectStart);
 
@@ -75,34 +80,56 @@ export function ReportGenerateForm({
       onSubmit={(e) => {
         e.preventDefault();
         setErr(null);
+        setPending(true);
         gen.begin();
-        start(async () => {
-          const res = await prepareProjectReportAction(projectId, { from, to });
-          if (gen.cancelledRef.current) {
-            if (res.ok) await discardPreparedReportAction(res.token);
-            return;
-          }
-          if (!res.ok) {
+        const release = acquireLiveHold();
+        let released = false;
+        const releaseNow = () => {
+          if (released) return;
+          released = true;
+          release();
+        };
+        void (async () => {
+          try {
+            const res = await prepareProjectReportAction(projectId, { from, to });
+            if (gen.cancelledRef.current) {
+              if (res.ok) await discardPreparedReportAction(res.token);
+              releaseNow();
+              return;
+            }
+            if (!res.ok) {
+              gen.fail();
+              setErr(res.error);
+              releaseNow();
+              return;
+            }
+            gen.showCounts(res.progress);
+            await pause(280);
+            if (gen.cancelledRef.current) {
+              await discardPreparedReportAction(res.token);
+              releaseNow();
+              return;
+            }
+            gen.lockWrite("save", res.progress);
+            const committed = await commitPreparedReportAction(res.token);
+            if (!committed.ok) {
+              gen.fail();
+              setErr(committed.error);
+              releaseNow();
+              return;
+            }
+            gen.close();
+            // Hold through navigation; editor acquires its own hold when canEdit.
+            window.setTimeout(releaseNow, GENERATE_HOLD_GRACE_MS);
+            void router.push(`/projects/${projectId}/reports?run=${committed.runId}`);
+          } catch {
+            releaseNow();
             gen.fail();
-            setErr(res.error);
-            return;
+            setErr("Could not generate report");
+          } finally {
+            setPending(false);
           }
-          gen.showCounts(res.progress);
-          await pause(280);
-          if (gen.cancelledRef.current) {
-            await discardPreparedReportAction(res.token);
-            return;
-          }
-          gen.lockWrite("save", res.progress);
-          const committed = await commitPreparedReportAction(res.token);
-          if (!committed.ok) {
-            gen.fail();
-            setErr(committed.error);
-            return;
-          }
-          gen.close();
-          void router.push(`/projects/${projectId}/reports?run=${committed.runId}`);
-        });
+        })();
       }}
     >
       <div className="space-y-1">
@@ -139,7 +166,7 @@ export function ReportGenerateForm({
           value={from}
           max={to}
           onChange={(e) => setFrom(e.target.value)}
-          className="w-40 rounded-none"
+          className="w-40 rounded-md"
           required
         />
       </div>
@@ -153,11 +180,11 @@ export function ReportGenerateForm({
           value={to}
           min={from}
           onChange={(e) => setTo(e.target.value)}
-          className="w-40 rounded-none"
+          className="w-40 rounded-md"
           required
         />
       </div>
-      <Button type="submit" disabled={pending} className="rounded-none" data-generate-report>
+      <Button type="submit" disabled={pending} className="rounded-md" data-generate-report>
         <FileText aria-hidden />
         {pending ? "Generating…" : "Generate report"}
       </Button>
@@ -201,11 +228,11 @@ export function ReportRunActions({
   const [paper, setPaper] = useState<"a4" | "letter">("a4");
   const csvTables = data ? csvTablesFor(data) : [];
   const [table, setTable] = useState<string>(csvTables[0]?.key ?? "tasks");
-  const [pending, start] = useTransition();
+  const [pending, setPending] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const gen = useGenerateLoad();
   const pdf = usePdfLoad();
-  const outline = cn(buttonVariants({ variant: "outline" }), "rounded-none");
+  const outline = cn(buttonVariants({ variant: "outline" }), "rounded-md");
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -230,7 +257,7 @@ export function ReportRunActions({
       <Button
         type="button"
         variant="outline"
-        className="rounded-none"
+        className="rounded-md"
         disabled={pdf.load.open}
         data-generate-pdf
         onClick={() => {
@@ -303,39 +330,60 @@ export function ReportRunActions({
         <Button
           type="button"
           variant="outline"
-          className="rounded-none"
+          className="rounded-md"
           disabled={pending}
           data-generate-regenerate
           onClick={() => {
             setErr(null);
+            setPending(true);
             gen.begin();
-            start(async () => {
-              const res = await prepareRegenerateReportAction(runId);
-              if (gen.cancelledRef.current) {
-                if (res.ok) await discardPreparedReportAction(res.token);
-                return;
-              }
-              if (!res.ok) {
+            const release = acquireLiveHold();
+            let released = false;
+            const releaseNow = () => {
+              if (released) return;
+              released = true;
+              release();
+            };
+            void (async () => {
+              try {
+                const res = await prepareRegenerateReportAction(runId);
+                if (gen.cancelledRef.current) {
+                  if (res.ok) await discardPreparedReportAction(res.token);
+                  releaseNow();
+                  return;
+                }
+                if (!res.ok) {
+                  gen.fail();
+                  setErr(res.error);
+                  releaseNow();
+                  return;
+                }
+                gen.showCounts(res.progress);
+                await pause(280);
+                if (gen.cancelledRef.current) {
+                  await discardPreparedReportAction(res.token);
+                  releaseNow();
+                  return;
+                }
+                gen.lockWrite("save", res.progress);
+                const committed = await commitPreparedReportAction(res.token);
+                if (!committed.ok) {
+                  gen.fail();
+                  setErr(committed.error);
+                  releaseNow();
+                  return;
+                }
+                gen.close();
+                window.setTimeout(releaseNow, GENERATE_HOLD_GRACE_MS);
+                void router.push(`/projects/${projectId}/reports?run=${committed.runId}`);
+              } catch {
+                releaseNow();
                 gen.fail();
-                setErr(res.error);
-                return;
+                setErr("Could not regenerate report");
+              } finally {
+                setPending(false);
               }
-              gen.showCounts(res.progress);
-              await pause(280);
-              if (gen.cancelledRef.current) {
-                await discardPreparedReportAction(res.token);
-                return;
-              }
-              gen.lockWrite("save", res.progress);
-              const committed = await commitPreparedReportAction(res.token);
-              if (!committed.ok) {
-                gen.fail();
-                setErr(committed.error);
-                return;
-              }
-              gen.close();
-              void router.push(`/projects/${projectId}/reports?run=${committed.runId}`);
-            });
+            })();
           }}
         >
           <RefreshCw aria-hidden className={pending ? "animate-spin" : ""} />

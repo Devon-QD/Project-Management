@@ -39,7 +39,7 @@ export function MfaForm() {
           autoComplete="one-time-code"
           required
           placeholder="000000"
-          className="rounded-none"
+          className="rounded-md"
         />
         <p className="text-xs text-muted-foreground">
           Enter the 6-digit code from your authenticator app.

@@ -39,7 +39,7 @@ export function BallInCourtSelect({
   return (
     <select
       aria-label="Ball in court"
-      className="border-input bg-background h-8 w-full rounded-none border px-2 text-sm"
+      className="border-input bg-background h-8 w-full rounded-md border px-2 text-sm"
       value={task.ball_in_court_id ?? ""}
       disabled={disabled || pending}
       onChange={(e) => {
@@ -96,7 +96,7 @@ export function AssigneeSelect({
   return (
     <select
       aria-label="Assignee"
-      className="border-input bg-background h-8 w-full rounded-none border px-2 text-sm"
+      className="border-input bg-background h-8 w-full rounded-md border px-2 text-sm"
       value={task.assignee_id ?? ""}
       disabled={disabled || pending}
       onChange={(e) => {

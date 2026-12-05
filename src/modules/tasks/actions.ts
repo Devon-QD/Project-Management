@@ -11,9 +11,9 @@ import {
   reloadSqlCollections,
 } from "@/lib/persistence/sync";
 import { requirePermission } from "@/lib/permissions/check";
-import { canWriteProject } from "@/lib/permissions/project-acl";
 import { taskEditScopeNeeded } from "@/lib/permissions/scope";
 import { requireSession } from "@/modules/auth/actions";
+import { getCostCode, listCostCodes } from "@/modules/budget/store";
 import { dismissLinkedNotices } from "@/modules/notifications/dismiss";
 import { autoWbsNumberingEnabled, getProject } from "@/modules/projects/store";
 import { listLocalUsers } from "@/lib/auth/local-users";
@@ -36,15 +36,19 @@ import {
   type TaskPatch,
 } from "@/modules/tasks/schemas";
 import {
+  auditDateChange,
+  changeTaskDatesWithSegments,
+} from "@/modules/tasks/date-change-server";
+import {
   CLEAR_OVERDUE_FLAG,
-  addComment,
-  changeTaskDates,
   createTask,
   deleteTask,
   getTask,
   getTaskIncludingDeleted,
   listComments,
   listDateChanges,
+  listStatusUpdates,
+  listTaskStatusEvents,
   listTasks,
   restoreTask,
   updateTask,
@@ -57,9 +61,14 @@ import {
   listAssignments,
   listCalendars,
   listResources,
+  taskWorkCalendar,
 } from "@/modules/schedule/import/store";
+import { contractDeadlineDates } from "@/modules/schedule/deadlines";
 import { processMentions } from "@/modules/mentions/service";
 import { notifyTaskUpdated } from "@/modules/notifications/engine";
+import { taskAuditChanges } from "@/modules/tasks/activity-server";
+import { postTaskComment } from "@/modules/tasks/comment-server";
+import { listTaskInputRequests } from "@/modules/input-requests/store";
 
 async function reloadTasksFromSql() {
   await reloadSqlCollections(
@@ -68,6 +77,8 @@ async function reloadTasksFromSql() {
       "task_dependencies",
       "task_checklist_items",
       "task_date_changes",
+      "task_status_events",
+      "task_segments",
     ]),
     { force: true }
   );
@@ -90,9 +101,28 @@ export async function getTaskDrawerAction(taskId: string) {
     task,
     comments: listComments(taskId),
     dateChanges: listDateChanges(taskId),
+    statusEvents: listTaskStatusEvents(taskId),
+    /** Status pulses, newest first (1.11.0). */
+    statusUpdates: listStatusUpdates(taskId),
+    /** Flag blocker / Request input, oldest first (1.12.0). */
+    inputRequests: listTaskInputRequests(taskId),
+    /** Audited edits on the task, in words, for the activity timeline. */
+    changes: await taskAuditChanges(session.org_id, taskId),
     calendars: listCalendars(task.project_id),
+    /**
+     * The contract deadline's date when the task was generated from one
+     * (shown as the task's deadline, "from contract"); else null.
+     */
+    contractDeadline: contractDeadlineDates([task])[task.id] ?? null,
+    /** The task's working calendar, for "N working days" in the deadline words. */
+    workCalendar: taskWorkCalendar(task.project_id, task.calendar_id),
     resources: listResources(task.project_id),
     assignments: listAssignments(task.project_id, task.id),
+    /** This org's budget cost codes, for the task's cost code picker. */
+    costCodes: listCostCodes()
+      .filter((c) => c.org_id === session.org_id)
+      .map((c) => ({ id: c.id, code: c.code, name: c.name }))
+      .sort((a, b) => a.code.localeCompare(b.code)),
   };
 }
 
@@ -112,9 +142,16 @@ export async function updateTaskAction(input: {
   calendar_id?: string | null;
   constraint_type?: string | null;
   constraint_date?: string | null;
+  /** Deadline (YYYY-MM-DD) or null to clear. Audited like every task edit. */
+  deadline?: string | null;
   cost_amount?: number | null;
+  /** Budget cost code for the task's schedule cost (this org's codes only). */
+  cost_code_id?: string | null;
   actual_start?: string | null;
   actual_finish?: string | null;
+  estimate_hours?: number | null;
+  roadmap_horizon?: Task["roadmap_horizon"];
+  target_quarter?: string | null;
   custom_fields?: Record<string, string>;
   checklist?: { id: string; text: string; done: boolean }[];
   /** PM override when predecessors are not yet satisfied (requires tasks.manage). */
@@ -136,6 +173,13 @@ export async function updateTaskAction(input: {
   const before = getTask(taskId);
   if (!before) return { ok: false as const, error: "not_found" };
   await requireTaskEdit(session, before);
+  if (rest.cost_code_id && getCostCode(rest.cost_code_id)?.org_id !== session.org_id) {
+    return {
+      ok: false as const,
+      error: "invalid",
+      message: "That cost code does not exist.",
+    };
+  }
 
   const patch: TaskPatch = rest;
   const changed: string[] = changedTaskFields(before, patch);
@@ -201,7 +245,9 @@ export async function updateTaskAction(input: {
       : patch;
   if (fullPatch !== patch) changed.push("overdue_flag_reason");
 
-  const result = updateTask(taskId, fullPatch, version);
+  const result = updateTask(taskId, fullPatch, version, {
+    actor: { id: session.sub, name: session.full_name },
+  });
 
   if (!result.ok) {
     if (result.error === "conflict") {
@@ -319,8 +365,9 @@ export async function changeTaskDatesAction(input: {
     };
   }
   await requireTaskEdit(session, beforeDates);
-  const res = changeTaskDates({
-    taskId: d.taskId,
+  // A split task's pieces move with it (date-change-server.ts).
+  const res = changeTaskDatesWithSegments({
+    task: beforeDates,
     start_date: d.start_date,
     end_date: d.end_date,
     reason: d.reason,
@@ -362,54 +409,6 @@ async function requireTaskEdit(
     projectId: task.project_id,
     entityType: "task",
     entityId: task.id,
-  });
-}
-
-async function auditDateChange(
-  session: Session,
-  res: Extract<ReturnType<typeof changeTaskDates>, { ok: true }>
-) {
-  const { task, before, change } = res;
-  await logAudit({
-    session,
-    org_id: session.org_id,
-    action: "dates_changed",
-    entity_type: "task",
-    entity_id: task.id,
-    entity_label: task.title,
-    project_id: task.project_id,
-    before_data: {
-      start_date: before.start_date,
-      end_date: before.end_date,
-      baseline_start: before.baseline_start ?? null,
-      baseline_due: before.baseline_due ?? null,
-    },
-    after_data: {
-      start_date: task.start_date,
-      end_date: task.end_date,
-      baseline_start: task.baseline_start ?? null,
-      baseline_due: task.baseline_due ?? null,
-      reason: change.reason,
-      source: change.source,
-    },
-    changed_fields: ["start_date", "end_date"].filter(
-      (k) => before[k as "start_date"] !== task[k as "start_date"]
-    ),
-  });
-  await emitEvent({
-    session,
-    org_id: session.org_id,
-    event_key: "task.dates_changed",
-    entity_type: "task",
-    entity_id: task.id,
-    project_id: task.project_id,
-    payload: {
-      old_start: change.old_start,
-      old_due: change.old_due,
-      new_start: change.new_start,
-      new_due: change.new_due,
-      reason: change.reason,
-    },
   });
 }
 
@@ -486,8 +485,8 @@ export async function shiftSuccessorsAction(input: {
       });
       continue;
     }
-    const res = changeTaskDates({
-      taskId: sh.task.id,
+    const res = changeTaskDatesWithSegments({
+      task: sh.task,
       start_date: sh.to.start,
       end_date: sh.to.end,
       reason: `${reason} (shifted after “${sh.via.title}” moved)`,
@@ -510,7 +509,12 @@ export async function shiftSuccessorsAction(input: {
   return { ok: true as const, moved, skipped };
 }
 
-/** Replace a task's predecessor links (types FS/SS/FF/SF + lag), refusing cycles. */
+/**
+ * Replace a task's predecessor links (types FS/SS/FF/SF + lag), refusing cycles.
+ * The drawer's Successors list edits a link from the other end: it saves the
+ * successor's list here and passes `shiftsFrom` (the predecessor) to get that
+ * task's successor-shift preview from the same write.
+ */
 export async function setTaskDependenciesAction(input: {
   taskId: string;
   version: number;
@@ -519,6 +523,8 @@ export async function setTaskDependenciesAction(input: {
     type: string;
     lag_days: number;
   }[];
+  /** Also preview the successor shifts after this task (a predecessor). */
+  shiftsFrom?: string;
 }) {
   const session = await requireSession();
   const parsed = setDependenciesSchema.safeParse(input);
@@ -599,10 +605,18 @@ export async function setTaskDependenciesAction(input: {
     after_data: { dependencies: links },
     changed_fields: ["dependencies"],
   });
+  await flushPersistence(null);
+  const from =
+    input.shiftsFrom && input.shiftsFrom !== taskId
+      ? byId.get(input.shiftsFrom)
+      : undefined;
   return {
     ok: true as const,
     task: result.task,
     successorShifts: shiftPreview(result.task),
+    ...(from
+      ? { shiftsFrom: { taskId: from.id, shifts: shiftPreview(from) } }
+      : {}),
   };
 }
 
@@ -1001,6 +1015,7 @@ export async function createTaskAction(formData: FormData) {
     start_date: data.start_date,
     end_date: data.end_date,
     auto_wbs: autoWbsNumberingEnabled(project),
+    actor: { id: session.sub, name: session.full_name },
   });
 
   await logAudit({
@@ -1041,10 +1056,13 @@ export async function addCommentAction(formData: FormData) {
     .object({
       task_id: z.string().uuid(),
       body: z.string().min(1).max(4000),
+      /** Reply to this comment (1.11.0); empty = a new top-level comment. */
+      parent_id: z.string().uuid().nullable(),
     })
     .safeParse({
       task_id: String(formData.get("task_id") ?? ""),
       body: String(formData.get("body") ?? ""),
+      parent_id: String(formData.get("parent_id") ?? "") || null,
     });
   if (!parsed.success) {
     return { ok: false as const, error: "Invalid comment" };
@@ -1061,42 +1079,14 @@ export async function addCommentAction(formData: FormData) {
   );
   const task = getTask(parsed.data.task_id);
   if (!task) return { ok: false as const, error: "not_found" };
-  // Commenting follows the project seat (Member/PM), not scoped tasks.edit.
-  // Site Staff own-scope still applies to field edits via requireTaskEdit.
-  if (!canWriteProject(session, task.project_id)) {
-    return {
-      ok: false as const,
-      error: "permission",
-      message: "Comments are read-only for viewers.",
-    };
-  }
-
-  const comment = addComment({
-    task_id: task.id,
-    author_id: session.sub,
-    author_name: session.full_name,
-    body: parsed.data.body,
-  });
-
-  await emitEvent({
+  const res = await postTaskComment(
     session,
-    org_id: session.org_id,
-    event_key: "task.commented",
-    entity_type: "task",
-    entity_id: task.id,
-    project_id: task.project_id,
-    payload: { mentions: comment.mentions },
-  });
-  await processMentions({
-    session,
-    source_type: "task_comment",
-    source_id: comment.id,
-    source_label: task.title,
-    text: comment.body,
-    project_id: task.project_id,
-    parent_type: "task",
-    parent_id: task.id,
-  });
+    task,
+    parsed.data.body,
+    parsed.data.parent_id
+  );
+  if (!res.ok) return res;
+  const comment = res.comment;
   await flushPersistence(null);
 
   return { ok: true as const, comment };

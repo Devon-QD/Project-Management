@@ -5,13 +5,15 @@ import {
 } from "@/lib/working-days";
 import type { Task, TaskPriority, TaskStatus } from "@/modules/tasks/store";
 
-export type GanttZoom = "day" | "week" | "month";
+export type GanttZoom = "day" | "week" | "month" | "quarter";
 
 /** Pixels per calendar day at each zoom level. */
 export const ZOOM_DAY_PX: Record<GanttZoom, number> = {
   day: 34,
   week: 14,
   month: 4.5,
+  /** Roadmap “Gantt · Quarter” hint — coarser than month. */
+  quarter: 1.6,
 };
 
 const DAY_MS = 86_400_000;
@@ -302,7 +304,8 @@ export function timelineRange(
   let end = real.length ? Math.max(...real.map((s) => s.end)) : today;
   start = Math.min(start, today);
   end = Math.max(end, today);
-  const pad = zoom === "day" ? 3 : zoom === "week" ? 7 : 14;
+  const pad =
+    zoom === "day" ? 3 : zoom === "week" ? 7 : zoom === "month" ? 14 : 30;
   start -= pad;
   end += pad;
   if (zoom === "week") {
@@ -319,8 +322,19 @@ export function timelineRange(
     const e = dayToDate(end);
     const next = Date.UTC(e.getUTCFullYear(), e.getUTCMonth() + 1, 1);
     end = Math.floor(next / DAY_MS) - 1;
+  } else if (zoom === "quarter") {
+    const s = dayToDate(start);
+    const sq = Math.floor(s.getUTCMonth() / 3) * 3;
+    start = isoToDay(
+      `${s.getUTCFullYear()}-${String(sq + 1).padStart(2, "0")}-01`
+    );
+    const e = dayToDate(end);
+    const eq = Math.floor(e.getUTCMonth() / 3) * 3 + 2;
+    const next = Date.UTC(e.getUTCFullYear(), eq + 1, 1);
+    end = Math.floor(next / DAY_MS) - 1;
   }
-  const minDays = zoom === "day" ? 28 : zoom === "week" ? 70 : 180;
+  const minDays =
+    zoom === "day" ? 28 : zoom === "week" ? 70 : zoom === "month" ? 180 : 370;
   if (end - start + 1 < minDays) end = start + minDays - 1;
   return { start, end };
 }
@@ -411,6 +425,23 @@ export function buildScale(
         return `${m.getUTCDate()} ${MONTHS[m.getUTCMonth()]}`;
       }
     ).map((c) => ({
+      ...c,
+      today: today >= c.start && today < c.start + c.days,
+    }));
+    return { top, bottom };
+  }
+  if (zoom === "quarter") {
+    const quarterKey = (d: Date) =>
+      `${d.getUTCFullYear()}-Q${Math.floor(d.getUTCMonth() / 3) + 1}`;
+    const top = groupBy(
+      range,
+      (d) => String(d.getUTCFullYear()),
+      (d) => String(d.getUTCFullYear())
+    );
+    const bottom = groupBy(range, quarterKey, (d) => {
+      const q = Math.floor(d.getUTCMonth() / 3) + 1;
+      return `Q${q}`;
+    }).map((c) => ({
       ...c,
       today: today >= c.start && today < c.start + c.days,
     }));

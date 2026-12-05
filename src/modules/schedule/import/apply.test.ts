@@ -5,16 +5,75 @@ import {
   applyCanonical,
   undoLastImport,
 } from "@/modules/schedule/import/apply";
+import { spreadAssignment } from "@/lib/schedule/timephased";
+import { isWorkingDay } from "@/lib/working-days";
 import {
+  exportMspXml,
   sampleMspXml,
   parseMspProject,
 } from "@/modules/schedule/import/msp-xml";
+import { listTaskSegments } from "@/modules/schedule/segments-store";
 import {
+  listAssignmentDays,
+  listAssignments,
+  listProjectAssignmentDays,
   listCalendars,
   listResources,
   lastImportBatch,
 } from "@/modules/schedule/import/store";
 import { listTasks } from "@/modules/tasks/store";
+
+const MON_FRI = [false, true, true, true, true, true, false];
+
+/**
+ * One 56-hour task as Project XML: split into Mon 2 – Wed 4 and Tue 10 –
+ * Fri 13 March 2026 when `split`, else in one piece Mon 2 – Tue 10.
+ */
+function splitXml(split: boolean) {
+  const segments = split
+    ? [
+        { start: "2026-03-02", finish: "2026-03-04" },
+        { start: "2026-03-10", finish: "2026-03-13" },
+      ]
+    : null;
+  const finish = split ? "2026-03-13" : "2026-03-10";
+  const days = spreadAssignment(
+    { units: 1, work_hours: 56 },
+    { start: "2026-03-02", finish, segments },
+    { hoursPerDay: 8 },
+    { works: (d) => isWorkingDay(d, { weekdays: MON_FRI, exceptions: [] }) }
+  ).days.map((d) => ({ date: d.date, hours: d.hours }));
+  return exportMspXml({
+    projectName: "Split",
+    calendars: [{ uid: 1, name: "Standard", isBase: true, hoursPerDay: 8, weekdays: MON_FRI, exceptions: [] }],
+    resources: [{ uid: 1, name: "Sp Fitter", type: "work", standardRate: 50 }],
+    tasks: [
+      {
+        id: "t1",
+        uid: 1,
+        title: "Sp Fit out",
+        description: "",
+        wbs: "1",
+        start_date: "2026-03-02",
+        end_date: finish,
+        progress: 0,
+        priority: "medium",
+        parent_id: null,
+        outlineLevel: 1,
+        milestone: false,
+        summary: false,
+        dependencies: [],
+        baseline_start: null,
+        baseline_due: null,
+        work_hours: 56,
+        segments,
+      },
+    ],
+    assignments: [
+      { taskUid: 1, resourceUid: 1, units: 1, workHours: 56, ...(split ? { splitDays: days } : { days }) },
+    ],
+  });
+}
 
 function project() {
   return createProjectFromWizard({
@@ -24,7 +83,46 @@ function project() {
   }).project;
 }
 
+/** The sample with a <Deadline> on Piling (finishes 20 Feb). */
+function sampleWithDeadline(stamp: string, deadline: string) {
+  return sampleMspXml(stamp).replace(
+    "<ConstraintDate>2026-02-09T08:00:00</ConstraintDate>",
+    `<ConstraintDate>2026-02-09T08:00:00</ConstraintDate>\n      <Deadline>${deadline}T17:00:00</Deadline>`
+  );
+}
+
 describe("MSP XML apply", () => {
+  it("imports <Deadline> onto the task, and a match re-import updates or clears it", () => {
+    const p = project();
+    const parsed = parseMspProject(sampleWithDeadline("Dl", "2026-02-18"));
+    expect(parsed.unsupported.some((u) => /deadline/i.test(u.field))).toBe(false);
+    applyCanonical({
+      org_id: "org-1",
+      project_id: p.id,
+      filename: "dl.xml",
+      actor: { id: "user-1", name: "Pat" },
+      parsed,
+    });
+    const pile = () => listTasks(p.id).find((t) => t.title === "Dl Piling")!;
+    expect(pile().deadline).toBe("2026-02-18");
+    expect(listTasks(p.id).find((t) => t.title === "Dl Mobilise")!.deadline).toBeNull();
+
+    const match = (xml: string) =>
+      applyCanonical({
+        org_id: "org-1",
+        project_id: p.id,
+        filename: "again.xml",
+        actor: { id: "user-1", name: "Pat" },
+        parsed: parseMspProject(xml),
+        mode: "match",
+      });
+    match(sampleWithDeadline("Dl", "2026-02-27"));
+    expect(pile().deadline).toBe("2026-02-27");
+    // The file now has no deadline on Piling: Project removed it.
+    match(sampleMspXml("Dl"));
+    expect(pile().deadline).toBeNull();
+  });
+
   it("creates an editable outline with predecessors, calendar, resource and baseline", () => {
     const p = project();
     const parsed = parseMspProject(sampleMspXml("App"));
@@ -63,6 +161,96 @@ describe("MSP XML apply", () => {
     expect(lastImportBatch(p.id)?.task_ids).toHaveLength(4);
     expect(getProject(p.id)?.start_date).toBe("2026-02-02");
     expect(getProject(p.id)?.end_date).toBe("2026-02-23");
+  });
+
+  it("applies blank-Name resources with fallback names so assignments are not dropped", () => {
+    const p = project();
+    const xml = `<Project xmlns="http://schemas.microsoft.com/project">
+      <Name>Blank apply</Name>
+      <Title>Blank apply</Title>
+      <CalendarUID>1</CalendarUID>
+      <Calendars>
+        <Calendar><UID>1</UID><Name>Standard</Name><IsBaseCalendar>1</IsBaseCalendar>
+          <WeekDays>
+            <WeekDay><DayType>2</DayType><DayWorking>1</DayWorking></WeekDay>
+          </WeekDays>
+        </Calendar>
+      </Calendars>
+      <Tasks>
+        <Task><UID>1</UID><ID>1</ID><Name>Pour</Name><OutlineLevel>1</OutlineLevel><WBS>1</WBS>
+          <Start>2026-02-02T08:00:00</Start><Finish>2026-02-06T17:00:00</Finish>
+        </Task>
+      </Tasks>
+      <Resources>
+        <Resource><UID>0</UID><Name></Name></Resource>
+        <Resource><UID>7</UID><Name></Name><Initials>CR</Initials><Type>1</Type></Resource>
+      </Resources>
+      <Assignments>
+        <Assignment><UID>1</UID><TaskUID>1</TaskUID><ResourceUID>7</ResourceUID><Units>1</Units></Assignment>
+      </Assignments>
+    </Project>`;
+    const parsed = parseMspProject(xml);
+    expect(parsed.resources).toHaveLength(1);
+    expect(parsed.resources[0]?.name).toBe("CR");
+    expect(parsed.assignments).toHaveLength(1);
+    const result = applyCanonical({
+      org_id: "org-1",
+      project_id: p.id,
+      filename: "blank-res.xml",
+      actor: { id: "user-1", name: "Pat" },
+      parsed,
+    });
+    expect(result.resources).toBe(1);
+    expect(result.assignments).toBe(1);
+    expect(listResources(p.id).map((r) => r.name)).toEqual(["CR"]);
+    expect(listAssignments(p.id)).toHaveLength(1);
+  });
+
+  it("applies MSP unassigned ResourceUID -65535 as Unassigned without inventing a user assignee", () => {
+    const p = project();
+    const xml = `<Project xmlns="http://schemas.microsoft.com/project">
+      <Name>Unassigned apply</Name>
+      <Title>Unassigned apply</Title>
+      <CalendarUID>1</CalendarUID>
+      <Calendars>
+        <Calendar><UID>1</UID><Name>Standard</Name><IsBaseCalendar>1</IsBaseCalendar>
+          <WeekDays>
+            <WeekDay><DayType>2</DayType><DayWorking>1</DayWorking></WeekDay>
+          </WeekDays>
+        </Calendar>
+      </Calendars>
+      <Tasks>
+        <Task><UID>1</UID><ID>1</ID><Name>Strip forms</Name><OutlineLevel>1</OutlineLevel><WBS>1</WBS>
+          <Start>2026-02-02T08:00:00</Start><Finish>2026-02-06T17:00:00</Finish>
+        </Task>
+      </Tasks>
+      <Resources>
+        <Resource><UID>0</UID><Name></Name><GUID>A0CB8B7E-2A8C-436D-0000-0000000000FF</GUID></Resource>
+      </Resources>
+      <Assignments>
+        <Assignment><UID>1</UID><TaskUID>1</TaskUID><ResourceUID>-65535</ResourceUID><Units>1</Units></Assignment>
+      </Assignments>
+    </Project>`;
+    const parsed = parseMspProject(xml);
+    expect(parsed.resources).toHaveLength(1);
+    expect(parsed.resources[0]?.name).toBe("Unassigned");
+    expect(parsed.assignments).toHaveLength(1);
+    const result = applyCanonical({
+      org_id: "org-1",
+      project_id: p.id,
+      filename: "unassigned.xml",
+      actor: { id: "user-1", name: "Pat" },
+      parsed,
+    });
+    expect(result.resources).toBe(1);
+    expect(result.assignments).toBe(1);
+    expect(listResources(p.id).map((r) => ({ name: r.name, msp_uid: r.msp_uid }))).toEqual([
+      { name: "Unassigned", msp_uid: -65535 },
+    ]);
+    expect(listAssignments(p.id)).toHaveLength(1);
+    const task = listTasks(p.id).find((t) => t.title === "Strip forms");
+    expect(task?.assignee_id).toBeNull();
+    expect(task?.assignee_name).toBeNull();
   });
 
   it("match by WBS updates in place and does not duplicate", () => {
@@ -264,5 +452,64 @@ describe("MSP XML apply", () => {
     expect(undid.ok).toBe(true);
     expect(listTasks(p.id).length).toBeLessThan(before);
     expect(lastImportBatch(p.id)).toBeNull();
+  });
+
+  it("stores a contour and the days typed in Microsoft Project, and undo removes them", () => {
+    const p = project();
+    const parsed = parseMspProject(sampleMspXml("Tp"));
+    expect(parsed.assignments.length).toBeGreaterThan(0);
+    const first = parsed.assignments[0]!;
+    first.contour = "bell";
+    first.days = [{ date: "2026-02-02", hours: 3 }];
+    applyCanonical({
+      org_id: "org-1",
+      project_id: p.id,
+      filename: "contour.xml",
+      actor: { id: "user-1", name: "Pat" },
+      parsed,
+    });
+    const rows = listAssignments(p.id);
+    const shaped = rows.filter((a) => a.contour === "bell");
+    expect(shaped).toHaveLength(1);
+    expect(rows.filter((a) => a.contour && a.contour !== "flat")).toHaveLength(1);
+    expect(listAssignmentDays(shaped[0]!.id)).toMatchObject([{ date: "2026-02-02", hours: 3 }]);
+    expect(listProjectAssignmentDays(p.id)).toMatchObject([
+      { assignment_id: shaped[0]!.id, org_id: "org-1", project_id: p.id },
+    ]);
+    expect(undoLastImport(p.id).ok).toBe(true);
+    expect(listAssignmentDays(shaped[0]!.id)).toEqual([]);
+  });
+
+  it("stores a split task's pieces from the file; a match re-import and its undo follow", () => {
+    const p = project();
+    const actor = { id: "user-1", name: "Pat" };
+    applyCanonical({ org_id: "org-1", project_id: p.id, filename: "split.xml", actor, parsed: parseMspProject(splitXml(true)) });
+    const task = () => listTasks(p.id).find((t) => t.title === "Sp Fit out")!;
+    const pieces = () => listTaskSegments(task().id).map((x) => [x.start, x.finish]);
+    expect(task().end_date).toBe("2026-03-13");
+    expect(pieces()).toEqual([
+      ["2026-03-02", "2026-03-04"],
+      ["2026-03-10", "2026-03-13"],
+    ]);
+
+    // The file now shows it in one piece: the pieces go.
+    applyCanonical({
+      org_id: "org-1",
+      project_id: p.id,
+      filename: "one-piece.xml",
+      actor,
+      parsed: parseMspProject(splitXml(false)),
+      mode: "match",
+    });
+    expect(task().end_date).toBe("2026-03-10");
+    expect(pieces()).toEqual([]);
+
+    // Undo puts the dates and the pieces back.
+    expect(undoLastImport(p.id).ok).toBe(true);
+    expect(task().end_date).toBe("2026-03-13");
+    expect(pieces()).toEqual([
+      ["2026-03-02", "2026-03-04"],
+      ["2026-03-10", "2026-03-13"],
+    ]);
   });
 });

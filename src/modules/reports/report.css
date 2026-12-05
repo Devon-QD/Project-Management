@@ -10,22 +10,23 @@
   --rpt-muted: var(--muted-foreground);
   --rpt-line: var(--border);
   --rpt-soft: var(--muted);
+  /* Brand/status alignment with SPEC §6 (teal kept as report accent). */
   --rpt-accent: #0f766e;
-  --rpt-planned: #52525b;
+  --rpt-planned: #64748b; /* Slate */
   --rpt-actual: #0f766e;
-  --rpt-committed: #1d4ed8;
-  --rpt-revised: #d4d4d8;
-  --rpt-neg: #b91c1c;
-  --rpt-warn: #c2410c;
-  --rpt-ok: #15803d;
+  --rpt-committed: #2563eb; /* Blueprint Blue / In progress */
+  --rpt-revised: #cbd5e1;
+  --rpt-neg: #dc2626; /* Delayed / Blocked */
+  --rpt-warn: #f26b1d; /* At Risk / Hi-Vis Orange */
+  --rpt-ok: #16a34a; /* Complete */
   --rpt-critical: #dc2626;
   --rpt-seg-1: #0f766e;
-  --rpt-seg-2: #1d4ed8;
-  --rpt-seg-3: #a16207;
-  --rpt-seg-4: #15803d;
-  --rpt-seg-5: #7c3aed;
-  --rpt-seg-6: #c2410c;
-  --rpt-seg-7: #52525b;
+  --rpt-seg-2: #2563eb;
+  --rpt-seg-3: #f59e0b; /* On Hold */
+  --rpt-seg-4: #16a34a;
+  --rpt-seg-5: #7c3aed; /* Under Review */
+  --rpt-seg-6: #f26b1d;
+  --rpt-seg-7: #94a3b8; /* Not Started */
   background: var(--rpt-bg);
   color: var(--rpt-fg);
   border: 1px solid var(--rpt-line);
@@ -38,20 +39,20 @@
 }
 
 .dark .pm-report--screen {
-  --rpt-planned: #a1a1aa;
+  --rpt-planned: #94a3b8;
   --rpt-actual: #2dd4bf;
   --rpt-committed: #60a5fa;
-  --rpt-revised: #52525b;
+  --rpt-revised: #475569;
   --rpt-neg: #f87171;
   --rpt-warn: #fb923c;
   --rpt-ok: #4ade80;
-  --rpt-seg-1: #14b8a6;
+  --rpt-seg-1: #2dd4bf;
   --rpt-seg-2: #60a5fa;
-  --rpt-seg-3: #facc15;
+  --rpt-seg-3: #fbbf24;
   --rpt-seg-4: #4ade80;
   --rpt-seg-5: #a78bfa;
   --rpt-seg-6: #fb923c;
-  --rpt-seg-7: #a1a1aa;
+  --rpt-seg-7: #94a3b8;
 }
 
 /* Print route + paper: always light, regardless of app theme. */
@@ -403,21 +404,24 @@
 
 /* Charts */
 .rpt-chart {
-  margin: 4px 0 8px;
+  margin: 8px 0 14px;
+  padding: 4px 0 2px;
 }
 .rpt-chart svg {
   width: 100%;
   height: auto;
   display: block;
   font-family: Arial, Helvetica, sans-serif;
+  overflow: visible;
 }
 .rpt-grid {
   stroke: var(--rpt-line);
-  stroke-width: 0.6;
+  stroke-width: 0.5;
+  stroke-opacity: 0.55;
 }
 .rpt-axis {
   fill: var(--rpt-muted);
-  font-size: 9px;
+  font-size: 9.5px;
 }
 .rpt-axis--strong {
   fill: var(--rpt-fg);
@@ -426,100 +430,123 @@
 .rpt-asof {
   stroke: var(--rpt-fg);
   stroke-width: 1;
-  stroke-dasharray: 2 2;
+  stroke-dasharray: 2 3;
+  stroke-opacity: 0.7;
 }
+
+/* Soft area fills (~12–28% opacity) */
+.rpt-grad-actual-top { stop-color: var(--rpt-actual); stop-opacity: 0.28; }
+.rpt-grad-actual-bot { stop-color: var(--rpt-actual); stop-opacity: 0.02; }
+.rpt-grad-planned-top { stop-color: var(--rpt-planned); stop-opacity: 0.16; }
+.rpt-grad-planned-bot { stop-color: var(--rpt-planned); stop-opacity: 0.02; }
+.rpt-grad-committed-top { stop-color: var(--rpt-committed); stop-opacity: 0.18; }
+.rpt-grad-committed-bot { stop-color: var(--rpt-committed); stop-opacity: 0.02; }
+.rpt-grad-bar-actual-start { stop-color: var(--rpt-actual); stop-opacity: 0.85; }
+.rpt-grad-bar-actual-end { stop-color: var(--rpt-actual); stop-opacity: 0.55; }
+
+.rpt-area {
+  stroke: none;
+  pointer-events: none;
+}
+/* Soft gradient fills are applied via unique SVG defs + fill=url(#…) on each chart. */
+
 .rpt-line {
   fill: none;
   stroke-linejoin: round;
+  stroke-linecap: round;
 }
 .rpt-line--planned {
   stroke: var(--rpt-planned);
   stroke-width: 2;
   stroke-dasharray: 6 3;
+  stroke-opacity: 0.9;
 }
 .rpt-line--actual {
   stroke: var(--rpt-actual);
-  stroke-width: 3;
+  stroke-width: 2.75;
 }
 .rpt-line--committed {
   stroke: var(--rpt-committed);
   stroke-width: 2;
   stroke-dasharray: 1.5 2.5;
+  stroke-opacity: 0.92;
 }
 .rpt-line--bac {
   stroke: var(--rpt-fg);
   stroke-width: 1;
   stroke-dasharray: 8 4;
+  stroke-opacity: 0.55;
 }
 .rpt-dot--actual {
   fill: var(--rpt-actual);
   stroke: var(--rpt-bg);
-  stroke-width: 1.5;
+  stroke-width: 1.75;
 }
 .rpt-dot--history {
-  fill: var(--rpt-bg);
+  fill: color-mix(in oklch, var(--rpt-fg) 8%, var(--rpt-bg));
   stroke: var(--rpt-fg);
-  stroke-width: 1.5;
+  stroke-width: 1.4;
+  stroke-opacity: 0.75;
 }
 .rpt-dot--ev {
-  fill: var(--rpt-seg-3);
+  fill: color-mix(in oklch, var(--rpt-seg-3) 85%, var(--rpt-bg));
   stroke: var(--rpt-fg);
   stroke-width: 1;
 }
 .rpt-bar {
-  stroke: var(--rpt-fg);
-  stroke-width: 0.6;
+  stroke: color-mix(in oklch, var(--rpt-fg) 35%, transparent);
+  stroke-width: 0.5;
 }
 .rpt-bar--revised {
-  fill: var(--rpt-revised);
+  fill: color-mix(in oklch, var(--rpt-revised) 75%, transparent);
 }
-.rpt-bar--committed {
-  fill: url(#rpt-hatch);
-}
-.rpt-bar--actual {
-  fill: var(--rpt-actual);
-}
+/* committed + actual bars: fill from unique SVG pattern/gradient defs */
 .rpt-hatch-bg {
-  fill: var(--rpt-bg);
+  fill: color-mix(in oklch, var(--rpt-committed) 12%, var(--rpt-bg));
 }
 .rpt-hatch-line {
   stroke: var(--rpt-committed);
-  stroke-width: 3;
+  stroke-width: 2.5;
+  stroke-opacity: 0.75;
 }
 .rpt-row-alt {
   fill: var(--rpt-soft);
-  opacity: 0.45;
+  opacity: 0.35;
 }
 .rpt-gantt-bar {
-  fill: color-mix(in oklch, var(--rpt-actual) 35%, var(--rpt-bg));
-  stroke: var(--rpt-fg);
+  fill: color-mix(in oklch, var(--rpt-committed) 22%, var(--rpt-bg));
+  stroke: color-mix(in oklch, var(--rpt-committed) 55%, var(--rpt-fg));
   stroke-width: 0.6;
 }
 .rpt-gantt--done {
-  fill: color-mix(in oklch, var(--rpt-ok) 45%, var(--rpt-bg));
+  fill: color-mix(in oklch, var(--rpt-ok) 28%, var(--rpt-bg));
+  stroke: color-mix(in oklch, var(--rpt-ok) 60%, var(--rpt-fg));
 }
 .rpt-gantt--blocked {
-  fill: color-mix(in oklch, var(--rpt-neg) 35%, var(--rpt-bg));
+  fill: color-mix(in oklch, var(--rpt-neg) 22%, var(--rpt-bg));
+  stroke: color-mix(in oklch, var(--rpt-neg) 55%, var(--rpt-fg));
+}
+.rpt-gantt--in_progress {
+  fill: color-mix(in oklch, var(--rpt-committed) 24%, var(--rpt-bg));
 }
 .rpt-gantt--critical {
   stroke: var(--rpt-critical);
-  stroke-width: 2;
+  stroke-width: 1.75;
 }
 .rpt-gantt--at-risk {
   stroke: var(--rpt-warn);
   stroke-dasharray: 3 2;
-  stroke-width: 1.5;
+  stroke-width: 1.4;
 }
 .rpt-gantt-progress {
-  fill: var(--rpt-actual);
-  opacity: 0.9;
+  fill: color-mix(in oklch, var(--rpt-actual) 78%, transparent);
   pointer-events: none;
 }
 .rpt-gantt-summary {
-  fill: var(--rpt-fg);
+  fill: color-mix(in oklch, var(--rpt-fg) 78%, transparent);
 }
 .rpt-gantt-base {
-  fill: var(--rpt-planned);
+  fill: color-mix(in oklch, var(--rpt-planned) 45%, transparent);
 }
 .rpt-gantt-ms {
   fill: var(--rpt-fg);
@@ -528,21 +555,23 @@
 .rpt-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 14px;
+  gap: 8px 18px;
   font-size: 11px;
   color: var(--rpt-muted);
-  margin-top: 4px;
+  margin-top: 10px;
+  padding-top: 2px;
 }
 .rpt-legend span {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
 }
 .rpt-key {
   display: inline-block;
   width: 18px;
   height: 0;
   border-top: 2px solid var(--rpt-fg);
+  flex-shrink: 0;
 }
 .rpt-key--planned {
   border-top: 2px dashed var(--rpt-planned);
@@ -557,6 +586,7 @@
   width: 8px;
   height: 8px;
   border: 1.5px solid var(--rpt-fg);
+  border-radius: 1px;
 }
 .rpt-key--ev {
   width: 8px;
@@ -574,19 +604,28 @@
 .rpt-key--seg {
   height: 10px;
   width: 12px;
-  border: 1px solid var(--rpt-fg);
+  border: 1px solid color-mix(in oklch, var(--rpt-fg) 40%, transparent);
+  border-radius: 1px;
 }
 .rpt-key--revised {
-  background: var(--rpt-revised);
+  background: color-mix(in oklch, var(--rpt-revised) 75%, transparent);
 }
 .rpt-key--committedbar {
-  background: repeating-linear-gradient(45deg, var(--rpt-committed) 0 2px, var(--rpt-bg) 2px 4px);
+  background: repeating-linear-gradient(
+    45deg,
+    color-mix(in oklch, var(--rpt-committed) 70%, transparent) 0 2px,
+    color-mix(in oklch, var(--rpt-committed) 12%, var(--rpt-bg)) 2px 4px
+  );
 }
 .rpt-key--actualbar {
-  background: var(--rpt-actual);
+  background: color-mix(in oklch, var(--rpt-actual) 75%, transparent);
 }
 .rpt-key--bar {
-  background: linear-gradient(90deg, var(--rpt-actual) 50%, color-mix(in oklch, var(--rpt-actual) 35%, var(--rpt-bg)) 50%);
+  background: linear-gradient(
+    90deg,
+    color-mix(in oklch, var(--rpt-actual) 78%, transparent) 50%,
+    color-mix(in oklch, var(--rpt-committed) 22%, var(--rpt-bg)) 50%
+  );
 }
 .rpt-key--critical {
   border: 2px solid var(--rpt-critical);
@@ -596,7 +635,7 @@
 }
 .rpt-key--base {
   height: 3px;
-  background: var(--rpt-planned);
+  background: color-mix(in oklch, var(--rpt-planned) 55%, transparent);
   border: 0;
 }
 .rpt-key--asof {
@@ -609,31 +648,35 @@
 .rpt-donuts {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  gap: 16px 20px;
+  margin-top: 4px;
 }
 .pm-report--print .rpt-donuts {
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px 24px;
+  gap: 18px 28px;
 }
 .rpt-donut {
   margin: 0;
   display: flex;
-  gap: 8px;
+  gap: 12px;
   align-items: center;
 }
 .rpt-donut svg {
-  width: 92px;
-  height: 92px;
+  width: 100px;
+  height: 100px;
   flex-shrink: 0;
 }
 .rpt-donut-track {
   fill: none;
-  stroke: var(--rpt-soft);
-  stroke-width: 16;
+  stroke: color-mix(in oklch, var(--rpt-soft) 80%, var(--rpt-line));
+  stroke-width: 14;
+  stroke-opacity: 0.85;
 }
 .rpt-donut-seg {
   fill: none;
-  stroke-width: 16;
+  stroke-width: 14;
+  stroke-linecap: butt;
+  opacity: 0.92;
 }
 .rpt-donut-total {
   fill: var(--rpt-fg);
@@ -642,17 +685,21 @@
 .rpt-donut-title {
   display: block;
   font-size: 12px;
+  margin-bottom: 4px;
 }
 .rpt-donut-legend {
   list-style: none;
-  margin: 2px 0 0;
+  margin: 0;
   padding: 0;
   font-size: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 .rpt-donut-legend li {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 .rpt-donut-legend .rpt-key {
   width: 9px;
@@ -665,6 +712,78 @@
 .rpt-seg-5 { stroke: var(--rpt-seg-5); background: var(--rpt-seg-5); }
 .rpt-seg-6 { stroke: var(--rpt-seg-6); background: var(--rpt-seg-6); }
 .rpt-seg-7 { stroke: var(--rpt-seg-7); background: var(--rpt-seg-7); }
+
+/* Screen-only motion: fade / soft grow. Final frame matches print. */
+@keyframes rpt-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes rpt-area-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes rpt-bar-grow {
+  from { transform: scaleX(0.04); opacity: 0.35; }
+  to { transform: scaleX(1); opacity: 1; }
+}
+@keyframes rpt-dot-in {
+  from { opacity: 0; transform: scale(0.6); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes rpt-gantt-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.pm-report--screen .rpt-chart--animate .rpt-area {
+  animation: rpt-area-in 0.55s ease-out both;
+}
+.pm-report--screen .rpt-chart--animate .rpt-line {
+  animation: rpt-fade-in 0.65s ease-out 0.12s both;
+}
+.pm-report--screen .rpt-chart--animate .rpt-dot,
+.pm-report--screen .rpt-chart--animate .rpt-dot--actual,
+.pm-report--screen .rpt-chart--animate .rpt-dot--history,
+.pm-report--screen .rpt-chart--animate .rpt-dot--ev {
+  transform-origin: center;
+  transform-box: fill-box;
+  animation: rpt-dot-in 0.4s ease-out 0.45s both;
+}
+.pm-report--screen .rpt-chart--animate .rpt-bar {
+  transform-origin: left center;
+  transform-box: fill-box;
+  animation: rpt-bar-grow 0.55s ease-out both;
+  animation-delay: calc(0.04s * var(--rpt-i, 0));
+}
+.pm-report--screen .rpt-chart--animate .rpt-bar-group .rpt-bar {
+  animation-delay: calc(0.05s * var(--rpt-i, 0));
+}
+.pm-report--screen .rpt-chart--animate .rpt-gantt-row {
+  animation: rpt-gantt-in 0.4s ease-out both;
+  animation-delay: calc(0.018s * var(--rpt-i, 0));
+}
+.pm-report--screen .rpt-chart--animate .rpt-donut-seg {
+  animation: rpt-fade-in 0.5s ease-out both;
+  animation-delay: calc(0.06s * var(--rpt-i, 0));
+}
+.pm-report--screen .rpt-chart--animate .rpt-legend,
+.pm-report--screen .rpt-donut.rpt-chart--animate figcaption {
+  animation: rpt-fade-in 0.45s ease-out 0.2s both;
+}
+
+html[data-motion="reduce"] .pm-report--screen .rpt-chart--animate .rpt-area,
+html[data-motion="reduce"] .pm-report--screen .rpt-chart--animate .rpt-line,
+html[data-motion="reduce"] .pm-report--screen .rpt-chart--animate .rpt-dot,
+html[data-motion="reduce"] .pm-report--screen .rpt-chart--animate .rpt-dot--actual,
+html[data-motion="reduce"] .pm-report--screen .rpt-chart--animate .rpt-dot--history,
+html[data-motion="reduce"] .pm-report--screen .rpt-chart--animate .rpt-dot--ev,
+html[data-motion="reduce"] .pm-report--screen .rpt-chart--animate .rpt-bar,
+html[data-motion="reduce"] .pm-report--screen .rpt-chart--animate .rpt-gantt-row,
+html[data-motion="reduce"] .pm-report--screen .rpt-chart--animate .rpt-donut-seg,
+html[data-motion="reduce"] .pm-report--screen .rpt-chart--animate .rpt-legend,
+html[data-motion="reduce"] .pm-report--screen .rpt-donut.rpt-chart--animate figcaption {
+  animation: none !important;
+}
 
 .rpt-photos {
   list-style: none;
@@ -767,13 +886,27 @@
     --muted: #f3f4f6;
     --muted-foreground: #374151;
     --border: #9ca3af;
-    --rpt-planned: #3f3f46;
+    --rpt-planned: #64748b;
     --rpt-actual: #0f766e;
-    --rpt-committed: #1d4ed8;
-    --rpt-revised: #d4d4d8;
-    --rpt-neg: #b91c1c;
-    --rpt-warn: #c2410c;
-    --rpt-ok: #15803d;
+    --rpt-committed: #2563eb;
+    --rpt-revised: #cbd5e1;
+    --rpt-neg: #dc2626;
+    --rpt-warn: #f26b1d;
+    --rpt-ok: #16a34a;
+  }
+  /* Print / PDF: no motion — keep final painted state. */
+  .rpt-chart--animate .rpt-area,
+  .rpt-chart--animate .rpt-line,
+  .rpt-chart--animate .rpt-dot,
+  .rpt-chart--animate .rpt-dot--actual,
+  .rpt-chart--animate .rpt-dot--history,
+  .rpt-chart--animate .rpt-dot--ev,
+  .rpt-chart--animate .rpt-bar,
+  .rpt-chart--animate .rpt-gantt-row,
+  .rpt-chart--animate .rpt-donut-seg,
+  .rpt-chart--animate .rpt-legend,
+  .rpt-donut.rpt-chart--animate figcaption {
+    animation: none !important;
   }
   .pm-report {
     border: 0;

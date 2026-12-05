@@ -4,12 +4,22 @@ import { DEMO_PROJECT_ID, ensureDemoFidicContract, ensureDemoSeed } from "@/lib/
 import { DEMO_ORG_ID } from "@/lib/permissions";
 import { ensureBudgetLedger, projectLedger } from "@/modules/budget/ledger";
 import { createProjectFromWizard } from "@/modules/projects/store";
-import { buildProjectReport, weekOf } from "@/modules/reports/build";
+import {
+  buildProjectReport,
+  taskCompletedOn,
+  weekOf,
+} from "@/modules/reports/build";
+import { csvTablesFor } from "@/modules/reports/coverage";
 import { reportTableCsv } from "@/modules/reports/csv";
 import { renderReportEmailHtml } from "@/modules/reports/email";
 import { generateNarrative } from "@/modules/reports/narrative";
 import { addInterfaceLink, createMaster } from "@/modules/schedule/master-store";
-import { createTask, listTasks, updateTask } from "@/modules/tasks/store";
+import {
+  createTask,
+  listTasks,
+  recordTaskStatusChange,
+  updateTask,
+} from "@/modules/tasks/store";
 
 const period = { from: "2026-11-16", to: "2026-11-22" };
 const now = new Date("2026-11-25T12:00:00Z");
@@ -67,6 +77,175 @@ describe("project report", () => {
     expect(after.start_date).toBe(before.start);
     expect(after.end_date).toBe(before.end);
     expect(after.progress).toBe(before.pct);
+  });
+
+  it("lists people workload from estimate_hours vs capacity for the period", () => {
+    const { project: p } = createProjectFromWizard({
+      org_id: DEMO_ORG_ID,
+      code: "WL-RPT",
+      name: "Workload report",
+      creator: { id: "u-wl", name: "Workload Owner" },
+    });
+    const task = createTask({
+      org_id: DEMO_ORG_ID,
+      project_id: p.id,
+      title: "Formwork",
+      start_date: "2026-11-16",
+      end_date: "2026-11-20",
+      assignee_id: "u-wl",
+      assignee_name: "Workload Owner",
+    });
+    updateTask(task.id, { estimate_hours: 24 });
+    const d = buildProjectReport({
+      projectId: p.id,
+      period,
+      generatedBy: "Tester",
+      now,
+    });
+    expect(d.schedule.peopleWorkload?.length).toBeGreaterThan(0);
+    const row = d.schedule.peopleWorkload!.find(
+      (r) => r.personName === "Workload Owner"
+    );
+    expect(row?.loadHours).toBeGreaterThan(0);
+    expect(row?.capacityHours).toBeGreaterThan(0);
+    expect(generateNarrative(d)).toMatch(/people workload/i);
+    expect(reportTableCsv(d, "people_workload")).toMatch(/Workload Owner/);
+    expect(csvTablesFor(d).map((t) => t.key)).toContain("people_workload");
+  });
+
+  it("lists tasks completed or closed in the report period only", () => {
+    const { project: p } = createProjectFromWizard({
+      org_id: DEMO_ORG_ID,
+      code: "DONE-RPT",
+      name: "Completed period",
+      creator: { id: "u1", name: "Tester" },
+    });
+    const inPeriod = createTask({
+      org_id: DEMO_ORG_ID,
+      project_id: p.id,
+      title: "Pour completed",
+      start_date: "2026-11-10",
+      end_date: "2026-11-18",
+      actual_finish: "2026-11-18",
+      status: "done",
+      progress: 100,
+    });
+    const closedIn = createTask({
+      org_id: DEMO_ORG_ID,
+      project_id: p.id,
+      title: "Cancelled in week",
+      start_date: "2026-11-10",
+      end_date: "2026-11-19",
+      actual_finish: "2026-11-19",
+      status: "cancelled",
+    });
+    const outside = createTask({
+      org_id: DEMO_ORG_ID,
+      project_id: p.id,
+      title: "Old finish",
+      start_date: "2026-10-01",
+      end_date: "2026-10-10",
+      actual_finish: "2026-10-10",
+      status: "done",
+      progress: 100,
+    });
+    expect(taskCompletedOn(inPeriod, [])).toBe("2026-11-18");
+    const d = buildProjectReport({
+      projectId: p.id,
+      period,
+      generatedBy: "Tester",
+      now,
+    });
+    const titles = (d.schedule.completedInPeriod ?? []).map((t) => t.title);
+    expect(titles).toContain("Pour completed");
+    expect(titles).toContain("Cancelled in week");
+    expect(titles).not.toContain("Old finish");
+    expect(generateNarrative(d)).toMatch(/completed or closed/);
+    expect(reportTableCsv(d, "completed_in_period")).toMatch(/Pour completed/);
+    expect(closedIn.id).toBeTruthy();
+    expect(outside.id).toBeTruthy();
+  });
+
+  it("includes Insights P50/P85 finish band when history and backlog exist", () => {
+    const { project: p } = createProjectFromWizard({
+      org_id: DEMO_ORG_ID,
+      code: "FB-OK",
+      name: "Finish band ok",
+      creator: { id: "u1", name: "Tester" },
+    });
+    createTask({
+      org_id: DEMO_ORG_ID,
+      project_id: p.id,
+      title: "Still open",
+      start_date: "2026-11-20",
+      end_date: "2026-12-10",
+      status: "todo",
+    });
+    // ≥4 Monday weeks of status-event history before asOf, with throughput.
+    const doneDays = [
+      "2026-10-20",
+      "2026-10-27",
+      "2026-11-03",
+      "2026-11-10",
+      "2026-11-17",
+    ];
+    for (const iso of doneDays) {
+      const t = createTask({
+        org_id: DEMO_ORG_ID,
+        project_id: p.id,
+        title: `Done ${iso}`,
+        start_date: iso,
+        end_date: iso,
+        status: "todo",
+      });
+      recordTaskStatusChange({
+        task: t,
+        from_status: "todo",
+        to_status: "done",
+        changed_at: `${iso}T12:00:00.000Z`,
+      });
+      updateTask(t.id, {
+        status: "done",
+        progress: 100,
+        actual_finish: iso,
+      });
+    }
+    const d = buildProjectReport({
+      projectId: p.id,
+      period,
+      generatedBy: "Tester",
+      now,
+    });
+    expect(d.schedule.finishBand).toBeTruthy();
+    expect(d.schedule.finishBand!.remaining).toBeGreaterThan(0);
+    expect(d.schedule.finishBand!.p50Date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(d.schedule.finishBand!.p85Date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(generateNarrative(d)).toMatch(/P50/);
+  });
+
+  it("omits Insights finish band when throughput history is insufficient", () => {
+    const { project: p } = createProjectFromWizard({
+      org_id: DEMO_ORG_ID,
+      code: "FB-EMPTY",
+      name: "Finish band empty",
+      creator: { id: "u1", name: "Tester" },
+    });
+    createTask({
+      org_id: DEMO_ORG_ID,
+      project_id: p.id,
+      title: "Brand new",
+      start_date: "2026-11-20",
+      end_date: "2026-11-25",
+      status: "todo",
+    });
+    const d = buildProjectReport({
+      projectId: p.id,
+      period,
+      generatedBy: "Tester",
+      now,
+    });
+    expect(d.schedule.finishBand).toBeNull();
+    expect(generateNarrative(d)).not.toMatch(/P50/);
   });
 
   it("lists master interface links without copying tasks or moving dates", () => {

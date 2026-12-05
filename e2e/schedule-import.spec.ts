@@ -5,9 +5,7 @@ import path from "node:path";
 import { sampleMspXml } from "../src/modules/schedule/import/msp-xml";
 import { sampleP6Xer } from "../src/modules/schedule/import/p6-xer";
 
-const MEDIA = path.join(
-  "/Users/devon/Library/Application Support/Cursor/AgentStores/cursor_agent_stores/bc-26016d9d-ff58-41a4-862b-dafc52f5287c/files/media"
-);
+const MEDIA = path.join(process.cwd(), "test-results", "media");
 
 async function loginD3serv(page: import("@playwright/test").Page) {
   await page.goto("/login");
@@ -50,6 +48,12 @@ async function walkWizard(
   await wizard.getByRole("button", { name: confirmName }).click();
 }
 
+/** Schedule page: Import ▾ → Import schedule… */
+async function openImport(page: import("@playwright/test").Page) {
+  await page.getByTestId("schedule-import-menu").click();
+  await page.getByRole("menuitem", { name: /Import schedule/ }).click();
+}
+
 test.describe("Schedule import wizard", () => {
   test.describe.configure({ mode: "serial" });
 
@@ -82,7 +86,7 @@ test.describe("Schedule import wizard", () => {
       fullPage: true,
     });
 
-    await page.getByRole("button", { name: "Import schedule" }).click();
+    await openImport(page);
     await walkWizard(
       page,
       {
@@ -98,7 +102,7 @@ test.describe("Schedule import wizard", () => {
     });
     expect(await page.getByRole("button", { name: `${stamp} Civil` }).count()).toBe(taskCount);
 
-    await page.getByRole("button", { name: "Import schedule" }).click();
+    await openImport(page);
     await walkWizard(
       page,
       {
@@ -114,10 +118,11 @@ test.describe("Schedule import wizard", () => {
     });
     await expect(page.getByRole("button", { name: `${stamp} Civil` })).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Undo last import" }).click();
+    await page.getByTestId("schedule-import-menu").click();
+    await page.getByRole("menuitem", { name: "Undo last import" }).click();
     await expect(page.getByText(/Undid import/i)).toBeVisible({ timeout: 10_000 });
 
-    await page.getByRole("button", { name: "Import schedule" }).click();
+    await openImport(page);
     const csv = [
       "ID,Name,WBS,Parent,Start,Finish,%,Predecessors,Resource,Constraint",
       `1,${stamp} CSV Civil,1,,2026-03-02,2026-03-20,10,,,`,
@@ -132,7 +137,7 @@ test.describe("Schedule import wizard", () => {
       timeout: 15_000,
     });
 
-    await page.getByRole("button", { name: "Import schedule" }).click();
+    await openImport(page);
     const wizard = page.getByTestId("msp-import-wizard");
     await wizard.locator('input[type="file"]').setInputFiles({
       name: "junk.mpp",
@@ -145,7 +150,7 @@ test.describe("Schedule import wizard", () => {
     );
     await page.keyboard.press("Escape");
 
-    await page.getByRole("button", { name: "Import schedule" }).click();
+    await openImport(page);
     const mppBuf = fs.readFileSync(
       path.join(__dirname, "../fixtures/schedule/mpp9task.mpp")
     );
@@ -162,7 +167,7 @@ test.describe("Schedule import wizard", () => {
       timeout: 15_000,
     });
 
-    await page.getByRole("button", { name: "Import schedule" }).click();
+    await openImport(page);
     await walkWizard(
       page,
       {

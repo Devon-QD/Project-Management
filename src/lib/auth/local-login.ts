@@ -2,12 +2,21 @@ import { logAuthEvent } from "@/lib/audit/log";
 import { DEFAULT_AUTH_POLICY, isLockoutEnabled } from "@/lib/auth/constants";
 import { loginRequiresMfa } from "@/lib/auth/mfa-policy";
 import {
+  DEFAULT_LOCAL_PASSWORD,
   getLocalUser,
-  hashPassword,
   isLocalAuthMode,
+  needsRehash,
+  verifyPassword,
   saveLocalUser,
   unlockLocalUser,
 } from "@/lib/auth/local-users";
+import { hashPasswordAsync } from "@/lib/auth/password";
+import {
+  loginRateLimit,
+  noteLoginFailure,
+  noteLoginSuccess,
+  rateLimitMessage,
+} from "@/lib/rate-limit";
 import { portalHomeForEmail } from "@/lib/auth/portal-home";
 import { safeNextPath } from "@/lib/auth/request-url";
 import { newSessionId, type SessionPayload } from "@/lib/auth/session";
@@ -49,6 +58,18 @@ export async function authenticateLocalLogin(opts: {
     return { ok: false, error: "Enter email and password." };
   }
 
+  const limited = loginRateLimit(ip, email);
+  if (!limited.ok) {
+    await logAuthEvent({
+      event_type: "login_failed",
+      email_attempted: email,
+      ip,
+      user_agent: ua,
+      failure_reason: "rate_limited",
+    });
+    return { ok: false, error: rateLimitMessage(limited) };
+  }
+
   if (!isLocalAuthMode()) {
     return {
       ok: false,
@@ -71,6 +92,7 @@ export async function authenticateLocalLogin(opts: {
       user_agent: ua,
       failure_reason: "unknown_user",
     });
+    noteLoginFailure(ip, email);
     return { ok: false, error: "Invalid email or password." };
   }
 
@@ -108,7 +130,8 @@ export async function authenticateLocalLogin(opts: {
     };
   }
 
-  if (user.password_hash !== hashPassword(password)) {
+  if (!(await verifyPassword(password, user.password_hash))) {
+    noteLoginFailure(ip, email);
     if (isLockoutEnabled()) {
       user.failed_login_count += 1;
       if (user.failed_login_count >= DEFAULT_AUTH_POLICY.lockout_attempts) {
@@ -145,7 +168,19 @@ export async function authenticateLocalLogin(opts: {
     return { ok: false, error: "Invalid email or password." };
   }
 
+  noteLoginSuccess(email);
   unlockLocalUser(user.email);
+  // Upgrade legacy unsalted SHA-256 rows to scrypt on the first good login.
+  if (needsRehash(user.password_hash)) {
+    user.password_hash = await hashPasswordAsync(password);
+  }
+  // Live office databases never allow the shared default password to stick.
+  if (
+    process.env.PM_TU_REQUIRE_PG === "1" &&
+    password === DEFAULT_LOCAL_PASSWORD
+  ) {
+    user.must_change_password = true;
+  }
   saveLocalUser(user);
 
   const mfaRequired = loginRequiresMfa(user);
@@ -158,9 +193,12 @@ export async function authenticateLocalLogin(opts: {
     org_id: user.org_id,
     role_id: user.role_id,
     role_name: user.role_name,
+    role_ids: user.role_ids?.length ? [...user.role_ids] : [user.role_id],
+    role_names: user.role_names?.length ? [...user.role_names] : [user.role_name],
     status: user.status,
     mfa_required: mfaRequired,
     mfa_ok: !mfaRequired,
+    pwd_change: user.must_change_password === true,
     sid: newSessionId(),
     iat: now,
     exp: now + ttlHours * 3600,
@@ -180,6 +218,8 @@ export async function authenticateLocalLogin(opts: {
 
   const next = mfaRequired
     ? "/login/mfa"
-    : (portalHomeForEmail(user.email) ?? safeNextPath(opts.next));
+    : payload.pwd_change
+      ? "/account/password"
+      : (portalHomeForEmail(user.email) ?? safeNextPath(opts.next));
   return { ok: true, payload, mfaRequired, next };
 }

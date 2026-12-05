@@ -34,7 +34,7 @@ export function PunchSiteClient({
     <div className="mx-auto max-w-lg space-y-4" data-testid="punch-site">
       {canEdit ? (
         <form
-          className="grid gap-3 rounded-none border p-4"
+          className="grid gap-3 rounded-lg border p-4"
           action={(fd) =>
             start(async () => {
               const res = await createPunchAction(fd);
@@ -47,20 +47,20 @@ export function PunchSiteClient({
             name="title"
             placeholder="Punch item"
             required
-            className="h-12 rounded-none text-base"
+            className="h-12 rounded-md text-base"
             data-testid="punch-site-title"
           />
           <Input
             name="location"
             placeholder="Location"
-            className="h-12 rounded-none text-base"
+            className="h-12 rounded-md text-base"
           />
-          <Button type="submit" disabled={pending} className="h-12 rounded-none text-base">
+          <Button type="submit" disabled={pending} className="h-12 rounded-md text-base">
             Add punch
           </Button>
         </form>
       ) : null}
-      <ul className="divide-y rounded-none border">
+      <ul className="divide-y rounded-lg border">
         {open.length === 0 ? (
           <li className="text-muted-foreground p-4 text-sm">No open punch items.</li>
         ) : (
@@ -76,7 +76,7 @@ export function PunchSiteClient({
                 <Button
                   type="button"
                   size="sm"
-                  className="h-11 rounded-none"
+                  className="h-11 rounded-md"
                   disabled={pending}
                   onClick={() =>
                     start(async () => {

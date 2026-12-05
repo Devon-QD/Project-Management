@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
+import { subscribeLive } from "@/components/live/live-connection";
 import { LIVE_EVENT_NAME } from "@/components/live/use-live-refresh";
 import { MentionText } from "@/components/mentions/mention-text";
 import { useMentionDirectory } from "@/components/mentions/mention-directory";
@@ -17,13 +18,22 @@ import { markAllNotificationsReadAction } from "@/modules/notifications/actions"
 import type { FeedItem } from "@/modules/notifications/feed";
 import { openNotification } from "@/modules/notifications/open-notification";
 
-/** SSE handles live updates; fallback only when the stream drops. */
+/**
+ * The live stream pushes a "talk" message the moment a notification for me
+ * is saved, on any worker (1.20.0); this poll is only for when it drops.
+ */
 const FALLBACK_POLL_MS = 60_000;
 const MAX_TOASTS = 3;
 const TOAST_EVENTS = new Set([
   "mention.created",
   "member.added",
   "member.removed",
+  // Needs my input (1.12.0)
+  "input_request.created",
+  "input_request.answered",
+  "input_request.cancelled",
+  "mention.replied",
+  "ball_in_court.replied",
 ]);
 
 /** Invisible hit target covering the toast; close X sits above it (z-index 1). */
@@ -66,6 +76,8 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
     null
   );
   const buttonRef = useRef<HTMLButtonElement>(null);
+  /** Locally opened as read; keep badge correct until feed confirms. */
+  const pendingReadIds = useRef(new Set<string>());
   const panelId = "notifications-panel";
   const storageKey = `pm-tu:mention-toasted:${viewerId ?? "anon"}`;
 
@@ -73,6 +85,7 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
     (item: FeedItem) => {
       setOpen(false);
       if (!item.read_at) {
+        pendingReadIds.current.add(item.id);
         setItems((list) =>
           list.map((n) =>
             n.id === item.id ? { ...n, read_at: new Date().toISOString() } : n
@@ -96,7 +109,11 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
     [pathname, router]
   );
 
+  /** Newest fetch wins: a slow older response must not undo a newer one. */
+  const pollSeq = useRef(0);
+
   const poll = useCallback(async () => {
+    const seq = ++pollSeq.current;
     let data: { items: FeedItem[]; unread: number };
     try {
       const res = await fetch("/api/notifications?limit=20", {
@@ -107,8 +124,24 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
     } catch {
       return;
     }
-    setItems(data.items);
-    setUnread(data.unread);
+    if (seq !== pollSeq.current) return;
+    const pending = pendingReadIds.current;
+    let unconfirmed = 0;
+    for (const id of [...pending]) {
+      const row = data.items.find((n) => n.id === id);
+      if (row?.read_at) {
+        pending.delete(id);
+      } else {
+        unconfirmed += 1;
+      }
+    }
+    const merged = data.items.map((n) =>
+      pending.has(n.id) && !n.read_at
+        ? { ...n, read_at: n.read_at ?? new Date().toISOString() }
+        : n
+    );
+    setItems(merged);
+    setUnread(Math.max(0, data.unread - unconfirmed));
 
     // First visit on this browser: only surface the last day's backlog.
     const since =
@@ -156,7 +189,6 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
 
   useEffect(() => {
     void poll();
-    let es: EventSource | null = null;
     let fallback: ReturnType<typeof setInterval> | null = null;
 
     const startFallback = () => {
@@ -173,20 +205,20 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
       }
     };
 
-    try {
-      es = new EventSource("/api/notifications/stream");
-      es.addEventListener("refresh", () => {
+    // Shared per-browser live stream (no second EventSource per tab).
+    const unsubscribeLive = subscribeLive((msg) => {
+      if (
+        msg.type === "notify" ||
+        msg.type === "resync" ||
+        (msg.type === "talk" && msg.talk.forMe)
+      ) {
+        // Hidden tabs catch up when they are shown (visibilitychange below).
         if (document.visibilityState === "visible") void poll();
-      });
-      es.onopen = () => stopFallback();
-      es.onerror = () => {
-        es?.close();
-        es = null;
-        startFallback();
-      };
-    } catch {
-      startFallback();
-    }
+      } else if (msg.type === "status") {
+        if (msg.status === "sse") stopFallback();
+        else startFallback();
+      }
+    });
 
     const onFocus = () => void poll();
     const onVis = () => {
@@ -199,7 +231,7 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
     document.addEventListener("visibilitychange", onVis);
     window.addEventListener(LIVE_EVENT_NAME, onLive);
     return () => {
-      es?.close();
+      unsubscribeLive();
       stopFallback();
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVis);
@@ -283,9 +315,10 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
                   type="button"
                   size="sm"
                   variant="ghost"
-                  className="h-7 rounded-none text-xs"
+                  className="h-7 rounded-md text-xs"
                   disabled={unread === 0}
                   onClick={async () => {
+                    pendingReadIds.current.clear();
                     await markAllNotificationsReadAction();
                     const now = new Date().toISOString();
                     setItems((list) =>

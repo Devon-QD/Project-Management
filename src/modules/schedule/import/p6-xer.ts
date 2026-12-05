@@ -106,6 +106,28 @@ function intId(raw: string, fallback: number) {
 const DEFAULT_WEEKDAYS = [false, true, true, true, true, true, false];
 
 /** Real XER mapper: Activity / WBS / relationships / calendars / resources. */
+/**
+ * P6 "% complete" depends on the activity's percent-complete type:
+ * Duration = (target − remaining) / target, Units = actual / target work,
+ * Physical = phys_complete_pct. Completed activities are 100.
+ */
+function xerPercent(row: Record<string, string>): number {
+  const clamp = (n: number) => Math.min(100, Math.max(0, Math.round(n)));
+  if (/complete/i.test(pick(row, ["status_code"]))) return 100;
+  const type = pick(row, ["complete_pct_type"]).toUpperCase();
+  const n = (k: string) => Number(pick(row, [k])) || 0;
+  if (type === "CP_DRTN") {
+    const target = n("target_drtn_hr_cnt");
+    if (target > 0) return clamp(((target - n("remain_drtn_hr_cnt")) / target) * 100);
+  }
+  if (type === "CP_UNITS") {
+    const target = n("target_work_qty") || n("target_equip_qty");
+    const actual = n("act_work_qty") + n("act_ot_work_qty") || n("act_equip_qty");
+    if (target > 0) return clamp((actual / target) * 100);
+  }
+  return clamp(Number(pick(row, ["phys_complete_pct", "complete_pct"])) || 0);
+}
+
 export function parseP6Xer(text: string): CanonicalSchedule {
   const warnings: string[] = [];
   const unsupported: UnsupportedField[] = [];
@@ -247,10 +269,7 @@ export function parseP6Xer(text: string): CanonicalSchedule {
     if (taskType && !/^TT_(Task|Mile|WBS|LOE|Rsrc|FinMile)/i.test(taskType)) {
       bump(unsupported, "task", "task_type", taskType);
     }
-    const pct = Math.min(
-      100,
-      Math.max(0, Math.round(Number(pick(row, ["phys_complete_pct", "complete_pct"])) || 0))
-    );
+    const pct = xerPercent(row);
     const cal = pick(row, ["clndr_id"]);
     tasks.push({
       uid,
@@ -259,8 +278,14 @@ export function parseP6Xer(text: string): CanonicalSchedule {
       notes: pick(row, ["task_code"]),
       wbs: pick(row, ["task_code"]) || wbsCode(wbsId),
       outlineLevel: parentIsRoot ? 1 : wbsDepth(wbsId) + 1,
-      start: toIsoDate(pick(row, ["target_start_date", "act_start_date", "early_start_date"])),
-      finish: toIsoDate(pick(row, ["target_end_date", "act_end_date", "early_end_date"])),
+      // Current dates like P6's Gantt: actual → remaining → early → planned.
+      // (Planned-first showed progressed activities at their original dates.)
+      start: toIsoDate(
+        pick(row, ["act_start_date", "restart_date", "early_start_date", "target_start_date"])
+      ),
+      finish: toIsoDate(
+        pick(row, ["act_end_date", "reend_date", "early_end_date", "target_end_date"])
+      ),
       percent: pct,
       priority: "medium",
       milestone: /mile/i.test(taskType),
@@ -353,7 +378,7 @@ export function parseP6Xer(text: string): CanonicalSchedule {
     recomputed: [
       {
         field: "Float / critical / remaining duration",
-        reason: "CPM is recalculated in PM-TU; P6 remaining/actuals are not applied.",
+        reason: "CPM is recalculated in EdgeProjects; P6 remaining/actuals are not applied.",
       },
     ],
     warnings,

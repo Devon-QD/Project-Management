@@ -7,6 +7,7 @@ import {
   Building2,
   ClipboardList,
   GanttChart,
+  Map,
   Package,
   Search,
   Settings,
@@ -31,6 +32,12 @@ const ACTIONS = [
     label: "Go to projects",
     icon: Briefcase,
     keywords: "project portfolio home dashboard",
+  },
+  {
+    href: "/roadmap",
+    label: "Go to roadmap",
+    icon: Map,
+    keywords: "roadmap now next later quarterly horizons portfolio",
   },
   {
     href: "/masters",
@@ -179,7 +186,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                   role="option"
                   aria-selected={false}
                   className={cn(
-                    "pm-btn--bare motion-safe hover:bg-muted flex w-full items-center gap-3 rounded-none px-3 py-2.5 text-left text-sm"
+                    "pm-btn--bare motion-safe hover:bg-muted flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm"
                   )}
                   onClick={() => {
                     onOpenChange(false);
@@ -207,7 +214,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                   role="option"
                   aria-selected={false}
                   className={cn(
-                    "pm-btn--bare motion-safe hover:bg-muted flex w-full items-center gap-3 rounded-none px-3 py-2.5 text-left text-sm"
+                    "pm-btn--bare motion-safe hover:bg-muted flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm"
                   )}
                   onClick={() => {
                     onOpenChange(false);

@@ -28,7 +28,8 @@ import {
   projectTeamEmails,
   reportUrl,
 } from "@/modules/reports/runner";
-import { getRun, getSchedule, listSchedules, updateRun } from "@/modules/reports/store";
+import { resolveLiveReportRun } from "@/modules/reports/resolve-run";
+import { getSchedule, listSchedules, updateRun } from "@/modules/reports/store";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const periodSchema = z
@@ -64,6 +65,7 @@ export async function prepareProjectReportAction(
       "rfis",
       "submittals",
       "tasks",
+      "task_recurrences",
       "budget_lines",
       "cost_entries",
       "purchase_orders",
@@ -91,7 +93,7 @@ export async function prepareProjectReportAction(
 export async function prepareRegenerateReportAction(runId: string) {
   const session = await requireSession();
   await requirePermission(session, "reports.view");
-  const prev = getRun(runId);
+  const prev = await resolveLiveReportRun(runId);
   if (
     !prev ||
     !getProject(prev.project_id) ||
@@ -175,7 +177,7 @@ export async function saveReportTextAction(
 ) {
   const { session, denied } = await manage();
   if (denied) return { ok: false as const, error: "Missing reports.manage" };
-  const run = getRun(runId);
+  const run = await resolveLiveReportRun(runId);
   if (
     !run?.data ||
     !getProject(run.project_id) ||
@@ -218,7 +220,7 @@ export async function saveReportTextAction(
 export async function generatedNarrativeAction(runId: string) {
   const session = await requireSession();
   await requirePermission(session, "reports.view");
-  const run = getRun(runId);
+  const run = await resolveLiveReportRun(runId);
   if (
     !run?.data ||
     !getProject(run.project_id) ||
@@ -292,6 +294,7 @@ export async function commitWeeklyNowAction(token: string) {
     }
     updateRun(run.id, { emailed_to: emailed });
   }
+  await flushPersistence(null);
   return { ok: true as const, runId: run.id, emailed };
 }
 

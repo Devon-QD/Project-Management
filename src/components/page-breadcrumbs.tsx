@@ -47,7 +47,7 @@ export function PageBreadcrumbs({
           title={resolvedBackLabel}
           className={cn(
             "pm-crumb-back inline-flex size-8 shrink-0 items-center justify-center",
-            "rounded-none border border-border",
+            "rounded-md border border-border",
             "bg-card/80 text-muted-foreground shadow-[0_1px_2px_rgba(24,24,27,0.06),0_4px_12px_rgba(24,24,27,0.06)]",
             "backdrop-blur-[20px]",
             "transition-[color,border-color,background-color,box-shadow,transform] duration-[180ms] ease-out",
@@ -78,7 +78,7 @@ export function PageBreadcrumbs({
                   <Link
                     href={crumb.href}
                     className={cn(
-                      "text-muted-foreground rounded-none px-1 py-0.5",
+                      "text-muted-foreground rounded-md px-1 py-0.5",
                       "transition-colors duration-[180ms] ease-out",
                       "hover:text-primary dark:hover:text-zinc-200"
                     )}
@@ -88,7 +88,7 @@ export function PageBreadcrumbs({
                 ) : (
                   <span
                     className={cn(
-                      "rounded-none px-1 py-0.5",
+                      "rounded-md px-1 py-0.5",
                       isLast
                         ? "text-foreground"
                         : "text-muted-foreground"

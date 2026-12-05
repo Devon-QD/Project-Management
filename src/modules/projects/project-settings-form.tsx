@@ -143,7 +143,7 @@ export function ProjectSettingsForm({
         </p>
         {!moduleOn && footprint.total > 0 ? (
           <p
-            className="border-health-at-risk/40 bg-health-at-risk/10 text-health-at-risk rounded-none border px-3 py-2 text-xs"
+            className="border-health-at-risk/40 bg-health-at-risk/10 text-health-at-risk rounded-md border px-3 py-2 text-xs"
             role="status"
             data-testid="procurement-footprint-reminder"
           >

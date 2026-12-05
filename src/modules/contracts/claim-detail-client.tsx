@@ -36,7 +36,7 @@ export function ClaimDetailClient({
         </Link>
       </p>
       <section
-        className="rounded-none border p-4"
+        className="rounded-lg border p-4"
         data-slot="fidic-claim-detail"
       >
         <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -66,7 +66,7 @@ export function ClaimDetailClient({
               return (
                 <li
                   key={d.id}
-                  className="flex justify-between gap-2 rounded-none border px-3 py-2 text-xs"
+                  className="flex justify-between gap-2 rounded-md border px-3 py-2 text-xs"
                 >
                   <span className="truncate">{humanizeRuleKey(d.rule_key)}</span>
                   <span className="shrink-0 tabular-nums">{d.due_date}</span>
@@ -80,7 +80,7 @@ export function ClaimDetailClient({
 
       {!claim.notice_id ? (
         <form
-          className="grid gap-3 rounded-none border p-4 sm:grid-cols-2"
+          className="grid gap-3 rounded-lg border p-4 sm:grid-cols-2"
           action={(fd) => {
             fd.set("claim_id", claim.id);
             start(async () => {

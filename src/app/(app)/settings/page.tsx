@@ -1,5 +1,6 @@
 import Link from "next/link";
 import {
+  ArrowLeftRight,
   Blocks,
   Hash,
   KeyRound,
@@ -82,6 +83,14 @@ const TILES: HubTile[] = [
     group: "workspace",
   },
   {
+    href: "/settings/import-export",
+    label: "Import / Export",
+    description: "Schedule MSPDI, MPP, CSV/Excel, P6 — shared wizard + MSPDI export.",
+    icon: ArrowLeftRight,
+    permission: "schedule.view",
+    group: "workspace",
+  },
+  {
     href: "/settings/scale",
     label: "Scale",
     description: "PWA, imports, calendar, accounting, API & webhooks.",
@@ -124,7 +133,7 @@ function TileGrid({ tiles }: { tiles: HubTile[] }) {
         return (
           <li key={tile.href}>
             <Link href={tile.href} prefetch className={tileClass}>
-              <span className="bg-muted text-foreground/80 inline-flex size-10 items-center justify-center rounded-none">
+              <span className="bg-muted text-foreground/80 inline-flex size-10 items-center justify-center rounded-md">
                 <Icon className="size-5" aria-hidden />
               </span>
               <span>

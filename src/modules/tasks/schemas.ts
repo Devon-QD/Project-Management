@@ -73,9 +73,16 @@ export const updateTaskSchema = z.object({
     .nullable()
     .optional(),
   constraint_date: isoDate.nullable().optional(),
+  /** Never moves the task; CPM float goes negative when it finishes after it. */
+  deadline: isoDate.nullable().optional(),
   cost_amount: z.number().min(0).nullable().optional(),
+  cost_code_id: z.string().trim().min(1).max(64).nullable().optional(),
   actual_start: isoDate.nullable().optional(),
   actual_finish: isoDate.nullable().optional(),
+  /** Hours only — no story points. */
+  estimate_hours: z.number().min(0).nullable().optional(),
+  roadmap_horizon: z.enum(["now", "next", "later"]).nullable().optional(),
+  target_quarter: z.string().trim().max(32).nullable().optional(),
   custom_fields: z.record(z.string(), z.string()).optional(),
   checklist: z
     .array(
@@ -103,6 +110,7 @@ export const DATE_SOURCES = [
   "gantt",
   "dependency",
   "what-if",
+  "usage",
 ] as const;
 
 export const changeTaskDatesSchema = z
@@ -175,9 +183,14 @@ export type TaskPatch = Pick<
   | "calendar_id"
   | "constraint_type"
   | "constraint_date"
+  | "deadline"
   | "cost_amount"
+  | "cost_code_id"
   | "actual_start"
   | "actual_finish"
+  | "estimate_hours"
+  | "roadmap_horizon"
+  | "target_quarter"
   | "custom_fields"
 >;
 

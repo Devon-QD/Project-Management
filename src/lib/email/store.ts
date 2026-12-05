@@ -28,7 +28,7 @@ function defaultSettings(orgId: string): EmailSettings {
   return {
     org_id: orgId,
     provider: hasSmtp ? "smtp" : "stub",
-    from_name: "PM-TU",
+    from_name: "EdgeProjects",
     from_email: "noreply@pm-tu.local",
     reply_to: null,
     smtp_host: process.env.EMAIL_SMTP_HOST ?? null,

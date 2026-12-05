@@ -10,11 +10,12 @@ const ICONS = {
   no_data: MinusCircle,
 } as const;
 
+/** Ink + a light tint of the same colour; text stays ≥4.5:1 on the tint. */
 const TEXT_CLASS: Record<HealthKey, string> = {
-  on_track: "text-health-on-track",
-  at_risk: "text-health-at-risk",
-  delayed: "text-health-delayed",
-  no_data: "text-muted-foreground",
+  on_track: "text-health-on-track bg-health-on-track/10",
+  at_risk: "text-health-at-risk bg-health-at-risk/10",
+  delayed: "text-health-delayed bg-health-delayed/10",
+  no_data: "text-muted-foreground bg-muted",
 };
 
 type HealthBadgeProps = {
@@ -23,7 +24,7 @@ type HealthBadgeProps = {
 };
 
 /**
- * Health as alert-colored words + icon (no pill chrome).
+ * Health as alert-colored words + icon in a softly tinted pill (1.9.0).
  * Color is on both icon and label so meaning is not color-only (SPEC §6.7).
  */
 export function HealthBadge({ health, className }: HealthBadgeProps) {
@@ -34,7 +35,7 @@ export function HealthBadge({ health, className }: HealthBadgeProps) {
     <span
       className={cn(
         // Match table/list row body (`text-sm`), not header (`text-xs`).
-        "inline-flex items-center gap-1.5 text-sm font-semibold",
+        "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-sm font-semibold whitespace-nowrap",
         TEXT_CLASS[health],
         className
       )}

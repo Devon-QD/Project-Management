@@ -12,6 +12,7 @@ import {
   createProjectFromWizard,
   getProject,
   isBlankTemplate,
+  isBlankTemplateHintDescription,
   listProjects,
   softDeleteProject,
   unarchiveProcurementHub,
@@ -76,6 +77,12 @@ describe("projects store globalThis singleton", () => {
     expect(project.template_id).toBe(BLANK_TEMPLATE_ID);
     expect(isBlankTemplate(project.template_id)).toBe(true);
     expect(templateTasks).toEqual([]);
+    // Picker hint must not become the project description (imports look empty).
+    expect(project.description).toBe("");
+    expect(isBlankTemplateHintDescription(project.description)).toBe(false);
+    expect(
+      isBlankTemplateHintDescription("No preset WBS — add your own tasks")
+    ).toBe(true);
     // Truthy template_id alone is not enough — blank still has an id.
     expect(
       Boolean(project.template_id) && !isBlankTemplate(project.template_id)

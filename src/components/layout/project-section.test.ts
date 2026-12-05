@@ -38,6 +38,15 @@ describe("activeProjectSection", () => {
       activeProjectSection(`${overview}/schedule/gantt`, tabs, overview)
     ).toBe("Gantt");
   });
+
+  it("uses view switcher labels for Roadmap / Forecast without project tabs", () => {
+    expect(
+      activeProjectSection(`${overview}/roadmap`, tabs, overview)
+    ).toBe("Roadmap");
+    expect(
+      activeProjectSection(`${overview}/insights`, tabs, overview)
+    ).toBe("Forecast");
+  });
 });
 
 describe("isTabActive", () => {

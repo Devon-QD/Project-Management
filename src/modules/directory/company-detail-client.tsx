@@ -105,6 +105,7 @@ export function CompanyDetailClient({
     start(async () => {
       const res = await updateCompanyAction({
         id: company.id,
+        expected: { name: company.name, company_type: company.company_type, email: company.email, phone: company.phone, city: company.city },
         name: name.trim(),
         company_type: companyType,
         email,
@@ -112,7 +113,7 @@ export function CompanyDetailClient({
         city,
       });
       if (!res.ok) {
-        setMessage(res.error);
+        setMessage("message" in res && res.message ? res.message : res.error);
         return;
       }
       const next: DirectoryCompany = {
@@ -138,13 +139,14 @@ export function CompanyDetailClient({
     start(async () => {
       const res = await updateContactAction({
         id: selectedContact.id,
+        expected: { full_name: selectedContact.full_name, email: selectedContact.email, phone: selectedContact.phone, job_title: selectedContact.job_title },
         full_name: contactName.trim(),
         email: contactEmail,
         phone: contactPhone,
         job_title: contactTitle,
       });
       if (!res.ok) {
-        setMessage(res.error);
+        setMessage("message" in res && res.message ? res.message : res.error);
         return;
       }
       const next: DirectoryContact = {
@@ -205,7 +207,7 @@ export function CompanyDetailClient({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 disabled={pending}
-                className="rounded-none"
+                className="rounded-md"
               />
             </div>
             <div className={formFieldClass}>
@@ -215,7 +217,7 @@ export function CompanyDetailClient({
                 value={companyType}
                 onChange={(e) => setCompanyType(e.target.value as CompanyTypeOption)}
                 disabled={pending}
-                className="rounded-none"
+                className="rounded-md"
               >
                 {COMPANY_TYPE_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -232,7 +234,7 @@ export function CompanyDetailClient({
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 disabled={pending}
-                className="rounded-none"
+                className="rounded-md"
               />
             </div>
             <div className={formFieldClass}>
@@ -242,7 +244,7 @@ export function CompanyDetailClient({
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 disabled={pending}
-                className="rounded-none"
+                className="rounded-md"
               />
             </div>
             <div className={formFieldClass}>
@@ -252,7 +254,7 @@ export function CompanyDetailClient({
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
                 disabled={pending}
-                className="rounded-none"
+                className="rounded-md"
               />
             </div>
             <CardFooter>
@@ -394,7 +396,7 @@ export function CompanyDetailClient({
                 value={contactName}
                 onChange={(e) => setContactName(e.target.value)}
                 disabled={pending}
-                className="rounded-none"
+                className="rounded-md"
               />
             </div>
             <div className={formFieldClass}>
@@ -404,7 +406,7 @@ export function CompanyDetailClient({
                 value={contactTitle}
                 onChange={(e) => setContactTitle(e.target.value)}
                 disabled={pending}
-                className="rounded-none"
+                className="rounded-md"
               />
             </div>
             <div className={formFieldClass}>
@@ -415,7 +417,7 @@ export function CompanyDetailClient({
                 value={contactEmail}
                 onChange={(e) => setContactEmail(e.target.value)}
                 disabled={pending}
-                className="rounded-none"
+                className="rounded-md"
               />
             </div>
             <div className={formFieldClass}>
@@ -425,7 +427,7 @@ export function CompanyDetailClient({
                 value={contactPhone}
                 onChange={(e) => setContactPhone(e.target.value)}
                 disabled={pending}
-                className="rounded-none"
+                className="rounded-md"
               />
             </div>
             <CardFooter>

@@ -38,7 +38,7 @@ export function OrgMfaSwitch({ initialEnabled }: Props) {
           disabled={pending}
           data-testid="org-mfa-switch"
           className={cn(
-            "relative inline-flex h-7 w-12 shrink-0 items-center rounded-none border border-border",
+            "relative inline-flex h-7 w-12 shrink-0 items-center rounded-md border border-border",
             "shadow-[0_1px_2px_rgba(24,24,27,0.06),0_8px_24px_rgba(24,24,27,0.08)]",
             "backdrop-blur-[20px] transition-colors",
             "focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
@@ -60,7 +60,7 @@ export function OrgMfaSwitch({ initialEnabled }: Props) {
         >
           <span
             className={cn(
-              "inline-block size-5 rounded-none bg-card shadow-sm transition-transform",
+              "inline-block size-5 rounded-md bg-card shadow-sm transition-transform",
               enabled ? "translate-x-6" : "translate-x-1"
             )}
             aria-hidden

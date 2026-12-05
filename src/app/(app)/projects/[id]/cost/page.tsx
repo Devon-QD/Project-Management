@@ -43,15 +43,27 @@ export default async function ProjectCostPage({ params }: Props) {
         title="Cost & EVM"
         description="Posted cost entries are the only source of actual on the budget. Each entry needs a cost code. Earned value in TT$."
       />
-      <p className="text-muted-foreground text-xs">
-        As of {formatIsoDate(evm.asOf)}: PV = BAC × {evm.plannedPct.toFixed(1)}%
-        planned (
-        {evm.baselineName
-          ? `baseline “${evm.baselineName}”`
-          : "current task dates; no baseline saved"}
-        ), EV = BAC × {evm.earnedPct.toFixed(1)}% complete (duration-weighted),
-        AC = posted cost entries.
-      </p>
+      {evm.method === "cost_loaded" ? (
+        <p className="text-muted-foreground text-xs" data-evm-method="cost_loaded">
+          As of {formatIsoDate(evm.asOf)}: PV = BAC × {evm.plannedPct.toFixed(1)}%
+          planned ({formatMoney(evm.plannedCost ?? 0)} of the{" "}
+          {formatMoney(evm.baselineCost ?? 0)} schedule cost on baseline “
+          {evm.baselineName}”, from resources and rates), EV = BAC ×{" "}
+          {evm.earnedPct.toFixed(1)}% complete (each task weighted by its
+          schedule cost), AC = posted cost entries.
+        </p>
+      ) : (
+        <p className="text-muted-foreground text-xs" data-evm-method="duration">
+          As of {formatIsoDate(evm.asOf)}: PV = BAC × {evm.plannedPct.toFixed(1)}%
+          planned (
+          {evm.baselineName
+            ? `baseline “${evm.baselineName}”`
+            : "current task dates; no baseline saved"}
+          ), EV = BAC × {evm.earnedPct.toFixed(1)}% complete (duration-weighted),
+          AC = posted cost entries. Give resources rates and save a baseline to
+          plan value from schedule cost instead.
+        </p>
+      )}
       <div className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <KpiTile label="CPI" value={evm.cpi.toFixed(2)} />
         <KpiTile label="SPI" value={evm.spi.toFixed(2)} />

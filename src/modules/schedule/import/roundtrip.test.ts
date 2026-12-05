@@ -1,0 +1,327 @@
+/**
+ * Round trip: import a sample → export it as MS Project XML (the same
+ * exporter the Schedule page uses) → import that XML again. Anything the
+ * export loses or shifts (dates, links, lags, outline, milestones, progress)
+ * shows up as a diff here. One sample also goes on through MPXJ to Primavera
+ * XER and back.
+ */
+import fs from "node:fs";
+import path from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import { convertMspdiToFormat } from "@/modules/schedule/import/mpp-sidecar";
+import { exportMspXml, parseMspProject } from "@/modules/schedule/import/msp-xml";
+import { parseSchedule } from "@/modules/schedule/import/parse";
+import { parseP6Xer } from "@/modules/schedule/import/p6-xer";
+import type { CanonicalSchedule } from "@/modules/schedule/import/types";
+
+const ROOT = path.join(process.cwd(), "fixtures/schedule");
+
+function load(rel: string) {
+  const res = parseSchedule(path.basename(rel), new Uint8Array(fs.readFileSync(path.join(ROOT, rel))));
+  if (!res.ok) throw new Error(`${rel}: ${res.error}`);
+  return res.parsed;
+}
+
+/** Canonical schedule → the exporter's input (as tasksToExportShape builds it). */
+function toExport(parsed: CanonicalSchedule): Parameters<typeof exportMspXml>[0] {
+  return {
+    projectName: parsed.name || "Round trip",
+    minutesPerDay: parsed.minutesPerDay,
+    calendars: parsed.calendars,
+    resources: parsed.resources.map((r) => ({
+      uid: r.uid,
+      name: r.name,
+      type: r.type,
+      standardRate: r.standardRate,
+      overtimeRate: r.overtimeRate ?? null,
+      costPerUse: r.costPerUse ?? null,
+      rates: r.rates,
+    })),
+    assignments: parsed.assignments,
+    tasks: parsed.tasks.map((t) => ({
+      id: String(t.uid),
+      uid: t.uid,
+      title: t.name,
+      description: t.notes,
+      start_date: t.start,
+      end_date: t.finish,
+      progress: t.percent,
+      priority: t.priority,
+      parent_id: null,
+      wbs: t.wbs,
+      outlineLevel: t.outlineLevel,
+      milestone: t.milestone,
+      summary: t.summary,
+      calendarUid: t.calendarUid ?? undefined,
+      dependencies: t.predecessors.map((p) => ({ predUid: p.uid, type: p.type, lag_days: p.lagDays })),
+      baseline_start: t.baselineStart,
+      baseline_due: t.baselineFinish,
+      constraint_date: t.constraintDate,
+      deadline: t.deadline ?? null,
+      cost_amount: t.cost,
+      actual_start: t.actualStart ?? null,
+      actual_finish: t.actualFinish ?? null,
+      effort_type: t.effortType ?? null,
+      effort_driven: t.effortDriven ?? null,
+      work_hours: t.workHours ?? null,
+    })),
+  };
+}
+
+/** Task types, effort-driven and work, by task name (resource-loaded scheduling). */
+function effort(parsed: CanonicalSchedule) {
+  const nameOf = new Map(parsed.tasks.map((t) => [t.uid, t.name]));
+  return {
+    tasks: parsed.tasks.map((t) => ({
+      name: t.name,
+      type: t.effortType ?? "fixed_duration",
+      effortDriven: Boolean(t.effortDriven) || t.effortType === "fixed_work",
+      work: t.workHours ?? null,
+    })),
+    assignments: parsed.assignments.map((a) => ({
+      task: nameOf.get(a.taskUid),
+      units: a.units,
+      work: a.workHours ?? null,
+    })),
+  };
+}
+
+/** What a user sees on the Gantt for each task. */
+function view(parsed: CanonicalSchedule) {
+  const nameOf = new Map(parsed.tasks.map((t) => [t.uid, t.name]));
+  return parsed.tasks.map((t) => ({
+    name: t.name,
+    outline: t.outlineLevel,
+    start: t.start,
+    finish: t.finish,
+    milestone: t.milestone,
+    percent: t.percent,
+    preds: t.predecessors
+      .map((p) => `${nameOf.get(p.uid)} ${p.type}${p.lagDays ? (p.lagDays > 0 ? "+" : "") + p.lagDays : ""}`)
+      .sort(),
+  }));
+}
+
+const SAMPLES = [
+  "mpxj/task-links-project2019-mspdi.xml",
+  "mpxj/task-links-project2007-mpp12.mpp",
+  "mpxj/project1.planner",
+  "mpxj/HouseBuildingSample.gan",
+  "mpxj/percent-complete-8.4.xer",
+  "csv/tt-programme.csv",
+  "csv/us-msproject-export.csv",
+  "csv/programme-two-sheets.xlsx",
+];
+
+describe("export → re-import keeps what the Gantt shows", () => {
+  for (const rel of SAMPLES) {
+    it(rel, () => {
+      const first = load(rel);
+      const xml = exportMspXml(toExport(first));
+      const again = parseSchedule("roundtrip.xml", new TextEncoder().encode(xml));
+      if (!again.ok) throw new Error(again.error);
+      expect(view(again.parsed)).toEqual(view(first));
+    });
+  }
+
+  it("keeps task types, effort-driven and work hours (MS Project XML sample)", () => {
+    const first = load("mpxj/task-links-project2019-mspdi.xml");
+    expect(first.tasks.every((t) => t.effortType === "fixed_units")).toBe(true);
+    expect(first.assignments.some((a) => a.workHours === 8)).toBe(true);
+    const again = parseMspProject(exportMspXml(toExport(first)));
+    expect(effort(again)).toEqual(effort(first));
+  });
+
+  it("keeps all three task types, effort-driven and part hours", () => {
+    const base = load("mpxj/task-links-project2019-mspdi.xml");
+    const input = toExport(base);
+    const [a, b, c] = input.tasks;
+    Object.assign(a!, { effort_type: "fixed_duration", effort_driven: false, work_hours: 12.5 });
+    Object.assign(b!, { effort_type: "fixed_units", effort_driven: true, work_hours: 40 });
+    Object.assign(c!, { effort_type: "fixed_work", effort_driven: false, work_hours: 26.67 });
+    input.assignments = [
+      { taskUid: a!.uid, resourceUid: input.resources[0]!.uid, units: 1.5, workHours: 12.5 },
+      { taskUid: b!.uid, resourceUid: input.resources[0]!.uid, units: 0.5, workHours: null },
+    ];
+    const xml = exportMspXml(input);
+    expect(xml).toContain("<Work>PT12H30M0S</Work>");
+    const again = parseMspProject(xml);
+    const byUid = new Map(again.tasks.map((t) => [t.uid, t]));
+    expect(byUid.get(a!.uid)).toMatchObject({ effortType: "fixed_duration", effortDriven: false, workHours: 12.5 });
+    expect(byUid.get(b!.uid)).toMatchObject({ effortType: "fixed_units", effortDriven: true, workHours: 40 });
+    // Fixed work is always effort-driven in Microsoft Project.
+    expect(byUid.get(c!.uid)).toMatchObject({ effortType: "fixed_work", effortDriven: true, workHours: 26.67 });
+    expect(again.assignments.map((x) => [x.units, x.workHours ?? null])).toEqual([
+      [1.5, 12.5],
+      [0.5, null],
+    ]);
+    // A task with no work hours writes no <Work> and reads back as none.
+    expect(again.tasks.find((t) => t.uid === input.tasks[3]!.uid)?.workHours ?? null).toBeNull();
+  });
+
+  it("keeps deadlines both ways (Project XML <Deadline>)", () => {
+    const base = load("mpxj/task-links-project2019-mspdi.xml");
+    const input = toExport(base);
+    const [a, b, c] = input.tasks;
+    // One before its task's finish (missed), one after it, one on a milestone-style task.
+    Object.assign(a!, { deadline: "2026-01-02" });
+    Object.assign(b!, { deadline: "2027-06-30" });
+    Object.assign(c!, { deadline: c!.end_date });
+    const xml = exportMspXml(input);
+    // Project stores a deadline as the end of that working day.
+    expect(xml).toContain("<Deadline>2026-01-02T17:00:00</Deadline>");
+    expect(xml).toContain("<Deadline>2027-06-30T17:00:00</Deadline>");
+    // Tasks without one write no tag.
+    expect(xml.match(/<Deadline>/g)).toHaveLength(3);
+
+    const again = parseMspProject(xml);
+    const byUid = new Map(again.tasks.map((t) => [t.uid, t]));
+    expect(byUid.get(a!.uid)?.deadline).toBe("2026-01-02");
+    expect(byUid.get(b!.uid)?.deadline).toBe("2027-06-30");
+    expect(byUid.get(c!.uid)?.deadline).toBe(c!.end_date);
+    expect(again.tasks.filter((t) => t.deadline).map((t) => t.uid).sort()).toEqual(
+      [a!.uid, b!.uid, c!.uid].sort()
+    );
+    // Read into the field, so no longer listed as "will look different".
+    expect(again.unsupported.some((u) => /deadline/i.test(u.field))).toBe(false);
+    expect(again.mapping.some((m) => m.source === "Deadline")).toBe(true);
+    // A second trip changes nothing, and the dates the Gantt shows stay put.
+    const third = parseMspProject(exportMspXml(toExport(again)));
+    expect(third.tasks.map((t) => [t.uid, t.deadline ?? null])).toEqual(
+      again.tasks.map((t) => [t.uid, t.deadline ?? null])
+    );
+    expect(view(again)).toEqual(view(base));
+  });
+
+  it("reads a Project-written <Deadline> (any time of day) into the field", () => {
+    const xml = `<Project xmlns="http://schemas.microsoft.com/project">
+      <Name>Deadlines</Name>
+      <Tasks>
+        <Task><UID>1</UID><ID>1</ID><Name>Roof</Name><OutlineLevel>1</OutlineLevel>
+          <Start>2026-04-20T08:00:00</Start><Finish>2026-05-08T17:00:00</Finish>
+          <Deadline>2026-05-01T17:00:00</Deadline>
+          <Baseline><Number>0</Number><Start>2026-04-20T08:00:00</Start><Finish>2026-05-08T17:00:00</Finish></Baseline>
+        </Task>
+        <Task><UID>2</UID><ID>2</ID><Name>Handover</Name><OutlineLevel>1</OutlineLevel>
+          <Start>2026-05-11T08:00:00</Start><Finish>2026-05-11T08:00:00</Finish><Milestone>1</Milestone>
+          <Deadline>2026-05-15T08:00:00</Deadline>
+        </Task>
+        <Task><UID>3</UID><ID>3</ID><Name>Snag</Name><OutlineLevel>1</OutlineLevel>
+          <Start>2026-05-11T08:00:00</Start><Finish>2026-05-12T17:00:00</Finish>
+        </Task>
+      </Tasks>
+    </Project>`;
+    const parsed = parseMspProject(xml);
+    expect(parsed.tasks.map((t) => [t.name, t.deadline])).toEqual([
+      ["Roof", "2026-05-01"],
+      ["Handover", "2026-05-15"],
+      ["Snag", null],
+    ]);
+    expect(parsed.unsupported.filter((u) => /deadline/i.test(u.field))).toEqual([]);
+  });
+
+  it("keeps costs, rates, cost per use and rate tables", () => {
+    const base = load("mpxj/task-links-project2019-mspdi.xml");
+    const input = toExport(base);
+    const [a, b] = input.tasks;
+    Object.assign(a!, { cost_amount: 12_345.67, fixed_cost: 500 });
+    Object.assign(b!, { cost_amount: 0, fixed_cost: null });
+    input.resources = [
+      {
+        uid: 41,
+        name: "Concrete gang",
+        type: "work",
+        standardRate: 95,
+        overtimeRate: 140,
+        costPerUse: 250,
+        rates: [
+          { effectiveFrom: null, standardRate: 85, overtimeRate: 120 },
+          { effectiveFrom: "2026-03-15", standardRate: 95, overtimeRate: 140 },
+          { effectiveFrom: "2027-01-01", standardRate: 105, overtimeRate: null },
+        ],
+      },
+      {
+        uid: 42,
+        name: "Concrete C30",
+        type: "material",
+        standardRate: 300,
+        costPerUse: null,
+        rates: [{ effectiveFrom: null, standardRate: 300, overtimeRate: null }],
+      },
+      { uid: 43, name: "Permit", type: "cost", costPerUse: 1500 },
+    ];
+    input.assignments = [
+      { taskUid: a!.uid, resourceUid: 41, units: 1, workHours: 40, cost: 3_650.5 },
+      { taskUid: a!.uid, resourceUid: 42, units: 25, cost: 7_500 },
+      { taskUid: b!.uid, resourceUid: 43, units: 1, cost: 1_500 },
+    ];
+    const xml = exportMspXml(input);
+    // Microsoft Project keeps money in hundredths and rates as plain amounts.
+    expect(xml).toContain("<Cost>1234567</Cost>");
+    expect(xml).toContain("<FixedCost>50000</FixedCost>");
+    expect(xml).toContain("<CostPerUse>25000</CostPerUse>");
+    expect(xml).toContain("<Cost>365050</Cost>");
+    expect(xml).toContain("<StandardRate>95</StandardRate>");
+    expect(xml).toContain("<StandardRateFormat>8</StandardRateFormat>");
+    expect(xml).toContain("<RatesFrom>1984-01-01T00:00:00</RatesFrom>");
+    expect(xml).toContain("<RatesTo>2026-03-14T23:59:00</RatesTo>");
+    expect(xml).toContain("<RatesFrom>2026-03-15T00:00:00</RatesFrom>");
+    expect(xml).toContain("<RatesTo>2049-12-31T23:59:00</RatesTo>");
+
+    const again = parseMspProject(xml);
+    const byUid = new Map(again.tasks.map((t) => [t.uid, t]));
+    expect(byUid.get(a!.uid)?.cost).toBe(12_345.67);
+    expect(byUid.get(b!.uid)?.cost).toBe(0);
+    const res = new Map(again.resources.map((r) => [r.uid, r]));
+    expect(res.get(41)).toMatchObject({
+      type: "work",
+      standardRate: 95,
+      overtimeRate: 140,
+      costPerUse: 250,
+      rates: [
+        { effectiveFrom: null, standardRate: 85, overtimeRate: 120 },
+        { effectiveFrom: "2026-03-15", standardRate: 95, overtimeRate: 140 },
+        { effectiveFrom: "2027-01-01", standardRate: 105, overtimeRate: null },
+      ],
+    });
+    expect(res.get(42)).toMatchObject({
+      type: "material",
+      standardRate: 300,
+      costPerUse: null,
+      rates: [{ effectiveFrom: null, standardRate: 300, overtimeRate: null }],
+    });
+    expect(res.get(43)).toMatchObject({ type: "cost", standardRate: null, costPerUse: 1500 });
+    expect(res.get(43)?.rates).toBeUndefined();
+    // Resource and assignment costs are recalculated by cost loading, not "unsupported".
+    expect(again.unsupported.some((u) => u.field === "Cost" || u.field.startsWith("Rate"))).toBe(false);
+    // And a second trip changes nothing.
+    expect(parseMspProject(exportMspXml(toExport(again))).resources).toEqual(again.resources);
+  });
+
+  it("reads Microsoft Project money in hundredths (MPX via MPXJ) and writes it back", () => {
+    const first = load("sample.mpx");
+    const res = new Map(first.resources.map((r) => [r.name, r]));
+    // sample.mpx: £10/h, £20/h overtime, £30 per use; £5/h, £10/h, £15.
+    expect(res.get("First Resource")).toMatchObject({ standardRate: 10, overtimeRate: 20, costPerUse: 30 });
+    expect(res.get("Second Resource")).toMatchObject({ standardRate: 5, overtimeRate: 10, costPerUse: 15 });
+    expect(first.tasks.find((t) => t.name === "First Task")?.cost).toBe(3526.25);
+    const again = parseMspProject(exportMspXml(toExport(first)));
+    const pick = (p: CanonicalSchedule) => ({
+      costs: p.tasks.map((t) => [t.name, t.cost]),
+      resources: p.resources.map((r) => [r.name, r.standardRate, r.overtimeRate ?? null, r.costPerUse ?? null]),
+    });
+    expect(pick(again)).toEqual(pick(first));
+  });
+
+  it("MS Project XML → Primavera XER (MPXJ) → back keeps tasks and links", () => {
+    const first = load("mpxj/task-links-project2019-mspdi.xml");
+    const xer = convertMspdiToFormat(exportMspXml(toExport(first)), "xer");
+    if (!xer.ok) throw new Error(xer.error);
+    const back = parseP6Xer(new TextDecoder("latin1").decode(xer.bytes));
+    const pick = (p: CanonicalSchedule) =>
+      view(p).map(({ name, start, finish, preds }) => ({ name, start, finish, preds }));
+    expect(pick(back)).toEqual(pick(first));
+  });
+});

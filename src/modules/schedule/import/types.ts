@@ -1,8 +1,17 @@
+import type { EffortType } from "@/lib/schedule/effort";
+import type { Contour } from "@/lib/schedule/contours";
+import type { MspRecurringData } from "@/lib/schedule/recurrence";
 import type { DependencyType, TaskPriority } from "@/modules/tasks/store";
 
 export const IMPORT_FORMATS = [
   "msp_xml",
   "mpp",
+  "mpx",
+  "mpt",
+  "asta",
+  "phoenix",
+  "ganttproject",
+  "planner",
   "csv",
   "excel",
   "p6_xer",
@@ -10,12 +19,44 @@ export const IMPORT_FORMATS = [
 ] as const;
 export type ImportFormat = (typeof IMPORT_FORMATS)[number];
 
+/**
+ * Formats routed through Java MPXJ → MSPDI → parseMspProject (no parallel mapper).
+ * P6 XER / cheap P6 XML stay on Node parsers (work without JRE).
+ */
+export const MPXJ_CONVERT_FORMATS = [
+  "mpp",
+  "mpx",
+  "mpt",
+  "asta",
+  "phoenix",
+  "ganttproject",
+  "planner",
+] as const;
+export type MpxjConvertFormat = (typeof MPXJ_CONVERT_FORMATS)[number];
+
+/** Extension → ImportFormat for MPXJ convert path. */
+export const MPXJ_CONVERT_EXT: Record<string, MpxjConvertFormat> = {
+  mpp: "mpp",
+  mpt: "mpt",
+  mpx: "mpx",
+  pp: "asta",
+  ppx: "phoenix",
+  gan: "ganttproject",
+  planner: "planner",
+};
+
+export function isMpxjConvertFormat(
+  format: ImportFormat
+): format is MpxjConvertFormat {
+  return (MPXJ_CONVERT_FORMATS as readonly string[]).includes(format);
+}
+
 export const IMPORT_MODES = ["append", "match", "replace"] as const;
 export type ImportMode = (typeof IMPORT_MODES)[number];
 /** Typed confirm for replace-schedule. Case-sensitive. */
 export const REPLACE_CONFIRM_TEXT = "REPLACE";
 
-/** CSV/Excel header → PM-TU field. Keys match `csv-schedule` column slots. */
+/** CSV/Excel header → EdgeProjects field. Keys match `csv-schedule` column slots. */
 export const CSV_REMAP_KEYS = [
   "title",
   "start",
@@ -33,7 +74,13 @@ export const CSV_REMAP_KEYS = [
 ] as const;
 export type CsvRemapKey = (typeof CSV_REMAP_KEYS)[number];
 /** Header names as they appear in the file (not lowercased). */
-export type CsvRemap = Partial<Record<CsvRemapKey, string>>;
+export type CsvDateOrder = "dmy" | "mdy";
+export type CsvRemap = Partial<Record<CsvRemapKey, string>> & {
+  /** Slash dates like 04/02/2026: day/month (default, T&T) or month/day. */
+  dateOrder?: CsvDateOrder;
+  /** Excel worksheet name to read (default: first visible schedule-like sheet). */
+  sheet?: string;
+};
 
 export type FieldMapRow = {
   source: string;
@@ -68,10 +115,62 @@ export type RecomputedField = {
   reason: string;
 };
 
+/** Pre-import issue severity — errors block apply; warnings need ack/awareness; info is informational. */
+export const VALIDATION_SEVERITIES = ["error", "warning", "info"] as const;
+export type ValidationSeverity = (typeof VALIDATION_SEVERITIES)[number];
+
+export type ValidationIssue = {
+  severity: ValidationSeverity;
+  code: string;
+  message: string;
+  area?: UnsupportedField["area"] | "dependency";
+  uid?: number;
+  sample?: string | null;
+  /**
+   * When a mass of unsupported:* rows is collapsed into one summary,
+   * children hold the full per-field detail (UI expand + report appendix).
+   */
+  children?: ValidationIssue[];
+};
+
+/** Cheap aggregate preview stats (counts + span + integrity signals). */
+export type ImportPreviewStats = {
+  taskCount: number;
+  calendarCount: number;
+  resourceCount: number;
+  assignmentCount: number;
+  milestoneCount: number;
+  summaryCount: number;
+  spanStart: string | null;
+  spanEnd: string | null;
+  /** Inclusive calendar days from spanStart→spanEnd; null when undated. */
+  spanCalendarDays: number | null;
+  costTotal: number | null;
+  duplicateUidCount: number;
+  invalidDateCount: number;
+  circularDepCount: number;
+  criticalTaskCount: number;
+  truncated: boolean;
+  errorCount: number;
+  warningCount: number;
+  infoCount: number;
+  /** False when any error-severity issue is present. */
+  canApply: boolean;
+};
+
+export type ImportValidationReport = {
+  issues: ValidationIssue[];
+  stats: ImportPreviewStats;
+};
+
 export type CanonicalPredecessor = {
   uid: number;
   type: DependencyType;
   lagDays: number;
+  /** Percent-of-predecessor lag, resolved to days by resolveLagNotes. */
+  lagPercent?: number;
+  /** Lag was converted (elapsed / hours / weeks / percent) — not exact. */
+  lagApprox?: boolean;
 };
 
 export type CanonicalTask = {
@@ -93,10 +192,34 @@ export type CanonicalTask = {
   baselineFinish: string | null;
   constraintType: number | null;
   constraintDate: string | null;
+  /**
+   * Microsoft Project `<Deadline>` (YYYY-MM-DD). Null = the file says none;
+   * absent = the format has no deadlines (re-import keeps ours).
+   */
+  deadline?: string | null;
   cost: number | null;
   customFields: Record<string, string>;
   actualStart?: string | null;
   actualFinish?: string | null;
+  /** MS Project task type (`<Type>`), null when the file has none. */
+  effortType?: EffortType | null;
+  /** `<EffortDriven>`; null when the file has none. */
+  effortDriven?: boolean | null;
+  /** `<Work>` in hours. */
+  workHours?: number | null;
+  /**
+   * Microsoft Project `<Recurring>1</Recurring>` on a summary: its subtasks
+   * are the occurrences of a recurring task. The pattern comes from
+   * `recurringData` when the file has one, else from the occurrence dates.
+   */
+  recurring?: boolean;
+  recurringData?: MspRecurringData | null;
+  /**
+   * A split task's pieces (lib/schedule/segments.ts), read from the gaps in
+   * its assignments' hours by day. [] = the file shows it in one piece;
+   * absent = the file cannot say (re-import keeps ours).
+   */
+  segments?: { start: string; finish: string }[];
 };
 
 export type CanonicalCalendar = {
@@ -109,19 +232,41 @@ export type CanonicalCalendar = {
   exceptions: { date: string; name: string; working: boolean }[];
 };
 
+export type CanonicalRate = {
+  /** YYYY-MM-DD; null = from the start. */
+  effectiveFrom: string | null;
+  standardRate: number;
+  overtimeRate: number | null;
+};
+
 export type CanonicalResource = {
   uid: number;
   name: string;
   type: "work" | "material" | "cost";
   calendarUid: number | null;
   maxUnits: number | null;
+  /** Per hour (work) or per unit (material). */
   standardRate: number | null;
+  overtimeRate?: number | null;
+  /** Currency units (Microsoft Project stores hundredths; parsed already). */
+  costPerUse?: number | null;
+  /** Rate table A, oldest first; the first row applies from the start. */
+  rates?: CanonicalRate[];
 };
 
 export type CanonicalAssignment = {
   taskUid: number;
   resourceUid: number;
   units: number;
+  /** `<Work>` in hours; null/absent = units × duration. */
+  workHours?: number | null;
+  /** `<WorkContour>`; null/absent = flat (or contoured by hand: see `days`). */
+  contour?: Contour | null;
+  /**
+   * Days whose hours in `<TimephasedData>` differ from the contour (only
+   * those: lib/schedule/timephased.ts `typedDaysFromTimephased`).
+   */
+  days?: { date: string; hours: number }[];
 };
 
 export type CanonicalSchedule = {
@@ -140,6 +285,10 @@ export type CanonicalSchedule = {
   /** Present for CSV/Excel so the Mapping step can remap headers. */
   csvHeaders?: string[];
   csvRemap?: CsvRemap;
+  /** Excel: visible worksheet names in workbook order. */
+  csvSheets?: string[];
+  /** True when every slash date fits both day/month and month/day. */
+  csvDateOrderAmbiguous?: boolean;
 };
 
 export const CSV_FIELD_MAP: FieldMapRow[] = [
@@ -331,6 +480,12 @@ export const MSP_FIELD_MAP: FieldMapRow[] = [
     remappable: false,
   },
   {
+    source: "Type / EffortDriven / Work",
+    target: "Keep duration, crew size or hours + work hours",
+    required: false,
+    remappable: false,
+  },
+  {
     source: "Baseline Start/Finish",
     target: "Baseline dates",
     required: false,
@@ -339,6 +494,12 @@ export const MSP_FIELD_MAP: FieldMapRow[] = [
   {
     source: "ConstraintType / ConstraintDate",
     target: "Constraint",
+    required: false,
+    remappable: false,
+  },
+  {
+    source: "Deadline",
+    target: "Deadline (marker on the Gantt)",
     required: false,
     remappable: false,
   },
@@ -362,10 +523,11 @@ export const MSP_FIELD_MAP: FieldMapRow[] = [
   },
 ];
 
-export const MAX_IMPORT_TASKS = 500;
+/** Large programmes (800–3,000 lines) are normal; the Gantt is virtualised. */
+export const MAX_IMPORT_TASKS = 5000;
 export const MAX_IMPORT_BYTES = 8 * 1024 * 1024;
 
-/** Fields that stay in PM-TU on XML export (shown on the confirmation dialog). */
+/** Fields that stay in EdgeProjects on XML export (shown on the confirmation dialog). */
 export const EXPORT_STAYS_IN_PMTU = [
   "Ball in court",
   "Contract clause / FIDIC time-bar",
@@ -373,5 +535,17 @@ export const EXPORT_STAYS_IN_PMTU = [
   "Comments and checklist",
   "Date-lock (contractual)",
   "Overdue flags",
-  "Native .mpp write (MPXJ 16.11 has no MPPWriter — XML is the write path)",
+  "Native .mpp write (MPXJ 16.11 has no MPPWriter — MSPDI XML and optional XER are the write paths)",
+] as const;
+
+/**
+ * Match-mode re-import protection (Agent B / brief §9).
+ * Full matrix + helpers: `./protection` (`FIELD_PROTECTION_MATRIX`).
+ * Diff + selective apply: `diffScheduleImport`, `applyScheduleDiffSelection`.
+ */
+export const IMPORT_MATCH_PROTECTION_SUMMARY = [
+  "Never auto-wipe comments, documents, procurement links, contracts, checklist, or ball-in-court",
+  "Skip schedule field updates on date-locked, time-bar, contract, and auto-generated tasks",
+  "Never soft-delete locked / time-bar / contract / auto-generated tasks",
+  "Removals of tasks with comments, documents, or procurement require confirmRemovals",
 ] as const;

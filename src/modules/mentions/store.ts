@@ -1,3 +1,4 @@
+import { queueTalk } from "@/lib/live/talk";
 import { persistentArray, touch } from "@/lib/persistence/state";
 
 function randomUUID() {
@@ -12,7 +13,8 @@ export type MentionSourceType =
   | "daily_log"
   | "announcement"
   | "drawing_pin"
-  | "report";
+  | "report"
+  | "handover_note";
 
 export type Mention = {
   id: string;
@@ -77,6 +79,41 @@ export function listMentionsForUser(userId: string, limit = 50) {
     .filter((m) => m.mentioned_user_id === userId)
     .slice(-limit)
     .reverse();
+}
+
+/** Every unread mention of this person (Inbox → Needs my input). */
+export function listUnreadMentionsFor(userId: string) {
+  return mentions.filter((m) => m.mentioned_user_id === userId && !m.read_at);
+}
+
+export function getMention(id: string) {
+  return mentions.find((m) => m.id === id) ?? null;
+}
+
+/** Mark one of this person's mentions read; null when it is not theirs. */
+export function markMentionRead(
+  id: string,
+  userId: string,
+  at: string = new Date().toISOString()
+) {
+  const row = mentions.find((m) => m.id === id && m.mentioned_user_id === userId);
+  if (!row) return null;
+  if (!row.read_at) {
+    row.read_at = at;
+    touch("mentions");
+    // Their other tabs and devices drop it from Needs my input (1.20.0).
+    queueTalk({
+      kind: "inbox",
+      scope: "personal",
+      orgId: row.org_id,
+      projectId: null,
+      taskId: null,
+      entityId: null,
+      actorId: userId,
+      userIds: [userId],
+    });
+  }
+  return row;
 }
 
 export function mentionsByNotificationIds(ids: string[]) {

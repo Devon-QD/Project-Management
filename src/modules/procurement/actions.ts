@@ -655,7 +655,7 @@ export async function markLateAction(deliveryId: string) {
       org_id: session.org_id,
       to_email: u.email,
       to_name: u.full_name,
-      subject: "[PM-TU] Late delivery — tasks at risk",
+      subject: "[EdgeProjects] Late delivery — tasks at risk",
       html: `<p>A delivery is late. Linked schedule tasks are marked at-risk. Dates and percent complete were not changed.</p>`,
       template_key: "delivery_late",
     });

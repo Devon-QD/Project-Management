@@ -1,0 +1,8 @@
+ID,Task Name,Duration,Start,Finish,Predecessors,% Complete,Resource Names
+1,Site establishment,5 days,Mon 3/2/26,Fri 3/6/26,,100%,Contractor
+2,Excavation,8 days,Mon 3/9/26,Wed 3/18/26,1,60%,Excavator crew
+3,Blinding,2 days,Thu 3/19/26,Fri 3/20/26,2FS+1 day,0%,Concrete crew
+4,Rebar fixing,5 days,Thu 3/19/26,Wed 3/25/26,"2SS+50%",0%,Steel fixers
+5,Pour footings,3 days,Mon 3/30/26,Wed 4/1/26,"3,4FS+2 days",0%,Concrete crew
+6,Cure,1 wk,Thu 4/2/26,Wed 4/8/26,5FS+1ed,0%,
+7,Foundations complete,0 days,Wed 4/8/26,Wed 4/8/26,6,0%,

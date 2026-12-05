@@ -46,7 +46,7 @@ begin
     select unnest(array[
       'projects.view','projects.create','projects.edit','projects.delete','projects.export','projects.manage',
       'tasks.view','tasks.create','tasks.edit','tasks.delete','tasks.approve','tasks.export','tasks.manage',
-      'schedule.view','schedule.create','schedule.edit','schedule.delete','schedule.manage',
+      'schedule.view','schedule.create','schedule.edit','schedule.delete','schedule.import','schedule.export','schedule.manage',
       'directory.view','directory.create','directory.edit','directory.delete','directory.manage',
       'procurement.view','procurement.create','procurement.edit','procurement.delete','procurement.approve','procurement.export','procurement.manage',
       'budget.view','budget.create','budget.edit','budget.delete','budget.export','budget.manage',
@@ -76,7 +76,7 @@ begin
   foreach perm in array array[
     'projects.view','projects.create','projects.edit','projects.export',
     'tasks.view','tasks.create','tasks.edit','tasks.delete','tasks.export','tasks.manage',
-    'schedule.view','schedule.create','schedule.edit','schedule.delete','schedule.manage',
+    'schedule.view','schedule.create','schedule.edit','schedule.delete','schedule.import','schedule.export','schedule.manage',
     'directory.view','directory.delete',
     'procurement.view','procurement.create','procurement.approve',
     'budget.view','budget.edit','budget.export',
@@ -148,7 +148,7 @@ begin
   -- Viewer
   foreach perm in array array[
     'projects.view','projects.export',
-    'tasks.view','schedule.view',
+    'tasks.view','schedule.view','schedule.export',
     'directory.view',
     'procurement.view',
     'budget.view',

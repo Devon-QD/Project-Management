@@ -29,6 +29,8 @@ export type BudgetLineView = {
   actual: number;
   forecast: number;
   available: number;
+  /** Cost-loaded schedule cost on this code (resources × rates). */
+  scheduleCost: number;
   unbudgeted: boolean;
   deleteBlock: string | null;
   updated_at?: string | null;
@@ -42,6 +44,19 @@ function parseAmount(raw: string) {
   const n = Number(raw);
   if (!Number.isFinite(n) || n < 0) return null;
   return n;
+}
+
+/**
+ * Schedule cost against the revised budget, in plain words. Nothing when the
+ * schedule carries no cost on this code.
+ */
+export function scheduleVariance(scheduleCost: number, revised: number) {
+  if (!(scheduleCost > 0)) return null;
+  const diff = Math.round((revised - scheduleCost) * 100) / 100;
+  if (diff === 0) return { over: false, text: "Matches the budget" };
+  return diff > 0
+    ? { over: false, text: `${formatMoney(diff)} under budget` }
+    : { over: true, text: `${formatMoney(-diff)} over budget` };
 }
 
 function spendPct(actual: number, revised: number) {
@@ -70,6 +85,9 @@ export function BudgetLinesTable({
             <th className="px-3 py-2">Actual</th>
             <th className="px-3 py-2">Forecast</th>
             <th className="px-3 py-2">Available</th>
+            <th className="px-3 py-2" title="What the schedule's resources cost on this code (hours × rate in force each day, materials, cost per use), against the revised budget">
+              Schedule cost
+            </th>
             <th className="px-3 py-2">Spend</th>
             {canEdit ? (
               <th className="px-3 py-2">
@@ -184,7 +202,7 @@ function BudgetLineRow({
             value={original}
             onChange={(e) => setOriginal(e.target.value)}
             aria-label={`Original ${line.code}`}
-            className="w-28 rounded-none text-right tabular-nums"
+            className="w-28 rounded-md text-right tabular-nums"
           />
         ) : (
           formatMoney(line.original)
@@ -217,7 +235,7 @@ function BudgetLineRow({
             onChange={(e) => setForecast(e.target.value)}
             aria-label={`Forecast ${line.code}`}
             className={cn(
-              "w-28 rounded-none text-right tabular-nums",
+              "w-28 rounded-md text-right tabular-nums",
               overForecast ? "text-destructive" : ""
             )}
           />
@@ -235,6 +253,7 @@ function BudgetLineRow({
       >
         {formatMoney(line.available)}
       </td>
+      <ScheduleCostCell line={line} />
       <td className="min-w-36 px-3 py-2">
         <ProgressFill
           value={spendPct(line.actual, line.revised)}
@@ -250,7 +269,7 @@ function BudgetLineRow({
               <Button
                 type="button"
                 size="sm"
-                className="rounded-none"
+                className="rounded-md"
                 disabled={pending || !dirty}
                 onClick={save}
                 aria-label={`Save ${line.code}`}
@@ -317,5 +336,31 @@ function BudgetLineRow({
         </td>
       ) : null}
     </tr>
+  );
+}
+
+function ScheduleCostCell({ line }: { line: BudgetLineView }) {
+  const variance = scheduleVariance(line.scheduleCost, line.revised);
+  return (
+    <td className="px-3 py-2 tabular-nums" data-schedule-cost={line.scheduleCost}>
+      {line.scheduleCost > 0 ? (
+        <>
+          <span>{formatMoney(line.scheduleCost)}</span>
+          {variance ? (
+            <span
+              className={cn(
+                "block text-xs",
+                variance.over ? "text-destructive font-semibold" : "text-muted-foreground"
+              )}
+              data-schedule-variance={variance.over ? "over" : "within"}
+            >
+              {variance.text}
+            </span>
+          ) : null}
+        </>
+      ) : (
+        <span className="text-muted-foreground">—</span>
+      )}
+    </td>
   );
 }

@@ -21,9 +21,9 @@ export default async function LoginPage({ searchParams }: Props) {
   const brandName = loginBrandName(APP_NAME);
 
   return (
-    <AuthCard brandName={brandName} subtitle="Sign in to continue">
+    <AuthCard brandName={brandName}>
       {signed_out === "revoked" ? (
-        <p className="mb-4 rounded-none border border-border bg-muted px-3 py-2 text-sm text-foreground">
+        <p className="mb-4 rounded-md border border-border bg-muted px-3 py-2 text-sm text-foreground">
           That session was signed out. Sign in again to continue.
         </p>
       ) : null}

@@ -125,11 +125,28 @@ export async function startPersistence() {
       }
       const { ensureBudgetLedger } = await import("@/modules/budget/ledger");
       ensureBudgetLedger();
-      const { fillEmptyWbsCodes } = await import("@/modules/tasks/store");
+      const { fillEmptyWbsCodes, backfillTaskStatusEvents } = await import(
+        "@/modules/tasks/store"
+      );
       const filled = fillEmptyWbsCodes();
       if (filled.updated) {
         console.log(
           `[persistence] assigned outline WBS to ${filled.updated} task(s) with empty wbs_code`
+        );
+      }
+      const statusBackfill = backfillTaskStatusEvents();
+      if (statusBackfill.inserted) {
+        console.log(
+          `[persistence] backfilled ${statusBackfill.inserted} task_status_event(s)`
+        );
+      }
+      const { backfillFirstResourceRates } = await import(
+        "@/modules/schedule/import/store"
+      );
+      const rateBackfill = backfillFirstResourceRates();
+      if (rateBackfill.inserted) {
+        console.log(
+          `[persistence] gave ${rateBackfill.inserted} resource(s) a first rate row from their standard rate`
         );
       }
       const { fillEmptyProjectDatesFromSchedule } = await import(

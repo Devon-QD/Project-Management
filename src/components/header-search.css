@@ -1,7 +1,7 @@
-/* Top-bar search — flush in the bar, square, no card/float. */
+/* Top-bar search — flush in the bar, slightly rounded, no card/float. */
 
 .pm-header-search {
-  border-radius: 0;
+  border-radius: calc(var(--radius) * 0.8);
   box-shadow: none;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -37,9 +37,7 @@ html:not(.dark) .pm-header-search:hover {
   opacity: 1;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .pm-header-search,
-  .pm-header-search__icon {
-    transition: none;
-  }
+html[data-motion="reduce"] .pm-header-search,
+html[data-motion="reduce"] .pm-header-search__icon {
+  transition: none;
 }

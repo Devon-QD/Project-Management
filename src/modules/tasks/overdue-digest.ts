@@ -15,8 +15,14 @@ import {
   dueInfo,
   type DueInfo,
 } from "@/modules/tasks/overdue";
+import {
+  digestTaskHref,
+  primaryDigestTarget,
+} from "@/modules/tasks/overdue-digest-href";
 import { isBlocked, waitingOn } from "@/modules/tasks/dependencies";
 import { listAllTasks, type Task } from "@/modules/tasks/store";
+
+export { primaryOverdueDigestHref } from "@/modules/tasks/overdue-digest-href";
 
 export const OVERDUE_DIGEST_EVENT = "task.overdue_digest";
 
@@ -79,14 +85,6 @@ function itemLine(i: Item) {
 
 function blockedLine(b: BlockedItem) {
   return `Blocked: ${b.task.title} (${b.project.code})${b.waiting ? ` — waiting on ${b.waiting}` : ""}`;
-}
-
-function digestHref(items: { project: Project }[]) {
-  const projects = new Set(items.map((i) => i.project.id));
-  if (projects.size === 1) {
-    return `/projects/${[...projects][0]}/tasks?due=attention`;
-  }
-  return "/my-work?due=attention";
 }
 
 export function hasDigestRun(date: string, userId: string) {
@@ -168,7 +166,8 @@ export async function runOverdueDigest(opts: { now?: Date; baseUrl?: string } = 
     const extra = all.length + stuck.length - lines.length;
     if (extra > 0) lines.push(`…and ${extra} more`);
     const projectsTouched = [...all, ...stuck];
-    const href = digestHref(projectsTouched);
+    const primary = primaryDigestTarget(mine, esc, stuck);
+    const href = digestTaskHref(primary, projectsTouched);
     const channels = resolveChannels(OVERDUE_DIGEST_EVENT, userId);
     const wantsEmail = channels.includes("email") && getPrefs(userId).digest !== "off";
 
@@ -178,12 +177,13 @@ export async function runOverdueDigest(opts: { now?: Date; baseUrl?: string } = 
       title: `Daily task digest: ${parts.join(", ")}`,
       body: lines.join("\n"),
       event_key: OVERDUE_DIGEST_EVENT,
-      project_id:
+      project_id: primary?.project.id ?? (
         new Set(projectsTouched.map((i) => i.project.id)).size === 1
           ? projectsTouched[0]!.project.id
-          : null,
+          : null
+      ),
       entity_type: "task",
-      entity_id: null,
+      entity_id: primary?.task.id ?? null,
       href,
       channels: wantsEmail ? ["in_app", "email"] : ["in_app"],
     });
@@ -200,7 +200,7 @@ export async function runOverdueDigest(opts: { now?: Date; baseUrl?: string } = 
         org_id: user.org_id,
         to_email: user.email,
         to_name: user.full_name,
-        subject: `[PM-TU] Daily task digest — ${parts.join(", ")}`,
+        subject: `[EdgeProjects] Daily task digest — ${parts.join(", ")}`,
         html: [
           `<p>Good morning ${escapeHtml(user.full_name)}, here are the tasks that need you today (${escapeHtml(date)}).</p>`,
           mine.length ? `<h3>Ball in your court</h3><ul>${list(mine)}</ul>` : "",

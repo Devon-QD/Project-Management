@@ -85,7 +85,7 @@ export async function notifyProjectMemberChange(input: {
         org_id: input.org_id,
         to_email: user.email,
         to_name: user.full_name,
-        subject: `[PM-TU] ${title}`,
+        subject: `[EdgeProjects] ${title}`,
         html: `<p>${body}</p><p><a href="${href}">Open</a></p>`,
         template_key: input.event_key.replace(/\./g, "_"),
         meta: { project_id: input.project_id },
@@ -110,6 +110,13 @@ export async function notifyTaskUpdated(input: {
   for (const user of recipients) {
     if (!user) continue;
     const channels = resolveChannels("task.updated", user.id);
+    const href =
+      resolveNotificationHref({
+        event_key: "task.updated",
+        project_id: input.project_id,
+        entity_type: "task",
+        entity_id: input.task.id,
+      }) ?? `/projects/${input.project_id}/tasks?task=${input.task.id}`;
     pushNotification({
       org_id: input.org_id,
       user_id: user.id,
@@ -119,6 +126,7 @@ export async function notifyTaskUpdated(input: {
       project_id: input.project_id,
       entity_type: "task",
       entity_id: input.task.id,
+      href,
       channels,
     });
 
@@ -127,7 +135,7 @@ export async function notifyTaskUpdated(input: {
         org_id: input.org_id,
         to_email: user.email,
         to_name: user.full_name,
-        subject: `[PM-TU] Task updated: ${input.task.title}`,
+        subject: `[EdgeProjects] Task updated: ${input.task.title}`,
         html: `<p><strong>${input.actor.full_name}</strong> updated <em>${input.task.title}</em> to <strong>${input.task.status}</strong>.</p>`,
         template_key: "task_updated",
         meta: { task_id: input.task.id },
@@ -174,7 +182,7 @@ export async function notifyProjectCompleted(input: {
         org_id: input.org_id,
         to_email: user.email,
         to_name: user.full_name,
-        subject: `[PM-TU] ${title}`,
+        subject: `[EdgeProjects] ${title}`,
         html: `<p><strong>${input.actor.full_name}</strong> marked <em>${input.code} · ${input.name}</em> complete.</p><p><a href="${href}">Open project</a></p>`,
         template_key: "project_completed",
         meta: { project_id: input.project_id },
@@ -222,7 +230,7 @@ export async function notifyFieldRecipients(input: {
         org_id: input.org_id,
         to_email: user.email,
         to_name: user.full_name,
-        subject: `[PM-TU] ${input.title}`,
+        subject: `[EdgeProjects] ${input.title}`,
         html: `<p>${input.body}</p><p><a href="${input.href}">Open</a></p>`,
         template_key: input.event_key.replace(/\./g, "_"),
         meta: { entity_id: input.entity_id },

@@ -1,39 +1,90 @@
-# PM-TU live database — Postgres 16 on this Mac (LAN-reachable via the app, not PGlite).
-# Port 5433 avoids the existing OrbStack `local-postgres` on 5432.
-# Caddy/TLS is OFF until production (compose profile `tls`). Next binds HTTP on host :3000.
-# Start DB: docker compose --env-file .env.postgres up -d postgres
-# Production TLS later: docker compose --env-file .env.postgres --profile tls up -d
-# Data volume: pm-tu-pgdata (never wipe .data/ — that is the PGlite backup source).
+# Local / Cursor compose (Mac or a manual Ubuntu clone). App :3000.
+# Production Portainer stack is docker-compose.production.yml (host :3001).
+# Postgres stays on the Docker network (optional 127.0.0.1 bind only —
+# never 0.0.0.0). Caddy/TLS is the `tls` profile, off until production.
+#
+#   cp .env.example .env   # then set secrets + NEXT_PUBLIC_APP_URL
+#   docker compose up -d --build
+#
+# Data volume: pm-tu-pgdata. Do not copy Mac .next or node_modules.
+# Mac `npm run db:up` still starts only postgres (see package.json).
+# Do not `docker compose up` this file against the live Mac app.
+
 services:
   postgres:
     image: postgres:16
     container_name: pm-tu-postgres
     restart: unless-stopped
-    env_file:
-      - .env.postgres
     environment:
-      POSTGRES_USER: pmtu
-      POSTGRES_PASSWORD: ${PM_TU_PG_PASSWORD}
-      POSTGRES_DB: pmtu
+      POSTGRES_USER: ${POSTGRES_USER:-pmtu}
+      POSTGRES_PASSWORD: ${PM_TU_PG_PASSWORD:?set PM_TU_PG_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-pmtu}
     command: postgres -c max_connections=${PM_TU_PG_MAX_CONNECTIONS:-460}
-    ports:
-      - "5433:5432"
+    # Docker network only. App uses hostname `postgres:5432`.
+    # If the Ubuntu host needs psql/pg_dump, uncomment loopback — never 0.0.0.0:
+    # ports:
+    #   - "127.0.0.1:5433:5432"
     volumes:
       - pm-tu-pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U pmtu -d pmtu"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pmtu} -d ${POSTGRES_DB:-pmtu}"]
       interval: 5s
       timeout: 5s
       retries: 20
       start_period: 10s
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://127.0.0.1:3000}
+    image: pm-tu-app
+    container_name: pm-tu-app
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    ports:
+      - "3000:3000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Always the compose service name — ignore a Mac DATABASE_URL of 127.0.0.1:5433.
+      DATABASE_URL: postgresql://${POSTGRES_USER:-pmtu}:${PM_TU_PG_PASSWORD}@postgres:5432/${POSTGRES_DB:-pmtu}
+      DATA_BACKEND: postgres
+      PM_TU_REQUIRE_PG: "1"
+      AUTH_MODE: ${AUTH_MODE:-local}
+      PM_TU_TLS: ${PM_TU_TLS:-0}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://127.0.0.1:3000}
+      NEXT_MANUAL_SIG_HANDLE: "true"
+      PM_TU_HOST: 0.0.0.0
+      PM_TU_PORT: "3000"
+      AUTH_SECRET: ${AUTH_SECRET:-}
+      # Workers size from container CPU; pool from RAM / max_connections. No login cap.
+      # Uncomment in .env only to override: PM_TU_WORKERS, PM_TU_PG_POOL_MAX, PM_TU_PG_MAX_CONNECTIONS.
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+
   caddy:
     image: caddy:2
     container_name: pm-tu-caddy
     profiles:
       - tls
     restart: unless-stopped
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     ports:
       - "443:443"
       - "80:80"
@@ -42,7 +93,8 @@ services:
       - ./certs/lan.pem:/certs/lan.pem:ro
       - ./certs/lan-key.pem:/certs/lan-key.pem:ro
     depends_on:
-      postgres:
+      app:
         condition: service_healthy
+
 volumes:
   pm-tu-pgdata:

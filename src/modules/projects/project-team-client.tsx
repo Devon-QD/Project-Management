@@ -137,7 +137,7 @@ export function ProjectTeamClient({
                       name={m.user_name}
                       role={orgRole}
                       size="sm"
-                      className="rounded-none"
+                      className="rounded-md"
                     />
                     <div className="min-w-0">
                       <div className="truncate text-sm font-medium">

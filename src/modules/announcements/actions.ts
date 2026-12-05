@@ -57,7 +57,7 @@ export async function sendProcurementDigestAction() {
   ensureDemoSeed();
   ensureProcurementDemoSeed();
   const kpis = procurementKpis();
-  const html = `<h1>PM-TU procurement digest</h1>
+  const html = `<h1>EdgeProjects procurement digest</h1>
   <ul>
     <li>Open POs: ${kpis.openPoCount}</li>
     <li>Pending approvals: ${kpis.pendingApprovals}</li>
@@ -74,7 +74,7 @@ export async function sendProcurementDigestAction() {
         org_id: session.org_id,
         to_email: u.email,
         to_name: u.full_name,
-        subject: "[PM-TU] Procurement digest",
+        subject: "[EdgeProjects] Procurement digest",
         html,
         template_key: "procurement_digest",
       })

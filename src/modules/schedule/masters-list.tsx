@@ -181,17 +181,17 @@ function MasterRowMenu({ id, name }: { id: string; name: string }) {
         </DropdownMenuTrigger>
         <DropdownMenuContent
           align="end"
-          className="min-w-36 rounded-none"
+          className="min-w-36 rounded-md"
         >
           <DropdownMenuItem
             render={<Link href={`/masters/${id}/edit`} />}
-            className="rounded-none"
+            className="rounded-md"
           >
             Edit members
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem
-            className="text-destructive rounded-none"
+            className="text-destructive rounded-md"
             onClick={() => {
               setMenuOpen(false);
               setConfirmOpen(true);

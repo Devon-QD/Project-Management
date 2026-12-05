@@ -69,6 +69,8 @@ export async function invitePortalUserAction(formData: FormData) {
       full_name: display_name,
       role_id: "00000000-0000-4000-8000-000000000015",
       role_name: "Viewer",
+      role_ids: ["00000000-0000-4000-8000-000000000015"],
+      role_names: ["Viewer"],
       status: "active",
       mfa_required: false,
       mfa_secret: null,
@@ -123,7 +125,7 @@ export async function toggleAlertChannelAction(id: string) {
 export async function sendTestAlertAction(id: string, body: string) {
   const session = await requireSession();
   await requirePermission(session, "integrations.manage");
-  const delivery = sendTestAlert(id, body || "PM-TU test alert");
+  const delivery = sendTestAlert(id, body || "EdgeProjects test alert");
   if (!delivery) return { ok: false as const, error: "disabled_or_missing" };
   return { ok: true as const, delivery };
 }

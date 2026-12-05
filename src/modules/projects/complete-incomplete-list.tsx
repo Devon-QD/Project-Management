@@ -18,7 +18,7 @@ export function IncompleteTasksList({ projectId, tasks, count }: Props) {
   const more = Math.max(0, total - shown.length);
   return (
     <div
-      className="border-destructive/40 bg-destructive/5 space-y-2 rounded-none border p-3 text-sm"
+      className="border-destructive/40 bg-destructive/5 space-y-2 rounded-lg border p-3 text-sm"
       data-testid="complete-incomplete-tasks"
     >
       <p data-testid="complete-incomplete-count">

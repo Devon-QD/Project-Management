@@ -4,6 +4,7 @@ import { requireProjectOrNotFound } from "@/lib/live/resolve-project";
 import { PageShell } from "@/components/page-shell";
 import { tzDateIso } from "@/lib/schedule/progress";
 import { requireSession } from "@/modules/auth/actions";
+import { taskNoteLinks } from "@/modules/notes/task-links";
 import { listTasks } from "@/modules/tasks/store";
 import { TaskTable } from "@/modules/tasks/task-table";
 
@@ -28,6 +29,7 @@ export default async function ProjectTasksPage({ params }: Props) {
         role={session.role_name}
         actorId={session.sub}
         today={tzDateIso()}
+        noteLinks={taskNoteLinks(id)}
       />
     </PageShell>
   );

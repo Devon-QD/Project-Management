@@ -44,10 +44,36 @@ export function generateNarrative(d: ProjectReportData): string {
       );
     if (d.schedule.atRisk?.length)
       sched.push(
-        `${plural(d.schedule.atRisk.length, "task")} at risk from late delivery (${d.schedule.atRisk
+        `${plural(d.schedule.atRisk.length, "task")} flagged at risk (${d.schedule.atRisk
           .slice(0, 3)
           .map((t) => t.title)
           .join(", ")}${d.schedule.atRisk.length > 3 ? ", …" : ""})`
+      );
+    const lateDeadlines = (d.schedule.deadlines ?? []).filter((x) => x.state === "late");
+    if (lateDeadlines.length)
+      sched.push(
+        `${plural(lateDeadlines.length, "task")} late against ${
+          lateDeadlines.length === 1 ? "its deadline" : "their deadlines"
+        } (${lateDeadlines
+          .slice(0, 3)
+          .map((x) => x.title)
+          .join(", ")}${lateDeadlines.length > 3 ? ", …" : ""})`
+      );
+    const behind = (d.schedule.recurring ?? []).filter((x) => x.overdue > 0);
+    if (behind.length)
+      sched.push(
+        `${behind
+          .slice(0, 2)
+          .map((x) => `${x.title} has ${plural(x.overdue, "occurrence")} not done after ${x.overdue === 1 ? "its" : "their"} date`)
+          .join("; ")}${behind.length > 2 ? `; ${plural(behind.length - 2, "more recurring task")} likewise` : ""}`
+      );
+    const pausedNow = (d.schedule.pauses ?? []).filter((x) => x.when !== "past");
+    if (pausedNow.length)
+      sched.push(
+        `${plural(pausedNow.length, "pause")} in split tasks now or in the next three weeks (${pausedNow
+          .slice(0, 3)
+          .map((x) => `${x.title}: ${x.text.replace(/^Paused /, "")}`)
+          .join("; ")}${pausedNow.length > 3 ? "; …" : ""})`
       );
     if (d.schedule.critical.length)
       sched.push(
@@ -64,6 +90,24 @@ export function generateNarrative(d: ProjectReportData): string {
       sched.push(
         `${plural(d.schedule.lookahead.length, "task")} in the next three weeks`
       );
+    if (d.schedule.completedInPeriod?.length)
+      sched.push(
+        `${plural(d.schedule.completedInPeriod.length, "task")} completed or closed in the period`
+      );
+    if (d.schedule.peopleWorkload?.length) {
+      const over = d.schedule.peopleWorkload.filter((p) => p.band === "over");
+      sched.push(
+        over.length
+          ? `people workload: ${plural(over.length, "person", "people")} over capacity`
+          : `people workload tracked for ${plural(d.schedule.peopleWorkload.length, "person", "people")}`
+      );
+    }
+    if (d.schedule.finishBand) {
+      const fb = d.schedule.finishBand;
+      sched.push(
+        `throughput finish band P50 ≈ ${fb.p50Weeks} week${fb.p50Weeks === 1 ? "" : "s"} (${formatIsoDate(fb.p50Date)}), P85 ≈ ${fb.p85Weeks} week${fb.p85Weeks === 1 ? "" : "s"} (${formatIsoDate(fb.p85Date)}) for ${plural(fb.remaining, "remaining task")}`
+      );
+    }
     if (d.schedule.interfaces?.length)
       sched.push(
         `${plural(d.schedule.interfaces.length, "interface link")} on a master (${d.schedule.interfaces

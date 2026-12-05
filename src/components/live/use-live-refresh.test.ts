@@ -30,6 +30,9 @@ describe("live refresh routing", () => {
     expect(topicsForPath("/inbox")).toEqual(["my-work", "project"]);
     expect(topicsForPath("/account/sessions")).toEqual(["my-work", "project"]);
     expect(topicsForPath("/projects")).toEqual(["my-work", "project"]);
+    // Notes saves refresh the notes pane, never the page under it.
+    expect(topicsForPath("/projects/p1")).not.toContain("notes");
+    expect(topicsForPath("/projects/p1/documents")).not.toContain("notes");
   });
 
   it("catches up poll from seq 0 without replaying historical events", () => {

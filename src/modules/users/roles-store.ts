@@ -198,7 +198,11 @@ export function listLiveRoles(): LiveRole[] {
   return roles.map((raw) => {
     const role = normalizeRole(raw);
     const user_count = users.filter(
-      (u) => u.role_id === role.id || u.role_name === role.name
+      (u) =>
+        u.role_id === role.id ||
+        u.role_name === role.name ||
+        (u.role_ids ?? []).includes(role.id) ||
+        (u.role_names ?? []).includes(role.name)
     ).length;
     return {
       ...role,
@@ -296,11 +300,36 @@ export function updateLiveRole(
 
   if (renamed) {
     for (const user of listLocalUsers()) {
+      let touched = false;
       if (user.role_id === roleId || user.role_name === current.name) {
         user.role_name = nextName;
         user.role_id = roleId;
-        persistGlobal().kick?.();
+        touched = true;
       }
+      const names = user.role_names?.length
+        ? [...user.role_names]
+        : user.role_name
+          ? [user.role_name]
+          : [];
+      const ids = user.role_ids?.length
+        ? [...user.role_ids]
+        : user.role_id
+          ? [user.role_id]
+          : [];
+      let multiTouched = false;
+      for (let i = 0; i < names.length; i++) {
+        if (names[i] === current.name || ids[i] === roleId) {
+          names[i] = nextName;
+          ids[i] = roleId;
+          multiTouched = true;
+        }
+      }
+      if (multiTouched) {
+        user.role_names = names;
+        user.role_ids = ids;
+        touched = true;
+      }
+      if (touched) persistGlobal().kick?.();
     }
   }
 

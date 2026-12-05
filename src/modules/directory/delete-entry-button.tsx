@@ -93,7 +93,7 @@ export function DirectoryDeleteDialog({
         <p className="text-muted-foreground text-xs">Checking references…</p>
       ) : refs && refs.length > 0 ? (
         <div
-          className="rounded-none border border-amber-500/40 bg-amber-500/10 p-3 text-xs"
+          className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs"
           role="status"
           data-testid="delete-references"
         >

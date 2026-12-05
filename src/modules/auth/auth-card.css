@@ -1,5 +1,6 @@
-/* Login / MFA — always grey-dark, square card, clean canvas. Independent of
- * html.light so the sign-in screen does not inherit the app's last theme. */
+/* EdgeProjects sign-in / MFA — white card on a soft dark backdrop.
+ * Colours are explicit (and theme tokens are overridden inside the card) so
+ * the screen looks the same whatever theme the app was last left in. */
 
 .pm-auth-page {
   position: relative;
@@ -8,71 +9,253 @@
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  padding: 3rem 1.5rem;
-  background: #09090b;
-  color: #fafafa;
-}
-
-.pm-auth-page::before {
-  content: "";
-  pointer-events: none;
-  position: absolute;
-  inset: 0;
+  padding: 2rem 1rem;
+  color-scheme: light;
   background:
-    radial-gradient(ellipse 90% 50% at 50% -10%, rgba(255, 255, 255, 0.045), transparent 58%),
-    #09090b;
+    radial-gradient(ellipse 70% 55% at 15% 10%, rgba(91, 60, 240, 0.35), transparent 60%),
+    radial-gradient(ellipse 60% 50% at 90% 90%, rgba(59, 111, 216, 0.3), transparent 60%),
+    #1d1b2e;
 }
 
 .pm-auth-card {
+  /* Theme tokens for shared components (MFA form, buttons) inside the card. */
+  --background: #ffffff;
+  --foreground: #18181b;
+  --card: #ffffff;
+  --card-foreground: #18181b;
+  --popover: #ffffff;
+  --popover-foreground: #18181b;
+  --muted: #f4f4f5;
+  --muted-foreground: #52525b;
+  --border: #d4d4d8;
+  --input: #d4d4d8;
+  --ring: #3b6fd8;
+  --primary: #3b6fd8;
+  --primary-foreground: #ffffff;
+  --destructive: #b91c1c;
+
   position: relative;
   z-index: 10;
   width: 100%;
-  max-width: 28rem;
-  border: 1px solid #3f3f46;
-  border-radius: 0;
-  background: #18181b;
+  max-width: 26.5rem;
+  border-radius: 1rem;
+  background: #ffffff;
+  color: #18181b;
   box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.35),
-    0 12px 32px rgba(0, 0, 0, 0.5);
-  padding: 2.25rem 2rem 2rem;
+    0 1px 2px rgba(0, 0, 0, 0.2),
+    0 20px 48px rgba(0, 0, 0, 0.35);
+  padding: 2rem 2rem 1.5rem;
 }
 
-.pm-auth-version {
-  position: absolute;
-  top: 0.85rem;
-  right: 0.95rem;
-  margin: 0;
-  padding: 0;
-  border-radius: 0;
-  background: none;
-  color: rgba(250, 250, 250, 0.42);
-  font-size: 10px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
-  line-height: 1;
-}
-
-.pm-auth-logo {
+.pm-auth-brand {
   display: flex;
-  width: 2.75rem;
-  height: 2.75rem;
-  flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  border-radius: 0;
-  background: #27272a;
-  color: #fafafa;
+  gap: 0.85rem;
 }
 
-/* Beat `html:not(.dark) .pm-btn.bg-primary` while the rest of the app is light. */
-html:not(.dark) .pm-auth-page .pm-btn.bg-primary,
+.pm-auth-mark {
+  width: 2.5rem;
+  height: 2.5rem;
+  color: #5b3cf0;
+}
+
+.pm-auth-name {
+  margin: 0;
+  font-size: 1.95rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  color: #18181b;
+}
+
+.pm-auth-sub {
+  margin: 0.6rem 0 0;
+  text-align: center;
+  font-size: 0.85rem;
+  color: #52525b;
+}
+
+.pm-auth-body {
+  margin-top: 1.75rem;
+}
+
+.pm-auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+
+.pm-auth-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.pm-auth-label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.pm-auth-label {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #18181b;
+}
+
+.pm-auth-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: #3b6fd8;
+  cursor: pointer;
+}
+
+.pm-auth-link:hover {
+  text-decoration: underline;
+}
+
+.pm-auth-input-wrap {
+  position: relative;
+}
+
+.pm-auth-input {
+  width: 100%;
+  height: 2.75rem;
+  border: 1px solid #d4d4d8;
+  border-radius: 0.5rem !important;
+  background: #ffffff;
+  padding: 0 0.85rem;
+  font-size: 1rem;
+  color: #18181b;
+  outline: none;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.pm-auth-input::placeholder {
+  color: #71717a;
+}
+
+.pm-auth-input:focus-visible {
+  border-color: #3b6fd8;
+  box-shadow: 0 0 0 3px rgba(59, 111, 216, 0.25);
+}
+
+.pm-auth-input--icon {
+  padding-right: 2.75rem;
+}
+
+.pm-auth-eye {
+  position: absolute;
+  top: 50%;
+  right: 0.5rem;
+  display: inline-flex;
+  width: 2rem;
+  height: 2rem;
+  transform: translateY(-50%);
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 0.375rem;
+  background: none;
+  color: #52525b;
+  cursor: pointer;
+}
+
+.pm-auth-eye:hover {
+  background: #f4f4f5;
+  color: #18181b;
+}
+
+.pm-auth-help {
+  margin: 0;
+  border-radius: 0.5rem;
+  background: #eff4ff;
+  padding: 0.6rem 0.75rem;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: #1e3a8a;
+}
+
+.pm-auth-check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  color: #52525b;
+}
+
+.pm-auth-check input {
+  width: 1rem;
+  height: 1rem;
+  accent-color: #3b6fd8;
+}
+
+.pm-auth-error {
+  margin: 0;
+  font-size: 0.875rem;
+  color: #b91c1c;
+}
+
+.pm-auth-submit {
+  display: inline-flex;
+  height: 2.75rem;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border: 0;
+  border-radius: 0.5rem !important;
+  background: #3b6fd8;
+  font-size: 1rem;
+  font-weight: 600;
+  color: #ffffff;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.pm-auth-submit:hover {
+  background: #2f5fc4;
+}
+
+.pm-auth-submit:focus-visible {
+  outline: 3px solid rgba(59, 111, 216, 0.4);
+  outline-offset: 2px;
+}
+
+.pm-auth-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  margin-top: 1.75rem;
+  font-size: 0.75rem;
+  color: #52525b;
+  text-align: center;
+}
+
+.pm-auth-footer a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.pm-auth-footer a:hover {
+  color: #18181b;
+  text-decoration: underline;
+}
+
+/* Shared buttons (MFA step) pick up the brand blue. */
 .pm-auth-page .pm-btn.bg-primary {
-  background-color: color-mix(in srgb, #0f766e 76%, transparent);
+  background-color: #3b6fd8;
   color: #ffffff;
 }
 
-html:not(.dark) .pm-auth-page .pm-btn.bg-primary:hover:not(:disabled),
 .pm-auth-page .pm-btn.bg-primary:hover:not(:disabled) {
-  background-color: color-mix(in srgb, #0f766e 84%, transparent);
+  background-color: #2f5fc4;
 }

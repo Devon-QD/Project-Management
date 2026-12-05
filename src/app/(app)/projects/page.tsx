@@ -73,7 +73,7 @@ export default async function ProjectsPage({ searchParams }: Props) {
               data-testid={`projects-status-${tab.label.toLowerCase()}`}
               data-active={active ? "true" : undefined}
               className={cn(
-                "rounded-none px-2 py-1 text-sm",
+                "rounded-md px-2 py-1 text-sm",
                 active
                   ? "bg-muted font-semibold text-foreground"
                   : "text-muted-foreground hover:text-foreground"

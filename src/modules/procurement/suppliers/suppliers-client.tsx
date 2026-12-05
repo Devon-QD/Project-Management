@@ -99,6 +99,7 @@ export function SuppliersClient({
     start(async () => {
       const res = await updateCompanyAction({
         id: selected.id,
+        expected: { name: selected.name, email: selected.email, phone: selected.phone, city: selected.city },
         name: name.trim(),
         company_type: "supplier",
         email,
@@ -106,7 +107,7 @@ export function SuppliersClient({
         city,
       });
       if (!res.ok) {
-        setMessage(res.error);
+        setMessage("message" in res && res.message ? res.message : res.error);
         return;
       }
       const row: SupplierListRow = {
@@ -161,7 +162,7 @@ export function SuppliersClient({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search name or city"
             aria-label="Search suppliers"
-            className="rounded-none pl-8"
+            className="rounded-md pl-8"
           />
         </div>
         <table className={dataTableCompactClass}>
@@ -308,7 +309,7 @@ export function SuppliersClient({
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     disabled={pending}
-                    className="rounded-none"
+                    className="rounded-md"
                     aria-label={`Edit name for ${selected.name}`}
                   />
                 </div>
@@ -320,7 +321,7 @@ export function SuppliersClient({
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     disabled={pending}
-                    className="rounded-none"
+                    className="rounded-md"
                   />
                 </div>
                 <div className={formFieldClass}>
@@ -330,7 +331,7 @@ export function SuppliersClient({
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     disabled={pending}
-                    className="rounded-none"
+                    className="rounded-md"
                   />
                 </div>
                 <div className={formFieldClass}>
@@ -340,7 +341,7 @@ export function SuppliersClient({
                     value={city}
                     onChange={(e) => setCity(e.target.value)}
                     disabled={pending}
-                    className="rounded-none"
+                    className="rounded-md"
                   />
                 </div>
                 <CardFooter>

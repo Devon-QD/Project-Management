@@ -3,26 +3,39 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import type { MpxjConvertFormat } from "@/modules/schedule/import/types";
+
 /**
- * Native .mpp is OLE. The honest path is Java MPXJ converting .mpp → MSPDI XML,
- * then the existing XML parser / wizard. Never a second task mapper.
+ * MPXJ-readable binaries → MSPDI XML (or XER/PMXML on export), then the
+ * existing XML parser / wizard. Never a second task mapper.
  *
- * Convert QA 26/11/2026 America/Port_of_Spain:
- * - Homebrew OpenJDK 27.0.1.1 at `/opt/homebrew/opt/openjdk` (`java -version` ok)
+ * Convert QA 26/11/2026 America/Port_of_Spain (MPP); extended 28/11/2026 for
+ * MPX + optional --format xer|pmxml (MPXJ 16.11 UniversalProjectWriter).
  * - Pinned `vendor/mpxj-convert.jar` (MPXJ 16.11.0, Main-Class `pmtu.MppConvert`)
  * - `java -jar vendor/mpxj-convert.jar --in fixtures/schedule/mpp9task.mpp --out …xml`
- *   wrote MSPDI with Task #1
+ * - `java -jar … --in fixtures/schedule/sample.mpx --out …xml`
  * `ready` is javaOk && jarOk only after that QA (was hard-false before).
+ *
+ * P6 choice: keep Node `p6-xer` / `p6-xml` parsers for import. They work without
+ * JRE and already ship; MPXJ is used for formats that Node rejects today.
  */
 
 export const MPXJ_JAR_REL = path.join("vendor", "mpxj-convert.jar");
 export const MPP_FIXTURE_REL = path.join("fixtures", "schedule", "mpp9task.mpp");
+export const MPX_FIXTURE_REL = path.join("fixtures", "schedule", "sample.mpx");
 
-/** Convert QA passed on this Mac 26/11/2026; keep false if that convert is not re-run. */
+/** Convert QA passed; keep false if that convert is not re-run. */
 const MPP_CONVERT_QA_PASSED = true;
+
+export type MpxjOutFormat = "mspdi" | "xer" | "pmxml";
+
+/** vendor/mpxj-convert.jar is compiled with maven.compiler.release 21. */
+export const MPXJ_MIN_JAVA = 21;
 
 const JAVA_CANDIDATES = [
   process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, "bin", "java") : "",
+  "/opt/java/openjdk/bin/java",
+  "/usr/lib/jvm/default-java/bin/java",
   "/opt/homebrew/opt/openjdk/bin/java",
   "/opt/homebrew/bin/java",
   "java",
@@ -42,6 +55,14 @@ function javaDetailFrom(result: ReturnType<typeof spawnSync>) {
   return text.trim().split("\n")[0]?.slice(0, 240) || "java not runnable";
 }
 
+/** `openjdk version "17.0.2"` → 17, `java version "1.8.0_x"` → 8. */
+export function javaMajorVersion(versionLine: string): number | null {
+  const m = versionLine.match(/version "(\d+)(?:\.(\d+))?/);
+  if (!m) return null;
+  const first = Number(m[1]);
+  return first === 1 && m[2] ? Number(m[2]) : first;
+}
+
 function probeJava(bin: string): { ok: boolean; detail: string } {
   try {
     if (bin !== "java" && !fs.existsSync(bin)) {
@@ -49,8 +70,18 @@ function probeJava(bin: string): { ok: boolean; detail: string } {
     }
     const result = spawnSync(bin, ["-version"], { encoding: "utf8", timeout: 8000 });
     const detail = javaDetailFrom(result);
-    const ok = result.status === 0 && !/unable to locate a java runtime/i.test(detail);
-    return { ok, detail };
+    if (result.status !== 0 || /unable to locate a java runtime/i.test(detail)) {
+      return { ok: false, detail };
+    }
+    // An older JRE starts fine but cannot load the jar (UnsupportedClassVersionError).
+    const major = javaMajorVersion(detail);
+    if (major != null && major < MPXJ_MIN_JAVA) {
+      return {
+        ok: false,
+        detail: `${detail} — schedule converter needs Java ${MPXJ_MIN_JAVA}+`,
+      };
+    }
+    return { ok: true, detail };
   } catch (err) {
     return { ok: false, detail: (err as Error).message.slice(0, 240) };
   }
@@ -80,22 +111,28 @@ export function mppSidecarStatus(): MppSidecarStatus {
   };
 }
 
-export function mppRefuseMessage() {
+export function mppRefuseMessage(kind: MpxjConvertFormat | "export" = "mpp") {
   const s = mppSidecarStatus();
+  const label =
+    kind === "export"
+      ? "MPXJ schedule export"
+      : kind === "mpp"
+        ? "Native Microsoft Project .mpp"
+        : `Schedule format .${kind === "ganttproject" ? "gan" : kind === "asta" ? "pp" : kind === "phoenix" ? "ppx" : kind}`;
   if (s.ready) {
     return (
-      `Native Microsoft Project .mpp convert failed. ` +
-      `Expected: java -jar ${MPXJ_JAR_REL} --in plan.mpp --out plan.xml. ` +
+      `${label} convert failed. ` +
+      `Expected: java -jar ${MPXJ_JAR_REL} --in plan --out plan.xml. ` +
       `JRE: ${s.javaDetail}.`
     );
   }
   const javaBit = s.javaOk ? "JRE is present" : `no JRE (${s.javaDetail})`;
   const jarBit = s.jarOk ? `jar at ${s.jarPath}` : `no ${MPXJ_JAR_REL}`;
   return (
-    `Native Microsoft Project .mpp is not supported on this Mac. ` +
-    `A Java MPXJ sidecar (java -jar mpxj-convert.jar --in plan.mpp --out plan.xml) is required; ` +
+    `${label} is not available on this host. ` +
+    `A Java MPXJ sidecar (java -jar mpxj-convert.jar --in … --out …) is required; ` +
     `${javaBit}; ${jarBit}. ` +
-    `In MS Project use File → Save As → XML (MSPDI), then import that file.`
+    `For Microsoft Project use File → Save As → XML (MSPDI), then import that file.`
   );
 }
 
@@ -103,43 +140,99 @@ export type ConvertMppResult =
   | { ok: true; xml: string }
   | { ok: false; error: string };
 
-export function convertMppToXmlFile(inputPath: string, outputPath: string): ConvertMppResult {
+export type ConvertMpxjFileResult =
+  | { ok: true; bytes: Buffer }
+  | { ok: false; error: string };
+
+function runMpxjConvert(
+  inputPath: string,
+  outputPath: string,
+  format: MpxjOutFormat = "mspdi"
+): { ok: true } | { ok: false; error: string } {
   const s = mppSidecarStatus();
   if (!s.ready || !s.javaBin) {
-    return { ok: false, error: mppRefuseMessage() };
+    return { ok: false, error: mppRefuseMessage(format === "mspdi" ? "mpp" : "export") };
   }
   if (!fs.existsSync(inputPath)) {
-    return { ok: false, error: `MPP not found: ${inputPath}` };
+    return { ok: false, error: `Input not found: ${inputPath}` };
   }
-  const result = spawnSync(
-    s.javaBin,
-    ["-jar", s.jarPath, "--in", inputPath, "--out", outputPath],
-    { encoding: "utf8", timeout: 60_000, maxBuffer: 16 * 1024 * 1024 }
-  );
+  const args = [
+    "-jar",
+    s.jarPath,
+    "--in",
+    inputPath,
+    "--out",
+    outputPath,
+    "--format",
+    format,
+  ];
+  const result = spawnSync(s.javaBin, args, {
+    encoding: "utf8",
+    timeout: 60_000,
+    maxBuffer: 16 * 1024 * 1024,
+  });
   if (result.status !== 0) {
     const detail = javaDetailFrom(result) || `exit ${result.status}`;
     return {
       ok: false,
-      error: `MPP convert failed (${detail}). Try File → Save As → XML if the file is encrypted or an unsupported Project version.`,
+      error: `MPXJ convert failed (${detail}). Try File → Save As → XML if the file is encrypted or an unsupported version.`,
     };
   }
   if (!fs.existsSync(outputPath)) {
-    return { ok: false, error: "MPP convert produced no XML." };
+    return { ok: false, error: "MPXJ convert produced no output." };
   }
+  return { ok: true };
+}
+
+/** Import path: any MPXJ-readable file → MSPDI XML string. */
+export function convertMppToXmlFile(inputPath: string, outputPath: string): ConvertMppResult {
+  const ran = runMpxjConvert(inputPath, outputPath, "mspdi");
+  if (!ran.ok) return ran;
   const xml = fs.readFileSync(outputPath, "utf8");
   if (!/<Project[\s>]/.test(xml)) {
-    return { ok: false, error: "MPP convert did not emit Microsoft Project XML." };
+    return { ok: false, error: "MPXJ convert did not emit Microsoft Project XML." };
   }
   return { ok: true, xml };
 }
 
-export function convertMppBytes(bytes: Uint8Array): ConvertMppResult {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pmtu-mpp-"));
-  const inputPath = path.join(dir, "plan.mpp");
+/**
+ * Convert bytes through MPXJ → MSPDI. `inputExt` must match the real format
+ * (UniversalProjectReader uses extension + content sniffing).
+ */
+export function convertMppBytes(
+  bytes: Uint8Array,
+  inputExt = "mpp"
+): ConvertMppResult {
+  const ext = (inputExt.replace(/^\./, "") || "mpp").toLowerCase();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pmtu-mpxj-"));
+  const inputPath = path.join(dir, `plan.${ext}`);
   const outputPath = path.join(dir, "plan.xml");
   try {
     fs.writeFileSync(inputPath, Buffer.from(bytes));
     return convertMppToXmlFile(inputPath, outputPath);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Export helper: MSPDI XML string → XER (or PMXML) via MPXJ. */
+export function convertMspdiToFormat(
+  mspdiXml: string,
+  format: Exclude<MpxjOutFormat, "mspdi">
+): ConvertMpxjFileResult {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pmtu-mpxj-out-"));
+  const inputPath = path.join(dir, "plan.xml");
+  const outExt = format === "xer" ? "xer" : "xml";
+  const outputPath = path.join(dir, `plan.${outExt}`);
+  try {
+    fs.writeFileSync(inputPath, mspdiXml, "utf8");
+    const ran = runMpxjConvert(inputPath, outputPath, format);
+    if (!ran.ok) return ran;
+    const bytes = fs.readFileSync(outputPath);
+    if (format === "xer" && !/ERMHDR|%T\s+PROJECT/i.test(bytes.toString("utf8").slice(0, 2000))) {
+      return { ok: false, error: "MPXJ XER export did not look like a Primavera XER file." };
+    }
+    return { ok: true, bytes };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

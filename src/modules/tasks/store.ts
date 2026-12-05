@@ -1,11 +1,18 @@
 import { isStaleVersion } from "@/lib/live/conflict";
 import { parseMentionIds } from "@/lib/mentions/tokens";
+import {
+  DEFAULT_EFFORT_TYPE,
+  type EffortType,
+} from "@/lib/schedule/effort";
 import { memoryRepo } from "@/lib/persistence/repo";
 import {
+  isSeeded,
+  markSeeded,
   persistentArray,
   skipDemoSeed,
   touch,
 } from "@/lib/persistence/state";
+import type { TaskPulse } from "@/modules/tasks/activity";
 import { applyQtyProgress } from "@/modules/tasks/qty-progress";
 import {
   nextSiblingCode,
@@ -18,10 +25,15 @@ export type TaskStatus =
 
 export type TaskPriority = "low" | "medium" | "high" | "critical";
 
+/** Roadmap view bucket (Monday-style now/next/later). Null = unset. */
+export type RoadmapHorizon = "now" | "next" | "later";
+
 /** Finish-to-start (default), start-to-start, finish-to-finish, start-to-finish. */
 export type DependencyType = "FS" | "SS" | "FF" | "SF";
 
 export type TaskDependency = {
+  /** Row id. Kept on the read model so it matches what was loaded from SQL. */
+  id?: string;
   depends_on_task_id: string;
   /** NULL on rows written before link types existed = FS. */
   type: DependencyType | null;
@@ -98,11 +110,50 @@ export type Task = {
   /** MSP ConstraintType (ASAP default). */
   constraint_type?: string | null;
   constraint_date?: string | null;
-  /** Schedule cost figure (not a budget line). */
+  /**
+   * Deadline (date-only). Unlike a constraint it never moves the task; CPM
+   * caps the late finish with it, so float goes negative when the task is
+   * planned to finish after it. A contract deadline (`contract_deadline_id`)
+   * takes precedence: see `lib/schedule/deadline`.
+   */
+  deadline?: string | null;
+  /**
+   * Recurring tasks (release E): the series (`task_recurrences`) this task
+   * belongs to. The recurring summary carries it with no occurrence_index;
+   * each occurrence carries it with its 1-based number in the series.
+   */
+  recurrence_id?: string | null;
+  occurrence_index?: number | null;
+  /**
+   * The task's own cost figure (not a budget line). Cost loading counts it
+   * only when the task's resources give it no cost.
+   */
   cost_amount?: number | null;
+  /** Budget cost code for this task's schedule cost when its resources have none. */
+  cost_code_id?: string | null;
   /** Optional MSP ActualStart / ActualFinish (date-only). Not cost actuals. */
   actual_start?: string | null;
   actual_finish?: string | null;
+  /**
+   * Planned effort (hours only — no story points). Workload spreads this
+   * across working days; when null, falls back to duration × calendar hours_per_day.
+   */
+  estimate_hours?: number | null;
+  /**
+   * Effort-driven scheduling (lib/schedule/effort.ts). What stays put when
+   * crew, hours or duration change: fixed_duration (default) | fixed_units |
+   * fixed_work. Not `task_type`, which contracts use.
+   */
+  effort_type?: EffortType | null;
+  /** Adding or removing resources shares the existing work. */
+  effort_driven?: boolean | null;
+  /** Total planned work in hours (sum of the task's assignment hours). */
+  work_hours?: number | null;
+  /** Quantity per working day at 100% crew; duration = qty_planned ÷ (rate × crew). */
+  production_rate?: number | null;
+  /** Roadmap bucket for milestones/summaries. */
+  roadmap_horizon?: RoadmapHorizon | null;
+  target_quarter?: string | null;
   custom_fields?: Record<string, string>;
   /** Read-model cache; write via task_dependencies. */
   dependencies: TaskDependency[];
@@ -122,6 +173,25 @@ export type TaskComment = {
   /** Mentioned user ids (legacy rows may hold bare @handles). */
   mentions: string[];
   created_at: string;
+  /** Top comment this replies to (one level deep); null/absent = top level. */
+  parent_id?: string | null;
+  /** Pinned as a key decision: when and by whom (null/absent = not pinned). */
+  pinned_at?: string | null;
+  pinned_by?: string | null;
+  pinned_by_name?: string | null;
+};
+
+/** A status pulse: On track / At risk / Blocked plus a short summary (1.11.0). */
+export type TaskStatusUpdate = {
+  id: string;
+  org_id: string;
+  project_id: string;
+  task_id: string;
+  pulse: TaskPulse;
+  summary: string;
+  author_id: string;
+  author_name: string;
+  created_at: string;
 };
 
 export type TaskDateChangeSource =
@@ -130,7 +200,8 @@ export type TaskDateChangeSource =
   | "board"
   | "gantt"
   | "dependency"
-  | "what-if";
+  | "what-if"
+  | "usage";
 
 export type TaskDateChange = {
   id: string;
@@ -148,12 +219,34 @@ export type TaskDateChange = {
   changed_at: string;
 };
 
+/**
+ * Append-only status transition (peer of TaskDateChange).
+ * Data first for CFD / throughput; Linear-like activity trail UI later.
+ */
+export type TaskStatusEvent = {
+  id: string;
+  org_id: string;
+  project_id: string;
+  task_id: string;
+  from_status: TaskStatus | null;
+  to_status: TaskStatus;
+  changed_at: string;
+  changed_by: string | null;
+  changed_by_name: string | null;
+};
+
+export type TaskStatusActor = { id: string; name: string };
+
+const STATUS_EVENTS_BACKFILL_FLAG = "backfill.task_status_events";
+
 /** Tasks + comments are DB-backed (see src/lib/persistence). */
 function tasksMemory() {
   return {
     tasks: persistentArray<Task>("tasks", () => []),
     comments: persistentArray<TaskComment>("task_comments", () => []),
     dateChanges: persistentArray<TaskDateChange>("task_date_changes", () => []),
+    statusEvents: persistentArray<TaskStatusEvent>("task_status_events", () => []),
+    statusUpdates: persistentArray<TaskStatusUpdate>("task_status_updates", () => []),
     dependencies: persistentArray<TaskDependencyRow>("task_dependencies", () => []),
     checklist: persistentArray<TaskChecklistItem>("task_checklist_items", () => []),
   };
@@ -176,14 +269,25 @@ function replaceForParent<T>(
   rows.push(...next);
 }
 
+/**
+ * Same shape and key order as persistence's attachPromotedChildren
+ * ({ id, depends_on_task_id, type, lag_days }). Dropping `id` here made every
+ * task read look like an edit, so each full flush rewrote and audited every
+ * task in the project.
+ */
+function depView(d: TaskDependencyRow): TaskDependency {
+  return {
+    id: d.id,
+    depends_on_task_id: d.depends_on_task_id,
+    type: d.type ?? null,
+    lag_days: d.lag_days ?? null,
+  };
+}
+
 export function listTaskDependencies(taskId: string): TaskDependency[] {
   return tasksMemory()
     .dependencies.filter((d) => d.task_id === taskId)
-    .map(({ depends_on_task_id, type, lag_days }) => ({
-      depends_on_task_id,
-      type,
-      lag_days,
-    }));
+    .map(depView);
 }
 
 export function listTaskChecklist(taskId: string) {
@@ -263,6 +367,8 @@ export function createTask(input: {
   end_date?: string | null;
   progress?: number;
   status?: TaskStatus;
+  /** Late-delivery / status-pulse risk flag (restores keep it). */
+  at_risk?: boolean | null;
   assignee_id?: string | null;
   assignee_name?: string | null;
   dependencies?: TaskDependency[];
@@ -275,13 +381,23 @@ export function createTask(input: {
   calendar_id?: string | null;
   constraint_type?: string | null;
   constraint_date?: string | null;
+  deadline?: string | null;
+  recurrence_id?: string | null;
+  occurrence_index?: number | null;
   cost_amount?: number | null;
+  cost_code_id?: string | null;
   custom_fields?: Record<string, string>;
   actual_start?: string | null;
   actual_finish?: string | null;
+  effort_type?: EffortType | null;
+  effort_driven?: boolean | null;
+  work_hours?: number | null;
+  production_rate?: number | null;
   source_type?: string | null;
   source_id?: string | null;
   import_uid?: string | null;
+  /** Who created the task (status event actor). */
+  actor?: TaskStatusActor | null;
 }) {
   const parentId = input.parent_id ?? null;
   if (parentId) {
@@ -317,7 +433,7 @@ export function createTask(input: {
     description: input.description ?? "",
     status,
     priority: input.priority ?? "medium",
-    at_risk: false,
+    at_risk: input.at_risk === true,
     assignee_id: input.assignee_id ?? null,
     assignee_name: input.assignee_name ?? null,
     start_date: start,
@@ -337,13 +453,24 @@ export function createTask(input: {
     calendar_id: input.calendar_id ?? null,
     constraint_type: input.constraint_type ?? "ASAP",
     constraint_date: input.constraint_date ?? null,
+    deadline: input.deadline ?? null,
+    recurrence_id: input.recurrence_id ?? null,
+    occurrence_index: input.recurrence_id ? (input.occurrence_index ?? null) : null,
     cost_amount: input.cost_amount ?? null,
+    ...(input.cost_code_id ? { cost_code_id: input.cost_code_id } : {}),
     custom_fields: input.custom_fields ?? {},
     actual_start: input.actual_start ?? null,
     actual_finish: input.actual_finish ?? null,
     source_type: input.source_type ?? null,
     source_id: input.source_id ?? null,
     import_uid: input.import_uid ?? null,
+    estimate_hours: null,
+    effort_type: input.effort_type ?? DEFAULT_EFFORT_TYPE,
+    effort_driven: input.effort_driven ?? false,
+    work_hours: input.work_hours ?? null,
+    production_rate: input.production_rate ?? null,
+    roadmap_horizon: null,
+    target_quarter: null,
     dependencies: [],
     checklist: [],
     version: 1,
@@ -353,6 +480,13 @@ export function createTask(input: {
   tasksMemory().tasks.push(row);
   setTaskDependencies(row.id, input.dependencies ?? []);
   setTaskChecklist(row.id, []);
+  recordTaskStatusChange({
+    task: row,
+    from_status: null,
+    to_status: row.status,
+    actor: input.actor ?? null,
+    changed_at: row.updated_at,
+  });
   touch("tasks");
   return row;
 }
@@ -430,9 +564,17 @@ export function createTasksFromTemplate(input: {
       ]);
     }
     setTaskChecklist(row.id, []);
+    recordTaskStatusChange({
+      task: row,
+      from_status: null,
+      to_status: row.status,
+      actor: null,
+      changed_at: row.updated_at,
+    });
     created.push(row);
     cursor += t.duration_days;
   }
+  if (created.length) touch("tasks");
   return created;
 }
 
@@ -458,13 +600,7 @@ function attachTaskChildrenBatched(tasks: Task[]): Task[] {
   const deps = groupByTaskId(mem.dependencies);
   const checks = groupByTaskId(mem.checklist);
   for (const task of tasks) {
-    task.dependencies = (deps.get(task.id) ?? []).map(
-      ({ depends_on_task_id, type, lag_days }) => ({
-        depends_on_task_id,
-        type,
-        lag_days,
-      })
-    );
+    task.dependencies = (deps.get(task.id) ?? []).map(depView);
     task.checklist = (checks.get(task.id) ?? []).map((c) => ({
       id: c.id,
       text: c.text,
@@ -501,6 +637,11 @@ export function getTask(id: string) {
   const task =
     tasksMemory().tasks.find((t) => t.id === id && !t.deleted_at) ?? null;
   return task ? attachTaskChildren(task) : null;
+}
+
+/** Title only (no child rows attached): cheap lookups for activity text. */
+export function getTaskTitle(id: string): string | null {
+  return tasksMemory().tasks.find((t) => t.id === id)?.title ?? null;
 }
 
 export function getTaskIncludingDeleted(id: string) {
@@ -691,7 +832,8 @@ export function fillEmptyWbsCodes(projectId?: string): { updated: number } {
 export function updateTask(
   id: string,
   patch: Partial<Task>,
-  expectedVersion?: number
+  expectedVersion?: number,
+  meta?: { actor?: TaskStatusActor | null }
 ): { ok: true; task: Task } | { ok: false; error: string; task?: Task } {
   const task = getTask(id);
   if (!task) return { ok: false, error: "not_found" };
@@ -703,12 +845,24 @@ export function updateTask(
   ) as Partial<Task>;
   const withQty = applyQtyProgress(task, cleaned);
   const { dependencies, checklist, ...rest } = withQty;
+  const fromStatus = task.status;
+  const toStatus =
+    rest.status !== undefined ? (rest.status as TaskStatus) : fromStatus;
   Object.assign(task, rest, {
     version: task.version + 1,
     updated_at: new Date().toISOString(),
   });
   if (dependencies) setTaskDependencies(id, dependencies);
   if (checklist) setTaskChecklist(id, checklist);
+  if (toStatus !== fromStatus) {
+    recordTaskStatusChange({
+      task,
+      from_status: fromStatus,
+      to_status: toStatus,
+      actor: meta?.actor ?? null,
+      changed_at: task.updated_at,
+    });
+  }
   touch("tasks");
   return { ok: true, task };
 }
@@ -811,11 +965,108 @@ export function listDateChanges(taskId: string) {
     .sort((a, b) => b.changed_at.localeCompare(a.changed_at));
 }
 
+/** Record a real status transition. No-op when from === to. */
+export function recordTaskStatusChange(input: {
+  task: Pick<Task, "id" | "org_id" | "project_id">;
+  from_status: TaskStatus | null;
+  to_status: TaskStatus;
+  actor?: TaskStatusActor | null;
+  changed_at?: string;
+}): TaskStatusEvent | null {
+  if (input.from_status === input.to_status) return null;
+  // Never enqueue events for tasks not in RAM — upsert would FK-poison flush.
+  const parent = tasksMemory().tasks.find((t) => t.id === input.task.id);
+  if (!parent || parent.deleted_at) return null;
+  const event: TaskStatusEvent = {
+    id: crypto.randomUUID(),
+    org_id: input.task.org_id,
+    project_id: input.task.project_id,
+    task_id: input.task.id,
+    from_status: input.from_status,
+    to_status: input.to_status,
+    changed_at: input.changed_at ?? new Date().toISOString(),
+    changed_by: input.actor?.id ?? null,
+    changed_by_name: input.actor?.name ?? null,
+  };
+  tasksMemory().statusEvents.push(event);
+  touch("task_status_events");
+  return event;
+}
+
+/** Oldest first (CFD / throughput). */
+export function listStatusEvents(taskId: string) {
+  return tasksMemory()
+    .statusEvents.filter((e) => e.task_id === taskId)
+    .sort((a, b) => a.changed_at.localeCompare(b.changed_at));
+}
+
+/** Newest first (drawer / activity). */
+export function listTaskStatusEvents(taskId: string) {
+  return listStatusEvents(taskId).slice().reverse();
+}
+
+/** Oldest first for a project (CFD / burnup). */
+export function listProjectStatusEvents(projectId: string) {
+  return tasksMemory()
+    .statusEvents.filter((e) => e.project_id === projectId)
+    .sort((a, b) => a.changed_at.localeCompare(b.changed_at));
+}
+
+export const listProjectTaskStatusEvents = listProjectStatusEvents;
+
+/** Best-effort timestamp for a single historical status event. */
+export function backfillStatusChangedAt(
+  task: Pick<Task, "status" | "actual_finish" | "updated_at">
+): string {
+  if (task.status === "done" && task.actual_finish) {
+    return `${task.actual_finish}T12:00:00.000Z`;
+  }
+  return task.updated_at;
+}
+
+/**
+ * Best-effort: one event per task that has none yet.
+ * Timestamp from actual_finish (done) else updated_at; from_status null.
+ */
+export function backfillTaskStatusEvents(opts?: {
+  force?: boolean;
+}): { inserted: number } {
+  if (!opts?.force && isSeeded(STATUS_EVENTS_BACKFILL_FLAG)) {
+    return { inserted: 0 };
+  }
+  const mem = tasksMemory();
+  const have = new Set(mem.statusEvents.map((e) => e.task_id));
+  let inserted = 0;
+  for (const task of mem.tasks) {
+    if (task.deleted_at) continue;
+    if (have.has(task.id)) continue;
+    mem.statusEvents.push({
+      id: crypto.randomUUID(),
+      org_id: task.org_id,
+      project_id: task.project_id,
+      task_id: task.id,
+      from_status: null,
+      to_status: task.status,
+      changed_at: backfillStatusChangedAt(task),
+      changed_by: null,
+      changed_by_name: null,
+    });
+    inserted += 1;
+  }
+  if (inserted) touch("task_status_events");
+  markSeeded(STATUS_EVENTS_BACKFILL_FLAG);
+  return { inserted };
+}
+
 export function addComment(input: {
   task_id: string;
   author_id: string;
   author_name: string;
   body: string;
+  /** Top comment of the thread when this is a reply. */
+  parent_id?: string | null;
+  /** Restores keep the original time; new comments use now. */
+  created_at?: string;
 }) {
   const mentions = parseMentionIds(input.body);
   const row: TaskComment = {
@@ -825,11 +1076,81 @@ export function addComment(input: {
     author_name: input.author_name,
     body: input.body,
     mentions,
-    created_at: new Date().toISOString(),
+    created_at: input.created_at ?? new Date().toISOString(),
+    parent_id: input.parent_id ?? null,
+    pinned_at: null,
+    pinned_by: null,
+    pinned_by_name: null,
   };
   tasksMemory().comments.push(row);
   touch("task_comments");
   return row;
+}
+
+/**
+ * Pin or unpin a comment as a key decision. Returns the row and whether it
+ * changed (pinning a pinned comment keeps who pinned it first).
+ */
+export function setCommentPinned(
+  commentId: string,
+  pinned: boolean,
+  actor: { id: string; name: string },
+  at: string = new Date().toISOString()
+): { comment: TaskComment; changed: boolean } | null {
+  const row = tasksMemory().comments.find((c) => c.id === commentId);
+  if (!row) return null;
+  if (Boolean(row.pinned_at) === pinned) return { comment: row, changed: false };
+  row.pinned_at = pinned ? at : null;
+  row.pinned_by = pinned ? actor.id : null;
+  row.pinned_by_name = pinned ? actor.name : null;
+  touch("task_comments");
+  return { comment: row, changed: true };
+}
+
+export function addStatusUpdate(input: {
+  task: Pick<Task, "id" | "org_id" | "project_id">;
+  pulse: TaskPulse;
+  summary: string;
+  author: { id: string; name: string };
+  created_at?: string;
+}): TaskStatusUpdate {
+  const row: TaskStatusUpdate = {
+    id: crypto.randomUUID(),
+    org_id: input.task.org_id,
+    project_id: input.task.project_id,
+    task_id: input.task.id,
+    pulse: input.pulse,
+    summary: input.summary,
+    author_id: input.author.id,
+    author_name: input.author.name,
+    created_at: input.created_at ?? new Date().toISOString(),
+  };
+  tasksMemory().statusUpdates.push(row);
+  touch("task_status_updates");
+  return row;
+}
+
+/** Newest first (same moment: the one written last first). */
+export function listStatusUpdates(taskId: string): TaskStatusUpdate[] {
+  return tasksMemory()
+    .statusUpdates.map((u, i) => ({ u, i }))
+    .filter(({ u }) => u.task_id === taskId)
+    .sort((a, b) => b.u.created_at.localeCompare(a.u.created_at) || b.i - a.i)
+    .map(({ u }) => u);
+}
+
+/** Every pulse on a project's tasks, oldest first (.pmtu backups). */
+export function listProjectStatusUpdates(projectId: string): TaskStatusUpdate[] {
+  return tasksMemory()
+    .statusUpdates.filter((u) => u.project_id === projectId)
+    .sort((a, b) => a.created_at.localeCompare(b.created_at));
+}
+
+/** Every comment on a set of tasks, oldest first (.pmtu backups). */
+export function listCommentsForTasks(taskIds: Set<string>): TaskComment[] {
+  return tasksMemory()
+    .comments.filter((c) => taskIds.has(c.task_id))
+    .sort((a, b) => a.created_at.localeCompare(b.created_at));
 }
 
 export function getComment(id: string) {
@@ -845,21 +1166,38 @@ export function renameUserDisplayNamesInTasks(
   userId: string,
   full_name: string
 ) {
-  let updated = 0;
+  let tasksTouched = 0;
+  let commentsTouched = 0;
   const mem = tasksMemory();
   for (const task of mem.tasks) {
     if (task.assignee_id === userId && task.assignee_name !== full_name) {
       task.assignee_name = full_name;
-      updated += 1;
+      tasksTouched += 1;
     }
   }
   for (const comment of mem.comments) {
+    let changed = false;
     if (comment.author_id === userId && comment.author_name !== full_name) {
       comment.author_name = full_name;
-      updated += 1;
+      changed = true;
+    }
+    if (comment.pinned_by === userId && comment.pinned_by_name !== full_name) {
+      comment.pinned_by_name = full_name;
+      changed = true;
+    }
+    if (changed) commentsTouched += 1;
+  }
+  let updatesTouched = 0;
+  for (const u of mem.statusUpdates) {
+    if (u.author_id === userId && u.author_name !== full_name) {
+      u.author_name = full_name;
+      updatesTouched += 1;
     }
   }
-  return updated;
+  if (tasksTouched) touch("tasks");
+  if (commentsTouched) touch("task_comments");
+  if (updatesTouched) touch("task_status_updates");
+  return tasksTouched + commentsTouched + updatesTouched;
 }
 
 export function _seedTasks(rows: Task[]) {

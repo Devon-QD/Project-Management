@@ -1,0 +1,438 @@
+/**
+ * What's new: one entry per released version, newest first, written for
+ * the people who use the app (not for developers).
+ *
+ * Every release adds an entry here; changelog.test.ts fails when the
+ * package.json version has none.
+ */
+export type ChangelogEntry = {
+  version: string;
+  /** Release date, YYYY-MM-DD (Trinidad and Tobago time). */
+  date: string;
+  title: string;
+  highlights: string[];
+};
+
+export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.20.0",
+    date: "2026-12-05",
+    title: "Task conversations in real time",
+    highlights: [
+      "Comments and replies on a task now appear for everyone who has that task open the moment they are posted, usually within a second. Nobody has to refresh the page.",
+      "When someone @mentions you or asks you for input, your bell count and pop-up, the Inbox count in the sidebar and Inbox → Needs my input all update straight away.",
+      "Answers to input requests, acknowledgements and status pulses show on the task as soon as they are sent, and the person who asked sees the answer on their bell at once.",
+      "Reading a notice, answering a request or acknowledging an item clears it from your other open tabs and devices too.",
+      "If your connection drops or your computer was asleep, everything you missed shows up as soon as you are back online.",
+      "With Animations off (Profile menu → Animations), new comments, notices and Inbox items appear without motion.",
+    ],
+  },
+  {
+    version: "1.19.1",
+    date: "2026-12-05",
+    title: "Deadlines in Needs my input, and adding cost codes fixed",
+    highlights: [
+      "Needs my input now lists your tasks whose deadline is 5 working days away or less, and tasks whose deadline has passed while they are still open. Each says how the task stands against its deadline, for example \"Finishes 2 working days after its deadline\", and whether the deadline comes from the contract.",
+      "Working days are counted on the task's own calendar, so weekends and holidays don't count. Comment on the task straight from the list, or Acknowledge to hide it until the deadline passes or the task's finish moves.",
+      "Fixed: on Settings → Cost codes, the Add form now shows only to people who can manage the cost code list (Admins, unless you give the permission to another role). Before, Project Managers saw it too and clicking Add showed an error page. If adding a code is refused or a field is missing, the form now says so.",
+    ],
+  },
+  {
+    version: "1.19.0",
+    date: "2026-12-05",
+    title: "Split tasks",
+    highlights: [
+      "Pause a task partway through: right-click its bar on the Gantt and choose Split here. The task stops for a working day at that point and the work after it moves later. The bar is drawn in pieces joined by a dotted line, and hovering the gap says why it paused, for example \"Paused 12–14 Jan: Rain\".",
+      "Drag a later piece to the right to make the pause longer, or back against the piece before it to join them again. Right-click a gap and choose Join pieces to remove that pause.",
+      "In the task panel, the new Split section lists the pieces and pauses. Add a pause (from a date, for a number of working days, with a reason), say why a pause happened, join pieces, or remove all pauses. Every change is saved in the audit log and the task's date history.",
+      "Reschedule remaining work: for a task that is behind, the work not done by today becomes a new piece that starts after today, so what is left is planned in the future rather than in the past.",
+      "A split task keeps its first start and last finish, and links and the critical path use those dates. Its duration counts only the working days in its pieces. When the task moves, for example because a task before it slipped, all its pieces move together and the pauses keep their length.",
+      "No hours fall in a pause: the Task usage and Resource usage grids, cost, cash flow, earned value, the resource load heatmap and reports all leave the pause empty.",
+      "Generated reports have a new Paused tasks table: each pause of a split task in the report period, under way, or starting in the next three weeks, with its dates, working days, why it paused, whether levelling made it, and the task's finish. It is in the CSV download too, and the summary mentions pauses coming up.",
+      "Resource levelling can now split tasks. Turn on Let levelling split tasks in the Level resources dialog (it is off unless you turn it on). When a resource is busy for part of a task, levelling pauses the task on those days instead of delaying all of it, and says why, for example \"Paused 12–14 Jan: Crane crew on 'Pour slab L2'\". You choose the shortest piece (2 working days unless you change it) and the most pauses per task (2 unless you change it). Levelling never splits work that has already started before today and still respects deadlines. As before, you see the result in the what-if view first and nothing changes until you Apply.",
+      "Microsoft Project XML: split tasks come in as split tasks. A stretch inside a task where no resource has any hours becomes a pause, and export writes the pauses back the same way, so splits survive a round trip. The import summary no longer lists splits as not imported.",
+      "Schedule backups (.pmtu) keep each task's pieces and the reasons for its pauses. Tasks that are not split show exactly the same dates, hours and costs as before.",
+      "Fixed: the Gantt's choices (zoom, columns, which links to show, critical path, baseline, load strip and date window) could go back to their defaults when you reloaded the page. They now stay as you left them.",
+    ],
+  },
+  {
+    version: "1.18.0",
+    date: "2026-12-05",
+    title: "Recurring tasks",
+    highlights: [
+      "Recurring tasks: on the Schedule, click New recurring task for a meeting, walk or inspection that repeats. Choose daily (every few days, or every working day), weekly on the days you pick, or monthly (a day of the month, or a day like the 2nd Tuesday or the last Friday), how often it repeats, how many working days each one lasts, and when it ends: after a number of times or by a date.",
+      "A recurring task is a summary task with one task under it for each occurrence. Each occurrence is a normal task: assign it, start it, comment on it and book hours to it as usual. Pick resources to put on every occurrence.",
+      "Dates follow the project calendar. When one falls on a holiday or weekend, it moves to the next working day, or is skipped if you choose, and you see why before saving, for example \"Moved to Fri: Corpus Christi\".",
+      "Change the pattern from the summary task's panel (Edit pattern). You see what will happen before anything is saved, for example \"Adds 3, removes 2, keeps 6 (2 finished, 1 started)\". Only future occurrences nobody has touched move or go: started and finished ones, and ones with comments, meeting notes or linked tasks, stay as they are. The change is one entry in the audit log.",
+      "A small repeat mark shows recurring tasks and their occurrences on the Gantt and in Tasks. An occurrence's panel says which one it is (\"Occurrence 4 of Site meeting\") and opens the series, and the series lists its occurrences with which are started or done.",
+      "Meetings and walks (Site meeting, Safety walk, Toolbox talk and the like) have a Meeting notes button on each occurrence. It opens that occurrence's notes in the notes pane, and starts them the first time.",
+      "Microsoft Project XML: a recurring task now comes in as a recurring task with its occurrences, not as one task. Project's files list the occurrences but not the pattern, so the pattern is worked out from their dates; the file's dates are kept. Exports mark the summary as recurring with its occurrences under it, as Project does.",
+      "Generated reports have a Recurring tasks table: for each series, its pattern, how many occurrences were due and done in the period, which ones are past their date and not done, and the next one. It can be downloaded as CSV, and the written assessment names recurring tasks with occurrences not done after their date.",
+      "Schedule backups (.pmtu) keep recurring tasks: the pattern, the resources and each occurrence's number.",
+    ],
+  },
+  {
+    version: "1.17.0",
+    date: "2026-12-05",
+    title: "Reports catch up with the new features",
+    highlights: [
+      "Generated reports now include a Deadlines table: tasks planned to finish after their deadline, deadlines in the next three weeks, and deadlines met or missed in the period, in working days on each task's calendar. Contract deadlines are marked \"from contract\". The written assessment names tasks that are late against their deadline.",
+      "At-risk tasks in a report say why: the latest status pulse (At risk or Blocked) with its note, who posted it and when, or a late delivery.",
+      "New Hours this period table: each resource's planned hours by day (work contours and hours typed in the usage grid included) next to the approved timesheet hours, with planned cost and over-allocated days.",
+      "Cost: the budget table has a Schedule cost column, as on the Budget page, and says how much schedule cost sits on codes with no budget line or no code. The cash flow chart's scheduled cost line is named in its title.",
+      "Action items written as checklist lines in meeting notes (\"- [ ] Book the crane\") are listed with the meeting action items, with the task each one became and whether it is still open.",
+      "Deadlines and Hours this period can be downloaded as CSV, and the budget CSV includes schedule cost.",
+      "Reports saved before this version open as they were.",
+    ],
+  },
+  {
+    version: "1.16.0",
+    date: "2026-12-05",
+    title: "Hours by day: usage grids and work contours",
+    highlights: [
+      "Schedule: a new Gantt / Task usage / Resource usage switch above the chart. Task usage lists each task with its resources under it; Resource usage lists each resource with its tasks. Each cell shows the planned hours and cost for a day, week or month, following the zoom. Days where a resource is over-allocated are shown in red.",
+      "Before the status date, cells also show the approved timesheet hours booked to the task (\"a 6\" = 6 actual hours), so planned and actual sit side by side.",
+      "Type hours into a cell to change them. A day cell sets that day. A week or month cell spreads the hours over that period's working days, in proportion to what was there. The assignment's work, the task's work and the cost update as you type; Save keeps them, and the task's Activity list records \"Changed hours by day\".",
+      "Hours typed after a task's finish move the finish out to that day. You see the new finish, and the tasks that follow, before anything else moves.",
+      "Work contours: pick Microsoft Project's shapes for any resource on a task: flat, back loaded, front loaded, double peak, early peak, late peak, bell or turtle. On a fixed-duration task the dates stay and the hours are reshaped, so the busiest days can go above the resource's units (they show in red). On fixed-units and fixed-work tasks the total hours stay and the finish moves out, so no day goes above the units given.",
+      "Reset to contour (the arrow next to the shape) clears the hours typed by hand and spreads the work by the contour again.",
+      "Export the grid, as shown, to CSV or Excel.",
+      "Microsoft Project XML: contours come in and go out with the schedule. Hand-typed hours are exported day by day, and on import only the days that differ from the contour are kept as typed hours.",
+      "Budget, cash flow, earned value, the resource load heatmap and levelling all read the same hours by day, so they agree with the grid. Plans with no contours or typed hours show exactly the same figures as before.",
+      "Schedule backups (.pmtu) keep contours and typed hours.",
+    ],
+  },
+  {
+    version: "1.15.0",
+    date: "2026-12-05",
+    title: "Task deadlines",
+    highlights: [
+      "Give a task a deadline in the task panel: the date it should be finished by. Unlike a constraint, a deadline never moves the task. Next to it the panel says in plain words how the finish sits against it, for example \"Finishes 3 working days after its deadline\" or \"Finishes on its deadline\", counting working days on the task's calendar.",
+      "The Gantt marks each deadline with a small down arrow: green while the task finishes on or before it, red once the bar finishes after it. Drag a bar past its deadline and the arrow turns red straight away. Hover a bar to see its deadline and how it stands.",
+      "Tasks made from a contract deadline work to that deadline's date, shown in the task panel as \"from contract\". To change it, change the contract deadline.",
+      "Critical path: a task planned to finish after its deadline now has negative float (hover the bar to see, for example, \"-3d total slack\") and counts as critical, along with the tasks leading up to it, as in Microsoft Project.",
+      "New Missed deadline filter under Show, which saved views remember. A Deadline column is available under Show → Columns (off unless you turn it on), and printed schedules show the column and the arrows.",
+      "Levelling within float never pushes a task past its deadline. If it would have to, the preview names the task and the deadline instead. When levelling may move the finish date, the preview says which tasks now finish after their deadline.",
+      "Microsoft Project XML: deadlines are imported and exported, so they survive a round trip. Re-importing an updated file lists changed deadlines with the other changes, and the import summary no longer says deadlines are not shown.",
+      "Schedule backups (.pmtu) keep each task's deadline.",
+    ],
+  },
+  {
+    version: "1.14.0",
+    date: "2026-12-05",
+    title: "Meeting notes and previews",
+    highlights: [
+      "Meeting notes: on a project's Schedule, Gantt, Tasks or Documents page, click Notes at the right edge to open a notes pane beside what you are working on. Each note has a title, the meeting date, the people who attended (from the project team) and your notes. Drag the pane's edge to make it wider or narrower, close it, or pop it out into its own window and bring it back later.",
+      "Write notes in simple Markdown (headings, lists, **bold**, links) and see them formatted as you type: Write, Both or Preview. Notes save on their own a moment after you stop typing. If someone else saved the same note while you were typing, nothing is overwritten: you see their version with yours beside it and can add back what you need.",
+      "Turn action items into tasks: write lines like \"- [ ] Book the crane @Sam by Friday\", tick them in the preview (or select some text) and click Convert to task. You see what will be made first. The task takes its title from the line, is assigned to the person you @named if they are on the project, and is due on the date in the line (for example 16/12, 16 Dec, Friday or tomorrow).",
+      "A converted line shows a chip with the task's name and status; click it to open the task. In Tasks, the task shows a From notes link that opens the note it came from. Lines already converted are not converted twice.",
+      "Preview files: on Documents, PDFs and pictures have a Preview button that shows the file in the notes pane, next to the register. Other kinds of file still download. Files only open for people allowed to see that project's documents.",
+      "Meeting notes are part of schedule backups (.pmtu): restoring brings the notes back with their links to the restored tasks. Every change to a note is in the audit log, and other people on the project see your saves in their notes pane straight away.",
+      "On a phone the notes pane opens full screen. The pane works in light and dark mode and in every organisation theme, Amber included; with Animations off (Profile menu → Animations) it opens without motion.",
+    ],
+  },
+  {
+    version: "1.13.0",
+    date: "2026-12-05",
+    title: "Handover and presence",
+    highlights: [
+      "Handover notes: a soft card at the top of every project tab where you can leave a note for whoever picks the project up next, for example \"Hold the slab pour until the vendor confirms receipt\". Each note shows who wrote it and when, and can point to one task: click Link a task and search by name or WBS.",
+      "Type @ in a handover note to mention someone on the project. They get a notification that opens the project with the note highlighted.",
+      "Mark a note Done when it is dealt with, or Archive it to take it off the card. Done notes stay under the open ones; archived notes sit behind Archived. Both can be undone with Reopen or Restore.",
+      "Anyone on the project can read the notes. People who can edit the schedule or the project can add notes and mark them done or archived. Every change is in the audit log, and the card updates for everyone as it happens.",
+      "Click the card's title bar to fold it away or open it again. The app remembers your choice for each project, just for you. A dot shows how many notes are new since you last looked; when the card is folded the newest note shows next to the title.",
+      "See who else is here: the avatars of people looking at the same project appear in the project header with a small green dot, on every tab including Schedule and the Gantt. Hover over (or tab to) an avatar to see which tab they are on. People drop off the list on their own when they leave the project, or after about half a minute with it in a background tab.",
+      "Schedule backups (.pmtu) now include handover notes, with their task, who wrote them and whether they were done or archived. Restoring into the same project does not add notes twice, and notes follow their task to its restored copy.",
+      "The card folds and opens smoothly and new avatars ease in. With Animations off (Profile menu → Animations) they appear without motion. The card and avatars suit light, dark and every organisation theme, Amber included.",
+    ],
+  },
+  {
+    version: "1.12.0",
+    date: "2026-12-05",
+    title: "Needs my input",
+    highlights: [
+      "Request input: in the task panel, ask someone on the project a short question with a deadline. They are told straight away: in the bell, with a pop-up, and by email if they get email for this.",
+      "Turn on \"This blocks the task\" to flag a blocker. If you can edit the task, a Blocked status pulse (\"Waiting on Sara: …\") is posted for you, so the at-risk flag, the Gantt and reports agree. The task's status (To do, In progress…) is not changed.",
+      "Requests show in the task's Activity list (under Comments) with who asked whom, the deadline, and the answer when it comes. While one is open, the top of the panel says \"Waiting on …\"; click it to jump to the request.",
+      "Inbox → Needs my input: one list of what is waiting on you. It shows unread @mentions, questions asked of you (blockers marked), purchase-order approvals your role can decide that are due within three days or overdue, and tasks where the ball is in your court. Overdue items come first, then the rest by deadline.",
+      "Quick reply from the list. Answering a question tells the person who asked. Replying to an @mention posts your reply under that comment on the task and tells its author. Replying on a ball-in-court task adds a comment and tells the assignee. Approvals are still decided on the Approvals page.",
+      "Acknowledge marks an item as seen without replying. A question shows as Acknowledged, so the person who asked knows you have seen it. An approval comes back if it falls overdue or escalates, and a ball-in-court task comes back when the task changes.",
+      "Answering a blocker does not post On track for anyone. The person who asked is reminded to post On track when the task can move again.",
+      "The person who asked, or someone who manages tasks, can cancel an open request. The person it was sent to is told.",
+      "New Inbox link in the sidebar with a live count of what needs your input. The count turns rose when something is overdue, and it shows on the collapsed sidebar too. The bell in the top bar works as before.",
+      "Schedule backups (.pmtu) now include input requests, with people kept by name.",
+      "With Animations off (Profile menu → Animations), the count and the list update without motion.",
+    ],
+  },
+  {
+    version: "1.11.0",
+    date: "2026-12-05",
+    title: "Command drawer",
+    highlights: [
+      "The task panel has one Activity list: comments, date moves (with the reason), status changes, status updates and edits such as priority, assignee or links, newest first. Switch between All, Comments and Changes at the top of the list.",
+      "Reply to a comment to keep a conversation together. Replies sit under the comment they answer, and @mentions in a reply notify people the same way a comment does.",
+      "Pin as key decision: anyone who can edit the task can pin a comment or reply. Pinned decisions show in a Key decisions strip at the top of the panel; click one to jump to it in the conversation.",
+      "Status pulse: post On track, At risk or Blocked with a short note (up to 280 characters). The latest pulse shows as a coloured pill at the top of the panel and in the Activity list. At risk and Blocked turn the task's at-risk flag on and On track turns it off, so the Gantt, reports and the at-risk filter agree with the pulse. The task's status (To do, In progress…) is not changed.",
+      "Successors: the task panel now lists the tasks that follow this one, with link type and lag or lead. Add, change or remove them right there. If a successor would now start too early, the panel offers to shift it, as it does for predecessors.",
+      "Schedule backups (.pmtu) now include comments, replies, key decisions and status pulses, and keep each task's at-risk flag when restored.",
+      "Because a status pulse can now flag a task, the at-risk tag in the task panel and on the Gantt (hover a bar) says why: \"status pulse\", \"blocked (status pulse)\" or \"late delivery\". Reports and project health say \"flagged at risk\" instead of \"at risk from late delivery\".",
+      "The \"successors now start too early\" box fits the task panel on narrow screens; dates wrap instead of running off the edge.",
+      "Fixed: a comment typed straight after posting another one could be wiped before it was sent. Comments and replies now keep what you type.",
+      "Fixed: when someone else changed a task while you were editing it, the \"changed by someone else\" dialog did not appear for people who cannot delete the task. It now appears for everyone.",
+      "New items in the Activity list and the pulse pill fade in gently. With Animations off (Profile menu → Animations) they appear without motion.",
+    ],
+  },
+  {
+    version: "1.10.0",
+    date: "2026-12-05",
+    title: "Gantt links",
+    highlights: [
+      "The Gantt now draws every link between tasks, not only the selected task's. Links rest faintly behind the bars so the plan stays easy to read. Show → Selected only brings back the old way: links appear only for the task you pick.",
+      "Links have softly rounded corners and small arrowheads, and join the right ends of the bars for all four kinds: finish to start, start to start, finish to finish and start to finish. Links that leave from a task's start are dashed. A link that points back in time (a lead) takes a short detour so it stays readable.",
+      "Hover over a task, or select it, and its whole chain lights up: everything it waits for and everything that waits on it, all the way along. A gentle flow runs along the lit links from each task to the next. With Animations off (Profile menu → Animations) the chain still lights up, it just does not move.",
+      "Hover over a link to see what it is, for example \"SS +2d\" (start to start, 2 days' lag), and the names of the two tasks it joins.",
+      "Links on the critical path have a soft coral glow that matches the breathing bars, in light and dark mode and in every organisation theme, Amber included.",
+      "Links between projects on a master programme stay dotted in the theme colour. Saved views remember All links or Selected only. Printed schedules get the same rounded links, without any movement.",
+      "Big schedules stay smooth: only the links near what is on screen are drawn, and scrolling the Gantt with a task open is quicker than before.",
+    ],
+  },
+  {
+    version: "1.9.0",
+    date: "2026-12-05",
+    title: "Soft themes",
+    highlights: [
+      "A softer look in light and dark mode: a pale grey page, white panels with a light shadow, quieter dividers and slightly rounder corners. Every organisation theme gets it.",
+      "Status, health, due and at-risk labels are now rounded pills. On track is sky blue, at risk amber and delayed rose, and the words stay easy to read in both modes.",
+      "New organisation theme, Amber (Settings → Organization): a light neutral sidebar with dark text and warm amber buttons and highlights. The six existing themes are unchanged.",
+      "Profile menu → Theme now offers Light, Dark or System. System follows your device. If you already picked Light or Dark, that choice is kept.",
+      "The task panel slides in from the right when you open a task and slides out when you close it. The Gantt stays visible behind it.",
+      "The breathing glow on in-progress Gantt bars is tuned to read well on both the light and the dark page. With Animations off (Profile menu → Animations) the panel and the glow stay still, as before.",
+      "Importing: the summary no longer says costs and work are skipped; Microsoft Project costs, rates and work have been kept since 1.7.0.",
+    ],
+  },
+  {
+    version: "1.8.1",
+    date: "2026-12-05",
+    title: "Truer date check when importing a schedule",
+    highlights: [
+      "Importing a schedule: the check that compares the file's dates with the critical path now counts working days on the file's calendar. A file that Microsoft Project or Primavera scheduled no longer shows nearly every task as \"would move\"; only tasks whose dates really disagree with their links are listed.",
+      "In that check, milestones take no time, summary rows are skipped (their links apply to the tasks under them), and work that has already started keeps its real start.",
+      "Critical path and float: \"start no earlier than\" and other constraint dates are now counted in working days on projects with a calendar, so constrained tasks show the right float.",
+    ],
+  },
+  {
+    version: "1.8.0",
+    date: "2026-12-05",
+    title: "Saved views and printing the schedule",
+    highlights: [
+      "Schedule → Views: save how the Gantt looks (filter, columns, zoom, date window, baseline and critical path) and pick it again in one click.",
+      "Keep a view to yourself, or share it with the project team. Anyone on the project can pick a shared view; only people who can edit the schedule can change or delete it.",
+      "New on the Gantt: choose which table columns to show (Show → Columns), and show only part of the programme with the date window button.",
+      "With no view picked, the Gantt still remembers your own settings in this browser, as before. \"My default\" in the Views menu takes you back to them.",
+      "Views → Print or save as PDF: the Gantt for any view on A3, A1 or Letter landscape, with a title block on every sheet (company, project, baseline or revision, data date, page x of y), a legend, and the header rows repeated.",
+      "Fit to page width squeezes the dates onto one sheet across; turn it off to keep the zoom's scale and print the dates over several sheets.",
+      "Saved views are kept in .pmtu backups. Shared views come back for the team; a private view goes back to the person with the same name.",
+    ],
+  },
+  {
+    version: "1.7.0",
+    date: "2026-12-05",
+    title: "Schedule cost, rates and earned value",
+    highlights: [
+      "Schedule → Resources: give a person or crew a rate table. Add a rate change with the date it starts, and work after that date is costed at the new rate.",
+      "The schedule now works out what it costs: hours each day × the rate in force that day, plus any cost per use, plus materials (quantity × unit cost).",
+      "Budget: a new Schedule cost column shows, for each cost code, what the schedule will spend and whether that is over or under the budget line.",
+      "Open a task to give it a cost code. A resource's own cost code comes first; the task's is used when the resource has none.",
+      "A task's own cost is now called Fixed cost. It counts only when no resource on the task carries a cost.",
+      "Cash flow shows the scheduled cost curve next to the budget plan, commitments and actual cost.",
+      "Earned value: when your latest baseline carries resource cost, planned value follows that cost through time instead of task durations.",
+      "Microsoft Project XML files keep costs, standard and overtime rates, cost per use and rate tables when you import and export. Costs from Microsoft Project are now read at the right scale.",
+    ],
+  },
+  {
+    version: "1.6.0",
+    date: "2026-12-05",
+    title: "Level resources, with a preview",
+    highlights: [
+      "Schedule → Resources → Level resources: when a person or crew is booked for more than they can do, tasks are moved later until everyone fits.",
+      "Choose \"Only within float\" to keep the finish date, or let the finish move. You can level the whole programme or just some dates and some resources.",
+      "Every move is shown on the Gantt first, with the reason in plain words, for example \"Delayed 3 working days: Crane crew busy on 'Pour slab L2'\". Nothing changes until you press Apply.",
+      "Tasks only ever move later, and links and lags are kept. Locked dates, contract deadlines, time-bar tasks and work already under way are never moved.",
+      "Time a person is booked on your other projects counts as taken.",
+      "Clashes that can't be fixed are listed with the reason, and each applied move is in the task's date history and the audit log.",
+    ],
+  },
+  {
+    version: "1.5.0",
+    date: "2026-12-05",
+    title: "Crews, hours and resources",
+    highlights: [
+      "Open a task and assign people or crews with a % and hours each. The total hours and crew size add up as you go.",
+      "Choose what to keep when something changes: the duration, the crew size or the total hours. You see the new duration and finish date before you save, and later tasks are offered a shift.",
+      "Give a task a quantity and a production rate (for example 50 m³ a day) and its duration follows from the crew you assign.",
+      "Schedule → Resources: add people, crews, materials and costs, and edit their rate, availability, working days and cost code.",
+      "Weekends and holidays no longer show a resource as over-allocated.",
+      "Microsoft Project XML files keep each task's work hours and task type when you import and export.",
+    ],
+  },
+  {
+    version: "1.4.4",
+    date: "2026-12-05",
+    title: "Release notes in the app",
+    highlights: [
+      "This page: see what changed in each version. Open it from the version number at the bottom of the sidebar, or from your profile menu.",
+      "A dot on What's new in your profile menu tells you when a new version is out.",
+    ],
+  },
+  {
+    version: "1.4.3",
+    date: "2026-12-05",
+    title: "Animations setting, smoother sidebar and pages",
+    highlights: [
+      "Profile menu → Animations: Match device, On or Off. If your computer has animations turned off, choose On to see them in the app.",
+      "The sidebar eases open and closed; icons stay in place while labels fade.",
+      "Pages fade in softly when you move between them. On a project, only the tab content changes.",
+      "The sidebar's collapse button is bigger and easier to click (or press Ctrl+[).",
+    ],
+  },
+  {
+    version: "1.4.2",
+    date: "2026-12-05",
+    title: "Soft edges and organisation themes",
+    highlights: [
+      "Rounded corners and calmer shadows across the app.",
+      "Settings → Organization: choose one of six colour themes for your organisation.",
+      "Date ranges read naturally, for example 6 Jan – 30 Apr 2026.",
+      "One typeface for headings and text.",
+    ],
+  },
+  {
+    version: "1.4.1",
+    date: "2026-12-05",
+    title: "Audit log you can trust",
+    highlights: [
+      "The audit log's tamper-evident chain now stays intact when many people save at the same time.",
+      "Settings → Audit shows a clear chain report, including documented gaps from archived history.",
+    ],
+  },
+  {
+    version: "1.4.0",
+    date: "2026-12-05",
+    title: "Faster, more polished app",
+    highlights: [
+      "Pages load less code, and the first click after a break is quicker.",
+      "Moving a card on the task board shows straight away.",
+      "After an update you see a “New version available” notice with a Refresh button.",
+      "Loading placeholders shaped like the Schedule, Tasks and Dashboard pages.",
+    ],
+  },
+  {
+    version: "1.3.2",
+    date: "2026-12-05",
+    title: "Sidebar logo",
+    highlights: [
+      "The EdgeProjects mark sits directly on the sidebar in a lighter violet.",
+    ],
+  },
+  {
+    version: "1.3.1",
+    date: "2026-12-05",
+    title: "Wider, lighter sidebar",
+    highlights: [
+      "The sidebar is wider and more see-through, and its labels stay readable over pale pages.",
+    ],
+  },
+  {
+    version: "1.3.0",
+    date: "2026-12-05",
+    title: "Now EdgeProjects",
+    highlights: [
+      "New name and logo across the app, emails and reports.",
+      "New sign-in page with a show/hide password button.",
+      "The sidebar footer shows the version and who makes the app.",
+    ],
+  },
+  {
+    version: "1.2.1",
+    date: "2026-12-01",
+    title: "Safer imports",
+    highlights: [
+      "Creating a project and importing a schedule no longer loses work if the server reloads part-way through.",
+      "Imports now take up to 5,000 tasks (was 500).",
+      "Stopped needless background rewrites of every task.",
+    ],
+  },
+  {
+    version: "1.2.0",
+    date: "2026-12-01",
+    title: "Schedule page upgrade",
+    highlights: [
+      "Summary tiles filter the Gantt, and At risk also flags tasks due within two weeks that are behind.",
+      "Filter chips: My tasks, Critical, Overdue, At risk, Next 2 weeks, and by resource.",
+      "A Resources drawer with calendars, capacity and peak load, plus a resource load strip under the Gantt.",
+      "Tidier Import/Export, Outline and Show menus; your view settings are remembered.",
+    ],
+  },
+  {
+    version: "1.1.1",
+    date: "2026-12-01",
+    title: "Drag Gantt bar ends",
+    highlights: [
+      "Drag either end of a Gantt bar to change only the start or only the finish.",
+      "Timesheets keep rows you just saved when the page refreshes.",
+    ],
+  },
+  {
+    version: "1.1.0",
+    date: "2026-12-01",
+    title: "First numbered release",
+    highlights: [
+      "Projects, tasks and the Gantt schedule with critical path, baselines and what-if.",
+      "Import and export schedules with Microsoft Project, Primavera P6 and other planning tools.",
+      "Procurement, budget, FIDIC contracts, field records, timesheets and reports.",
+    ],
+  },
+];
+
+const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
+
+export function parseVersion(v: string): [number, number, number] | null {
+  const m = SEMVER.exec(v.trim());
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+/** Negative when a < b, 0 when equal, positive when a > b. Unknown sorts lowest. */
+export function compareVersions(a: string, b: string): number {
+  const pa = parseVersion(a);
+  const pb = parseVersion(b);
+  if (!pa || !pb) return (pa ? 1 : 0) - (pb ? 1 : 0);
+  for (let i = 0; i < 3; i++) {
+    if (pa[i] !== pb[i]) return pa[i]! - pb[i]!;
+  }
+  return 0;
+}
+
+/** True when `current` is a release this browser has not opened What's new for. */
+export function hasUnseenRelease(current: string, seen: string | null): boolean {
+  if (!parseVersion(current)) return false;
+  if (!seen) return true;
+  return compareVersions(current, seen) > 0;
+}
+
+export const SEEN_VERSION_STORAGE_KEY = "pm-tu:seen-version";
+
+export function readSeenVersion(): string | null {
+  try {
+    return localStorage.getItem(SEEN_VERSION_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function writeSeenVersion(version: string): void {
+  try {
+    localStorage.setItem(SEEN_VERSION_STORAGE_KEY, version);
+  } catch {
+    /* private mode / blocked storage: the dot just shows again */
+  }
+}

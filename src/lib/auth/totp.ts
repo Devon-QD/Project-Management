@@ -43,7 +43,7 @@ export function otpauthUri(opts: {
   account: string;
   issuer?: string;
 }): string {
-  const issuer = opts.issuer?.trim() || "PM-TU";
+  const issuer = opts.issuer?.trim() || "EdgeProjects";
   const secret = opts.secret.replace(/[\s=-]/g, "").toUpperCase();
   const label = encodeURIComponent(`${issuer}:${opts.account}`);
   const params = new URLSearchParams({

@@ -1,11 +1,31 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition } from "react";
+import {
+  Archive,
+  ArchiveRestore,
+  ChevronDown,
+  Download,
+  History,
+  Undo2,
+  Upload,
+  Users,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 
 import { LoadProgressDialog } from "@/components/load-progress-dialog";
 import { ProgressFill } from "@/components/progress-fill";
-import { Button } from "@/components/ui/button";
+import { Drawer } from "@/components/drawer";
+import { Button, buttonVariants } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { resourcePeaks, type OverallocResult } from "@/lib/schedule/overallocation";
+import { cn } from "@/lib/utils";
 import {
   Dialog,
   DialogBody,
@@ -17,28 +37,45 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
+  applyScheduleDiffSelectionAction,
   applyScheduleImportAction,
   createProjectFromImportAction,
+  diffScheduleImportAction,
   exportScheduleXmlAction,
+  exportScheduleXerAction,
   previewScheduleImportAction,
   remapSchedulePreviewAction,
   scheduleImportStateAction,
   undoScheduleImportAction,
   updateScheduleCalendarAction,
-  updateScheduleResourceAction,
 } from "@/modules/schedule/import/actions";
+import type { ScheduleImportDiff } from "@/modules/schedule/import/diff";
+import { MatchDiffPanel } from "@/modules/schedule/import/match-diff-panel";
+import {
+  defaultAcceptedIds,
+  selectionNeedsRemovalConfirm,
+} from "@/modules/schedule/import/match-diff-types";
 import {
   EXPORT_STAYS_IN_PMTU,
+  MAX_IMPORT_TASKS,
   REPLACE_CONFIRM_TEXT,
   type CsvRemap,
   type CsvRemapKey,
   type ImportMode,
 } from "@/modules/schedule/import/types";
+import { DifferencesPanel } from "@/modules/schedule/import/differences-panel";
+import { ValidationIssuesPanel } from "@/modules/schedule/import/validation-issues-panel";
+import { ImportHistory } from "@/modules/schedule/import/import-history";
+import { PmtuControls, type PmtuApi } from "@/modules/schedule/pmtu/pmtu-controls";
+import { RESOURCES_CHANGED_EVENT } from "@/modules/schedule/resource-events";
+import { ResourcesDrawer } from "@/modules/schedule/resources-drawer";
 import { outlineCodesFromLevels } from "@/modules/tasks/wbs";
 import type {
   ScheduleCalendar,
   ScheduleResource,
 } from "@/modules/schedule/import/store";
+
+type DiffStatus = "idle" | "loading" | "ready" | "error" | "pending";
 
 type Preview = Extract<
   Awaited<ReturnType<typeof previewScheduleImportAction>>,
@@ -54,6 +91,8 @@ type LastImport = {
 };
 
 const STEPS = ["File", "Mapping", "Preview", "Summary"] as const;
+/** Preview table rows; the full file is still imported. Keeps the wizard snappy. */
+const PREVIEW_ROWS = 300;
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 type LoadPhase = "convert" | "parse" | "preview" | "apply";
 type ImportLoad = {
@@ -70,7 +109,7 @@ const LOAD_CAP: Record<LoadPhase, number> = {
   apply: 99,
 };
 const LOAD_STATUS: Record<LoadPhase, string> = {
-  convert: "Converting .mpp…",
+  convert: "Converting via MPXJ…",
   parse: "Parsing schedule…",
   preview: "Building preview…",
   apply: "Applying schedule…",
@@ -82,14 +121,16 @@ const MODE_LABEL: Record<ImportMode, string> = {
 };
 
 export function NewProjectImport({
-  canManage = true,
+  canImport = true,
 }: {
-  canManage?: boolean;
+  canImport?: boolean;
 }) {
   return (
     <ScheduleImportBar
       projectId={null}
-      canManage={canManage}
+      canImport={canImport}
+      canExport={false}
+      canManage={false}
       initialLast={null}
       initialCalendars={[]}
       initialResources={[]}
@@ -99,19 +140,43 @@ export function NewProjectImport({
 
 export function ScheduleImportBar({
   projectId,
-  canManage,
+  canImport,
+  canExport = false,
+  canManage = false,
+  canEditResources = false,
   initialLast,
   initialCalendars,
   initialResources,
+  seedFile = null,
+  onSeedFileConsumed,
+  autoOpen = false,
+  overallocation = null,
+  historyCount = 0,
 }: {
   projectId: string | null;
-  canManage: boolean;
+  /** schedule.import — preview / apply / undo / selective. */
+  canImport: boolean;
+  /** schedule.export — MSPDI download. */
+  canExport?: boolean;
+  /** schedule.manage — calendar editors. */
+  canManage?: boolean;
+  /** schedule.edit — add and edit resources. */
+  canEditResources?: boolean;
   initialLast: LastImport | null;
   initialCalendars: ScheduleCalendar[];
   initialResources: ScheduleResource[];
+  /** Centre (and similar) can drop a file then mount this bar — opens the same wizard. */
+  seedFile?: File | null;
+  onSeedFileConsumed?: () => void;
+  /** Open the empty wizard dialog on mount (project already chosen). */
+  autoOpen?: boolean;
+  /** Schedule page: drives the load column in the Resources drawer. */
+  overallocation?: OverallocResult | null;
+  historyCount?: number;
 }) {
   const router = useRouter();
   const fileRef = useRef<HTMLInputElement>(null);
+  const seedHandled = useRef(false);
   const csvRemapRef = useRef<CsvRemap>({});
   const previewRef = useRef<Preview | null>(null);
   const remapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -131,6 +196,13 @@ export function ScheduleImportBar({
   const [replaceConfirm, setReplaceConfirm] = useState("");
   const [csvRemap, setCsvRemap] = useState<CsvRemap>({});
   const [exportOpen, setExportOpen] = useState(false);
+  const [resourcesOpen, setResourcesOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const pmtuApi = useRef<PmtuApi | null>(null);
+  const overloadedCount = useMemo(
+    () => (overallocation ? resourcePeaks(overallocation).filter((p) => p.peak > 1 + 1e-9).length : 0),
+    [overallocation]
+  );
   const [exportStays, setExportStays] = useState<string[]>([
     ...EXPORT_STAYS_IN_PMTU,
   ]);
@@ -141,14 +213,30 @@ export function ScheduleImportBar({
     status: "",
     canCancel: true,
   });
+  const [diff, setDiff] = useState<ScheduleImportDiff | null>(null);
+  const [diffStatus, setDiffStatus] = useState<DiffStatus>("idle");
+  const [diffError, setDiffError] = useState<string | null>(null);
+  const [acceptedIds, setAcceptedIds] = useState<Set<string>>(new Set());
+  const [confirmRemovals, setConfirmRemovals] = useState(false);
+  /** When false, match mode still uses full applyScheduleImportAction. */
+  const [useSelectiveMatch, setUseSelectiveMatch] = useState(true);
   const cancelledRef = useRef(false);
   const createFlow = !projectId;
   const csvLike = preview?.format === "csv" || preview?.format === "excel";
+  // Only differences that change what the Gantt shows need an acknowledgement.
+  const visibleDiffs = (preview?.differences ?? []).filter((d) => d.impact === "visible");
   const fileHasNoWbs = Boolean(preview && !preview.hasFileWbs);
   const previewOutline =
     preview && fileHasNoWbs && assignOutline
       ? outlineCodesFromLevels(preview.tasks)
       : null;
+  const matchCompare =
+    !createFlow && mode === "match" && Boolean(projectId) && Boolean(preview);
+  const removalConfirmRequired =
+    matchCompare &&
+    useSelectiveMatch &&
+    diff != null &&
+    selectionNeedsRemovalConfirm(diff, acceptedIds);
 
   useEffect(() => {
     if (!load.open) return;
@@ -180,6 +268,34 @@ export function ScheduleImportBar({
     return () => window.clearTimeout(t);
   }, [load.open, load.phase]);
 
+  // Progressive disclosure: only fetch compare when match mode + preview/summary.
+  useEffect(() => {
+    if (createFlow || mode !== "match" || !preview || !projectId) {
+      if (mode !== "match") resetDiffState();
+      return;
+    }
+    if (step < 2) return;
+    loadMatchDiff();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load when mode/step/preview identity changes
+  }, [
+    mode,
+    step,
+    createFlow,
+    projectId,
+    preview?.filename,
+    preview?.payloadB64,
+    assignOutline,
+  ]);
+
+  function resetDiffState() {
+    setDiff(null);
+    setDiffStatus("idle");
+    setDiffError(null);
+    setAcceptedIds(new Set());
+    setConfirmRemovals(false);
+    setUseSelectiveMatch(true);
+  }
+
   function resetWizard() {
     setStep(0);
     setPreview(null);
@@ -192,6 +308,7 @@ export function ScheduleImportBar({
     csvRemapRef.current = {};
     previewRef.current = null;
     cancelledRef.current = true;
+    resetDiffState();
     setLoad({
       open: false,
       phase: "parse",
@@ -201,6 +318,36 @@ export function ScheduleImportBar({
     });
     if (remapTimer.current) clearTimeout(remapTimer.current);
     if (fileRef.current) fileRef.current.value = "";
+  }
+
+  function loadMatchDiff() {
+    if (!projectId || !preview || mode !== "match" || createFlow) {
+      resetDiffState();
+      return;
+    }
+    setDiffStatus("loading");
+    setDiffError(null);
+    const snap = preview;
+    start(async () => {
+      const res = await diffScheduleImportAction({
+        projectId,
+        filename: snap.filename,
+        payloadB64: snap.payloadB64,
+        csvRemap: csvLike ? csvRemap : undefined,
+        assignOutlineNumbers: Boolean(!snap.hasFileWbs && assignOutline),
+      });
+      if (cancelledRef.current) return;
+      if (!res.ok) {
+        setDiff(null);
+        setDiffStatus("error");
+        setDiffError(res.error);
+        return;
+      }
+      setDiff(res.diff);
+      setAcceptedIds(new Set(defaultAcceptedIds(res.diff)));
+      setConfirmRemovals(false);
+      setDiffStatus("ready");
+    });
   }
 
   function beginLoad(phase: LoadPhase, canCancel: boolean) {
@@ -230,13 +377,52 @@ export function ScheduleImportBar({
     const fd = new FormData();
     if (projectId) fd.set("project_id", projectId);
     fd.set("file", file);
-    const mpp = /\.mpp$/i.test(file.name);
+    const needsConvert =
+      /\.(mpp|mpt|mpx|pp|ppx|gan|planner)$/i.test(file.name);
     setOpen(true);
-    beginLoad(mpp ? "convert" : "parse", true);
+    beginLoad(needsConvert ? "convert" : "parse", true);
     start(async () => {
-      const res = await previewScheduleImportAction(fd);
-      if (cancelledRef.current) return;
-      if (!res.ok) {
+      try {
+        const res = await previewScheduleImportAction(fd);
+        if (cancelledRef.current) return;
+        if (!res.ok) {
+          setLoad({
+            open: false,
+            phase: "parse",
+            pct: 0,
+            status: "",
+            canCancel: true,
+          });
+          setError(res.error);
+          setPreview(null);
+          return;
+        }
+        const n = res.preview.tasks.length;
+        setLoad({
+          open: true,
+          phase: "preview",
+          pct: 96,
+          status: `Parsed ${n} of ${n} tasks`,
+          canCancel: true,
+        });
+        setError(null);
+        setPreview(res.preview);
+        previewRef.current = res.preview;
+        const detected = res.preview.csvRemap ?? {};
+        csvRemapRef.current = detected;
+        setCsvRemap(detected);
+        setStep(1);
+        await new Promise((r) => setTimeout(r, 280));
+        if (cancelledRef.current) return;
+        setLoad({
+          open: false,
+          phase: "preview",
+          pct: 100,
+          status: `Parsed ${n} of ${n} tasks`,
+          canCancel: true,
+        });
+      } catch (err) {
+        if (cancelledRef.current) return;
         setLoad({
           open: false,
           phase: "parse",
@@ -244,41 +430,52 @@ export function ScheduleImportBar({
           status: "",
           canCancel: true,
         });
-        setError(res.error);
         setPreview(null);
-        return;
+        const msg = err instanceof Error ? err.message : String(err);
+        setError(
+          /Failed to find Server Action|older or newer deployment/i.test(msg)
+            ? "The app was updated. Hard-refresh this page (Ctrl+Shift+R), then choose the file again."
+            : msg || "Import preview failed."
+        );
       }
-      const n = res.preview.tasks.length;
-      setLoad({
-        open: true,
-        phase: "preview",
-        pct: 96,
-        status: `Parsed ${n} of ${n} tasks`,
-        canCancel: true,
-      });
-      setError(null);
-      setPreview(res.preview);
-      previewRef.current = res.preview;
-      const detected = res.preview.csvRemap ?? {};
-      csvRemapRef.current = detected;
-      setCsvRemap(detected);
-      setStep(1);
-      await new Promise((r) => setTimeout(r, 280));
-      if (cancelledRef.current) return;
-      setLoad({
-        open: false,
-        phase: "preview",
-        pct: 100,
-        status: `Parsed ${n} of ${n} tasks`,
-        canCancel: true,
-      });
     });
   }
 
-  function applyRemap(key: CsvRemapKey, header: string) {
+  useEffect(() => {
+    if (!autoOpen || seedFile) return;
+    resetWizard();
+    setOpen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Centre deep-link opens empty wizard once
+  }, [autoOpen]);
+
+  useEffect(() => {
+    if (!seedFile) {
+      seedHandled.current = false;
+      return;
+    }
+    if (seedHandled.current) return;
+    seedHandled.current = true;
+    onFile(seedFile);
+    onSeedFileConsumed?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- consume each Centre seed once
+  }, [seedFile]);
+
+  function applyRemap(
+    key: CsvRemapKey | "dateOrder" | "sheet",
+    header: string
+  ) {
     const next: CsvRemap = { ...csvRemapRef.current };
-    if (header) next[key] = header;
+    if (key === "dateOrder") {
+      if (header === "dmy" || header === "mdy") next.dateOrder = header;
+      else delete next.dateOrder;
+    } else if (header) next[key] = header;
     else delete next[key];
+    // A different worksheet has different headers: let them re-detect.
+    if (key === "sheet") {
+      for (const k of Object.keys(next)) {
+        if (k !== "sheet" && k !== "dateOrder") delete next[k as CsvRemapKey];
+      }
+    }
     csvRemapRef.current = next;
     setCsvRemap(next);
     const current = previewRef.current;
@@ -306,17 +503,25 @@ export function ScheduleImportBar({
     }, 250);
   }
 
-  function runExport() {
+  function runExport(kind: "xml" | "xer" = "xml") {
     if (!projectId) return;
     const id = projectId;
     start(async () => {
-      const res = await exportScheduleXmlAction(id);
+      const res =
+        kind === "xer"
+          ? await exportScheduleXerAction(id)
+          : await exportScheduleXmlAction(id);
       if (!res.ok) {
         setError(res.error);
         setExportOpen(false);
         return;
       }
-      const blob = new Blob([res.xml], { type: "text/xml;charset=utf-8" });
+      const body = kind === "xer" && "xer" in res ? res.xer : "xml" in res ? res.xml : "";
+      const mime =
+        kind === "xer"
+          ? "text/plain;charset=utf-8"
+          : "text/xml;charset=utf-8";
+      const blob = new Blob([body], { type: mime });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = res.filename;
@@ -347,69 +552,183 @@ export function ScheduleImportBar({
     });
   }
 
+  const menuBtn = buttonVariants({ variant: "outline", size: "sm" });
+  const onCalendar = (id: string, weekdays: { day: number; working: boolean }[]) =>
+    start(async () => {
+      const res = await updateScheduleCalendarAction({ calendarId: id, weekdays });
+      if (res.ok) {
+        setCalendars((list) => list.map((c) => (c.id === id ? res.calendar : c)));
+        router.refresh();
+      }
+    });
+  const onResourceSaved = (row: ScheduleResource) => {
+    setResources((list) =>
+      list.some((r) => r.id === row.id)
+        ? list.map((r) => (r.id === row.id ? row : r))
+        : [...list, row]
+    );
+    window.dispatchEvent(
+      new CustomEvent(RESOURCES_CHANGED_EVENT, { detail: { projectId: row.project_id } })
+    );
+  };
+  const undoLast = () => {
+    if (!projectId) return;
+    const id = projectId;
+    start(async () => {
+      const res = await undoScheduleImportAction(id);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      setNotice(`Undid import of ${res.filename} (${res.deleted} tasks)`);
+      refreshState();
+    });
+  };
+  const openWizard = () => {
+    resetWizard();
+    setOpen(true);
+  };
+
   return (
-    <div className="space-y-3" data-msp-import>
+    <div className="space-y-2" data-msp-import>
       <div className="flex flex-wrap items-center gap-2">
-        {canManage ? (
-          <Button
-            type="button"
-            size="sm"
-            className="rounded-none"
-            data-projects-new-import={createFlow ? "true" : undefined}
-            onClick={() => {
-              resetWizard();
-              setOpen(true);
-            }}
-          >
-            {createFlow ? "Import schedule" : "Import schedule"}
-          </Button>
-        ) : null}
-        {projectId ? (
+        {!projectId ? (
+          canImport ? (
+            <Button
+              type="button"
+              size="sm"
+              className="rounded-md"
+              data-projects-new-import="true"
+              onClick={openWizard}
+            >
+              Import schedule
+            </Button>
+          ) : null
+        ) : (
           <>
+            {canImport ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <button
+                      type="button"
+                      className={cn(menuBtn, "rounded-md")}
+                      data-testid="schedule-import-menu"
+                      disabled={pending}
+                    />
+                  }
+                >
+                  Import
+                  <ChevronDown className="size-3.5" aria-hidden />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="min-w-60 rounded-md">
+                  <DropdownMenuItem className="rounded-md" onClick={openWizard}>
+                    <Upload className="size-3.5" />
+                    Import schedule…
+                    <span className="text-muted-foreground ml-auto pl-3 text-[10px]">MSP · P6 · Excel</span>
+                  </DropdownMenuItem>
+                  {last ? (
+                    <DropdownMenuItem className="rounded-md" data-msp-undo onClick={undoLast}>
+                      <Undo2 className="size-3.5" />
+                      Undo last import
+                    </DropdownMenuItem>
+                  ) : null}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    className="rounded-md"
+                    data-pmtu-restore
+                    onClick={() => pmtuApi.current?.pickRestore()}
+                  >
+                    <ArchiveRestore className="size-3.5" />
+                    Restore from .pmtu backup…
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
+            {canExport ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <button
+                      type="button"
+                      className={cn(menuBtn, "rounded-md")}
+                      data-testid="schedule-export-menu"
+                      disabled={pending}
+                    />
+                  }
+                >
+                  Export
+                  <ChevronDown className="size-3.5" aria-hidden />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="min-w-60 rounded-md">
+                  <DropdownMenuItem
+                    className="rounded-md"
+                    data-msp-export
+                    onClick={() => {
+                      setExportOpen(true);
+                      setExportStays([...EXPORT_STAYS_IN_PMTU]);
+                    }}
+                  >
+                    <Download className="size-3.5" />
+                    MS Project / P6 file…
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    className="rounded-md"
+                    data-pmtu-export
+                    onClick={() => pmtuApi.current?.exportPmtu()}
+                  >
+                    <Archive className="size-3.5" />
+                    EdgeProjects backup (.pmtu)
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
             <Button
               type="button"
               size="sm"
               variant="outline"
-              className="rounded-none"
-              data-msp-export
-              disabled={pending}
-              onClick={() => {
-                setExportOpen(true);
-                setExportStays([...EXPORT_STAYS_IN_PMTU]);
-              }}
+              className="rounded-md"
+              data-testid="schedule-resources-open"
+              onClick={() => setResourcesOpen(true)}
             >
-              Export XML
+              <Users className="size-3.5" aria-hidden />
+              Resources
+              {resources.length ? (
+                <span className="text-muted-foreground tabular-nums">{resources.length}</span>
+              ) : null}
+              {overloadedCount ? (
+                <span
+                  className="bg-red-500 px-1 text-[10px] font-semibold text-white tabular-nums"
+                  title={`${overloadedCount} overloaded`}
+                >
+                  {overloadedCount}
+                </span>
+              ) : null}
             </Button>
-            {canManage && last ? (
+            {historyCount ? (
               <Button
                 type="button"
                 size="sm"
-                variant="outline"
-                className="rounded-none"
-                data-msp-undo
-                disabled={pending}
-                onClick={() => {
-                  const id = projectId;
-                  start(async () => {
-                    const res = await undoScheduleImportAction(id);
-                    if (!res.ok) {
-                      setError(res.error);
-                      return;
-                    }
-                    setNotice(
-                      `Undid import of ${res.filename} (${res.deleted} tasks)`
-                    );
-                    refreshState();
-                  });
-                }}
+                variant="ghost"
+                className="rounded-md"
+                data-testid="schedule-history-open"
+                onClick={() => setHistoryOpen(true)}
               >
-                Undo last import
+                <History className="size-3.5" aria-hidden />
+                History
               </Button>
             ) : null}
           </>
-        ) : null}
+        )}
+        <PmtuControls
+          projectId={projectId}
+          canExport={canExport}
+          canImport={canImport}
+          hideButtons={Boolean(projectId)}
+          apiRef={pmtuApi}
+        />
         {last ? (
-          <span className="text-muted-foreground text-xs">
+          <span className="text-muted-foreground text-xs" data-testid="schedule-last-import">
             Last import: {last.filename} · {last.created_count} tasks
           </span>
         ) : null}
@@ -421,40 +740,31 @@ export function ScheduleImportBar({
         </p>
       ) : null}
 
-      {calendars.length || resources.length ? (
-        <CalendarsResources
+      {projectId ? (
+        <ResourcesDrawer
+          open={resourcesOpen}
+          onOpenChange={setResourcesOpen}
+          projectId={projectId}
           calendars={calendars}
           resources={resources}
+          overallocation={overallocation}
           canManage={canManage}
+          canEditResources={canEditResources}
           pending={pending}
-          onCalendar={(id, weekdays) =>
-            start(async () => {
-              const res = await updateScheduleCalendarAction({
-                calendarId: id,
-                weekdays,
-              });
-              if (res.ok) {
-                setCalendars((list) =>
-                  list.map((c) => (c.id === id ? res.calendar : c))
-                );
-                router.refresh();
-              }
-            })
-          }
-          onResource={(id, name) =>
-            start(async () => {
-              const res = await updateScheduleResourceAction({
-                resourceId: id,
-                name,
-              });
-              if (res.ok) {
-                setResources((list) =>
-                  list.map((r) => (r.id === id ? res.resource : r))
-                );
-              }
-            })
-          }
+          onCalendar={onCalendar}
+          onResourceSaved={onResourceSaved}
         />
+      ) : null}
+      {projectId && historyCount ? (
+        <Drawer
+          open={historyOpen}
+          onOpenChange={setHistoryOpen}
+          title="Import history"
+          description="What each import changed. Click one for detail."
+          className="sm:max-w-xl"
+        >
+          <ImportHistory projectId={projectId} count={historyCount} defaultOpen />
+        </Drawer>
       ) : null}
 
       <Dialog
@@ -468,7 +778,7 @@ export function ScheduleImportBar({
       >
         <DialogContent
           scrollable
-          className="panel-float border-border bg-card/95 w-[min(56rem,100%)] max-w-none rounded-none shadow-[0_8px_32px_rgba(24,24,27,0.2)] backdrop-blur-[20px] sm:max-w-none"
+          className="panel-float border-border bg-card/95 w-[min(56rem,100%)] max-w-none rounded-md shadow-[0_8px_32px_rgba(24,24,27,0.2)] backdrop-blur-[20px] sm:max-w-none"
           data-msp-wizard
           data-testid="msp-import-wizard"
           data-msp-display-name={preview?.name || undefined}
@@ -484,8 +794,9 @@ export function ScheduleImportBar({
                   : "Import schedule"}
             </DialogTitle>
             <DialogDescription>
-              Microsoft Project XML, native .mpp (Java MPXJ sidecar → XML), CSV
-              / Excel, or Primavera XER. Default mode is append.
+              Microsoft Project XML, native .mpp/.mpt/.mpx (Java MPXJ → MSPDI),
+              CSV / Excel, Primavera XER, or Asta/Phoenix/GanttProject/Planner
+              via MPXJ. Default mode is append.
               {createFlow
                 ? " Apply creates a blank project and loads the programme."
                 : " Match updates by WBS/UID; replace needs typed REPLACE and a backup."}
@@ -527,16 +838,17 @@ export function ScheduleImportBar({
                 <div className="space-y-2">
                   <p>Drag and drop a schedule file here</p>
                   <p className="text-muted-foreground text-xs">
-                    MS Project XML, native .mpp, CSV / Excel (.xlsx), or
-                    Primavera .xer. .mpp is converted with the pinned Java MPXJ
-                    sidecar, then this wizard.
+                    MS Project XML, .mpp/.mpt/.mpx, CSV / Excel (.xlsx),
+                    Primavera .xer, or .pp/.ppx/.gan/.planner. Binary formats
+                    convert with the pinned Java MPXJ sidecar → MSPDI, then this
+                    wizard. P6 XER uses the Node mapper (no Java required).
                   </p>
                   <Input
                     ref={fileRef}
                     type="file"
-                    accept=".xml,.csv,.xlsx,.xer,.mpp,text/xml,application/xml,text/csv"
+                    accept=".xml,.csv,.xlsx,.xer,.mpp,.mpt,.mpx,.pp,.ppx,.gan,.planner,text/xml,application/xml,text/csv"
                     aria-label="Schedule file"
-                    className="rounded-none"
+                    className="rounded-md"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
                       if (f) onFile(f);
@@ -562,7 +874,13 @@ export function ScheduleImportBar({
                   ({preview.format}) map as follows.
                 </p>
                 {!createFlow ? (
-                  <ModePicker mode={mode} onChange={setMode} />
+                  <ModePicker
+                    mode={mode}
+                    onChange={(m) => {
+                      setMode(m);
+                      if (m !== "match") resetDiffState();
+                    }}
+                  />
                 ) : (
                   <p
                     className="text-muted-foreground text-xs"
@@ -574,9 +892,53 @@ export function ScheduleImportBar({
                 {csvLike ? (
                   <p className="text-muted-foreground text-xs">
                     Contractor headers rarely match. Pick a source column for
-                    each PM-TU field — the preview re-parses without
+                    each EdgeProjects field — the preview re-parses without
                     re-uploading.
                   </p>
+                ) : null}
+                {csvLike ? (
+                  <div className="flex flex-wrap gap-3 text-xs" data-csv-options>
+                    {(preview.csvSheets?.length ?? 0) > 1 ? (
+                      <label className="flex items-center gap-1.5">
+                        Worksheet
+                        <select
+                          aria-label="Worksheet"
+                          data-csv-sheet
+                          className="border-input bg-background h-7 rounded-md border px-1"
+                          value={csvRemap.sheet ?? ""}
+                          onChange={(e) => applyRemap("sheet", e.target.value)}
+                        >
+                          {preview.csvSheets!.map((name) => (
+                            <option key={name} value={name}>
+                              {name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : null}
+                    <label className="flex items-center gap-1.5">
+                      Date order
+                      <select
+                        aria-label="Date order"
+                        data-csv-date-order
+                        className="border-input bg-background h-7 rounded-md border px-1"
+                        value={csvRemap.dateOrder ?? "dmy"}
+                        onChange={(e) => applyRemap("dateOrder", e.target.value)}
+                      >
+                        <option value="dmy">Day/Month (15/03/2026)</option>
+                        <option value="mdy">Month/Day — US (03/15/2026)</option>
+                      </select>
+                    </label>
+                    {preview.csvDateOrderAmbiguous ? (
+                      <span
+                        className="text-amber-700 dark:text-amber-400"
+                        data-csv-date-ambiguous
+                      >
+                        Every date in this file fits both orders — check one
+                        you know.
+                      </span>
+                    ) : null}
+                  </div>
                 ) : null}
                 <table
                   className="w-full text-left text-xs"
@@ -585,7 +947,7 @@ export function ScheduleImportBar({
                   <thead>
                     <tr className="border-b">
                       <th className="py-1 pr-2">Source</th>
-                      <th className="py-1">PM-TU</th>
+                      <th className="py-1">EdgeProjects</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -598,7 +960,7 @@ export function ScheduleImportBar({
                             <select
                               aria-label={`Map ${m.target}`}
                               data-csv-remap={m.remapKey}
-                              className="border-input bg-background h-7 w-full rounded-none border px-1 font-mono"
+                              className="border-input bg-background h-7 w-full rounded-md border px-1 font-mono"
                               value={
                                 (m.remapKey ? csvRemap[m.remapKey] : "") ?? ""
                               }
@@ -632,7 +994,13 @@ export function ScheduleImportBar({
             {step === 2 && preview ? (
               <div className="space-y-3" data-msp-preview>
                 {!createFlow ? (
-                  <ModePicker mode={mode} onChange={setMode} />
+                  <ModePicker
+                    mode={mode}
+                    onChange={(m) => {
+                      setMode(m);
+                      if (m !== "match") resetDiffState();
+                    }}
+                  />
                 ) : null}
                 {preview.name ? (
                   <p className="text-sm">
@@ -645,12 +1013,49 @@ export function ScheduleImportBar({
                     renamed.
                   </p>
                 )}
-                <p className="text-sm">
-                  {preview.tasks.length} tasks · {preview.calendars.length}{" "}
-                  calendars · {preview.resources.length} resources ·{" "}
-                  {preview.assignments} assignments
-                  {preview.tasks.length >= 500 ? " · cap 500" : ""}
+                <p className="text-sm" data-msp-preview-stats>
+                  {preview.validationSummary ??
+                    `${preview.tasks.length} tasks · ${preview.calendars.length} calendars · ${preview.resources.length} resources · ${preview.assignments} assignments${preview.tasks.length >= MAX_IMPORT_TASKS ? ` · cap ${MAX_IMPORT_TASKS}` : ""}`}
                 </p>
+                {preview.differences ? (
+                  <DifferencesPanel items={preview.differences} />
+                ) : null}
+                <ValidationIssuesPanel
+                  filename={preview.filename}
+                  format={preview.format}
+                  name={preview.name}
+                  validation={preview.validation}
+                  summary={
+                    preview.validation
+                      ? `${preview.validation.stats.errorCount} error(s) · ${preview.validation.stats.warningCount} warning(s) · ${preview.validation.stats.infoCount} info`
+                      : null
+                  }
+                />
+                {matchCompare ? (
+                  <div className="space-y-2" data-msp-match-compare>
+                    <MatchDiffPanel
+                      diff={diff}
+                      status={diffStatus}
+                      error={diffError}
+                      acceptedIds={acceptedIds}
+                      onAcceptedChange={setAcceptedIds}
+                      confirmRemovals={confirmRemovals}
+                      onConfirmRemovalsChange={setConfirmRemovals}
+                      onRetry={loadMatchDiff}
+                    />
+                    <label className="text-muted-foreground flex cursor-pointer items-start gap-2 text-xs">
+                      <input
+                        type="checkbox"
+                        className="accent-primary mt-0.5 size-4"
+                        checked={!useSelectiveMatch}
+                        data-msp-full-match
+                        onChange={(e) => setUseSelectiveMatch(!e.target.checked)}
+                      />
+                      Apply full match instead (all matched fields — ignore
+                      selection above)
+                    </label>
+                  </div>
+                ) : null}
                 {preview.calendars.length ? (
                   <ul
                     className="text-muted-foreground text-xs"
@@ -681,7 +1086,7 @@ export function ScheduleImportBar({
                       </tr>
                     </thead>
                     <tbody>
-                      {preview.tasks.map((t, i) => (
+                      {preview.tasks.slice(0, PREVIEW_ROWS).map((t, i) => (
                         <tr key={t.uid} className="border-b">
                           <td className="p-1 tabular-nums">
                             {previewOutline?.[i] || t.wbs || t.outlineLevel}
@@ -724,6 +1129,12 @@ export function ScheduleImportBar({
                     </tbody>
                   </table>
                 </div>
+                {preview.tasks.length > PREVIEW_ROWS ? (
+                  <p className="text-muted-foreground text-xs" data-testid="preview-more">
+                    Showing the first {PREVIEW_ROWS} of {preview.tasks.length} tasks. All{" "}
+                    {preview.tasks.length} will be imported.
+                  </p>
+                ) : null}
                 {fileHasNoWbs ? (
                   <label
                     className="flex cursor-pointer items-center gap-2 text-sm"
@@ -767,7 +1178,7 @@ export function ScheduleImportBar({
                     </p>
                   )}
                   <h3 className="mt-2 text-sm font-semibold">
-                    Recomputed in PM-TU
+                    Recomputed in EdgeProjects
                   </h3>
                   <ul className="list-disc pl-5 text-xs">
                     {preview.recomputed.map((r) => (
@@ -783,7 +1194,13 @@ export function ScheduleImportBar({
             {step === 3 && preview ? (
               <div className="space-y-2 text-sm" data-msp-summary>
                 {!createFlow ? (
-                  <ModePicker mode={mode} onChange={setMode} />
+                  <ModePicker
+                    mode={mode}
+                    onChange={(m) => {
+                      setMode(m);
+                      if (m !== "match") resetDiffState();
+                    }}
+                  />
                 ) : (
                   <p data-import-mode="append">
                     Mode: <strong>append</strong> on a new project
@@ -800,14 +1217,34 @@ export function ScheduleImportBar({
                   </p>
                 )}
                 <p>
-                  Import <strong>{preview.tasks.length}</strong> tasks from{" "}
-                  <strong>{preview.filename}</strong>
-                  {createFlow
-                    ? " and create the project"
-                    : " into this project"}
-                  . They stay editable on the Gantt (dates, %, predecessors,
-                  outline, calendars, resources, baselines).
+                  {matchCompare && useSelectiveMatch && diffStatus === "ready" ? (
+                    <>
+                      Apply <strong>{acceptedIds.size}</strong> selected change
+                      {acceptedIds.size === 1 ? "" : "s"} from{" "}
+                      <strong>{preview.filename}</strong>
+                      {removalConfirmRequired && !confirmRemovals
+                        ? " — confirm removals on the Preview step first"
+                        : ""}
+                      .
+                    </>
+                  ) : (
+                    <>
+                      Import <strong>{preview.tasks.length}</strong> tasks from{" "}
+                      <strong>{preview.filename}</strong>
+                      {createFlow
+                        ? " and create the project"
+                        : " into this project"}
+                      . They stay editable on the Gantt (dates, %, predecessors,
+                      outline, calendars, resources, baselines).
+                    </>
+                  )}
                 </p>
+                {matchCompare && useSelectiveMatch && diffStatus === "ready" ? (
+                  <p className="text-muted-foreground text-xs">
+                    Protected updates and blocked removals stay skipped. Append /
+                    replace modes are unchanged.
+                  </p>
+                ) : null}
                 {fileHasNoWbs ? (
                   <label
                     className="flex cursor-pointer items-center gap-2 text-sm"
@@ -826,11 +1263,20 @@ export function ScheduleImportBar({
                     File WBS codes are kept as stored.
                   </p>
                 )}
-                <p>
-                  {preview.unsupported.length} unsupported field
-                  {preview.unsupported.length === 1 ? "" : "s"} listed on the
-                  previous step will not be written. Nothing is dropped
-                  silently. Cap is 500 tasks.
+                <p data-import-summary-differences>
+                  {visibleDiffs.length
+                    ? `Will look different from the file: ${visibleDiffs
+                        .map((d) => d.title.toLowerCase())
+                        .join("; ")} (details on Preview).`
+                    : "Dates, links, outline and progress import as they are in the file."}{" "}
+                  {preview.unsupported.length
+                    ? `${preview.unsupported.length} file ${
+                        preview.unsupported.length === 1 ? "field" : "fields"
+                      } EdgeProjects doesn't use (mostly file settings, IDs and display flags) ${
+                        preview.unsupported.length === 1 ? "is" : "are"
+                      } skipped; Preview lists them under Unsupported fields.`
+                    : ""}{" "}
+                  Cap is 500 tasks.
                 </p>
                 {mode === "replace" && !createFlow ? (
                   <div
@@ -848,12 +1294,12 @@ export function ScheduleImportBar({
                       onChange={(e) => setReplaceConfirm(e.target.value)}
                       aria-label="Type REPLACE to confirm"
                       placeholder={REPLACE_CONFIRM_TEXT}
-                      className="rounded-none"
+                      className="rounded-md"
                       data-import-replace-confirm
                     />
                   </div>
                 ) : null}
-                {preview.unsupported.length ? (
+                {visibleDiffs.length ? (
                   <label className="flex items-start gap-2 text-xs">
                     <input
                       type="checkbox"
@@ -861,19 +1307,19 @@ export function ScheduleImportBar({
                       onChange={(e) => setAckUnsupported(e.target.checked)}
                       aria-label="Acknowledge unsupported fields"
                     />
-                    I understand those fields will not be imported.
+                    I understand these will look different from the file.
                   </label>
                 ) : null}
               </div>
             ) : null}
           </DialogBody>
 
-          <DialogFooter className="rounded-none">
+          <DialogFooter className="rounded-md">
             {step > 0 ? (
               <Button
                 type="button"
                 variant="outline"
-                className="rounded-none"
+                className="rounded-md"
                 onClick={() => setStep((s) => s - 1)}
               >
                 Back
@@ -882,7 +1328,7 @@ export function ScheduleImportBar({
             {step > 0 && step < 3 ? (
               <Button
                 type="button"
-                className="rounded-none"
+                className="rounded-md"
                 disabled={!preview || pending}
                 onClick={() => {
                   if (step === 1 && csvLike && preview) {
@@ -916,19 +1362,30 @@ export function ScheduleImportBar({
             {step === 3 ? (
               <Button
                 type="button"
-                className="rounded-none"
+                className="rounded-md"
                 data-msp-import-confirm
                 disabled={
                   !preview ||
                   pending ||
-                  (Boolean(preview.unsupported.length) && !ackUnsupported) ||
+                  preview.canApply === false ||
+                  (visibleDiffs.length > 0 && !ackUnsupported) ||
                   (mode === "replace" &&
                     !createFlow &&
                     replaceConfirm !== REPLACE_CONFIRM_TEXT) ||
                   (createFlow &&
                     (preview.format === "msp_xml" ||
-                      preview.format === "mpp") &&
-                    !preview.name)
+                      preview.format === "mpp" ||
+                      preview.format === "mpx" ||
+                      preview.format === "mpt") &&
+                    !preview.name) ||
+                  (matchCompare &&
+                    useSelectiveMatch &&
+                    diffStatus === "ready" &&
+                    (acceptedIds.size === 0 ||
+                      (removalConfirmRequired && !confirmRemovals))) ||
+                  (matchCompare &&
+                    useSelectiveMatch &&
+                    (diffStatus === "loading" || diffStatus === "error"))
                 }
                 onClick={() => {
                   if (!preview) return;
@@ -951,6 +1408,16 @@ export function ScheduleImportBar({
                           status: "",
                           canCancel: true,
                         });
+                        // Commit lag: project exists — go to list, never re-import.
+                        if (
+                          "openProjectsList" in res &&
+                          res.openProjectsList &&
+                          res.project?.id
+                        ) {
+                          setOpen(false);
+                          window.location.assign("/projects");
+                          return;
+                        }
                         setError(res.error);
                         return;
                       }
@@ -967,16 +1434,36 @@ export function ScheduleImportBar({
                       );
                       return;
                     }
-                    const res = await applyScheduleImportAction({
-                      projectId: projectId!,
-                      filename: preview.filename,
-                      payloadB64: preview.payloadB64,
-                      mode,
-                      replaceConfirm:
-                        mode === "replace" ? replaceConfirm : undefined,
-                      csvRemap: csvLike ? csvRemap : undefined,
-                      assignOutlineNumbers: fileHasNoWbs && assignOutline,
-                    });
+
+                    const selective =
+                      mode === "match" &&
+                      useSelectiveMatch &&
+                      diffStatus === "ready" &&
+                      diff != null;
+
+                    const res = selective
+                      ? await applyScheduleDiffSelectionAction({
+                          projectId: projectId!,
+                          filename: preview.filename,
+                          payloadB64: preview.payloadB64,
+                          selection: {
+                            mode: "accept_selected",
+                            changeIds: [...acceptedIds],
+                            confirmRemovals,
+                          },
+                          csvRemap: csvLike ? csvRemap : undefined,
+                          assignOutlineNumbers: fileHasNoWbs && assignOutline,
+                        })
+                      : await applyScheduleImportAction({
+                          projectId: projectId!,
+                          filename: preview.filename,
+                          payloadB64: preview.payloadB64,
+                          mode,
+                          replaceConfirm:
+                            mode === "replace" ? replaceConfirm : undefined,
+                          csvRemap: csvLike ? csvRemap : undefined,
+                          assignOutlineNumbers: fileHasNoWbs && assignOutline,
+                        });
                     if (cancelledRef.current) return;
                     if (!res.ok) {
                       setLoad({
@@ -1002,7 +1489,11 @@ export function ScheduleImportBar({
                   });
                 }}
               >
-                {createFlow ? "Create project & import" : "Import"}
+                {createFlow
+                  ? "Create project & import"
+                  : matchCompare && useSelectiveMatch && diffStatus === "ready"
+                    ? "Apply selected"
+                    : "Import"}
               </Button>
             ) : null}
           </DialogFooter>
@@ -1025,38 +1516,49 @@ export function ScheduleImportBar({
       />
 
       <Dialog open={exportOpen} onOpenChange={setExportOpen}>
-        <DialogContent className="rounded-none sm:max-w-lg" data-export-confirm>
+        <DialogContent className="rounded-md sm:max-w-lg" data-export-confirm>
           <DialogHeader>
-            <DialogTitle>Export Microsoft Project XML</DialogTitle>
+            <DialogTitle>Export schedule</DialogTitle>
             <DialogDescription>
               Task UID/ID reuse stored import_uid when it is a unique positive
               integer, so match-by-UID round-trips. Native .mpp write is not
-              available (MPXJ has no MPPWriter).
+              available (MPXJ 16.11 has no MPPWriter). XER uses MPXJ after the
+              MSPDI export (JRE + jar required).
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2 text-sm">
-            <p className="font-semibold">Stays in PM-TU (not written):</p>
+            <p className="font-semibold">Stays in EdgeProjects (not written):</p>
             <ul className="list-disc pl-5 text-xs">
               {exportStays.map((s) => (
                 <li key={s}>{s}</li>
               ))}
             </ul>
           </div>
-          <DialogFooter className="rounded-none">
+          <DialogFooter className="rounded-md flex-wrap gap-2">
             <Button
               type="button"
               variant="outline"
-              className="rounded-none"
+              className="rounded-md"
               onClick={() => setExportOpen(false)}
             >
               Cancel
             </Button>
             <Button
               type="button"
-              className="rounded-none"
+              variant="outline"
+              className="rounded-md"
+              data-export-confirm-xer
+              disabled={pending}
+              onClick={() => runExport("xer")}
+            >
+              Export XER
+            </Button>
+            <Button
+              type="button"
+              className="rounded-md"
               data-export-confirm-go
               disabled={pending}
-              onClick={runExport}
+              onClick={() => runExport("xml")}
             >
               Download XML
             </Button>
@@ -1099,104 +1601,12 @@ function ModePicker({
             {" — "}
             {MODE_LABEL[m]}
             {m === "append" ? " (default)" : ""}
+            {m === "match"
+              ? " · Preview shows selective accept/reject when ready"
+              : ""}
           </span>
         </label>
       ))}
     </fieldset>
-  );
-}
-
-function CalendarsResources({
-  calendars,
-  resources,
-  canManage,
-  pending,
-  onCalendar,
-  onResource,
-}: {
-  calendars: ScheduleCalendar[];
-  resources: ScheduleResource[];
-  canManage: boolean;
-  pending: boolean;
-  onCalendar: (
-    id: string,
-    weekdays: { day: number; working: boolean }[]
-  ) => void;
-  onResource: (id: string, name: string) => void;
-}) {
-  return (
-    <div className="grid gap-3 sm:grid-cols-2" data-msp-editors>
-      <section className="space-y-2 border p-3">
-        <h3 className="text-sm font-semibold">Working calendars</h3>
-        {calendars.map((c) => (
-          <div key={c.id} className="space-y-1 text-xs">
-            <p>
-              {c.name}
-              {c.is_project_calendar ? " · project" : ""}
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {DAYS.map((label, day) => {
-                const row = c.weekdays.find((d) => d.day === day);
-                const on = row?.working ?? false;
-                return (
-                  <label key={label} className="flex items-center gap-1">
-                    <input
-                      type="checkbox"
-                      checked={on}
-                      disabled={!canManage || pending}
-                      aria-label={`${c.name} ${label}`}
-                      onChange={(e) => {
-                        const weekdays = DAYS.map((_, d) => ({
-                          day: d,
-                          working:
-                            d === day
-                              ? e.target.checked
-                              : (c.weekdays.find((x) => x.day === d)?.working ??
-                                false),
-                        }));
-                        onCalendar(c.id, weekdays);
-                      }}
-                    />
-                    {label}
-                  </label>
-                );
-              })}
-            </div>
-            {c.exceptions.length ? (
-              <p className="text-muted-foreground">
-                Exceptions: {c.exceptions.map((e) => e.date).join(", ")}
-              </p>
-            ) : null}
-          </div>
-        ))}
-      </section>
-      <section className="space-y-2 border p-3">
-        <h3 className="text-sm font-semibold">Resources</h3>
-        {resources.length === 0 ? (
-          <p className="text-muted-foreground text-xs">None imported yet.</p>
-        ) : (
-          <ul className="space-y-1">
-            {resources.map((r) => (
-              <li key={r.id} className="flex items-center gap-2 text-xs">
-                {canManage ? (
-                  <Input
-                    defaultValue={r.name}
-                    aria-label={`Resource ${r.name}`}
-                    className="h-7 rounded-none"
-                    onBlur={(e) => {
-                      const name = e.target.value.trim();
-                      if (name && name !== r.name) onResource(r.id, name);
-                    }}
-                  />
-                ) : (
-                  <span>{r.name}</span>
-                )}
-                <span className="text-muted-foreground">{r.type}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-    </div>
   );
 }

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Download, ShieldCheck, ShieldAlert } from "lucide-react";
+import { Download } from "lucide-react";
 
 import { FilterBar } from "@/components/filter-bar";
 import { PageHeader } from "@/components/page-header";
@@ -17,6 +17,10 @@ import { filterVisibleProjects } from "@/lib/permissions/project-acl";
 import { persistenceDb } from "@/lib/persistence/sync";
 import { cn } from "@/lib/utils";
 import { AuditTable } from "@/modules/audit/audit-table";
+import {
+  AuditChainBadge,
+  AuditChainReportDetails,
+} from "@/modules/audit/chain-status";
 import {
   AUDIT_PAGE_SIZE,
   auditQueryString,
@@ -70,7 +74,7 @@ export default async function SettingsAuditPage({ searchParams }: Props) {
     <PageShell rhythm="loose" width="wide">
       <PageHeader
         title="Audit"
-        description="Every change, login and event across PM-TU — append-only, hash-chained, stored in the database."
+        description="Every change, login and event across EdgeProjects — append-only, hash-chained, stored in the database."
         backHref="/settings"
         crumbs={[{ label: "Settings", href: "/settings" }, { label: "Audit" }]}
       />
@@ -207,24 +211,7 @@ export default async function SettingsAuditPage({ searchParams }: Props) {
               ? "No events"
               : `${first}–${last} of ${total.toLocaleString()} events`}
           </span>
-          <span
-            className={cn(
-              "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium",
-              chain.ok
-                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                : "bg-destructive/10 text-destructive"
-            )}
-            title="SHA-256 hash chain over every audit_log row"
-          >
-            {chain.ok ? (
-              <ShieldCheck className="size-3.5" />
-            ) : (
-              <ShieldAlert className="size-3.5" />
-            )}
-            {chain.ok
-              ? `Chain verified · ${chain.checked.toLocaleString()} rows`
-              : "Chain broken"}
-          </span>
+          <AuditChainBadge chain={chain} />
         </div>
         <a
           href={`/api/admin/audit/export${auditQueryString(filters)}`}
@@ -234,6 +221,8 @@ export default async function SettingsAuditPage({ searchParams }: Props) {
           Export CSV
         </a>
       </div>
+
+      <AuditChainReportDetails chain={chain} />
 
       <AuditTable rows={rows} projectNames={projectNames} />
 

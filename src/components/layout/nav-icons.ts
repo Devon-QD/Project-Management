@@ -1,10 +1,12 @@
 import {
-  Bell,
   Briefcase,
   ClipboardList,
   GanttChart,
+  Inbox,
+  Map,
   Megaphone,
   Package,
+  ScrollText,
   Settings,
   User,
   Users,
@@ -17,8 +19,10 @@ import {
  */
 export const LEFT_NAV_ICONS = [
   { href: "/projects", icon: Briefcase },
+  { href: "/roadmap", icon: Map },
   { href: "/masters", icon: GanttChart },
   { href: "/my-work", icon: ClipboardList },
+  { href: "/inbox", icon: Inbox },
   { href: "/procurement", icon: Package },
   { href: "/directory", icon: Users },
   { href: "/settings", icon: Settings },
@@ -29,9 +33,9 @@ export const LEFT_NAV_ICONS = [
  * Same header size/gap as left-nav pages.
  */
 const CHROME_NAV_ICONS = [
-  { href: "/inbox", icon: Bell },
   { href: "/announcements", icon: Megaphone },
   { href: "/account", icon: User },
+  { href: "/changelog", icon: ScrollText },
 ] as const satisfies ReadonlyArray<{ href: string; icon: LucideIcon }>;
 
 /** Title row: icon scales with heading font; gap is fixed across pages. */

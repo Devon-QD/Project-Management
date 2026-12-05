@@ -4,6 +4,7 @@ import {
   DEFAULT_LOCAL_PASSWORD,
   getLocalUser,
   hashPassword,
+  verifyPasswordSync,
   listLocalUsers,
   saveLocalUser,
 } from "@/lib/auth/local-users";
@@ -47,9 +48,7 @@ describe("admin user name + password store", () => {
     const viewer = listLocalUsers().find((u) => u.email === "viewer@pm-tu.local")!;
     const res = setUserPassword(viewer.id, "CustomPass123!");
     expect(res).toMatchObject({ ok: true });
-    expect(getLocalUser("viewer@pm-tu.local")?.password_hash).toBe(
-      hashPassword("CustomPass123!")
-    );
+    expect(verifyPasswordSync("CustomPass123!", getLocalUser("viewer@pm-tu.local")?.password_hash)).toBe(true);
   });
 
   it("resets to the local default password", () => {
@@ -57,9 +56,7 @@ describe("admin user name + password store", () => {
     setUserPassword(viewer.id, "CustomPass123!");
     const res = resetUserPasswordToDefault(viewer.id);
     expect(res).toMatchObject({ ok: true });
-    expect(getLocalUser("viewer@pm-tu.local")?.password_hash).toBe(
-      hashPassword(DEFAULT_LOCAL_PASSWORD)
-    );
+    expect(verifyPasswordSync(DEFAULT_LOCAL_PASSWORD, getLocalUser("viewer@pm-tu.local")?.password_hash)).toBe(true);
   });
 });
 
@@ -80,11 +77,9 @@ describe("admin create user with password", () => {
       role_name: "Viewer",
       status: "active",
     });
-    expect(res.password_hash).toBe(hashPassword("CustomCreate12!"));
-    expect(res.password_hash).not.toBe(hashPassword(DEFAULT_LOCAL_PASSWORD));
-    expect(getLocalUser(email)?.password_hash).toBe(
-      hashPassword("CustomCreate12!")
-    );
+    expect(verifyPasswordSync("CustomCreate12!", res.password_hash)).toBe(true);
+    expect(verifyPasswordSync(DEFAULT_LOCAL_PASSWORD, res.password_hash)).toBe(false);
+    expect(verifyPasswordSync("CustomCreate12!", getLocalUser(email)?.password_hash)).toBe(true);
   });
 
   it("rejects a password shorter than policy min length", () => {
@@ -128,7 +123,7 @@ describe("admin create user with password", () => {
     });
     expect("error" in res).toBe(false);
     if ("error" in res) throw new Error(res.error);
-    expect(res.password_hash).toBe(hashPassword(DEFAULT_LOCAL_PASSWORD));
+    expect(verifyPasswordSync(DEFAULT_LOCAL_PASSWORD, res.password_hash)).toBe(true);
     expect(res.status).toBe("active");
   });
 });

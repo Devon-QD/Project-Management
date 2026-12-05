@@ -112,7 +112,7 @@ export function SiteMap({
     return (
       <div
         className={cn(
-          "bg-muted/40 text-muted-foreground flex h-64 flex-col items-center justify-center gap-1 rounded-none border px-4 text-center text-sm",
+          "bg-muted/40 text-muted-foreground flex h-64 flex-col items-center justify-center gap-1 rounded-lg border px-4 text-center text-sm",
           className
         )}
         data-testid="site-map-empty"
@@ -136,7 +136,7 @@ export function SiteMap({
   return (
     <div
       className={cn(
-        "relative h-64 overflow-hidden rounded-none border",
+        "relative h-64 overflow-hidden rounded-lg border",
         className
       )}
       data-testid={
@@ -151,7 +151,7 @@ export function SiteMap({
       data-site-lng={pin ? formatCoord(pin.lng) : undefined}
     >
       <div ref={el} className="h-full w-full" />
-      <div className="bg-background/90 pointer-events-none absolute bottom-8 left-2 z-10 max-w-[80%] rounded-none px-2 py-1 text-xs shadow">
+      <div className="bg-background/90 pointer-events-none absolute bottom-8 left-2 z-10 max-w-[80%] rounded-lg px-2 py-1 text-xs shadow">
         {pin ? (
           <>
             <p className="font-medium">

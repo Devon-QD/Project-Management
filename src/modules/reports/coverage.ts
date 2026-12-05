@@ -42,7 +42,13 @@ export type ReportCsvTable =
   | "claims"
   | "interfaces"
   | "overallocation"
-  | "taking_over";
+  | "people_workload"
+  | "completed_in_period"
+  | "taking_over"
+  | "deadlines"
+  | "pauses"
+  | "hours"
+  | "recurring";
 
 export type CoverageRow = {
   block: ReportBlockId;
@@ -161,11 +167,18 @@ export const REPORT_COVERAGE: CoverageRow[] = [
     title: "Schedule",
     tables: [
       "tasks",
+      // Status pulses (1.11): why an at-risk task is flagged.
+      "task_status_updates",
+      // Recurring task patterns (1.18): their occurrences are tasks, reported as such.
+      "task_recurrences",
       "schedule_baselines",
       "task_contract_links",
       "schedule_calendars",
       "schedule_resources",
+      "schedule_resource_rates",
       "schedule_assignments",
+      "schedule_assignment_days",
+      "task_segments",
       "schedule_import_batches",
       "master_schedule_members",
       "master_interface_links",
@@ -179,7 +192,14 @@ export const REPORT_COVERAGE: CoverageRow[] = [
       d.schedule.gantt.rows.length > 0 ||
       (d.schedule.interfaces?.length ?? 0) > 0 ||
       (d.schedule.overallocation?.length ?? 0) > 0 ||
-      Boolean(d.schedule.whatIf?.count),
+      (d.schedule.peopleWorkload?.length ?? 0) > 0 ||
+      (d.schedule.completedInPeriod?.length ?? 0) > 0 ||
+      Boolean(d.schedule.finishBand) ||
+      Boolean(d.schedule.whatIf?.count) ||
+      (d.schedule.deadlines?.length ?? 0) > 0 ||
+      (d.schedule.pauses?.length ?? 0) > 0 ||
+      Boolean(d.schedule.hours) ||
+      (d.schedule.recurring?.length ?? 0) > 0,
   },
   {
     block: "cost",
@@ -189,7 +209,10 @@ export const REPORT_COVERAGE: CoverageRow[] = [
     csv: "budget",
     csvLabel: "Budget by cost code",
     relevant: (d) =>
-      d.cost.lines.length > 0 || d.cost.totals.revised > 0 || d.cost.totals.actual > 0,
+      d.cost.lines.length > 0 ||
+      d.cost.totals.revised > 0 ||
+      d.cost.totals.actual > 0 ||
+      (d.cost.scheduleCost?.total ?? 0) > 0,
   },
   {
     block: "procurement",
@@ -213,6 +236,7 @@ export const REPORT_COVERAGE: CoverageRow[] = [
       "punch_items",
       "inspections",
       "daily_logs",
+      "timesheet_entries",
       "site_photos",
       "documents",
       "document_task_links",
@@ -226,6 +250,7 @@ export const REPORT_COVERAGE: CoverageRow[] = [
       return (
         counted ||
         f.logs.length > 0 ||
+        Boolean(f.labour?.entries) ||
         f.photos.length > 0 ||
         len(f.incidents) > 0 ||
         (f.drawings?.length ?? 0) > 0
@@ -236,7 +261,8 @@ export const REPORT_COVERAGE: CoverageRow[] = [
     block: "risks",
     section: "risks",
     title: "Risks and actions",
-    tables: ["meetings"],
+    // Meeting notes (1.14): their checklist lines are action items.
+    tables: ["meetings", "meeting_notes", "meeting_note_task_links"],
     csv: "risks",
     csvLabel: "Risks & actions",
     relevant: (d) => d.risks.length > 0 || d.actionItems.length > 0,
@@ -278,6 +304,36 @@ export const EXTRA_CSV: { csv: ReportCsvTable; csvLabel: string; relevant: (d: P
     csvLabel: "Resource overallocation",
     relevant: (d) => (d.schedule.overallocation?.length ?? 0) > 0,
   },
+  {
+    csv: "people_workload",
+    csvLabel: "People workload",
+    relevant: (d) => (d.schedule.peopleWorkload?.length ?? 0) > 0,
+  },
+  {
+    csv: "completed_in_period",
+    csvLabel: "Completed / closed in period",
+    relevant: (d) => (d.schedule.completedInPeriod?.length ?? 0) > 0,
+  },
+  {
+    csv: "deadlines",
+    csvLabel: "Deadlines",
+    relevant: (d) => (d.schedule.deadlines?.length ?? 0) > 0,
+  },
+  {
+    csv: "pauses",
+    csvLabel: "Paused tasks",
+    relevant: (d) => (d.schedule.pauses?.length ?? 0) > 0,
+  },
+  {
+    csv: "hours",
+    csvLabel: "Hours this period (planned vs actual)",
+    relevant: (d) => Boolean(d.schedule.hours?.rows.length),
+  },
+  {
+    csv: "recurring",
+    csvLabel: "Recurring tasks",
+    relevant: (d) => (d.schedule.recurring?.length ?? 0) > 0,
+  },
 ];
 
 /**
@@ -286,6 +342,10 @@ export const EXTRA_CSV: { csv: ReportCsvTable; csvLabel: string; relevant: (d: P
  */
 export const DEFERRED_PROJECT_TABLES = [
   "task_date_changes",
+  "task_status_events",
+  // Questions between people on a task (1.12.0). A blocker's signal is the
+  // Blocked pulse and tasks.at_risk, which reports already read.
+  "input_requests",
   "file_objects",
   "drawing_pins",
   "ai_summaries",
@@ -295,6 +355,12 @@ export const DEFERRED_PROJECT_TABLES = [
   "report_runs",
   "offline_drafts",
   "import_jobs",
+  // Saved Gantt layouts (filters, columns, zoom): how people look, not project data.
+  "schedule_views",
+  // Handover notes are messages between people on the team, and the reads
+  // table only remembers who has seen them.
+  "project_handover_notes",
+  "project_handover_reads",
 ] as const;
 
 export function includedBlocks(d: ProjectReportData): ReportBlockId[] {
@@ -345,3 +411,106 @@ export function coverageGaps() {
   const deferred = new Set<string>(DEFERRED_PROJECT_TABLES);
   return projectScopedTables().filter((t) => !mapped.has(t) && !deferred.has(t));
 }
+
+/**
+ * What the generated report shows for each release, or why it shows
+ * nothing. Every What's new entry from 1.5.0 on needs a row here
+ * (coverage.test.ts fails otherwise), so a feature is never shipped without
+ * someone deciding whether the report should carry it.
+ *
+ * Adding a release: say which report blocks now show it (and add the data
+ * to build.ts, the block to report-document.tsx and, for a table, a CSV in
+ * csv.ts), or give the reason it does not belong in a project report.
+ */
+export type ReleaseReporting =
+  | { version: string; blocks: readonly ReportBlockId[]; shows: string }
+  | { version: string; notReported: string };
+
+export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
+  {
+    version: "1.20.0",
+    notReported: "How quickly comments, mentions and input requests reach people. That is delivery speed, not project status; the conversations stay on the task and in the Inbox.",
+  },
+  {
+    version: "1.19.1",
+    notReported: "Needs my input is each person's own to-do list, and the cost codes fix only changes who sees a form. Reports already list task deadlines (1.15.0).",
+  },
+  {
+    version: "1.19.0",
+    blocks: ["schedule", "cost"],
+    shows: "Paused tasks: each pause of a split task in the period, under way or in the next three weeks, with its working days, why and whether levelling made it (CSV too); hours this period, overallocation and schedule cost put no hours in a pause.",
+  },
+  {
+    version: "1.18.0",
+    blocks: ["schedule"],
+    shows: "Recurring tasks table: each series with its pattern, occurrences due and done in the period, overdue occurrences by name, and the next one; also as CSV. Occurrences are normal tasks, so they are in the other schedule tables too.",
+  },
+  {
+    version: "1.17.0",
+    blocks: ["schedule", "cost", "risks"],
+    shows: "The report catch-up itself: deadlines, at-risk reasons, hours this period, schedule cost by code and meeting-note actions.",
+  },
+  {
+    version: "1.16.0",
+    blocks: ["schedule"],
+    shows: "Hours this period: planned hours by day (contours and typed hours) against approved timesheet hours, per resource; overallocation reads the same hours.",
+  },
+  {
+    version: "1.15.0",
+    blocks: ["schedule"],
+    shows: "Deadlines table: finishing after the deadline, due in the next three weeks, met or missed in the period. Critical path counts negative float.",
+  },
+  {
+    version: "1.14.0",
+    blocks: ["risks"],
+    shows: "Checklist lines in meeting notes are listed with the meeting action items, with the task they became.",
+  },
+  {
+    version: "1.13.0",
+    notReported: "Handover notes are messages between team members, and presence is who is looking right now. Neither is project status.",
+  },
+  {
+    version: "1.12.0",
+    blocks: ["schedule"],
+    shows: "A blocking question posts a Blocked pulse, so the task is in At-risk tasks with the pulse's words. The questions themselves stay in the Inbox.",
+  },
+  {
+    version: "1.11.0",
+    blocks: ["schedule"],
+    shows: "At-risk tasks say why: the latest status pulse (At risk or Blocked) with its note, or a late delivery.",
+  },
+  {
+    version: "1.10.0",
+    notReported: "How links are drawn on the Gantt. The report's tables and critical path already follow the links.",
+  },
+  {
+    version: "1.9.0",
+    notReported: "Look and feel only.",
+  },
+  {
+    version: "1.8.1",
+    blocks: ["schedule"],
+    shows: "Critical path and float count constraint dates in working days, so the report's critical tasks match the Gantt.",
+  },
+  {
+    version: "1.8.0",
+    notReported: "Saved Gantt views and schedule printing are ways of looking at the schedule, not project data.",
+  },
+  {
+    version: "1.7.0",
+    blocks: ["cost"],
+    shows: "Schedule cost column by cost code, the scheduled cost line on the cash flow, and earned value from the cost-loaded baseline.",
+  },
+  {
+    version: "1.6.0",
+    notReported: "Levelling moves dates; the report shows the dates it leaves and the overallocation that remains.",
+  },
+  {
+    version: "1.5.0",
+    blocks: ["schedule"],
+    shows: "Resource overallocation from crews, hours and units on tasks.",
+  },
+];
+
+/** Releases before this are covered by the report's original design. */
+export const RELEASE_REPORTING_FROM = "1.5.0";

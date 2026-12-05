@@ -56,12 +56,13 @@ No breaking changes: new columns/tables only; existing tasks stay valid with nul
 ## 2. Format strategy
 
 ```
-.mpp     ──java -jar vendor/mpxj-convert.jar──►  MSPDI XML ──ParsedSchedule──►  same wizard
+.mpp/.mpt/.mpx/.pp/.ppx/.gan/.planner
+         ──java -jar vendor/mpxj-convert.jar──►  MSPDI XML ──ParsedSchedule──►  same wizard
 .xml     ──MSPDI──►  ParsedSchedule ──wizard──►  PM-TU tasks / calendars / resources
-P6 XML   ──separate mapper──►  same ParsedSchedule / wizard
-.xer     ──separate mapper──►  same ParsedSchedule / wizard  (Activity/WBS/rels/cals)
+P6 XML   ──Node mapper (keep; no JRE)──►  same wizard  (not MPXJ PrimaveraPMFileReader)
+.xer     ──Node mapper (keep; no JRE)──►  same wizard  (Activity/WBS/rels/cals)
 .csv/.xlsx ──columns──►  Name, dates, WBS, Parent, Predecessors (3FS+2d), %, Resource, Constraint
-PM-TU ──export──►  Microsoft Project XML 2007 (`http://schemas.microsoft.com/project`)
+PM-TU ──export──►  MSPDI XML  (+ optional XER via MPXJ --format xer; no .mpp write)
 ```
 
 ### 2.1 XML first (this slice)
@@ -168,12 +169,14 @@ Cross-project predecessors (`PredecessorUID` not in file) → unsupported `exter
 
 New tables (project-scoped, not directory users):
 
-- `schedule_resources` — name, type (`work` \| `material` \| `cost`), `max_units`, `standard_rate`
+- `schedule_resources` — name, type (`work` \| `material` \| `cost`), `max_units`, `standard_rate` (the rate in force today), `cost_per_use`, `cost_code_id`
+- `schedule_resource_rates` (1.7.0) — the resource's rate table: `effective_from` (null = from the start), `standard_rate`, `overtime_rate`
 - `task_resource_assignments` — `resource_id`, `units` (1.0 = 100%), `work_hours`
 
 | MSP                                                             | PM-TU                                                                 |
 | --------------------------------------------------------------- | --------------------------------------------------------------------- |
 | `Resource/Name`, `Type`, `MaxUnits`, `StandardRate`             | `schedule_resources`                                                  |
+| `OvertimeRate`, `CostPerUse`, `Rates/Rate` (rate table A)       | `schedule_resource_rates`, `cost_per_use` (tables B–E unsupported)    |
 | `Assignment` TaskUID + ResourceUID + Units                      | `task_resource_assignments`                                           |
 | Resource calendar                                               | unsupported unless it matches a project calendar UID we imported      |
 | Timephased work, overtime, actual work, remaining work, contour | unsupported                                                           |
@@ -188,10 +191,14 @@ New tables (project-scoped, not directory users):
 | ------------------------- | ----------------------------------------------------------------------------------------------- |
 | `Cost` / `FixedCost`      | `tasks.cost_amount` (schedule figure, TTD assumed unless Project CurrencySymbol says otherwise) |
 | Currency ≠ TTD            | Store the number; warning `cost_currency` with the symbol. No FX conversion.                    |
-| Resource rate × units     | Not auto-computed into budget                                                                   |
+| Resource rate × units     | Cost loading (1.7.0): shown beside the budget, never written into it                            |
 | Budget / cost codes / POs | **Never created from import**                                                                   |
 
-Budget lines stay owned by the Budget page (original + forecast). Import must not write `budget_lines` or `cost_entries`. Export writes `Cost` from `cost_amount` only.
+MSPDI keeps money (`Cost`, `FixedCost`, `CostPerUse`) in hundredths of the currency unit; rates (`StandardRate`, `OvertimeRate`, `Rates/Rate`) are plain amounts per hour (`StandardRateFormat` 2) or per unit for materials (8). Before 1.7.0 the parser read `Cost` as plain currency, so tasks imported from Microsoft Project XML/MPP before then may hold a `cost_amount` 100× too large.
+
+**Cost loading (1.7.0, `src/lib/schedule/cost-loading.ts`).** Work resources: assignment hours (stored `work_hours`, else duration × hours/day × units) spread evenly over the task's working days, each day × the standard rate in force that day. Materials and cost resources: units × rate, spread the same way. Cost per use once, on the first working day. A task's own `cost_amount` ("Fixed cost" in the drawer) counts only when no resource on it carries cost. Each amount rolls up to the resource's cost code, else the task's `cost_code_id`. Overtime rates are kept for MSP but not costed (the schedule plans no overtime hours).
+
+Budget lines stay owned by the Budget page (original + forecast). Import must not write `budget_lines` or `cost_entries`. Export writes task `Cost` as the cost-loaded total (summaries roll up; tasks with no resource cost keep `cost_amount`), `FixedCost` from `cost_amount` on those tasks, assignment `Cost`, and each resource's rate in force today, overtime rate, cost per use and rate table A.
 
 ### 4.6 Calendars
 
@@ -268,7 +275,7 @@ Always reported when present in the file:
 - Deadlines (distinct from constraints), hyperlinks, attachments
 - ActualWork / RemainingWork / Overtime (ActualStart / ActualFinish **are** mapped)
 - Timephased / contour / earned-value method
-- Splits, pauses, resume dates
+- Splits from other formats (Microsoft Project XML splits are imported: see below)
 - Resource overtime rates, availability windows, cost rate tables
 - Cross-project links, ELINK
 - Baseline2–10, BaselineCost, BaselineWork
@@ -298,7 +305,16 @@ Writes:
 
 Does not write PM-TU-only fields (ball-in-court, contract clause, FIDIC time-bar, procurement packages, comments, checklist) — listed on the export confirmation as “stays in PM-TU”. Native `.mpp` write is **not** offered: MPXJ 16.11 writers are MSPDI/MPX/XER/JSON/… — no `MPPWriter`.
 
-Permissions: `schedule.view` to export; `projects.edit` or `tasks.create` to import.
+Permissions (code SoT — Admin → Roles → Schedule module):
+
+| Key | Grants |
+|-----|--------|
+| `schedule.import` | Preview, remap, validation report, apply (append/match/replace), selective diff apply, undo, create-from-import (also needs `projects.create`), Scale queue/apply |
+| `schedule.export` | MSPDI Export XML |
+| `schedule.manage` | Calendars / resources editors (not import/export) |
+| `schedule.view` | View Gantt + last-import state (not sufficient to export) |
+
+Defaults: Admin (all); Project Manager (`import` + `export` + `manage`); Viewer (`export` only). Multi-role OR applies. Scale no longer uses `projects.edit` for schedule import.
 
 ---
 
@@ -344,7 +360,7 @@ Square edges, shared AppShell, no new nav chrome.
 ## 9. Limitations (honest)
 
 1. **Native MPP via sidecar.** `.mpp` → `vendor/mpxj-convert.jar` → MSPDI XML → same wizard. Needs Homebrew OpenJDK on this Mac and the pinned jar. Encrypted or unreadable MPP is an error, not a silent drop.
-2. **Date-only.** No hours, no splits, no remaining duration engine.
+2. **Date-only.** No remaining duration engine. Split tasks (1.19) come in from Microsoft Project XML: a stretch inside a task where no assignment has any hours in `<TimephasedData>` becomes a pause; export writes each pause back as a zero-work record.
 3. **Lag in whole days.** Hour lags round and are reported.
 4. **One assignee user** plus many schedule resources. Workload levelling is not built.
 5. **Task cost ≠ budget.** Import will not touch POs, cost codes, or forecasts.

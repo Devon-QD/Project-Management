@@ -1,9 +1,10 @@
 "use client";
 
-import * as Sentry from "@sentry/nextjs";
 import { useEffect } from "react";
 
 import { ErrorState } from "@/components/error-state";
+import { isStaleBuildError } from "@/components/update/stale-build";
+import { reportError } from "@/lib/report-error";
 
 /**
  * Segment error UI for authenticated AppShell routes.
@@ -18,8 +19,21 @@ export default function AppSegmentError({
   reset: () => void;
 }) {
   useEffect(() => {
-    Sentry.captureException(error);
+    reportError(error);
   }, [error]);
+
+  if (isStaleBuildError(error)) {
+    return (
+      <div className="p-6">
+        <ErrorState
+          title="A new version is available"
+          description="This page was opened before the last update. Refresh to carry on."
+          onRetry={() => window.location.reload()}
+          retryLabel="Refresh"
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="p-6">

@@ -1,3 +1,4 @@
+import { hasPermission } from "@/lib/permissions/check";
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { PageHeader } from "@/components/page-header";
 import { PageShell } from "@/components/page-shell";
@@ -22,6 +23,9 @@ export default async function ScaleSettingsPage({ searchParams }: Props) {
   const companies = listCompanies()
     .filter((c) => c.org_id === session.org_id)
     .map((c) => ({ id: c.id, name: c.name }));
+  const canImport = hasPermission(session, "schedule.import", {
+    projectId: data.projectId || undefined,
+  });
 
   return (
     <PageShell>
@@ -29,7 +33,14 @@ export default async function ScaleSettingsPage({ searchParams }: Props) {
         title="Scale & integrate"
         description="PWA, imports, calendar, accounting, custom reports, compliance, safety, payment apps, FX feed, API & webhooks."
       />
-      <ScaleClient key={data.projectId} initial={data} role={session.role_name} projects={projects} companies={companies} />
+      <ScaleClient
+        key={data.projectId}
+        initial={data}
+        role={session.role_name}
+        projects={projects}
+        companies={companies}
+        canImport={canImport}
+      />
     </PageShell>
   );
 }

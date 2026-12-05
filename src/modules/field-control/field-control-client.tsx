@@ -1012,7 +1012,7 @@ function PunchList({
                   <Button
                     type="submit"
                     size="sm"
-                    className="rounded-none"
+                    className="rounded-md"
                     disabled={pending}
                   >
                     Save
@@ -1021,7 +1021,7 @@ function PunchList({
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="rounded-none"
+                    className="rounded-md"
                     onClick={() => setEditingId(null)}
                   >
                     Cancel
@@ -1116,7 +1116,7 @@ function BicDueFields({
         aria-label="Ball in court"
         data-testid="ball-in-court"
         defaultValue={defaultBic ?? ""}
-        className="border-input bg-background h-8 min-w-40 rounded-none border px-2 text-sm"
+        className="border-input bg-background h-8 min-w-40 rounded-md border px-2 text-sm"
       >
         <option value="">Ball in court</option>
         {users
@@ -1133,7 +1133,7 @@ function BicDueFields({
         aria-label="Due date"
         data-testid="due-date"
         defaultValue={defaultDue ?? ""}
-        className="w-40 rounded-none"
+        className="w-40 rounded-md"
       />
     </div>
   );
@@ -1228,8 +1228,8 @@ function MarkupsPanel({
       <div
         className={
           drawing?.is_image
-            ? "relative mb-4 block w-full max-w-3xl cursor-crosshair overflow-hidden rounded-md border"
-            : "bg-muted/30 relative mb-4 h-56 cursor-crosshair overflow-hidden rounded-md border bg-[linear-gradient(45deg,transparent_48%,#ccc_49%,#ccc_51%,transparent_52%),linear-gradient(-45deg,transparent_48%,#ccc_49%,#ccc_51%,transparent_52%)] bg-[length:24px_24px]"
+            ? "relative mb-4 block w-full max-w-3xl cursor-crosshair overflow-hidden rounded-lg border"
+            : "bg-muted/30 relative mb-4 h-56 cursor-crosshair overflow-hidden rounded-lg border bg-[linear-gradient(45deg,transparent_48%,#ccc_49%,#ccc_51%,transparent_52%),linear-gradient(-45deg,transparent_48%,#ccc_49%,#ccc_51%,transparent_52%)] bg-[length:24px_24px]"
         }
 
         role="img"
@@ -1368,7 +1368,7 @@ function InspectionForm({
         ))}
       </Select>
       {template ? (
-        <fieldset className="grid gap-2 rounded-none border p-3">
+        <fieldset className="grid gap-2 rounded-lg border p-3">
           <legend className="px-1 text-xs font-medium">Checklist</legend>
           {template.items.map((label, idx) => (
             <div key={label} className="grid gap-1">

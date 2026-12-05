@@ -8,6 +8,10 @@ import {
 import { roleHasPermission } from "@/lib/permissions/matrix";
 import type { PermissionScopeNeeded } from "@/lib/permissions/scope";
 import type { SessionPayload } from "@/lib/auth/session";
+import {
+  sessionRoleIds,
+  sessionRoleNames,
+} from "@/lib/permissions/session-roles";
 
 export type PermissionCheckOpts = {
   projectId?: string | null;
@@ -17,6 +21,24 @@ export type PermissionCheckOpts = {
   entityId?: string | null;
   ip?: string | null;
 };
+
+function orgPermissionKeys(session: SessionPayload): string[] {
+  const names = sessionRoleNames(session);
+  const ids = sessionRoleIds(session);
+  const keys = [...names];
+  for (const id of ids) {
+    if (!names.includes(id)) keys.push(id);
+  }
+  return keys;
+}
+
+function anyRoleHolds(
+  keys: string[],
+  permission: string,
+  optsCheck?: { amount?: number; scopeNeeded?: PermissionScopeNeeded }
+): boolean {
+  return keys.some((role) => roleHasPermission(role, permission, optsCheck));
+}
 
 export function hasPermission(
   session: SessionPayload | null | undefined,
@@ -29,14 +51,9 @@ export function hasPermission(
     amount: opts?.amount,
     scopeNeeded: opts?.scopeNeeded,
   };
-  const orgHoldsKey =
-    roleHasPermission(session.role_name, key) ||
-    (Boolean(session.role_id && session.role_id !== session.role_name) &&
-      roleHasPermission(session.role_id, key));
-  const orgOk =
-    roleHasPermission(session.role_name, key, optsCheck) ||
-    (Boolean(session.role_id && session.role_id !== session.role_name) &&
-      roleHasPermission(session.role_id, key, optsCheck));
+  const roleKeys = orgPermissionKeys(session);
+  const orgHoldsKey = anyRoleHolds(roleKeys, key);
+  const orgOk = anyRoleHolds(roleKeys, key, optsCheck);
   if (opts?.projectId) {
     return permissionAllowedOnProject({
       key,

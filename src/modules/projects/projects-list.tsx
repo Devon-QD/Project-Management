@@ -24,6 +24,7 @@ import {
   type PortfolioFilter,
 } from "@/lib/dashboard/kpis";
 import type { HealthKey } from "@/lib/design-tokens";
+import { formatDateRange } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { deleteProjectsAction } from "@/modules/projects/actions";
 import { ProjectsRowMenu } from "@/modules/projects/projects-row-menu";
@@ -59,7 +60,7 @@ function healthRag(health: HealthKey) {
 }
 
 const checkboxClass =
-  "border-input size-4 shrink-0 rounded-none border accent-primary";
+  "border-input size-4 shrink-0 rounded-md border accent-primary";
 
 export function ProjectsList({
   rows,
@@ -304,13 +305,13 @@ export function ProjectsList({
                       <span className="sr-only">Cannot delete</span>
                     )}
                   </td>
-                  <td className={`${dataTableTdClass} font-mono text-xs`}>
+                  <td className={`${dataTableTdClass} text-muted-foreground font-medium whitespace-nowrap tabular-nums`}>
                     {p.code}
                   </td>
                   <td className={dataTableTdClass}>
                     <Link
                       href={`/projects/${p.id}`}
-                      className="underline-offset-2 hover:underline"
+                      className="font-medium underline-offset-2 hover:underline"
                     >
                       {p.name}
                     </Link>
@@ -343,10 +344,11 @@ export function ProjectsList({
                     <HealthBadge health={p.health} />
                   </td>
                   <td
-                    className={`${dataTableTdClass} text-xs`}
+                    className={`${dataTableTdClass} text-muted-foreground whitespace-nowrap`}
                     data-testid="projects-row-dates"
+                    title={`${p.start_date ?? "—"} → ${p.end_date ?? "—"}`}
                   >
-                    {p.start_date ?? "—"} → {p.end_date ?? "—"}
+                    {formatDateRange(p.start_date, p.end_date)}
                   </td>
                   <td
                     className={`${dataTableTdClass} text-right`}

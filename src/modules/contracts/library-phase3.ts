@@ -136,20 +136,38 @@ const PACKS: Pack[] = [
   },
 ];
 
-function dedupeClauseRefs(clauseRefs: ContractClauseRef[]) {
-  const seen = new Set<string>();
-  for (let i = clauseRefs.length - 1; i >= 0; i--) {
+/**
+ * Drop duplicate (edition, clause number) rows, keeping the FIRST one — the
+ * base library's fixed ids that seeded contract_rules point at. Keeping the
+ * last one left those rules referencing deleted clauses (FK-quarantined).
+ * Rules that pointed at a removed duplicate are re-pointed to the kept row.
+ */
+function dedupeClauseRefs(clauseRefs: ContractClauseRef[], rules: ContractRule[]) {
+  const keptByKey = new Map<string, string>();
+  const remap = new Map<string, string>();
+  for (let i = 0; i < clauseRefs.length; i++) {
     const row = clauseRefs[i]!;
     const key = `${row.edition_id}\0${row.clause_ref}`;
-    if (seen.has(key)) clauseRefs.splice(i, 1);
-    else seen.add(key);
+    const kept = keptByKey.get(key);
+    if (kept && kept !== row.id) {
+      remap.set(row.id, kept);
+      clauseRefs.splice(i, 1);
+      i -= 1;
+    } else {
+      keptByKey.set(key, row.id);
+    }
+  }
+  if (!remap.size) return;
+  for (const rule of rules) {
+    const to = rule.clause_ref_id ? remap.get(rule.clause_ref_id) : undefined;
+    if (to) rule.clause_ref_id = to;
   }
 }
 
 /** Additive library seed: taking-over, DNP, disputes. Clause numbers only. */
 export function ensureContractLibraryPhase3() {
   const clauseRefs = persistentArray<ContractClauseRef>("contract_clause_refs", () => []);
-  dedupeClauseRefs(clauseRefs);
+  dedupeClauseRefs(clauseRefs, persistentArray<ContractRule>("contract_rules", () => []));
   if (isSeeded(LIBRARY_FLAG_V3)) return;
 
   const eventTypes = persistentArray<{

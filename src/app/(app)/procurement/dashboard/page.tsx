@@ -65,7 +65,7 @@ export default async function ProcurementDashboardPage() {
       </div>
 
       {overBudget ? (
-        <div className="rounded-none border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
+        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
           🟠 Budget alert on {budgetAlerts.length} project
           {budgetAlerts.length === 1 ? "" : "s"}:
           <ul className="mt-2 list-inside list-disc">

@@ -1,3 +1,4 @@
+import { queueTalk } from "@/lib/live/talk";
 import { persistentArray, touch } from "@/lib/persistence/state";
 import { notifyNotificationStream } from "@/modules/notifications/sse-hub";
 
@@ -25,6 +26,26 @@ export type AppNotification = {
 };
 
 const notifications: AppNotification[] = persistentArray<AppNotification>("notifications", () => []);
+
+/**
+ * Their bell, Inbox and sidebar count refetch as soon as this is saved, on
+ * whichever worker holds their live stream (1.20.0).
+ */
+function announce(userIds: Iterable<string>, orgId: string | null) {
+  const ids = [...new Set(userIds)].filter(Boolean);
+  if (!ids.length) return;
+  queueTalk({
+    kind: "inbox",
+    scope: "personal",
+    orgId,
+    projectId: null,
+    taskId: null,
+    entityId: null,
+    actorId: null,
+    userIds: ids,
+  });
+  for (const id of ids) notifyNotificationStream(id);
+}
 
 type LiveCheck = (n: {
   project_id?: string | null;
@@ -61,7 +82,7 @@ export function pushNotification(
   };
   notifications.push(row);
   touch("notifications");
-  notifyNotificationStream(row.user_id);
+  announce([row.user_id], row.org_id);
   return row;
 }
 
@@ -81,21 +102,21 @@ export function markRead(id: string, userId: string) {
   if (!n || n.read_at) return n ?? null;
   n.read_at = new Date().toISOString();
   touch("notifications");
-  notifyNotificationStream(userId);
+  announce([userId], n.org_id);
   return n;
 }
 
 export function markAllRead(userId: string) {
-  let changed = false;
+  let orgId: string | null = null;
   for (const n of notifications) {
     if (n.user_id === userId && !n.read_at) {
       n.read_at = new Date().toISOString();
-      changed = true;
+      orgId = n.org_id;
     }
   }
-  if (changed) {
+  if (orgId !== null) {
     touch("notifications");
-    notifyNotificationStream(userId);
+    announce([userId], orgId);
   }
 }
 
@@ -108,17 +129,19 @@ export function removeNotificationsMatching(
   pred: (n: AppNotification) => boolean
 ): AppNotification[] {
   const removed: AppNotification[] = [];
-  const users = new Set<string>();
+  const byOrg = new Map<string, Set<string>>();
   for (let i = notifications.length - 1; i >= 0; i--) {
     const n = notifications[i]!;
     if (!pred(n)) continue;
     notifications.splice(i, 1);
     removed.push(n);
+    const users = byOrg.get(n.org_id) ?? new Set<string>();
     users.add(n.user_id);
+    byOrg.set(n.org_id, users);
   }
   if (removed.length) {
     touch("notifications");
-    for (const userId of users) notifyNotificationStream(userId);
+    for (const [orgId, users] of byOrg) announce(users, orgId);
   }
   return removed;
 }

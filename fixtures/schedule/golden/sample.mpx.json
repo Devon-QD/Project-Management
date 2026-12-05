@@ -1,0 +1,168 @@
+{
+  "format": "mpx",
+  "taskCount": 19,
+  "linkCount": 7,
+  "calendars": 4,
+  "resources": [
+    "First Resource",
+    "Second Resource"
+  ],
+  "tasks": [
+    {
+      "name": "First Task",
+      "wbs": "1",
+      "outline": 1,
+      "start": "2003-01-07",
+      "finish": "2003-03-18",
+      "summary": true
+    },
+    {
+      "name": "Second Task",
+      "wbs": "1.1",
+      "outline": 2,
+      "start": "2003-01-07",
+      "finish": "2003-03-18"
+    },
+    {
+      "name": "Third task",
+      "wbs": "1.2",
+      "outline": 2,
+      "start": "2003-01-07",
+      "finish": "2003-01-07",
+      "milestone": true
+    },
+    {
+      "name": "Recurring Task",
+      "wbs": "1.3",
+      "outline": 1,
+      "start": "2003-02-03",
+      "finish": "2003-03-03",
+      "summary": true
+    },
+    {
+      "name": "Recurring Task 1",
+      "wbs": "1.3.1",
+      "outline": 2,
+      "start": "2003-02-03",
+      "finish": "2003-02-03"
+    },
+    {
+      "name": "Recurring Task 2",
+      "wbs": "1.3.2",
+      "outline": 2,
+      "start": "2003-03-03",
+      "finish": "2003-03-03"
+    },
+    {
+      "name": "Task Relationships",
+      "wbs": "3",
+      "outline": 1,
+      "start": "2003-01-07",
+      "finish": "2003-01-09",
+      "summary": true
+    },
+    {
+      "name": "Related Task 1a",
+      "wbs": "3.1",
+      "outline": 2,
+      "start": "2003-01-07",
+      "finish": "2003-01-07"
+    },
+    {
+      "name": "Related Task 1b",
+      "wbs": "3.2",
+      "outline": 2,
+      "start": "2003-01-08",
+      "finish": "2003-01-08",
+      "preds": [
+        "Related Task 1a FS"
+      ]
+    },
+    {
+      "name": "Related Task 2a",
+      "wbs": "3.3",
+      "outline": 2,
+      "start": "2003-01-07",
+      "finish": "2003-01-07"
+    },
+    {
+      "name": "Related Task 2b",
+      "wbs": "3.4",
+      "outline": 2,
+      "start": "2003-01-09",
+      "finish": "2003-01-09",
+      "preds": [
+        "Related Task 2a FS+1",
+        "Related Task 1b FS"
+      ]
+    },
+    {
+      "name": "Related Task 3a",
+      "wbs": "3.5",
+      "outline": 2,
+      "start": "2003-01-07",
+      "finish": "2003-01-07"
+    },
+    {
+      "name": "Related Task 3b",
+      "wbs": "3.6",
+      "outline": 2,
+      "start": "2003-01-07",
+      "finish": "2003-01-07",
+      "preds": [
+        "Related Task 3a FS-1"
+      ]
+    },
+    {
+      "name": "Related Task 4a",
+      "wbs": "3.7",
+      "outline": 2,
+      "start": "2003-01-07",
+      "finish": "2003-01-07"
+    },
+    {
+      "name": "Related Task 4b",
+      "wbs": "3.8",
+      "outline": 2,
+      "start": "2003-01-07",
+      "finish": "2003-01-07",
+      "preds": [
+        "Related Task 4a SS"
+      ]
+    },
+    {
+      "name": "Related Task 5a",
+      "wbs": "3.9",
+      "outline": 2,
+      "start": "2003-01-07",
+      "finish": "2003-01-07"
+    },
+    {
+      "name": "Related Task 5b",
+      "wbs": "3.10",
+      "outline": 2,
+      "start": "2003-01-07",
+      "finish": "2003-01-07",
+      "preds": [
+        "Related Task 5a FF"
+      ]
+    },
+    {
+      "name": "Related Task 6a",
+      "wbs": "3.11",
+      "outline": 2,
+      "start": "2003-01-08",
+      "finish": "2003-01-08"
+    },
+    {
+      "name": "Related Task 6b",
+      "wbs": "3.12",
+      "outline": 2,
+      "start": "2003-01-07",
+      "finish": "2003-01-08",
+      "preds": [
+        "Related Task 6a SF"
+      ]
+    }
+  ]
+}

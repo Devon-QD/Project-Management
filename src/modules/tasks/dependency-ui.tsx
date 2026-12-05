@@ -18,7 +18,7 @@ import {
 } from "@/modules/tasks/dependencies";
 import type { DependencyType, Task, TaskDependency } from "@/modules/tasks/store";
 
-const fieldClass = "border-input bg-background h-8 rounded-none border px-2 text-sm";
+const fieldClass = "border-input bg-background h-8 rounded-md border px-2 text-sm";
 
 /** "Waiting on: X (FS, must finish first)" — empty when nothing holds the task. */
 export function WaitingOnText({
@@ -80,14 +80,19 @@ export function SuccessorShiftPrompt({
                 {s.title}
                 <span className="text-muted-foreground"> · after {s.via}</span>
               </td>
-              <td className="py-1 pr-2 whitespace-nowrap">
-                {s.from.start ?? "—"} → {s.from.end ?? "—"}
+              {/* Each date stays whole; a range may wrap after its arrow in a narrow drawer. */}
+              <td className="py-1 pr-2">
+                <span className="whitespace-nowrap">{s.from.start ?? "—"} →</span>{" "}
+                <span className="whitespace-nowrap">{s.from.end ?? "—"}</span>
               </td>
-              <td className="py-1 pr-2 whitespace-nowrap font-semibold">
+              <td className="py-1 pr-2 font-semibold">
                 {s.locked ? (
                   <span className="text-muted-foreground">Locked — not moved</span>
                 ) : (
-                  `${s.to.start} → ${s.to.end}`
+                  <>
+                    <span className="whitespace-nowrap">{s.to.start} →</span>{" "}
+                    <span className="whitespace-nowrap">{s.to.end}</span>
+                  </>
                 )}
               </td>
             </tr>
@@ -110,7 +115,7 @@ export function SuccessorShiftPrompt({
             <Button
               type="button"
               size="sm"
-              className="rounded-none"
+              className="rounded-md"
               disabled={pending || !reason.trim()}
               onClick={() =>
                 run(async () => {
@@ -125,13 +130,13 @@ export function SuccessorShiftPrompt({
             >
               {pending ? "Shifting…" : `Shift ${movable.length} successor${movable.length === 1 ? "" : "s"}`}
             </Button>
-            <Button type="button" size="sm" variant="outline" className="rounded-none" onClick={() => onDone([])}>
+            <Button type="button" size="sm" variant="outline" className="rounded-md" onClick={() => onDone([])}>
               Leave as is
             </Button>
           </div>
         </>
       ) : (
-        <Button type="button" size="sm" variant="outline" className="w-fit rounded-none" onClick={() => onDone([])}>
+        <Button type="button" size="sm" variant="outline" className="w-fit rounded-md" onClick={() => onDone([])}>
           OK
         </Button>
       )}
@@ -277,7 +282,7 @@ export function DependenciesEditor({
           type="button"
           size="sm"
           variant="outline"
-          className="rounded-none"
+          className="rounded-md"
           disabled={!adding}
           onClick={() => {
             setRows((list) => [...list, { depends_on_task_id: adding, type: "FS", lag_days: 0 }]);
@@ -293,7 +298,7 @@ export function DependenciesEditor({
         <Button
           type="button"
           size="sm"
-          className="w-fit rounded-none"
+          className="w-fit rounded-md"
           disabled={pending}
           onClick={() =>
             run(async () => {
@@ -353,13 +358,13 @@ export function OverridePrompt({
               type="button"
               size="sm"
               variant="destructive"
-              className="rounded-none"
+              className="rounded-md"
               disabled={pending || !reason.trim()}
               onClick={() => onOverride(reason.trim())}
             >
               Override and continue
             </Button>
-            <Button type="button" size="sm" variant="outline" className="rounded-none" onClick={onCancel}>
+            <Button type="button" size="sm" variant="outline" className="rounded-md" onClick={onCancel}>
               Cancel
             </Button>
           </div>
@@ -367,7 +372,7 @@ export function OverridePrompt({
       ) : (
         <div className="flex items-center gap-2">
           <span className="text-muted-foreground">Ask a project manager to override.</span>
-          <Button type="button" size="sm" variant="outline" className="rounded-none" onClick={onCancel}>
+          <Button type="button" size="sm" variant="outline" className="rounded-md" onClick={onCancel}>
             OK
           </Button>
         </div>

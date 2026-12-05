@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import {
   Briefcase,
   ClipboardList,
   GanttChart,
-  HardHat,
+  Inbox,
+  Map,
   Package,
   PanelLeft,
   PanelLeftClose,
@@ -19,15 +21,28 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { APP_NAME, APP_VERSION, COPYRIGHT_YEAR } from "@/lib/constants";
+import { EdgeLogo } from "@/components/brand/edge-logo";
+import { useInboxCounts } from "@/components/layout/inbox-counts";
+import { badgeLabel } from "@/modules/inbox/needs-input";
+import {
+  APP_NAME,
+  APP_TAGLINE,
+  APP_VERSION,
+  COMPANY_NAME,
+  COMPANY_URL,
+  COPYRIGHT_YEAR,
+} from "@/lib/constants";
 import { cn } from "@/lib/utils";
 
 import "./sidebar.css";
 
 const WORKSPACE_NAV = [
   { href: "/projects", label: "Projects", icon: Briefcase },
+  { href: "/roadmap", label: "Roadmap", icon: Map },
   { href: "/masters", label: "Masters", icon: GanttChart },
   { href: "/my-work", label: "My work", icon: ClipboardList },
+  // Needs my input (1.12.0): live badge, opens that tab.
+  { href: "/inbox", label: "Inbox", icon: Inbox },
   { href: "/procurement", label: "Procurement", icon: Package },
   { href: "/directory", label: "Directory", icon: Users },
 ] as const;
@@ -35,10 +50,12 @@ const WORKSPACE_NAV = [
 type SidebarProps = {
   collapsed?: boolean;
   className?: string;
-  /** Organisation display name — falls back to PM-TU when empty. */
+  /** Organisation display name — falls back to EdgeProjects when empty. */
   brandName?: string;
   /** Desktop dock only — mobile sheet stays expanded. */
   onToggleCollapsed?: () => void;
+  /** Neutral rail with dark text in light mode (Amber theme). */
+  soft?: boolean;
 };
 
 function isNavActive(pathname: string, href: string) {
@@ -54,105 +71,137 @@ function isNavActive(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
+/* Module scope on purpose: a component declared inside Sidebar would get a
+ * new identity each render, remounting every link and skipping the fades. */
+function NavItem({
+  href,
+  label,
+  icon: Icon,
+  active,
+  collapsed,
+  linkHref,
+  badge,
+  hint,
+}: {
+  href: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
+  active: boolean;
+  collapsed: boolean;
+  /** Where the link goes when it differs from `href` (the active match). */
+  linkHref?: string;
+  /** Count bubble: beside the label, or on the icon when collapsed. */
+  badge?: React.ReactNode;
+  /** Extra words for the tooltip / accessible name ("3 need your input"). */
+  hint?: string | null;
+}) {
+  const named = hint ? `${label}, ${hint}` : label;
+  return (
+    <Tooltip disabled={!collapsed}>
+      <TooltipTrigger
+        render={
+          <span className="flex min-w-0">
+            <Link
+              prefetch
+              href={linkHref ?? href}
+              title={collapsed ? undefined : hint ? named : label}
+              data-active={active ? "true" : undefined}
+              className={cn(
+                /* No left accent rail — wash + text only (coord prefs). */
+                "pm-sidebar-link relative flex min-w-0 flex-1 items-center gap-3.5 overflow-hidden rounded-md py-3 pr-3.5 pl-[13px] text-sm font-medium whitespace-nowrap",
+                active
+                  ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                  : "text-sidebar-foreground/90 hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground"
+              )}
+              aria-label={collapsed || hint ? named : undefined}
+            >
+              <Icon className="pm-sidebar-link__icon size-5 shrink-0" aria-hidden />
+              <span className="pm-sidebar-fade pm-sidebar-link__label">
+                {label}
+              </span>
+              {badge}
+            </Link>
+          </span>
+        }
+      />
+      <TooltipContent side="right" sideOffset={8}>
+        {named}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** Live "needs my input" count on the Inbox link (1.12.0). */
+function useInboxBadge() {
+  const counts = useInboxCounts();
+  const n = counts?.needsInput ?? 0;
+  const label = badgeLabel(n);
+  const [bump, setBump] = useState(0);
+  const prev = useRef<number | null>(null);
+  useEffect(() => {
+    if (prev.current !== null && n > prev.current) setBump((b) => b + 1);
+    prev.current = n;
+  }, [n]);
+  const hint = n
+    ? `${n} need${n === 1 ? "s" : ""} your input${counts?.overdue ? `, ${counts.overdue} overdue` : ""}`
+    : null;
+  const badge = label ? (
+    <span
+      key={bump}
+      data-testid="sidebar-inbox-badge"
+      data-count={n}
+      data-overdue={counts?.overdue ? "" : undefined}
+      data-bump={bump ? "" : undefined}
+      aria-hidden
+      className="pm-inbox-badge"
+    >
+      {label}
+    </span>
+  ) : null;
+  return { badge, hint };
+}
+
+/* Collapse animates (sidebar.css): everything stays mounted, so icons hold
+ * their place while labels fade and the width eases. */
 export function Sidebar({
   collapsed = false,
   className,
   brandName,
   onToggleCollapsed,
+  soft = false,
 }: SidebarProps) {
   const title = brandName?.trim() || APP_NAME;
   const pathname = usePathname();
-
-  function linkClass(active: boolean) {
-    return cn(
-      /* No left accent rail — wash + text only (coord prefs). */
-      "pm-sidebar-link flex items-center gap-3.5 rounded-none px-3.5 py-3 text-sm font-medium",
-      active
-        ? "bg-sidebar-accent text-sidebar-accent-foreground"
-        : "text-sidebar-foreground/90 hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground",
-      collapsed && "justify-center px-2"
-    );
-  }
-
-  function NavItem({
-    href,
-    label,
-    icon: Icon,
-  }: {
-    href: string;
-    label: string;
-    icon: React.ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
-  }) {
-    const active = isNavActive(pathname, href);
-    const link = (
-      <Link
-        prefetch
-        href={href}
-        title={collapsed ? undefined : label}
-        data-active={active ? "true" : undefined}
-        className={linkClass(active)}
-        aria-label={collapsed ? label : undefined}
-      >
-        <Icon className="pm-sidebar-link__icon size-5 shrink-0" aria-hidden />
-        {!collapsed && <span>{label}</span>}
-      </Link>
-    );
-
-    if (!collapsed) return link;
-
-    return (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <span className="flex w-full justify-center">{link}</span>
-          }
-        />
-        <TooltipContent side="right" sideOffset={8}>
-          {label}
-        </TooltipContent>
-      </Tooltip>
-    );
-  }
+  const inbox = useInboxBadge();
 
   return (
     <aside
       className={cn(
-        "pm-sidebar text-sidebar-foreground border-sidebar-border flex h-full flex-col rounded-none border",
-        collapsed ? "pm-sidebar--collapsed w-[72px]" : "w-60",
+        "pm-sidebar text-sidebar-foreground border-sidebar-border flex h-full flex-col overflow-hidden rounded-xl border",
+        collapsed ? "pm-sidebar--collapsed w-[72px]" : "w-72",
+        soft && "pm-sidebar--soft",
         className
       )}
     >
-      <div
-        className={cn(
-          "border-sidebar-border flex shrink-0 items-center gap-3 border-b px-5",
-          collapsed
-            ? "flex-col gap-2 px-2 py-3"
-            : "h-16 border-b"
-        )}
-      >
-        <div className="pm-sidebar-logo bg-sidebar-primary text-sidebar-primary-foreground flex size-9 shrink-0 items-center justify-center rounded-none">
-          <HardHat className="size-5" aria-hidden />
-        </div>
-        {!collapsed && (
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="min-w-0 truncate font-heading text-lg font-bold tracking-tight">
-              {title}
-            </span>
-            <span
-              className="pm-sidebar-version ml-auto shrink-0 rounded-none text-[10px] font-medium tabular-nums tracking-tight"
-              title={`v${APP_VERSION}`}
-            >
-              v{APP_VERSION}
-            </span>
-          </div>
-        )}
+      <div className="pm-sidebar-header border-sidebar-border relative shrink-0 border-b">
+        <EdgeLogo
+          className="pm-sidebar-mark pm-sidebar-header__logo size-7"
+          title={APP_NAME}
+        />
+        <span
+          className="pm-sidebar-fade pm-sidebar-header__title font-heading truncate text-lg font-bold tracking-tight"
+          data-testid="sidebar-brand"
+          title={APP_TAGLINE}
+        >
+          {title}
+        </span>
         {onToggleCollapsed ? (
           <Tooltip>
             <TooltipTrigger
               render={
                 <button
                   type="button"
-                  className="pm-sidebar-collapse"
+                  className="pm-sidebar-collapse pm-sidebar-header__toggle"
                   onClick={onToggleCollapsed}
                   aria-label={
                     collapsed ? "Expand sidebar (Ctrl+[)" : "Collapse sidebar (Ctrl+[)"
@@ -169,7 +218,7 @@ export function Sidebar({
             />
             <TooltipContent side="right" sideOffset={8}>
               {collapsed ? "Expand sidebar" : "Collapse sidebar"}
-              <kbd className="text-muted-foreground ml-1.5 rounded-sm border px-1 text-[10px]">
+              <kbd className="text-muted-foreground ml-1.5 rounded-md border px-1 text-[10px]">
                 Ctrl+[
               </kbd>
             </TooltipContent>
@@ -178,51 +227,78 @@ export function Sidebar({
       </div>
 
       <nav
-        className={cn(
-          "flex flex-1 flex-col gap-1.5 overflow-y-auto px-3 py-4",
-          collapsed && "px-2"
-        )}
+        className="flex flex-1 flex-col gap-1.5 overflow-x-hidden overflow-y-auto px-3 py-4"
         aria-label="Main"
       >
-        {!collapsed ? (
-          <p className="pm-sidebar-section-label mb-1 px-3.5 text-[10px] font-semibold uppercase">
+        <div className="pm-sidebar-fade pm-sidebar-section">
+          <p className="pm-sidebar-section-label px-3.5 pb-1 text-[10px] font-semibold whitespace-nowrap uppercase">
             Workspace
           </p>
-        ) : null}
+        </div>
 
         {WORKSPACE_NAV.map((item) => (
-          <NavItem key={item.href} {...item} />
+          <NavItem
+            key={item.href}
+            {...item}
+            active={isNavActive(pathname, item.href)}
+            collapsed={collapsed}
+            {...(item.href === "/inbox"
+              ? {
+                  linkHref: "/inbox?tab=needs-input",
+                  badge: inbox.badge,
+                  hint: inbox.hint,
+                }
+              : {})}
+          />
         ))}
 
         {/* Scale / Extend live on /settings cards — one hub link only. */}
-        <div
-          className={cn(
-            "mt-auto flex flex-col gap-1.5 pt-4",
-            !collapsed && "border-sidebar-border border-t"
-          )}
-        >
-          {!collapsed ? (
-            <p className="pm-sidebar-section-label mt-3 mb-1 px-3.5 text-[10px] font-semibold uppercase">
+        <div className="border-sidebar-border mt-auto flex flex-col gap-1.5 border-t pt-4">
+          <div className="pm-sidebar-fade pm-sidebar-section">
+            <p className="pm-sidebar-section-label px-3.5 pt-3 pb-1 text-[10px] font-semibold whitespace-nowrap uppercase">
               System
             </p>
-          ) : (
-            <div className="border-sidebar-border mx-auto mb-1 h-px w-6 border-t" />
-          )}
-          <NavItem href="/settings" label="Settings" icon={Settings} />
+          </div>
+          <NavItem
+            href="/settings"
+            label="Settings"
+            icon={Settings}
+            active={isNavActive(pathname, "/settings")}
+            collapsed={collapsed}
+          />
         </div>
       </nav>
 
-      <p
-        className={cn(
-          "pm-sidebar-footer border-sidebar-border text-sidebar-foreground/65 shrink-0 border-t px-5 py-3.5 text-center text-[11px] tabular-nums",
-          collapsed && "px-1"
-        )}
-        title={`© ${COPYRIGHT_YEAR} Devon Dumas`}
+      <div
+        className="pm-sidebar-footer border-sidebar-border text-sidebar-foreground/65 relative h-16 shrink-0 border-t text-center text-[11px] leading-relaxed"
+        data-testid="sidebar-footer"
       >
-        {collapsed
-          ? `© ${COPYRIGHT_YEAR}`
-          : `© ${COPYRIGHT_YEAR} Devon Dumas`}
-      </p>
+        <div className="pm-sidebar-fade pm-sidebar-footer__layer">
+          <a
+            href={COMPANY_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-sidebar-foreground block underline-offset-2 hover:underline"
+          >
+            A product of {COMPANY_NAME}
+          </a>
+          <Link
+            href="/changelog"
+            className="hover:text-sidebar-foreground block tabular-nums underline-offset-2 hover:underline"
+            data-testid="sidebar-version"
+            title="What's new"
+          >
+            {APP_NAME} v{APP_VERSION} · © {COPYRIGHT_YEAR}
+          </Link>
+        </div>
+        <Link
+          href="/changelog"
+          className="pm-sidebar-fade-in pm-sidebar-footer__layer hover:text-sidebar-foreground tabular-nums underline-offset-2 hover:underline"
+          title={`What's new · ${APP_NAME} v${APP_VERSION} · ${COMPANY_NAME}`}
+        >
+          v{APP_VERSION}
+        </Link>
+      </div>
     </aside>
   );
 }

@@ -61,7 +61,7 @@ export function SecurityUserCard({
         <RoleAvatar
           name={user.fullName}
           role={user.roleName}
-          className="rounded-none"
+          className="rounded-md"
         />
         <div className="min-w-0">
           <h2 className="font-heading text-foreground text-base font-semibold">
@@ -137,7 +137,7 @@ export function SecurityUserCard({
               <p
                 id="totp-secret"
                 data-testid="totp-secret"
-                className="border-border bg-muted/40 rounded-none border px-2.5 py-2 font-mono text-sm tracking-wide"
+                className="border-border bg-muted/40 rounded-md border px-2.5 py-2 font-mono text-sm tracking-wide"
               >
                 {setup.formatted}
               </p>
@@ -183,7 +183,7 @@ export function SecurityUserCard({
                 autoComplete="one-time-code"
                 placeholder="000000"
                 value={code}
-                className="max-w-40 rounded-none"
+                className="max-w-40 rounded-md"
                 onChange={(e) => setCode(e.target.value)}
               />
             </div>
@@ -241,7 +241,7 @@ export function SecurityUserCard({
                 autoComplete="one-time-code"
                 placeholder="000000"
                 value={code}
-                className="max-w-40 rounded-none"
+                className="max-w-40 rounded-md"
                 onChange={(e) => setCode(e.target.value)}
               />
             </div>

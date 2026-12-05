@@ -20,7 +20,7 @@ type InviteEmailProps = {
 export function InviteEmail({
   inviteeName = "Colleague",
   inviterName = "Admin",
-  orgName = "PM-TU Demo",
+  orgName = "EdgeProjects Demo",
   inviteUrl = "https://pm-tu.local/invite",
   roleName = "Project Manager",
 }: InviteEmailProps) {
@@ -30,7 +30,7 @@ export function InviteEmail({
       <Preview>You are invited to {orgName}</Preview>
       <Body style={{ fontFamily: "Georgia, serif", background: "#f7f4ef" }}>
         <Container style={{ padding: "32px", maxWidth: "520px" }}>
-          <Heading style={{ color: "#1a3a2a" }}>PM-TU</Heading>
+          <Heading style={{ color: "#1a3a2a" }}>EdgeProjects</Heading>
           <Text>Hi {inviteeName},</Text>
           <Text>
             {inviterName} invited you to <strong>{orgName}</strong> as{" "}

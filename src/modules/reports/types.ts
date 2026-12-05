@@ -198,8 +198,45 @@ export type ProjectReportData = {
       units: number;
       maxUnits: number;
     }[];
+    /**
+     * People workload for the report period (estimate_hours vs weekly capacity).
+     * Distinct from MSP resource overallocation. Absent when empty / legacy runs.
+     */
+    peopleWorkload?: WorkloadPersonSnap[];
+    /**
+     * Tasks completed (done) or closed (cancelled) with completion date in the
+     * report period. Complements look-ahead. Absent when empty / legacy runs.
+     */
+    completedInPeriod?: CompletedInPeriodSnap[];
+    /**
+     * Compact Insights throughput finish band (P50/P85). Absent when history
+     * is insufficient or backlog is empty. Never raw status-event history.
+     */
+    finishBand?: FinishBandSnap | null;
     /** Active what-if overlay. Absent when none. Stored dates unchanged. */
     whatIf?: { name: string; count: number } | null;
+    /**
+     * Task deadlines (1.15): finishing after the deadline, due in the next
+     * three weeks, or met / missed in the period. Absent on older runs.
+     */
+    deadlines?: DeadlineSnap[];
+    /**
+     * Split tasks (1.19): pauses in the period, under way, or in the next
+     * three weeks, with why. Absent when none, and on older runs.
+     */
+    pauses?: PauseSnap[];
+    /**
+     * Hours by day (1.16) for the report period: planned hours from the
+     * usage grid's spread and approved timesheet hours, per work resource.
+     * Absent when no resource has hours in the period, and on older runs.
+     */
+    hours?: HoursInPeriodSnap | null;
+    /**
+     * Recurring tasks (1.18): each series with occurrences due in the
+     * period, overdue, or coming up in the next three weeks. Absent when
+     * there are none, and on older runs.
+     */
+    recurring?: RecurringSeriesSnap[];
   };
   cost: {
     lines: LedgerLine[];
@@ -228,7 +265,21 @@ export type ProjectReportData = {
       planned: number;
       committed: number;
       actual: number;
+      /** Cost-loaded schedule (1.7.0+). */
+      scheduled?: number;
     }[];
+    /**
+     * What the schedule's resources cost (1.7), per cost code id. Absent when
+     * the schedule carries no cost, and on older runs.
+     */
+    scheduleCost?: {
+      total: number;
+      byCostCodeId: Record<string, number>;
+      /** On cost codes that have no budget line. */
+      noBudgetLine: number;
+      /** On tasks and resources with no cost code. */
+      uncoded: number;
+    } | null;
     evm: {
       bac: number;
       pv: number;
@@ -313,6 +364,18 @@ export type ProjectReportData = {
       photoCount: number;
     }[];
     lastLogDate: string | null;
+    /** Timesheets in the period (labour & plant). Absent on older runs. */
+    labour?: {
+      labourHours: number;
+      overtimeHours: number;
+      plantHours: number;
+      cost: number;
+      unpriced: number;
+      entries: number;
+      approved: number;
+      peakHeadcount: number;
+      byTrade: { trade: string; hours: number; cost: number }[];
+    } | null;
     photos: {
       caption: string;
       takenAt: string;
@@ -347,6 +410,8 @@ export type ProjectReportData = {
     task: string | null;
     taskStatus: string | null;
     open: boolean;
+    /** "note": a checklist line in meeting notes (1.14). Older runs: meetings only. */
+    source?: "meeting" | "note";
   }[];
 };
 
@@ -382,6 +447,125 @@ export type TaskSnap = {
   critical?: boolean;
   /** Live task.at_risk; legacy runs lack it. */
   atRisk?: boolean;
+  /**
+   * Why an at-risk task is flagged (1.11): the latest status pulse when it
+   * agrees with the flag, else a late delivery. Older runs lack it.
+   */
+  risk?: {
+    /** "Blocked", "At risk" or "Late delivery". */
+    label: string;
+    note: string | null;
+    by: string | null;
+    /** YYYY-MM-DD. */
+    on: string | null;
+  } | null;
+};
+
+/** A task's deadline and how its finish sits against it (1.15). */
+export type DeadlineSnap = {
+  title: string;
+  wbs?: string | null;
+  /** YYYY-MM-DD. */
+  deadline: string;
+  source: "task" | "contract";
+  /** Planned finish, or the actual finish once done. */
+  finish: string | null;
+  state: "early" | "on" | "late" | "met" | "missed";
+  /** Working days between finish and deadline (never negative). */
+  days: number;
+  /** "Finishes 3 working days after its deadline". */
+  text: string;
+  critical?: boolean;
+};
+
+/** A recurring task's occurrences against the report period (1.18). */
+export type RecurringSeriesSnap = {
+  title: string;
+  wbs?: string | null;
+  /** "Every week on Mon, 6 times". */
+  pattern: string;
+  /** Occurrences in the series (cancelled ones included). */
+  total: number;
+  done: number;
+  /** Occurrences dated in the period (not cancelled), and how many are done. */
+  dueInPeriod: number;
+  doneInPeriod: number;
+  /** Open occurrences whose finish is before the status date. */
+  overdue: number;
+  /** Their titles, oldest first (at most five). */
+  overdueTitles: string[];
+  /** Open occurrences starting in the next three weeks. */
+  upcoming: number;
+  /** The next open occurrence on or after the status date. */
+  next: { title: string; date: string } | null;
+};
+
+/** One pause of a split task (1.19). */
+export type PauseSnap = {
+  title: string;
+  wbs?: string | null;
+  /** First and last working day of the pause (YYYY-MM-DD). */
+  from: string;
+  to: string;
+  /** Working days the task is paused. */
+  days: number;
+  reason: string | null;
+  /** Levelling paused it (else someone did, by hand or in Microsoft Project). */
+  byLevelling: boolean;
+  /** Past (before the report date), now (the report date is in it), coming. */
+  when: "past" | "now" | "coming";
+  /** The task's finish, after the pause. */
+  finish: string | null;
+  /** "Paused 12–14 Jan: Rain". */
+  text: string;
+  critical?: boolean;
+};
+
+/** Planned against actual hours for the report period (1.16). */
+export type HoursInPeriodSnap = {
+  from: string;
+  to: string;
+  /** Actual hours count only up to the day before this (the status date). */
+  statusDate: string;
+  rows: {
+    resourceName: string;
+    plannedHours: number;
+    /** Approved timesheet hours matched to this resource by name. */
+    actualHours: number;
+    plannedCost: number;
+    /** Days in the period where the resource is over-allocated. */
+    overDays: number;
+  }[];
+  plannedHours: number;
+  actualHours: number;
+  /** Approved hours booked to tasks under a name no resource has. */
+  unmatchedActualHours: number;
+  plannedCost: number;
+};
+
+/** Assignee load vs capacity for the report period (live workload SoT). */
+export type WorkloadPersonSnap = {
+  personName: string;
+  loadHours: number;
+  capacityHours: number | null;
+  pct: number | null;
+  band: "under" | "ok" | "over" | "empty" | "uncapped";
+  taskCount: number;
+};
+
+/** Task finished in the report period (done / cancelled). */
+export type CompletedInPeriodSnap = TaskSnap & {
+  /** Calendar date of completion/close (YYYY-MM-DD). */
+  completedOn: string;
+};
+
+/** Compact Monte Carlo finish forecast from Insights throughput. */
+export type FinishBandSnap = {
+  remaining: number;
+  p50Weeks: number;
+  p85Weeks: number;
+  p50Date: string;
+  p85Date: string;
 };
 
 export type GanttRowSnap = {

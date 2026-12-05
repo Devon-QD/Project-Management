@@ -1,0 +1,218 @@
+{
+  "format": "ganttproject",
+  "taskCount": 20,
+  "linkCount": 17,
+  "calendars": 1,
+  "resources": [
+    "George Brown",
+    "Jack House",
+    "John Black",
+    "John Silver",
+    "Michelangelo",
+    "Peter Green",
+    "Tom White",
+    "Unassigned"
+  ],
+  "tasks": [
+    {
+      "name": "Architectural design",
+      "wbs": "0",
+      "outline": 1,
+      "start": "2026-11-30",
+      "finish": "2027-01-01",
+      "summary": true,
+      "percent": 85,
+      "preds": [
+        "GanttProject 3.4 FS"
+      ]
+    },
+    {
+      "name": "Create draft of architecture",
+      "wbs": "1",
+      "outline": 2,
+      "start": "2026-11-30",
+      "finish": "2026-12-11",
+      "percent": 100
+    },
+    {
+      "name": "Prepare construction documents",
+      "wbs": "2",
+      "outline": 2,
+      "start": "2026-12-14",
+      "finish": "2027-01-01",
+      "percent": 75,
+      "preds": [
+        "Create draft of architecture FS"
+      ]
+    },
+    {
+      "name": "Agreement on architectural plan",
+      "wbs": "3",
+      "outline": 2,
+      "start": "2027-01-04",
+      "finish": "2027-01-04",
+      "milestone": true,
+      "preds": [
+        "Prepare construction documents FS"
+      ]
+    },
+    {
+      "name": "Interior design",
+      "wbs": "0",
+      "outline": 1,
+      "start": "2026-12-14",
+      "finish": "2026-12-25",
+      "summary": true,
+      "percent": 33
+    },
+    {
+      "name": "Pre-design",
+      "wbs": "1",
+      "outline": 2,
+      "start": "2026-12-14",
+      "finish": "2026-12-18",
+      "percent": 100,
+      "preds": [
+        "Create draft of architecture FS"
+      ]
+    },
+    {
+      "name": "Furniture selection",
+      "wbs": "2",
+      "outline": 2,
+      "start": "2026-12-21",
+      "finish": "2026-12-25",
+      "preds": [
+        "Pre-design FS"
+      ]
+    },
+    {
+      "name": "Equipment planning",
+      "wbs": "3",
+      "outline": 2,
+      "start": "2026-12-21",
+      "finish": "2026-12-25",
+      "preds": [
+        "Pre-design FS"
+      ]
+    },
+    {
+      "name": "Construction phase",
+      "wbs": "0",
+      "outline": 1,
+      "start": "2027-01-04",
+      "finish": "2027-04-16",
+      "summary": true
+    },
+    {
+      "name": "Foundation building",
+      "wbs": "1",
+      "outline": 2,
+      "start": "2027-01-04",
+      "finish": "2027-01-22",
+      "preds": [
+        "Agreement on architectural plan FS"
+      ]
+    },
+    {
+      "name": "Ground Floor building",
+      "wbs": "2",
+      "outline": 2,
+      "start": "2027-01-25",
+      "finish": "2027-02-19",
+      "preds": [
+        "Foundation building FS"
+      ]
+    },
+    {
+      "name": "First Floor building",
+      "wbs": "3",
+      "outline": 2,
+      "start": "2027-02-22",
+      "finish": "2027-03-19",
+      "preds": [
+        "Ground Floor building FS"
+      ]
+    },
+    {
+      "name": "Roof",
+      "wbs": "4",
+      "outline": 2,
+      "start": "2027-03-22",
+      "finish": "2027-04-02",
+      "preds": [
+        "First Floor building FS"
+      ]
+    },
+    {
+      "name": "Connect to communications",
+      "wbs": "5",
+      "outline": 2,
+      "start": "2027-04-05",
+      "finish": "2027-04-16",
+      "preds": [
+        "Construction completed FS"
+      ]
+    },
+    {
+      "name": "Construction completed",
+      "wbs": "6",
+      "outline": 2,
+      "start": "2027-04-05",
+      "finish": "2027-04-05",
+      "milestone": true,
+      "preds": [
+        "Roof FS"
+      ]
+    },
+    {
+      "name": "Decoration phase",
+      "wbs": "0",
+      "outline": 1,
+      "start": "2027-04-05",
+      "finish": "2027-04-16",
+      "summary": true
+    },
+    {
+      "name": "Walls",
+      "wbs": "1",
+      "outline": 2,
+      "start": "2027-04-05",
+      "finish": "2027-04-09",
+      "preds": [
+        "Interior design FS",
+        "Construction completed FS"
+      ]
+    },
+    {
+      "name": "Furniture",
+      "wbs": "2",
+      "outline": 2,
+      "start": "2027-04-12",
+      "finish": "2027-04-14",
+      "preds": [
+        "Walls FS"
+      ]
+    },
+    {
+      "name": "Bring your family here",
+      "wbs": "3",
+      "outline": 2,
+      "start": "2027-04-19",
+      "finish": "2027-04-19",
+      "milestone": true,
+      "preds": [
+        "Construction phase FS",
+        "Furniture FS"
+      ]
+    },
+    {
+      "name": "GanttProject 3.4",
+      "wbs": "0",
+      "outline": 1,
+      "start": "2026-11-30",
+      "finish": "2026-11-30",
+      "milestone": true
+    }
+  ]
+}

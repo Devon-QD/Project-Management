@@ -1,0 +1,42 @@
+# Never send Mac build artifacts into the Linux image.
+.next
+.next-dev
+node_modules
+.env
+.env.*
+!.env.example
+
+# Secrets / local data
+certs
+*.pem
+.data
+.data-dev
+backups
+
+# Agent worktrees and settings: the main checkout holds full copies of the
+# project (with node_modules) under .claude/worktrees, gigabytes that next
+# build would otherwise copy in and type-check.
+.claude
+
+# VCS / OS / IDE
+.git
+.gitignore
+.DS_Store
+**/.DS_Store
+.vscode
+.idea
+*.md
+!docker/README.md
+
+# Test / CI output (not needed to compile the app)
+e2e
+playwright-report
+test-results
+blob-report
+coverage
+.lighthouseci
+.vercel
+*.tsbuildinfo
+next-env.d.ts
+npm-debug.log*
+vendor/mpxj-convert/target

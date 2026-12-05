@@ -19,7 +19,7 @@ export default function NotFound() {
         className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(242,107,29,0.16),_transparent_55%)]"
       />
       <div className="relative z-10 max-w-md">
-        <div className="bg-secondary text-primary mx-auto mb-6 flex size-14 items-center justify-center rounded-2xl">
+        <div className="bg-secondary text-primary mx-auto mb-6 flex size-14 items-center justify-center rounded-lg">
           <HardHat className="size-7" aria-hidden />
         </div>
         <p className="font-heading text-secondary dark:text-foreground text-6xl font-bold">

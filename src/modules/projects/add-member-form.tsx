@@ -135,7 +135,7 @@ function AddMemberDialog({
       }}
     >
       <DialogContent
-        className="gap-4 rounded-none p-4 sm:max-w-md"
+        className="gap-4 rounded-md p-4 sm:max-w-md"
         showCloseButton
         data-testid="add-member-dialog"
       >
@@ -168,7 +168,7 @@ function AddMemberDialog({
                 value={userId}
                 onChange={(e) => setUserId(e.target.value)}
                 disabled={pending}
-                className="rounded-none"
+                className="rounded-md"
               >
                 {users.map((u) => (
                   <option key={u.id} value={u.id}>
@@ -185,7 +185,7 @@ function AddMemberDialog({
                 value={role}
                 onChange={(e) => setRole(e.target.value as ProjectTeamRole)}
                 disabled={pending}
-                className="rounded-none"
+                className="rounded-md"
               >
                 {PROJECT_TEAM_ROLES.map((r) => (
                   <option key={r} value={r}>
@@ -196,7 +196,7 @@ function AddMemberDialog({
             </div>
           </form>
         )}
-        <DialogFooter className="rounded-none">
+        <DialogFooter className="rounded-md">
           <Button
             type="button"
             variant="outline"

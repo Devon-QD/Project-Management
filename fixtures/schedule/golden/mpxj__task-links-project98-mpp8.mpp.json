@@ -1,0 +1,145 @@
+{
+  "format": "mpp",
+  "taskCount": 16,
+  "linkCount": 8,
+  "calendars": 1,
+  "resources": [],
+  "tasks": [
+    {
+      "name": "Task 1",
+      "wbs": "1",
+      "outline": 1,
+      "start": "2014-10-17",
+      "finish": "2014-10-17"
+    },
+    {
+      "name": "Task 2",
+      "wbs": "2",
+      "outline": 1,
+      "start": "2014-10-20",
+      "finish": "2014-10-20",
+      "preds": [
+        "Task 1 FS"
+      ]
+    },
+    {
+      "name": "Task 1",
+      "wbs": "3",
+      "outline": 1,
+      "start": "2014-10-17",
+      "finish": "2014-10-17"
+    },
+    {
+      "name": "Task 2",
+      "wbs": "4",
+      "outline": 1,
+      "start": "2014-10-21",
+      "finish": "2014-10-21",
+      "preds": [
+        "Task 1 FS+1"
+      ]
+    },
+    {
+      "name": "Task 1",
+      "wbs": "5",
+      "outline": 1,
+      "start": "2014-10-17",
+      "finish": "2014-10-17"
+    },
+    {
+      "name": "Task 2",
+      "wbs": "6",
+      "outline": 1,
+      "start": "2014-10-22",
+      "finish": "2014-10-22",
+      "preds": [
+        "Task 1 FS+2"
+      ]
+    },
+    {
+      "name": "Task 1",
+      "wbs": "7",
+      "outline": 1,
+      "start": "2014-10-17",
+      "finish": "2014-10-17"
+    },
+    {
+      "name": "Task 2",
+      "wbs": "8",
+      "outline": 1,
+      "start": "2014-10-27",
+      "finish": "2014-10-27",
+      "preds": [
+        "Task 1 FS+5"
+      ]
+    },
+    {
+      "name": "Task 1",
+      "wbs": "9",
+      "outline": 1,
+      "start": "2014-10-17",
+      "finish": "2014-10-17"
+    },
+    {
+      "name": "Task 2",
+      "wbs": "10",
+      "outline": 1,
+      "start": "2014-11-03",
+      "finish": "2014-11-03",
+      "preds": [
+        "Task 1 FS+10"
+      ]
+    },
+    {
+      "name": "Task 1",
+      "wbs": "11",
+      "outline": 1,
+      "start": "2014-10-17",
+      "finish": "2014-10-17"
+    },
+    {
+      "name": "Task 2",
+      "wbs": "12",
+      "outline": 1,
+      "start": "2014-10-20",
+      "finish": "2014-10-20",
+      "preds": [
+        "Task 1 SF+2"
+      ]
+    },
+    {
+      "name": "Task 1",
+      "wbs": "13",
+      "outline": 1,
+      "start": "2014-10-17",
+      "finish": "2014-10-17"
+    },
+    {
+      "name": "Task 2",
+      "wbs": "14",
+      "outline": 1,
+      "start": "2014-10-21",
+      "finish": "2014-10-21",
+      "preds": [
+        "Task 1 SS+2"
+      ]
+    },
+    {
+      "name": "Task 1",
+      "wbs": "15",
+      "outline": 1,
+      "start": "2014-10-17",
+      "finish": "2014-10-17"
+    },
+    {
+      "name": "Task 2",
+      "wbs": "16",
+      "outline": 1,
+      "start": "2014-10-21",
+      "finish": "2014-10-21",
+      "preds": [
+        "Task 1 FF+2"
+      ]
+    }
+  ]
+}

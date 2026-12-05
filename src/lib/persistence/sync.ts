@@ -1,5 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
+import {
+  AUDIT_CHAIN_DDL,
+  appendAuditRows,
+} from "@/lib/audit/chain";
 import { getDb, type Db, type Exclusive, type Queryable } from "@/lib/persistence/db";
 import { hardwareLimits } from "@/lib/persistence/hardware";
 import { applyOrgRls } from "@/lib/persistence/rls";
@@ -13,9 +17,11 @@ import {
 } from "@/lib/persistence/schema";
 import { LIVE_EVENTS_DDL } from "@/lib/live/ddl";
 import { publishLiveFromOps } from "@/lib/live/publish";
+import { publishTalk, takeQueuedTalk } from "@/lib/live/talk";
 import { topicFromCollection } from "@/lib/live/types";
 import {
   attachPromotedChildren,
+  isTouchKick,
   lockDemoSeedMode,
   persistGlobal,
   rehydrateContainersFromSnapshot,
@@ -81,6 +87,10 @@ END $$;
 DROP TRIGGER IF EXISTS audit_log_no_update ON audit_log;
 CREATE TRIGGER audit_log_no_update BEFORE UPDATE OR DELETE ON audit_log
   FOR EACH ROW EXECUTE FUNCTION audit_log_append_only();
+${AUDIT_CHAIN_DDL}CREATE TABLE IF NOT EXISTS collection_generations (
+  key text PRIMARY KEY,
+  gen bigint NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS persisted_collections (
   key text PRIMARY KEY,
   initialized_at timestamptz NOT NULL DEFAULT now()
@@ -298,6 +308,63 @@ const DATA_FIXUPS: { name: string; sql: string }[] = [
         AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = d.depends_on_task_id)`,
   },
   {
+    name: "task_status_events orphan task_id dropped",
+    sql: `DELETE FROM task_status_events e
+      WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = e.task_id)`,
+  },
+  {
+    name: "task_date_changes orphan task_id dropped",
+    sql: `DELETE FROM task_date_changes e
+      WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = e.task_id)`,
+  },
+  {
+    name: "task_status_updates orphan task_id dropped",
+    sql: `DELETE FROM task_status_updates e
+      WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = e.task_id)`,
+  },
+  {
+    name: "input_requests orphan task_id dropped",
+    sql: `DELETE FROM input_requests e
+      WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = e.task_id)`,
+  },
+  {
+    name: "project_handover_notes.task_id unknown -> null",
+    sql: `UPDATE project_handover_notes n
+      SET task_id = NULL
+      WHERE n.task_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = n.task_id)`,
+  },
+  {
+    name: "project_handover_notes orphan project_id dropped",
+    sql: `DELETE FROM project_handover_notes n
+      WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = n.project_id)`,
+  },
+  {
+    name: "project_handover_reads orphan project_id dropped",
+    sql: `DELETE FROM project_handover_reads r
+      WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = r.project_id)`,
+  },
+  {
+    name: "meeting_note_task_links orphan task_id dropped",
+    sql: `DELETE FROM meeting_note_task_links e
+      WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = e.task_id)`,
+  },
+  {
+    name: "task_comments orphan task_id dropped",
+    sql: `DELETE FROM task_comments c
+      WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = c.task_id)`,
+  },
+  {
+    name: "task_checklist_items orphan task_id dropped",
+    sql: `DELETE FROM task_checklist_items c
+      WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = c.task_id)`,
+  },
+  {
+    name: "task_dependencies orphan task_id dropped",
+    sql: `DELETE FROM task_dependencies d
+      WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = d.task_id)`,
+  },
+  {
     name: "org_id project_members from projects",
     sql: `UPDATE project_members t SET org_id = p.org_id FROM projects p WHERE t.project_id = p.id AND t.org_id IS NULL AND p.org_id IS NOT NULL`,
   },
@@ -316,6 +383,14 @@ const DATA_FIXUPS: { name: string; sql: string }[] = [
   {
     name: "org_id schedule_assignments from projects",
     sql: `UPDATE schedule_assignments t SET org_id = p.org_id FROM projects p WHERE t.project_id = p.id AND t.org_id IS NULL AND p.org_id IS NOT NULL`,
+  },
+  {
+    name: "org_id schedule_assignment_days from projects",
+    sql: `UPDATE schedule_assignment_days t SET org_id = p.org_id FROM projects p WHERE t.project_id = p.id AND t.org_id IS NULL AND p.org_id IS NOT NULL`,
+  },
+  {
+    name: "org_id task_segments from projects",
+    sql: `UPDATE task_segments t SET org_id = p.org_id FROM projects p WHERE t.project_id = p.id AND t.org_id IS NULL AND p.org_id IS NOT NULL`,
   },
   {
     name: "org_id master_schedule_members from projects",
@@ -394,6 +469,8 @@ async function migrate(db: Db) {
 
 async function migrateExclusive(cx: Exclusive) {
   await cx.exec(AUDIT_DDL);
+  // Boot DDL / backfills may rewrite rows: every worker reloads once.
+  await cx.exec(`UPDATE collection_generations SET gen = gen + 1`);
   await cx.exec(LIVE_EVENTS_DDL);
   await cx.exec(
     "ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS session_id text"
@@ -577,6 +654,143 @@ async function mapPool<T, R>(
   return out;
 }
 
+// ------------------------------------------------- collection generations
+//
+// Every committed write bumps a per-collection counter in the same
+// transaction. Before a request reloads SQL SoT from Postgres it reads the
+// counters (one tiny query) and reloads only collections that another worker
+// changed — instead of SELECT * on every SoT table for every save.
+
+function specsForKeys(keys: Set<string>) {
+  return ENTITY_SPECS.filter((spec) => specInKeys(spec, keys));
+}
+
+function specCollectionKeys(spec: EntitySpec): string[] {
+  return [
+    spec.key,
+    ...(spec.children ?? [])
+      .map((c) => c.collectionKey)
+      .filter((k): k is string => Boolean(k)),
+  ];
+}
+
+async function readGenerations(db: Queryable, specKeys: string[]) {
+  const out = new Map<string, number>();
+  if (!specKeys.length) return out;
+  const res = await db.query<{ key: string; gen: string | number }>(
+    "SELECT key, gen FROM collection_generations WHERE key = ANY($1)",
+    [specKeys]
+  );
+  for (const r of res.rows) out.set(r.key, Number(r.gen));
+  return out;
+}
+
+async function bumpGenerations(tx: Queryable, specKeys: string[]) {
+  const out = new Map<string, number>();
+  for (const key of [...new Set(specKeys)].sort()) {
+    const res = await tx.query<{ gen: string | number }>(
+      `INSERT INTO collection_generations (key, gen) VALUES ($1, 1)
+       ON CONFLICT (key) DO UPDATE SET gen = collection_generations.gen + 1
+       RETURNING gen`,
+      [key]
+    );
+    out.set(key, Number(res.rows[0]?.gen ?? 0));
+  }
+  return out;
+}
+
+/**
+ * After our own commit: if nobody else wrote since our load (gen moved by
+ * exactly one), RAM still equals Postgres. Otherwise forget the gen so the
+ * next request reloads that collection.
+ */
+function noteOwnWrite(bumped: Map<string, number>) {
+  const st = syncState();
+  for (const [key, gen] of bumped) {
+    if (st.loadedGen.get(key) === gen - 1) st.loadedGen.set(key, gen);
+    else st.loadedGen.delete(key);
+  }
+}
+
+function specHydrated(spec: EntitySpec) {
+  const g = persistGlobal();
+  return specCollectionKeys(spec).every((k) => !g.sotEvicted.has(k));
+}
+
+/**
+ * Reload only the requested collections whose generation changed (or that
+ * this worker evicted). Returns the number of specs reloaded.
+ */
+async function reloadChanged(db: Db, keys: Set<string>): Promise<number> {
+  const st = syncState();
+  const specs = specsForKeys(keys);
+  const gens = await readGenerations(
+    db,
+    specs.map((s) => s.key)
+  );
+  const g = persistGlobal();
+  const stale = specs.filter(
+    (spec) =>
+      // Never replace a collection holding unsaved edits with the SQL copy.
+      // A concurrent request's reload used to wipe a just-created import
+      // project + tasks before its flush; only the calendar / baseline / batch
+      // rows were then written and quarantined as FK orphans.
+      specHydrated(spec) &&
+      specCollectionKeys(spec).some((k) => g.touched.has(k))
+        ? false
+        : !specHydrated(spec) ||
+          !st.loadedGen.has(spec.key) ||
+          st.loadedGen.get(spec.key) !== (gens.get(spec.key) ?? 0)
+  );
+  if (!stale.length) return 0;
+  const reloadKeys = new Set(stale.flatMap((spec) => specCollectionKeys(spec)));
+  const snapshot = await loadSnapshot(db, reloadKeys);
+  applyLoadedSnapshot(snapshot, reloadKeys);
+  for (const spec of stale) st.loadedGen.set(spec.key, gens.get(spec.key) ?? 0);
+  return stale.length;
+}
+
+let staleCheck: Promise<number> | null = null;
+let staleCheckedAt = 0;
+const STALE_CHECK_MIN_MS = 300;
+
+/**
+ * Bring every collection this worker holds in RAM up to date with other
+ * workers' commits: one small query on collection_generations, then reload
+ * only what changed. Non-SoT collections (contracts, directory, settings…)
+ * were previously loaded once at boot and never refreshed on other workers.
+ */
+export async function refreshStaleCollections(): Promise<number> {
+  const st = syncState();
+  const db = st.db;
+  if (!db || db.kind !== "pg") return 0;
+  if (staleCheck) return staleCheck;
+  if (Date.now() - staleCheckedAt < STALE_CHECK_MIN_MS) return 0;
+  staleCheck = (async () => {
+    const g = persistGlobal();
+    const held = new Set<string>();
+    for (const spec of ENTITY_SPECS) {
+      if (!specHydrated(spec)) continue;
+      // Unflushed local edits must not be replaced by the DB copy.
+      if (specCollectionKeys(spec).some((k) => g.touched.has(k))) continue;
+      // A missing loadedGen (concurrent write raced ours) means "stale":
+      // reloadChanged reloads it and records the current generation.
+      for (const k of specCollectionKeys(spec)) held.add(k);
+    }
+    if (!held.size) return 0;
+    return reloadChanged(db, held);
+  })();
+  try {
+    return await staleCheck;
+  } catch (err) {
+    console.warn("[persistence] stale check failed:", (err as Error).message);
+    return 0;
+  } finally {
+    staleCheck = null;
+    staleCheckedAt = Date.now();
+  }
+}
+
 async function loadSnapshot(db: Db, only?: Set<string>) {
   const snapshot = new Map<string, Row[]>();
   const specs = ENTITY_SPECS.filter((spec) => !only || specInKeys(spec, only));
@@ -685,7 +899,6 @@ type SyncState = {
   db: Db | null;
   /** Last DB-confirmed version of each record per collection key. */
   synced: Map<string, Map<string, Synced>>;
-  lastHash: string | null;
   running: Promise<void> | null;
   again: boolean;
   inFlight: number;
@@ -702,6 +915,11 @@ type SyncState = {
   publishLive: boolean;
   /** kick() without touch() — persist the whole RAM diff once, not on idle ticks. */
   diffAll: boolean;
+  /**
+   * collection_generations value (per entity spec key) this worker's RAM
+   * matches. A reload is skipped when Postgres still has the same value.
+   */
+  loadedGen: Map<string, number>;
 };
 
 const SYNC_KEY = Symbol.for("pm-tu.persistence.sync");
@@ -712,7 +930,6 @@ function syncState(): SyncState {
     g[SYNC_KEY] = {
       db: null,
       synced: new Map(),
-      lastHash: null,
       running: null,
       again: false,
       inFlight: 0,
@@ -725,8 +942,10 @@ function syncState(): SyncState {
       lastActiveAt: 0,
       publishLive: false,
       diffAll: false,
+      loadedGen: new Map(),
     };
   }
+  if (!g[SYNC_KEY]!.loadedGen) g[SYNC_KEY]!.loadedGen = new Map();
   return g[SYNC_KEY]!;
 }
 
@@ -793,6 +1012,96 @@ function entriesOf(
     out.push([key, row, i]);
   });
   return out;
+}
+
+function containerIds(key: string): Set<string> {
+  const spec = SPEC_BY_KEY.get(key);
+  const c = persistGlobal().containers.get(key);
+  if (!spec || !c) return new Set();
+  return new Set(entriesOf(c, spec).map(([id]) => id));
+}
+
+/** Remove a row from a persisted container (array/map). No-op if missing. */
+function dropContainerRow(key: string, id: string): boolean {
+  const spec = SPEC_BY_KEY.get(key);
+  const c = persistGlobal().containers.get(key);
+  if (!spec || !c) return false;
+  if (c.kind === "array") {
+    const idx = c.value.findIndex((r) => String(r?.[spec.pk]) === id);
+    if (idx < 0) return false;
+    c.value.splice(idx, 1);
+    return true;
+  }
+  if (c.kind === "map") {
+    if (!c.value.has(id)) return false;
+    c.value.delete(id);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Drop RAM child rows whose task_id is not in the live tasks container.
+ * Returns how many rows were removed. When tasks are SQL-evicted, returns -1
+ * (caller must not flush task children — parents are not in RAM to validate).
+ */
+export function pruneOrphanTaskChildren(): number {
+  const g = persistGlobal();
+  if (g.sotEvicted.has("tasks") || !shouldDiffCollection("tasks")) return -1;
+  const taskIds = containerIds("tasks");
+  let dropped = 0;
+  for (const key of TASK_CHILD_KEYS) {
+    const spec = SPEC_BY_KEY.get(key);
+    const c = g.containers.get(key);
+    if (!spec || !c || c.kind !== "array") continue;
+    const before = c.value.length;
+    // Keep rows with no task_id (should not happen) out of this sweep.
+    const kept = c.value.filter((row) => {
+      const tid = row.task_id;
+      if (tid === undefined || tid === null || tid === "") return true;
+      return taskIds.has(String(tid));
+    });
+    if (kept.length === before) continue;
+    c.value.splice(0, c.value.length, ...kept);
+    const removed = before - kept.length;
+    dropped += removed;
+    // Drop synced entries for removed ids so we do not emit SQL deletes for
+    // rows that never landed (or were already cascade-removed with the task).
+    const synced = syncState().synced.get(key);
+    if (synced) {
+      const keepIds = new Set(kept.map((r) => String(r[spec.pk])));
+      for (const id of [...synced.keys()]) {
+        if (!keepIds.has(id)) synced.delete(id);
+      }
+    }
+    for (const failKey of [...syncState().failures.keys()]) {
+      if (failKey.startsWith(`${key}:`)) syncState().failures.delete(failKey);
+    }
+  }
+  if (dropped > 0) {
+    console.warn(
+      `[persistence] pruned ${dropped} orphan task-child row(s) (missing parent task in RAM)`
+    );
+  }
+  return dropped;
+}
+
+/**
+ * FK poison pill: drop the upsert from RAM and clear failure tracking so the
+ * 750ms flush timer does not retry forever.
+ */
+function quarantineFkPoison(op: Op, msg: string): boolean {
+  if (op.kind !== "upsert") return false;
+  if (!FK_POISON_RE.test(msg)) return false;
+  dropContainerRow(op.spec.key, op.id);
+  const st = syncState();
+  const map = st.synced.get(op.spec.key);
+  map?.delete(op.id);
+  st.failures.delete(`${op.spec.key}:${op.id}`);
+  console.warn(
+    `[persistence] quarantined FK poison ${op.spec.key}:${op.id} — ${msg}`
+  );
+  return true;
 }
 
 function changedFields(before: Row, after: Row) {
@@ -1117,106 +1426,6 @@ function buildAuditRows(
   return rows;
 }
 
-/** Key-sorted JSON so hashes survive jsonb's key reordering. */
-export function canonicalJson(v: unknown): string {
-  if (v === null || v === undefined) return "null";
-  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(",")}]`;
-  if (typeof v === "object") {
-    const o = v as Row;
-    return `{${Object.keys(o)
-      .filter((k) => o[k] !== undefined)
-      .sort()
-      .map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`)
-      .join(",")}}`;
-  }
-  return JSON.stringify(v);
-}
-
-export function hashAudit(
-  prev: string | null,
-  row: Pick<
-    AuditInsert,
-    | "id"
-    | "occurred_at"
-    | "actor_id"
-    | "action"
-    | "entity_type"
-    | "entity_id"
-    | "before_data"
-    | "after_data"
-  >
-) {
-  const {
-    id,
-    occurred_at,
-    actor_id,
-    action,
-    entity_type,
-    entity_id,
-    before_data,
-    after_data,
-  } = row;
-  return createHash("sha256")
-    .update(
-      `${prev ?? ""}${canonicalJson({ id, occurred_at, actor_id, action, entity_type, entity_id, before_data, after_data })}`
-    )
-    .digest("hex");
-}
-
-const AUDIT_COLS = [
-  "id",
-  "occurred_at",
-  "org_id",
-  "actor_id",
-  "actor_name",
-  "actor_email",
-  "actor_role",
-  "source",
-  "module",
-  "action",
-  "event_key",
-  "entity_type",
-  "entity_id",
-  "entity_label",
-  "project_id",
-  "before_data",
-  "after_data",
-  "changed_fields",
-  "ip",
-  "user_agent",
-  "session_id",
-  "request_id",
-  "metadata",
-  "prev_hash",
-  "hash",
-] as const;
-
-async function insertAudit(
-  tx: Queryable,
-  rows: AuditInsert[],
-  startHash: string | null
-) {
-  let prev = startHash;
-  for (const row of rows) {
-    const hash = hashAudit(prev, row);
-    const full: Record<string, unknown> = { ...row, prev_hash: prev, hash };
-    const vals = AUDIT_COLS.map((c) => {
-      const v = full[c];
-      if (c === "before_data" || c === "after_data")
-        return v == null ? null : JSON.stringify(v);
-      if (c === "changed_fields" || c === "metadata")
-        return JSON.stringify(v ?? (c === "metadata" ? {} : []));
-      return v ?? null;
-    });
-    await tx.query(
-      `INSERT INTO audit_log (${AUDIT_COLS.join(", ")}) VALUES (${AUDIT_COLS.map((_, i) => `$${i + 1}`).join(", ")})`,
-      vals
-    );
-    prev = hash;
-  }
-  return prev;
-}
-
 // ---------------------------------------------------------------- sync loop
 
 function computeOps() {
@@ -1228,6 +1437,8 @@ function computeOps() {
   const limitToTouched = touched.size > 0 && !st.diffAll;
   const idleSkip =
     !limitToTouched && !st.diffAll && g.initialized.size > 0;
+  const tasksEvicted =
+    g.sotEvicted.has("tasks") || !shouldDiffCollection("tasks");
   const order = ENTITY_SPECS.map((s) => s.key);
   const containers = Array.from(g.containers.values()).sort(
     (a, b) => order.indexOf(a.key) - order.indexOf(b.key)
@@ -1237,6 +1448,12 @@ function computeOps() {
     const spec = SPEC_BY_KEY.get(c.key);
     if (!spec) continue;
     if (!shouldDiffCollection(c.key)) continue;
+    // Never flush task children while parent tasks SoT is evicted — upserts
+    // would FK-fail and poison the retry loop.
+    if (tasksEvicted && TASK_CHILD_KEYS.has(c.key)) {
+      g.touched.delete(c.key);
+      continue;
+    }
     if (limitToTouched && !touched.has(c.key) && g.initialized.has(c.key)) {
       continue;
     }
@@ -1318,13 +1535,80 @@ function clearFlushedTouched(keys: Iterable<string>) {
   for (const key of keys) g.touched.delete(key);
 }
 
+let fkRankCache: Map<string, number> | null = null;
+
+/**
+ * Spec key → depth in the FK graph (parents 0, children deeper). Self
+ * references (tasks.parent_id) are ignored; cycles fall back to spec order.
+ */
+function fkRanks(): Map<string, number> {
+  if (fkRankCache) return fkRankCache;
+  const byTable = new Map(ENTITY_SPECS.map((sp) => [sp.table, sp]));
+  const rank = new Map<string, number>();
+  const visiting = new Set<string>();
+  const depth = (spec: EntitySpec): number => {
+    const known = rank.get(spec.key);
+    if (known != null) return known;
+    if (visiting.has(spec.key)) return 0;
+    visiting.add(spec.key);
+    let d = 0;
+    for (const fk of spec.fks ?? []) {
+      const parent = byTable.get(fk.ref);
+      if (parent && parent.key !== spec.key) d = Math.max(d, depth(parent) + 1);
+    }
+    visiting.delete(spec.key);
+    rank.set(spec.key, d);
+    return d;
+  };
+  for (const spec of ENTITY_SPECS) depth(spec);
+  fkRankCache = rank;
+  return rank;
+}
+
+/** Parents before children for writes; children before parents for deletes. */
+export function orderOpsForForeignKeys(ops: Op[]): Op[] {
+  const rank = fkRanks();
+  const r = (op: Op) => rank.get(op.spec.key) ?? 0;
+  const writes = ops.filter((o) => o.kind !== "delete");
+  const deletes = ops.filter((o) => o.kind === "delete");
+  // Array.prototype.sort is stable: same-table order (tasks parent→child) holds.
+  writes.sort((a, b) => r(a) - r(b));
+  deletes.sort((a, b) => r(b) - r(a));
+  return [...writes, ...deletes];
+}
+
 async function runSync(actor: RequestActor | null) {
   const st = syncState();
   const db = st.db;
   if (!db) return;
+  // Conversation pushes queued so far have their rows in RAM now, so this
+  // diff writes them; send them the moment those rows are committed (1.20.0).
+  const talk = takeQueuedTalk();
+  let talkSent = !talk.length;
+  const sendTalk = async () => {
+    if (talkSent) return;
+    talkSent = true;
+    await publishTalk(talk);
+  };
+  try {
+    await runSyncInner(actor, st, db, sendTalk);
+  } finally {
+    await sendTalk();
+  }
+}
+
+async function runSyncInner(
+  actor: RequestActor | null,
+  st: ReturnType<typeof syncState>,
+  db: Db,
+  sendTalk: () => Promise<void>
+) {
   const g = persistGlobal();
   const touchedSnapshot = [...g.touched];
-  const { ops, seeded } = computeOps();
+  // Drop RAM orphans before diffing so FK poison never enters the batch.
+  pruneOrphanTaskChildren();
+  const { ops: rawOps, seeded } = computeOps();
+  const ops = orderOpsForForeignKeys(rawOps);
   const annotations = g.pendingAudit.splice(0, g.pendingAudit.length);
   if (!ops.length && !annotations.length && !seeded.length) {
     clearFlushedTouched(touchedSnapshot);
@@ -1336,12 +1620,15 @@ async function runSync(actor: RequestActor | null) {
   }
   const audit = buildAuditRows(ops, annotations, actor, seeded);
   try {
-    const lastHash = await db.transaction(async (tx) => {
+    let bumped = new Map<string, number>();
+    await db.transaction(async (tx) => {
       for (const op of ops) await applyOp(tx, op);
+      bumped = await bumpGenerations(tx, ops.map((o) => o.spec.key));
       await markInitialized(tx, seeded);
-      return insertAudit(tx, audit, st.lastHash);
+      // Last: holds the audit chain lock until COMMIT.
+      await appendAuditRows(tx, audit);
     }, { orgId: actor?.org_id });
-    st.lastHash = lastHash;
+    noteOwnWrite(bumped);
     for (const op of ops) {
       markSynced(op);
       st.failures.delete(`${op.spec.key}:${op.id}`);
@@ -1352,6 +1639,8 @@ async function runSync(actor: RequestActor | null) {
       st.diffAll = false;
     }
     st.lastOkAt = Date.now();
+    // Before live_events: that path takes a cluster lock and may coalesce.
+    await sendTalk();
     if (liveOpsShouldNotify(ops, st.publishLive)) {
       await publishLiveFromOps(ops, actor?.actor_id ?? null).catch((pubErr) =>
         console.warn("[live] publish failed:", (pubErr as Error).message)
@@ -1363,26 +1652,66 @@ async function runSync(actor: RequestActor | null) {
       "[persistence] batch write failed, retrying row by row:",
       (err as Error).message
     );
-    const okIds = new Set<string>();
-    for (const op of ops) {
-      try {
-        await db.transaction(async (tx) => applyOp(tx, op), {
-          orgId: actor?.org_id,
-        });
-        markSynced(op);
-        okIds.add(op.id);
-        st.failures.delete(`${op.spec.key}:${op.id}`);
-      } catch (rowErr) {
-        const k = `${op.spec.key}:${op.id}`;
-        const msg = (rowErr as Error).message;
-        if (st.failures.get(k) !== msg) {
-          console.error(`[persistence] ${op.kind} ${k} failed:`, msg);
-          st.failures.set(k, msg);
+    const resolvedIds = new Set<string>();
+    const writtenIds = new Set<string>();
+    let quarantined = 0;
+    // Multi-pass: a row whose parent (calendar, project, task…) is later in
+    // the batch fails its FK on the first pass. Retry FK failures while each
+    // pass still makes progress; only rows that can never land are
+    // quarantined. (Single-pass quarantine silently dropped every imported
+    // task that referenced a working calendar.)
+    let pending = ops;
+    for (let pass = 0; pending.length; pass++) {
+      const fkRetry: { op: Op; msg: string }[] = [];
+      for (const op of pending) {
+        try {
+          let bumped = new Map<string, number>();
+          await db.transaction(
+            async (tx) => {
+              await applyOp(tx, op);
+              bumped = await bumpGenerations(tx, [op.spec.key]);
+            },
+            { orgId: actor?.org_id }
+          );
+          noteOwnWrite(bumped);
+          markSynced(op);
+          resolvedIds.add(op.id);
+          writtenIds.add(op.id);
+          st.failures.delete(`${op.spec.key}:${op.id}`);
+        } catch (rowErr) {
+          const k = `${op.spec.key}:${op.id}`;
+          const msg = (rowErr as Error).message;
+          if (op.kind === "upsert" && FK_POISON_RE.test(msg)) {
+            fkRetry.push({ op, msg });
+            continue;
+          }
+          if (st.failures.get(k) !== msg) {
+            console.error(`[persistence] ${op.kind} ${k} failed:`, msg);
+            st.failures.set(k, msg);
+          }
         }
       }
+      const progressed = fkRetry.length < pending.length;
+      if (!fkRetry.length) break;
+      if (progressed && pass < 20) {
+        pending = fkRetry.map((r) => r.op);
+        continue;
+      }
+      for (const { op, msg } of fkRetry) {
+        if (quarantineFkPoison(op, msg)) {
+          quarantined += 1;
+          resolvedIds.add(op.id); // resolved — do not keep dirty for this id
+        }
+      }
+      break;
+    }
+    if (quarantined > 0) {
+      console.warn(
+        `[persistence] quarantined ${quarantined} FK poison row(s) after batch failure`
+      );
     }
     const failedKeys = new Set(
-      ops.filter((o) => !okIds.has(o.id)).map((o) => o.spec.key)
+      ops.filter((o) => !resolvedIds.has(o.id)).map((o) => o.spec.key)
     );
     try {
       await markInitialized(
@@ -1390,10 +1719,10 @@ async function runSync(actor: RequestActor | null) {
         seeded.filter((k) => !failedKeys.has(k))
       );
       const keep = audit.filter(
-        (r) => r.source !== "change" || okIds.has(r.entity_id ?? "")
+        (r) => r.source !== "change" || writtenIds.has(r.entity_id ?? "")
       );
-      st.lastHash = await db.transaction(
-        (tx) => insertAudit(tx, keep, st.lastHash),
+      await db.transaction(
+        (tx) => appendAuditRows(tx, keep),
         { orgId: actor?.org_id }
       );
     } catch (auditErr) {
@@ -1403,12 +1732,30 @@ async function runSync(actor: RequestActor | null) {
       );
       g.pendingAudit.unshift(...annotations);
     }
-    st.dirtySince = Date.now();
-    const okOps = ops.filter((o) => okIds.has(o.id));
-    clearFlushedTouched(okOps.map((o) => o.spec.key));
-    if (liveOpsShouldNotify(okOps, st.publishLive)) {
-      await publishLiveFromOps(okOps, actor?.actor_id ?? null).catch((pubErr) =>
-        console.warn("[live] publish failed:", (pubErr as Error).message)
+    const stillFailing = ops.some((o) => !resolvedIds.has(o.id));
+    if (stillFailing) st.dirtySince = Date.now();
+    else if (!g.touched.size && !g.pendingAudit.length) {
+      st.dirtySince = null;
+      st.diffAll = false;
+    }
+    await sendTalk();
+    const writtenOps = ops.filter((o) => writtenIds.has(o.id));
+    clearFlushedTouched([
+      ...writtenOps.map((o) => o.spec.key),
+      ...ops
+        .filter((o) => resolvedIds.has(o.id) && !writtenIds.has(o.id))
+        .map((o) => o.spec.key),
+    ]);
+    // Re-clear child touches resolved by quarantine.
+    for (const key of TASK_CHILD_KEYS) {
+      if (![...st.failures.keys()].some((k) => k.startsWith(`${key}:`))) {
+        g.touched.delete(key);
+      }
+    }
+    if (liveOpsShouldNotify(writtenOps, st.publishLive)) {
+      await publishLiveFromOps(writtenOps, actor?.actor_id ?? null).catch(
+        (pubErr) =>
+          console.warn("[live] publish failed:", (pubErr as Error).message)
       );
     }
   }
@@ -1498,6 +1845,15 @@ export const SQL_SOT_KEYS = new Set([
   "task_dependencies",
   "task_checklist_items",
   "task_comments",
+  // Must hydrate/evict with tasks — orphan events left in RAM while tasks
+  // were SQL-SoT-only caused infinite FK retry storms on flush.
+  "task_status_events",
+  "task_date_changes",
+  "task_status_updates",
+  // Flag blocker / Request input (1.12.0): a task child, like pulses.
+  "input_requests",
+  // Recurring task patterns (release E): edited beside their tasks.
+  "task_recurrences",
   "purchase_requests",
   "purchase_request_items",
   "purchase_orders",
@@ -1515,7 +1871,11 @@ export const SQL_SOT_KEYS = new Set([
   "file_objects",
   "documents",
   "document_task_links",
+  // Meeting notes (1.14.0): two people can autosave the same note.
+  "meeting_notes",
+  "meeting_note_task_links",
   "daily_logs",
+  "timesheet_entries",
   "site_photos",
   "rfis",
   "submittals",
@@ -1526,6 +1886,8 @@ export const SQL_SOT_KEYS = new Set([
   "drawing_pins",
   "notifications",
   "mentions",
+  // Needs my input → Acknowledge on approvals / ball in court (1.12.0).
+  "inbox_acks",
   "in_record_alerts",
   "user_notification_prefs",
   "notification_rules",
@@ -1534,13 +1896,37 @@ export const SQL_SOT_KEYS = new Set([
   "master_schedules",
   "master_schedule_members",
   "master_interface_links",
+  // Handover notes and who has seen them (1.13.0).
+  "project_handover_notes",
+  "project_handover_reads",
 ]);
+
+/** Child collections that require a parent row in `tasks` (FK task_id). */
+export const TASK_CHILD_KEYS = new Set([
+  "task_status_events",
+  "task_date_changes",
+  "task_status_updates",
+  "input_requests",
+  "task_comments",
+  "task_checklist_items",
+  "task_dependencies",
+  "meeting_note_task_links",
+]);
+
+const FK_POISON_RE = /foreign key constraint|violates foreign key/i;
 
 /** Auth maps that `getSession` / login read before a page hydrates SoT. */
 export const SQL_SOT_RESIDENT_KEYS = new Set(["users", "user_sessions"]);
 
 /** Drop heavy SoT this long after the last request so idle workers free RAM. */
-const IDLE_SQL_SOT_MS = 10_000;
+const IDLE_SQL_SOT_MS = (() => {
+  // With generation-checked reloads an idle worker keeping RAM is cheap to
+  // revalidate; evicting forces a full SELECT * on the next request.
+  // 30 min default: the first click after a short pause should not wait on a
+  // full reload of every table.
+  const n = Number(process.env.PM_TU_SOT_IDLE_MS);
+  return Number.isFinite(n) && n >= 1000 ? n : 30 * 60_000;
+})();
 
 export function shouldDiffCollection(key: string) {
   return !persistGlobal().sotEvicted.has(key);
@@ -1604,6 +1990,9 @@ export function evictIdleSqlSot(opts?: { force?: boolean }) {
     g.hydrated.delete(key);
     g.sotEvicted.add(key);
   }
+  for (const spec of specsForKeys(new Set(evictableSqlSotKeys()))) {
+    st.loadedGen.delete(spec.key);
+  }
   st.sotFreshUntil = 0;
   return true;
 }
@@ -1666,9 +2055,12 @@ export async function preparePgRequest(
   const st = syncState();
   if (!st.db || st.db.kind !== "pg") return;
   if (hasPendingPersistence()) await flushPersistence(actor);
-  if (st.inFlight > 0 && !opts?.forceReload) return;
-  const snapshot = await loadSnapshot(st.db, SQL_SOT_KEYS);
-  applyLoadedSnapshot(snapshot, SQL_SOT_KEYS);
+  if (st.inFlight > 0 && !opts?.forceReload) {
+    await refreshStaleCollections();
+    return;
+  }
+  await reloadChanged(st.db, SQL_SOT_KEYS);
+  await refreshStaleCollections();
   st.lastActiveAt = Date.now();
   st.sotFreshUntil = Date.now() + 250;
 }
@@ -1681,9 +2073,12 @@ export async function ensureSqlSotHydrated() {
   const st = syncState();
   if (!st.db || st.db.kind !== "pg") return;
   st.lastActiveAt = Date.now();
-  if (sqlSotContainersHydrated()) return;
-  const snapshot = await loadSnapshot(st.db, SQL_SOT_KEYS);
-  applyLoadedSnapshot(snapshot, SQL_SOT_KEYS);
+  if (sqlSotContainersHydrated()) {
+    await refreshStaleCollections();
+    return;
+  }
+  await reloadChanged(st.db, SQL_SOT_KEYS);
+  await refreshStaleCollections();
   st.sotFreshUntil = Date.now() + 250;
 }
 
@@ -1741,13 +2136,20 @@ export async function bootPersistence(opts?: {
       await db.query<{ key: string }>("SELECT key FROM persisted_collections")
     ).rows.map((r) => r.key);
     g.initialized = new Set(initialized);
+    const bootGens = await readGenerations(
+      db,
+      ENTITY_SPECS.map((spec) => spec.key)
+    );
     const snapshot = await loadSnapshot(db);
+    for (const spec of ENTITY_SPECS) {
+      st.loadedGen.set(spec.key, bootGens.get(spec.key) ?? 0);
+    }
     g.snapshot = snapshot;
     for (const key of PROMOTED_COLLECTION_KEYS) {
       if (!g.snapshot.has(key)) g.snapshot.set(key, []);
     }
     // Classify first-empty vs live before any further await so a concurrent
-    // layout/ensureDemoSeed cannot insert CHAG-01 while lastHash loads.
+    // layout/ensureDemoSeed cannot insert CHAG-01 meanwhile.
     const seedMode = lockDemoSeedMode();
     rehydrateContainersFromSnapshot();
     g.hydrationPending = false;
@@ -1775,18 +2177,12 @@ export async function bootPersistence(opts?: {
         map.set(id, { json: JSON.stringify(shaped), pos: 0 });
       }
     }
-    st.lastHash =
-      (
-        await db.query<{ hash: string }>(
-          "SELECT hash FROM audit_log ORDER BY seq DESC LIMIT 1"
-        )
-      ).rows[0]?.hash ?? null;
     st.db = db;
     g.kick = () => {
       // Mark dirty only. Persist ticks must not flush+NOTIFY; the user save
       // (flushPersistence default live:true) writes SQL and notifies others.
       st.dirtySince ??= Date.now();
-      if (persistGlobal().touched.size === 0) st.diffAll = true;
+      if (!isTouchKick() || persistGlobal().touched.size === 0) st.diffAll = true;
     };
     await opts?.onHydrated?.();
     attachPromotedChildren();
@@ -1815,8 +2211,23 @@ export async function reloadSqlCollections(
 ) {
   const st = syncState();
   if (!st.db || st.db.kind !== "pg") return;
+  const g = persistGlobal();
+  // Unflushed RAM (create-from-import, rename, …) must not be replaced by a
+  // stale SQL snapshot — that wiped the new project before flush and 404'd
+  // the hard-nav on another of the 8 workers (audit could still land).
+  let reloadKeys = keys;
+  if (g.touched.size > 0) {
+    if (opts?.listen) {
+      const remaining = new Set([...keys].filter((k) => !g.touched.has(k)));
+      if (remaining.size === 0) return;
+      reloadKeys = remaining;
+    } else {
+      await flushPersistence(null);
+    }
+  }
   const onlyResident =
-    keys.size > 0 && [...keys].every((k) => SQL_SOT_RESIDENT_KEYS.has(k));
+    reloadKeys.size > 0 &&
+    [...reloadKeys].every((k) => SQL_SOT_RESIDENT_KEYS.has(k));
   // Idle LISTEN/NOTIFY must not materialise heavy SoT (RAM cap). A live
   // request (RSC / server action) must hydrate — layout may not re-run on
   // router.refresh(), and reading evicted [] blanks the portfolio.
@@ -1830,11 +2241,10 @@ export async function reloadSqlCollections(
   if (
     !opts?.force &&
     Date.now() < st.sotFreshUntil &&
-    [...keys].every((k) => SQL_SOT_KEYS.has(k))
+    [...reloadKeys].every((k) => SQL_SOT_KEYS.has(k))
   ) {
     return;
   }
-  const snapshot = await loadSnapshot(st.db, keys);
-  applyLoadedSnapshot(snapshot, keys);
+  await reloadChanged(st.db, reloadKeys);
   st.sotFreshUntil = Date.now() + 250;
 }

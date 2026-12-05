@@ -62,6 +62,8 @@ export const PERMISSION_CATALOGUE: CatalogueModule[] = [
       ["create", "Create"],
       ["edit", "Edit"],
       ["delete", "Delete"],
+      ["import", "Import schedule"],
+      ["export", "Export schedule"],
       ["manage", "Manage"],
     ]),
   },
@@ -281,7 +283,7 @@ export const PERMISSION_CATALOGUE: CatalogueModule[] = [
   {
     id: "meetings",
     label: "Meetings",
-    description: "Site meetings on Control.",
+    description: "Site meetings on Control, and meeting notes beside Schedule, Tasks and Documents.",
     keys: keys("meetings", [
       ["view", "View"],
       ["create", "Create"],

@@ -1,0 +1,147 @@
+{
+  "format": "msp_xml",
+  "taskCount": 16,
+  "linkCount": 8,
+  "calendars": 1,
+  "resources": [
+    "Unassigned"
+  ],
+  "tasks": [
+    {
+      "name": "Task 1",
+      "wbs": "1",
+      "outline": 1,
+      "start": "2018-10-18",
+      "finish": "2018-10-18"
+    },
+    {
+      "name": "Task 2",
+      "wbs": "2",
+      "outline": 1,
+      "start": "2018-10-19",
+      "finish": "2018-10-19",
+      "preds": [
+        "Task 1 FS"
+      ]
+    },
+    {
+      "name": "Task 1",
+      "wbs": "3",
+      "outline": 1,
+      "start": "2018-10-18",
+      "finish": "2018-10-18"
+    },
+    {
+      "name": "Task 2",
+      "wbs": "4",
+      "outline": 1,
+      "start": "2018-10-22",
+      "finish": "2018-10-22",
+      "preds": [
+        "Task 1 FS+1"
+      ]
+    },
+    {
+      "name": "Task 1",
+      "wbs": "5",
+      "outline": 1,
+      "start": "2018-10-18",
+      "finish": "2018-10-18"
+    },
+    {
+      "name": "Task 2",
+      "wbs": "6",
+      "outline": 1,
+      "start": "2018-10-23",
+      "finish": "2018-10-23",
+      "preds": [
+        "Task 1 FS+2"
+      ]
+    },
+    {
+      "name": "Task 1",
+      "wbs": "7",
+      "outline": 1,
+      "start": "2018-10-18",
+      "finish": "2018-10-18"
+    },
+    {
+      "name": "Task 2",
+      "wbs": "8",
+      "outline": 1,
+      "start": "2018-10-26",
+      "finish": "2018-10-26",
+      "preds": [
+        "Task 1 FS+5"
+      ]
+    },
+    {
+      "name": "Task 1",
+      "wbs": "9",
+      "outline": 1,
+      "start": "2018-10-18",
+      "finish": "2018-10-18"
+    },
+    {
+      "name": "Task 2",
+      "wbs": "10",
+      "outline": 1,
+      "start": "2018-11-02",
+      "finish": "2018-11-02",
+      "preds": [
+        "Task 1 FS+10"
+      ]
+    },
+    {
+      "name": "Task 1",
+      "wbs": "11",
+      "outline": 1,
+      "start": "2018-10-18",
+      "finish": "2018-10-18"
+    },
+    {
+      "name": "Task 2",
+      "wbs": "12",
+      "outline": 1,
+      "start": "2018-10-19",
+      "finish": "2018-10-19",
+      "preds": [
+        "Task 1 SF+2"
+      ]
+    },
+    {
+      "name": "Task 1",
+      "wbs": "13",
+      "outline": 1,
+      "start": "2018-10-18",
+      "finish": "2018-10-18"
+    },
+    {
+      "name": "Task 2",
+      "wbs": "14",
+      "outline": 1,
+      "start": "2018-10-22",
+      "finish": "2018-10-22",
+      "preds": [
+        "Task 1 SS+2"
+      ]
+    },
+    {
+      "name": "Task 1",
+      "wbs": "15",
+      "outline": 1,
+      "start": "2018-10-18",
+      "finish": "2018-10-18"
+    },
+    {
+      "name": "Task 2",
+      "wbs": "16",
+      "outline": 1,
+      "start": "2018-10-22",
+      "finish": "2018-10-22",
+      "preds": [
+        "Task 1 FF+2"
+      ]
+    }
+  ]
+}

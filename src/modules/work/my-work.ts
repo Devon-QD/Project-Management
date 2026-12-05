@@ -10,10 +10,16 @@ import {
   type Submittal,
 } from "@/modules/field-control/store";
 import { mentionsByNotificationIds } from "@/modules/mentions/store";
-import { resolveNotificationHref } from "@/modules/notifications/notification-href";
+import {
+  isAttentionQueueHref,
+  resolveNotificationHref,
+} from "@/modules/notifications/notification-href";
 import { listNotifications, type AppNotification } from "@/modules/notifications/store";
 import { getComment } from "@/modules/tasks/store";
+import { primaryOverdueDigestHref } from "@/modules/tasks/overdue-digest-href";
 import "@/modules/notifications/targets";
+
+const OVERDUE_DIGEST_EVENT = "task.overdue_digest";
 import type { ProjectAclSession } from "@/lib/permissions/project-acl";
 import { filterVisibleProjects } from "@/lib/permissions/project-acl";
 import { isActivePortfolioProject } from "@/modules/projects/complete";
@@ -42,6 +48,8 @@ export type MyWorkActor = {
   id: string;
   full_name: string;
   role_name: string;
+  /** Dual-role: any matching assignee_role counts. */
+  role_names?: string[];
 };
 
 export type MyWorkTaskRow = {
@@ -99,9 +107,15 @@ export function selectMyPurchaseRequests(prs: PurchaseRequest[], userId: string)
   return prs.filter((pr) => pr.requested_by === userId && OPEN_PR.has(pr.status));
 }
 
-export function selectMyApprovals(approvals: Approval[], roleName: string) {
+export function selectMyApprovals(
+  approvals: Approval[],
+  roleName: string | string[]
+) {
+  const roles = new Set(
+    (Array.isArray(roleName) ? roleName : [roleName]).filter(Boolean)
+  );
   return approvals.filter(
-    (a) => a.status === "pending" && a.assignee_role === roleName
+    (a) => a.status === "pending" && roles.has(a.assignee_role)
   );
 }
 
@@ -223,7 +237,10 @@ export function loadMyWork(
   const prs = selectMyPurchaseRequests(listPRs(), actor.id).filter((pr) =>
     live.has(pr.project_id)
   );
-  const approvals = selectMyApprovals(listApprovals("pending"), actor.role_name)
+  const approvals = selectMyApprovals(
+    listApprovals("pending"),
+    actor.role_names?.length ? actor.role_names : actor.role_name
+  )
     .map((approval) => ({ approval, po: getPO(approval.entity_id) }))
     .filter(({ po }) => po != null && live.has(po.project_id));
 
@@ -253,6 +270,7 @@ export function loadMyWork(
     actor.id
   );
   const mentionByNotice = mentionsByNotificationIds(unread.map((n) => n.id));
+  let digestRepairHref: string | null | undefined;
   const notifications = unread.map((n) => {
     const mention = mentionByNotice.get(n.id);
     const parent_id =
@@ -260,17 +278,27 @@ export function loadMyWork(
       (n.entity_type === "task_comment" && n.entity_id
         ? (getComment(n.entity_id)?.task_id ?? null)
         : null);
+    let href = resolveNotificationHref({
+      event_key: n.event_key,
+      href: n.href ?? mention?.href,
+      project_id: n.project_id,
+      entity_type: n.entity_type,
+      entity_id: n.entity_id,
+      parent_id,
+    });
+    if (
+      n.event_key === OVERDUE_DIGEST_EVENT &&
+      isAttentionQueueHref(href ?? n.href)
+    ) {
+      if (digestRepairHref === undefined) {
+        digestRepairHref = primaryOverdueDigestHref(actor.id) ?? null;
+      }
+      href = digestRepairHref ?? href;
+    }
     return {
       ...n,
       parent_id,
-      href: resolveNotificationHref({
-        event_key: n.event_key,
-        href: n.href ?? mention?.href,
-        project_id: n.project_id,
-        entity_type: n.entity_type,
-        entity_id: n.entity_id,
-        parent_id,
-      }),
+      href,
     };
   });
 

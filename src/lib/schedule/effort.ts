@@ -1,0 +1,527 @@
+/**
+ * Effort-driven scheduling: how work, crew size and duration move together.
+ *
+ * Pure (no I/O, no stores), so the task drawer can preview a change before it
+ * is saved, and later phases can build on it: resource levelling reads each
+ * assignment's units per working day, and cost loading reads its hours.
+ *
+ * ## The model
+ *
+ *     work (hours) = duration (working days) × hours per day × units
+ *
+ * - **duration**: whole working days on the task's calendar. Tasks store
+ *   date-only start and finish, so there are no part days.
+ * - **hours per day**: the calendar's `hours_per_day` (8 when there is none).
+ * - **units**: 1 = 100% = one full-time person or crew; 0.5 = half time;
+ *   3 = three crews.
+ *
+ * Every assignment spans the whole task. Each assignment's hours are
+ * duration × hours/day × its units, and the task's work is their sum. A
+ * split task's duration is the working days inside its pieces
+ * (lib/schedule/segments.ts): no work falls in its pauses. When a
+ * duration has to be rounded up to a whole day, hours that the person typed
+ * (or that the rule keeps) are not inflated; the crew just has some slack on
+ * the last day.
+ *
+ * ## Task types: "When this changes, keep: …"
+ *
+ * | effort_type      | keep         | edit units → | edit hours → | edit duration → |
+ * |------------------|--------------|--------------|--------------|-----------------|
+ * | `fixed_duration` | duration     | hours        | units        | hours           |
+ * | `fixed_units`    | crew size    | duration     | duration     | hours           |
+ * | `fixed_work`     | total hours  | duration     | duration     | units           |
+ *
+ * This is Microsoft Project's table (Fixed Duration / Fixed Units / Fixed
+ * Work), with plain words for the drawer.
+ *
+ * ## Effort-driven
+ *
+ * On: adding or removing a resource keeps the task's total hours and shares
+ * them by units. More crew means a shorter task, or, when the duration is
+ * kept, everyone works part-time. Off: each resource brings its own hours
+ * and the duration does not move. Fixed work is always effort-driven.
+ *
+ * ## Quantity-driven duration (Microsoft Project has no equivalent)
+ *
+ * With a planned quantity and a production rate (quantity per working day at
+ * 100% crew), duration = quantity ÷ (rate × total units), rounded up to whole
+ * working days, and the hours follow. While it is set it decides the
+ * duration, whatever the task type.
+ */
+import { contourDays, contourOf } from "@/lib/schedule/contours";
+import {
+  finishForWorkDays,
+  normalizeSegments,
+  segmentDayTest,
+  segmentWorkDays,
+  type TaskSegment,
+} from "@/lib/schedule/segments";
+import { countWorkingDays, isWorkingDay, type WorkCalendar } from "@/lib/working-days";
+
+export const EFFORT_TYPES = ["fixed_duration", "fixed_units", "fixed_work"] as const;
+export type EffortType = (typeof EFFORT_TYPES)[number];
+
+/** Null / unknown `tasks.effort_type` reads as this. */
+export const DEFAULT_EFFORT_TYPE: EffortType = "fixed_duration";
+export const DEFAULT_HOURS_PER_DAY = 8;
+
+/** "When this changes, keep: …" in the drawer. */
+export const EFFORT_KEEP_LABEL: Record<EffortType, string> = {
+  fixed_duration: "Duration",
+  fixed_units: "Crew size",
+  fixed_work: "Total hours",
+};
+
+/** One line under the choice, saying what moves instead. */
+export const EFFORT_KEEP_HINT: Record<EffortType, string> = {
+  fixed_duration: "The finish date stays put. Hours or crew size change instead.",
+  fixed_units: "Everyone stays at the same %. The duration follows the hours.",
+  fixed_work: "The job needs the same hours. More crew finishes sooner.",
+};
+
+/** Microsoft Project XML `<Type>`: 0 Fixed Units, 1 Fixed Duration, 2 Fixed Work. */
+const MSP_TYPE: Record<EffortType, number> = {
+  fixed_units: 0,
+  fixed_duration: 1,
+  fixed_work: 2,
+};
+
+export function effortTypeToMsp(type: EffortType | null | undefined): number {
+  return MSP_TYPE[effortTypeOf(type)];
+}
+
+export function effortTypeFromMsp(raw: number | null | undefined): EffortType | null {
+  if (raw == null || !Number.isFinite(raw)) return null;
+  return EFFORT_TYPES.find((t) => MSP_TYPE[t] === raw) ?? null;
+}
+
+export function effortTypeOf(raw: unknown): EffortType {
+  return (EFFORT_TYPES as readonly unknown[]).includes(raw)
+    ? (raw as EffortType)
+    : DEFAULT_EFFORT_TYPE;
+}
+
+export type EffortAssignment = {
+  resource_id: string;
+  /** 1 = 100%. */
+  units: number;
+  work_hours: number;
+  /** Work contour (flat when unset). Shaped contours need more days at the same units. */
+  contour?: string | null;
+};
+
+export type EffortQuantity = {
+  /** `tasks.qty_planned`. */
+  planned: number;
+  /** `tasks.production_rate`: quantity per working day at 100% crew. */
+  ratePerDay: number;
+};
+
+export type EffortState = {
+  type: EffortType;
+  effortDriven: boolean;
+  /** Whole working days, at least 1. */
+  durationDays: number;
+  hoursPerDay: number;
+  /** Task total. Equals the sum of assignment hours whenever there are assignments. */
+  workHours: number;
+  assignments: EffortAssignment[];
+  /** Set only when both quantity and rate are above zero. */
+  quantity: EffortQuantity | null;
+};
+
+export type EffortEdit =
+  | { kind: "duration"; durationDays: number }
+  | { kind: "units"; resourceId: string; units: number }
+  | { kind: "work"; resourceId: string; workHours: number }
+  | { kind: "totalWork"; workHours: number }
+  | { kind: "add"; resourceId: string; units?: number }
+  | { kind: "remove"; resourceId: string }
+  | { kind: "type"; type: EffortType }
+  | { kind: "effortDriven"; on: boolean }
+  | { kind: "quantity"; planned: number | null; ratePerDay: number | null };
+
+function positive(n: number | null | undefined): number {
+  return typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+const round = (n: number, dp: number) => {
+  const f = 10 ** dp;
+  return Math.round(n * f) / f;
+};
+
+/** Round up to whole working days (at least 1), ignoring float noise. */
+export function wholeWorkingDays(days: number): number {
+  if (!Number.isFinite(days) || days <= 0) return 1;
+  return Math.max(1, Math.ceil(days - 1e-6));
+}
+
+/** work = duration × hours per day × units. */
+export function workHoursFor(durationDays: number, hoursPerDay: number, units: number): number {
+  return positive(durationDays) * positive(hoursPerDay) * positive(units);
+}
+
+export function totalUnits(list: readonly { units: number }[]): number {
+  return list.reduce((n, a) => n + positive(a.units), 0);
+}
+
+export function totalWork(list: readonly { work_hours: number }[]): number {
+  return list.reduce((n, a) => n + positive(a.work_hours), 0);
+}
+
+/**
+ * Duration from quantity: qty ÷ (rate × units), rounded up to whole working
+ * days. No crew (units 0) counts as one full crew, which is what the rate is
+ * quoted for. Null when quantity or rate is missing.
+ */
+export function quantityDurationDays(
+  qtyPlanned: number | null | undefined,
+  productionRate: number | null | undefined,
+  units = 1
+): number | null {
+  const qty = positive(qtyPlanned);
+  const rate = positive(productionRate);
+  if (!qty || !rate) return null;
+  return wholeWorkingDays(qty / (rate * (positive(units) || 1)));
+}
+
+/** Fixed work always shares its hours; the other types only when switched on. */
+export function isEffortDriven(state: Pick<EffortState, "type" | "effortDriven">): boolean {
+  return state.type === "fixed_work" || state.effortDriven;
+}
+
+function toQuantity(planned: number | null | undefined, rate: number | null | undefined) {
+  return positive(planned) && positive(rate)
+    ? { planned: positive(planned), ratePerDay: positive(rate) }
+    : null;
+}
+
+/**
+ * Build the state for a stored task. Assignments saved before hours were
+ * tracked (null `work_hours`) get duration × hours/day × units.
+ */
+export function seedEffortState(input: {
+  type?: string | null;
+  effortDriven?: boolean | null;
+  durationDays: number;
+  hoursPerDay?: number | null;
+  workHours?: number | null;
+  assignments: readonly {
+    resource_id: string;
+    units: number;
+    work_hours?: number | null;
+    contour?: string | null;
+  }[];
+  qtyPlanned?: number | null;
+  productionRate?: number | null;
+}): EffortState {
+  const durationDays = wholeWorkingDays(input.durationDays);
+  const hoursPerDay = positive(input.hoursPerDay) || DEFAULT_HOURS_PER_DAY;
+  const assignments = input.assignments.map((a) => {
+    const units = positive(a.units);
+    return {
+      resource_id: a.resource_id,
+      units,
+      work_hours:
+        a.work_hours != null && Number.isFinite(a.work_hours)
+          ? positive(a.work_hours)
+          : workHoursFor(durationDays, hoursPerDay, units),
+      ...(a.contour && contourOf(a.contour) !== "flat" ? { contour: contourOf(a.contour) } : {}),
+    };
+  });
+  return tidy({
+    type: effortTypeOf(input.type),
+    effortDriven: Boolean(input.effortDriven),
+    durationDays,
+    hoursPerDay,
+    workHours: positive(input.workHours),
+    assignments,
+    quantity: toQuantity(input.qtyPlanned, input.productionRate),
+  });
+}
+
+function clone(state: EffortState): EffortState {
+  return {
+    type: effortTypeOf(state.type),
+    effortDriven: Boolean(state.effortDriven),
+    durationDays: wholeWorkingDays(state.durationDays),
+    hoursPerDay: positive(state.hoursPerDay) || DEFAULT_HOURS_PER_DAY,
+    workHours: positive(state.workHours),
+    assignments: state.assignments.map((a) => ({
+      resource_id: a.resource_id,
+      units: positive(a.units),
+      work_hours: positive(a.work_hours),
+      ...(a.contour ? { contour: a.contour } : {}),
+    })),
+    quantity: state.quantity ? toQuantity(state.quantity.planned, state.quantity.ratePerDay) : null,
+  };
+}
+
+/** Keep the units; each assignment's hours follow the duration. */
+function hoursFromUnits(s: EffortState) {
+  for (const a of s.assignments) a.work_hours = workHoursFor(s.durationDays, s.hoursPerDay, a.units);
+}
+
+const shaped = (s: EffortState) => s.assignments.some((a) => contourOf(a.contour) !== "flat");
+
+/** Days the longest assignment needs at its units under its contour. */
+function contouredDays(s: EffortState): number {
+  let days = 1;
+  for (const a of s.assignments) {
+    const need = contourDays(a.work_hours, a.units, s.hoursPerDay, a.contour);
+    if (need != null) days = Math.max(days, need);
+  }
+  return days;
+}
+
+/** Keep `work`; share it by units and let the duration follow. Needs units > 0. */
+function shareWork(s: EffortState, work: number) {
+  const units = totalUnits(s.assignments);
+  s.durationDays = wholeWorkingDays(work / (s.hoursPerDay * units));
+  for (const a of s.assignments) a.work_hours = (work * a.units) / units;
+  if (shaped(s)) s.durationDays = contouredDays(s);
+}
+
+/** Keep the duration and `work`; scale everyone's units to fit. */
+function fitUnits(s: EffortState, work: number) {
+  const units = totalUnits(s.assignments);
+  const target = work / (s.durationDays * s.hoursPerDay);
+  const n = s.assignments.length;
+  for (const a of s.assignments) {
+    a.units = units > 0 ? (a.units * target) / units : target / n;
+  }
+  hoursFromUnits(s);
+}
+
+function followQuantity(s: EffortState) {
+  if (!s.quantity) return;
+  const days = quantityDurationDays(
+    s.quantity.planned,
+    s.quantity.ratePerDay,
+    totalUnits(s.assignments) || 1
+  );
+  if (days == null) return;
+  s.durationDays = days;
+  hoursFromUnits(s);
+}
+
+function tidy(s: EffortState): EffortState {
+  for (const a of s.assignments) {
+    a.units = round(a.units, 4);
+    a.work_hours = round(a.work_hours, 2);
+  }
+  s.workHours = round(s.assignments.length ? totalWork(s.assignments) : s.workHours, 2);
+  return s;
+}
+
+/**
+ * Apply one edit and recompute the rest per the task type. Returns a new
+ * state; the input is not changed. Unknown resources and duplicate adds are
+ * ignored.
+ */
+export function applyEffortEdit(state: EffortState, edit: EffortEdit): EffortState {
+  const s = clone(state);
+  const list = s.assignments;
+  const hours = s.hoursPerDay;
+  const work = list.length ? totalWork(list) : s.workHours;
+  const byQuantity = Boolean(s.quantity);
+
+  switch (edit.kind) {
+    case "type":
+      s.type = effortTypeOf(edit.type);
+      return tidy(s);
+    case "effortDriven":
+      s.effortDriven = edit.on;
+      return tidy(s);
+    case "quantity":
+      s.quantity = toQuantity(edit.planned, edit.ratePerDay);
+      break;
+    case "duration": {
+      if (byQuantity) break;
+      const days = wholeWorkingDays(edit.durationDays);
+      if (!list.length) {
+        // No crew yet: an implied crew keeps its size, unless hours are kept.
+        s.workHours = s.type === "fixed_work" ? work : (work * days) / s.durationDays;
+        s.durationDays = days;
+      } else if (s.type === "fixed_work" && work > 0) {
+        s.durationDays = days;
+        fitUnits(s, work);
+      } else {
+        s.durationDays = days;
+        hoursFromUnits(s);
+      }
+      break;
+    }
+    case "units": {
+      const a = list.find((x) => x.resource_id === edit.resourceId);
+      if (!a) break;
+      a.units = positive(edit.units);
+      if (s.type === "fixed_duration" || byQuantity) {
+        a.work_hours = workHoursFor(s.durationDays, hours, a.units);
+      } else if (work > 0 && totalUnits(list) > 0) {
+        shareWork(s, work);
+      } else {
+        a.work_hours = workHoursFor(s.durationDays, hours, a.units);
+      }
+      break;
+    }
+    case "work": {
+      const a = list.find((x) => x.resource_id === edit.resourceId);
+      if (!a) break;
+      a.work_hours = positive(edit.workHours);
+      if (s.type === "fixed_duration" || byQuantity || a.units <= 0) {
+        a.units = a.work_hours / (s.durationDays * hours);
+      } else {
+        s.durationDays = wholeWorkingDays(a.work_hours / (hours * a.units));
+        for (const b of list) {
+          if (b !== a) b.work_hours = (a.work_hours * b.units) / a.units;
+        }
+        if (shaped(s)) s.durationDays = contouredDays(s);
+      }
+      break;
+    }
+    case "totalWork": {
+      if (byQuantity) break;
+      const next = positive(edit.workHours);
+      if (!list.length) {
+        s.workHours = next;
+      } else if (s.type === "fixed_duration" || totalUnits(list) <= 0) {
+        fitUnits(s, next);
+      } else {
+        shareWork(s, next);
+      }
+      break;
+    }
+    case "add": {
+      if (list.some((a) => a.resource_id === edit.resourceId)) break;
+      const units = edit.units == null ? 1 : positive(edit.units);
+      const shares =
+        isEffortDriven(s) &&
+        work > 0 &&
+        !byQuantity &&
+        (list.length > 0 || s.type === "fixed_work");
+      list.push({ resource_id: edit.resourceId, units, work_hours: 0 });
+      if (shares && totalUnits(list) > 0) {
+        if (s.type === "fixed_duration") fitUnits(s, work);
+        else shareWork(s, work);
+      } else {
+        list[list.length - 1]!.work_hours = workHoursFor(s.durationDays, hours, units);
+      }
+      break;
+    }
+    case "remove": {
+      const idx = list.findIndex((a) => a.resource_id === edit.resourceId);
+      if (idx < 0) break;
+      list.splice(idx, 1);
+      const shares = isEffortDriven(s) && work > 0 && !byQuantity && totalUnits(list) > 0;
+      if (shares) {
+        if (s.type === "fixed_duration") fitUnits(s, work);
+        else shareWork(s, work);
+      } else if (!list.length) {
+        // The job still needs its hours when they are shared; otherwise they left with the crew.
+        s.workHours = isEffortDriven(s) ? work : 0;
+      }
+      break;
+    }
+  }
+
+  followQuantity(s);
+  return tidy(s);
+}
+
+/** True when the edit moved anything that is saved. */
+export function effortChanged(a: EffortState, b: EffortState): boolean {
+  if (
+    a.type !== b.type ||
+    a.effortDriven !== b.effortDriven ||
+    a.durationDays !== b.durationDays ||
+    a.workHours !== b.workHours ||
+    a.assignments.length !== b.assignments.length
+  ) {
+    return true;
+  }
+  return a.assignments.some((x, i) => {
+    const y = b.assignments[i]!;
+    return x.resource_id !== y.resource_id || x.units !== y.units || x.work_hours !== y.work_hours;
+  });
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** Default reason for the audited date change a resource edit causes. */
+export function effortChangeReason(before: EffortState, after: EffortState): string {
+  const why = after.quantity
+    ? "duration from quantity"
+    : `keep ${EFFORT_KEEP_LABEL[after.type].toLowerCase()}`;
+  const crew =
+    before.assignments.length !== after.assignments.length
+      ? `Crew ${before.assignments.length} → ${after.assignments.length}`
+      : "Resources changed";
+  return `${crew} (${why}): ${plural(before.durationDays, "working day")} → ${plural(after.durationDays, "working day")}`;
+}
+
+// ---------------------------------------------------------------- calendar
+
+function addDays(iso: string, days: number) {
+  const d = new Date(`${iso.slice(0, 10)}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Whole working days from start to finish, both included (at least 1).
+ * No calendar = Monday–Friday less T&T fixed holidays (lib/working-days).
+ * A split task (`segments`, two or more pieces) counts only the days inside
+ * its pieces: its duration is working days of work, not its span.
+ */
+export function workingDurationDays(
+  start: string | null | undefined,
+  end: string | null | undefined,
+  calendar?: WorkCalendar | null,
+  segments?: readonly TaskSegment[] | null
+): number {
+  if (!start) return 1;
+  const pieces = normalizeSegments(segments, segmentDayTest(calendar));
+  if (pieces.length) return Math.max(1, segmentWorkDays(pieces, segmentDayTest(calendar)));
+  return Math.max(1, countWorkingDays(start.slice(0, 10), (end ?? start).slice(0, 10), calendar));
+}
+
+/**
+ * Finish date for a task of `durationDays` working days starting on `start`
+ * (the start counts as day 1 when it is a working day). A calendar with no
+ * working days falls back to calendar days. A split task counts the days
+ * inside its pieces; past the last piece, that piece grows.
+ */
+export function finishFromDuration(
+  start: string,
+  durationDays: number,
+  calendar?: WorkCalendar | null,
+  segments?: readonly TaskSegment[] | null
+): string {
+  const pieces = normalizeSegments(segments, segmentDayTest(calendar));
+  if (pieces.length) {
+    const f = finishForWorkDays(pieces, durationDays, segmentDayTest(calendar));
+    if (f) return f;
+  }
+  const days = wholeWorkingDays(durationDays);
+  let cur = start.slice(0, 10);
+  let count = isWorkingDay(cur, calendar) ? 1 : 0;
+  for (let guard = 0; count < days && guard < 3660; guard++) {
+    cur = addDays(cur, 1);
+    if (isWorkingDay(cur, calendar)) count += 1;
+  }
+  return count < days ? addDays(start, days - 1) : cur;
+}
+
+/** The task's own calendar row, else the project calendar, else the first one. */
+export function pickTaskCalendar<T extends { id: string; is_project_calendar: boolean }>(
+  calendars: readonly T[],
+  calendarId: string | null | undefined
+): T | null {
+  return (
+    (calendarId ? calendars.find((c) => c.id === calendarId) : undefined) ??
+    calendars.find((c) => c.is_project_calendar) ??
+    calendars[0] ??
+    null
+  );
+}

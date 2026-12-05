@@ -5,6 +5,10 @@ import { z } from "zod";
 
 import { logAudit } from "@/lib/audit/log";
 import { projectKpis } from "@/lib/dashboard/kpis";
+import {
+  commitLiveMaster,
+  resolveLiveMaster,
+} from "@/lib/live/resolve-project";
 import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
 import { requirePermission } from "@/lib/permissions/check";
 import {
@@ -17,6 +21,7 @@ import { tzDateIso } from "@/lib/schedule/progress";
 import { requireSession } from "@/modules/auth/actions";
 import { contractMilestones } from "@/modules/contracts/gantt-milestones";
 import { getPrimaryContract } from "@/modules/contracts/store";
+import { contractDeadlineDates } from "@/modules/schedule/deadlines";
 import { listProjectPackagesAction } from "@/modules/procurement/packages/actions";
 import { PROCUREMENT_PHASES } from "@/modules/procurement/packages/phases";
 import { procurementEnabled } from "@/modules/projects/procurement-module";
@@ -26,6 +31,8 @@ import { getGanttAction } from "@/modules/schedule/actions";
 import {
   listAssignmentsForProjects,
   listResourcesForProjects,
+  overallocCalendars,
+  withTypedDays,
 } from "@/modules/schedule/import/store";
 import { filterTasksByWbsPrefix, packagePhases } from "@/modules/schedule/gantt-model";
 import {
@@ -67,8 +74,8 @@ function revalidateMasters(id?: string) {
   }
 }
 
-async function hydrateMasters() {
-  await reloadSqlCollections(MASTER_SOT);
+async function hydrateMasters(opts?: { force?: boolean }) {
+  await reloadSqlCollections(MASTER_SOT, { force: opts?.force ?? true });
 }
 
 const memberSchema = z.object({
@@ -126,7 +133,7 @@ export async function listMastersAction() {
 export async function getMasterFormAction(id?: string) {
   const session = await requireSession();
   await requirePermission(session, "schedule.view");
-  await hydrateMasters();
+  await hydrateMasters({ force: true });
   const projects = filterVisibleProjects(
     session,
     listEligibleProjects(session.org_id)
@@ -139,7 +146,7 @@ export async function getMasterFormAction(id?: string) {
   if (!id) {
     return { master: null, members: [], projects };
   }
-  const master = getMaster(id);
+  const master = await resolveLiveMaster(id);
   if (!master || master.org_id !== session.org_id) return null;
   if (!canSeeMaster(session, id)) return null;
   return {
@@ -157,7 +164,9 @@ export async function getMasterFormAction(id?: string) {
 export async function getMasterGanttAction(id: string) {
   const session = await requireSession();
   await requirePermission(session, "schedule.view");
-  await hydrateMasters();
+  const resolved = await resolveLiveMaster(id);
+  if (!resolved) return null;
+  await hydrateMasters({ force: true });
   const master = getMaster(id);
   if (!master || master.org_id !== session.org_id) return null;
   if (!canSeeMaster(session, id)) return null;
@@ -166,6 +175,8 @@ export async function getMasterGanttAction(id: string) {
   const allTasks = [];
   const allBaselines = [];
   const allMilestones = [];
+  /** Split tasks' pieces (lib/schedule/segments.ts), by task id. */
+  const allSegments: Awaited<ReturnType<typeof getGanttAction>>["segments"] = {};
 
   for (const { member, project } of visibleMemberProjects(session, id)) {
     const data = await getGanttAction(project.id);
@@ -194,6 +205,10 @@ export async function getMasterGanttAction(id: string) {
       packages,
     });
     allTasks.push(...tasks);
+    for (const t of tasks) {
+      const segs = data.segments[t.id];
+      if (segs) allSegments[t.id] = segs;
+    }
     allBaselines.push(...data.baselines);
     allMilestones.push(
       ...contractMilestones(getPrimaryContract(project.id)).map((m) => ({
@@ -213,6 +228,7 @@ export async function getMasterGanttAction(id: string) {
     string,
     ReturnType<typeof memoTaskWorkCalendar>
   >();
+  const contractDeadlines = contractDeadlineDates(allTasks);
   const cpm = computeMasterCpm(allTasks, links, (t) => {
     let calFor = calByProject.get(t.project_id);
     if (!calFor) {
@@ -220,25 +236,28 @@ export async function getMasterGanttAction(id: string) {
       calByProject.set(t.project_id, calFor);
     }
     return calFor(t.calendar_id);
-  });
+  }, contractDeadlines);
   const overlay = computeInterfaceOverlay(allTasks, links);
   const kpis = projectKpis(allTasks);
   const projectIds = groups.map((g) => g.projectId);
   const overallocation = orgResourceOverallocation({
     tasks: allTasks,
     resources: listResourcesForProjects(projectIds),
-    assignments: listAssignmentsForProjects(projectIds),
+    assignments: withTypedDays(listAssignmentsForProjects(projectIds), projectIds),
+    calendars: overallocCalendars(),
   });
   return {
     master,
     groups,
     tasks: allTasks,
     cpm,
+    contractDeadlines,
     baselines: allBaselines,
     contractMilestones: allMilestones,
     interfaceLinks: links,
     overlay,
     overallocation,
+    segments: allSegments,
     picker: interfacePickerTasks(id).filter((p) =>
       canViewProject(session, p.projectId)
     ),
@@ -289,8 +308,16 @@ export async function createMasterAction(input: {
     },
   });
   revalidateMasters(master.id);
-  await flushPersistence(null);
-  return { ok: true as const, master };
+  if (!(await commitLiveMaster(master.id))) {
+    return {
+      ok: false as const,
+      error:
+        "Master was saved but peers are still catching up. Open Masters and click it — do not create it again.",
+      master,
+      openMastersList: true as const,
+    };
+  }
+  return { ok: true as const, master: getMaster(master.id) ?? master };
 }
 
 export async function updateMasterAction(input: {
@@ -344,8 +371,16 @@ export async function updateMasterAction(input: {
     },
   });
   revalidateMasters(master.id);
-  await flushPersistence(null);
-  return { ok: true as const, master };
+  if (!(await commitLiveMaster(master.id))) {
+    return {
+      ok: false as const,
+      error:
+        "Membership was saved but peers are still catching up. Open Masters and open this master — do not add the same projects again.",
+      master,
+      openMastersList: true as const,
+    };
+  }
+  return { ok: true as const, master: getMaster(master.id) ?? master };
 }
 
 export async function addMasterMemberAction(input: {

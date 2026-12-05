@@ -1,6 +1,23 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
+
+import { MessageCircleQuestion } from "lucide-react";
+
+import { PresenceAvatars, usePresence } from "@/components/live/presence";
+import { subscribeLive } from "@/components/live/live-connection";
+import { LIVE_EVENT_NAME } from "@/components/live/use-live-refresh";
+import { motionAllowed } from "@/lib/layout/motion-pref";
+import { talkTouchesActivity } from "@/lib/live/talk-types";
+import type { LiveEvent } from "@/lib/live/types";
+import { useSlideDrawer } from "@/hooks/use-slide-drawer";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ConflictDialog } from "@/components/live/conflict-dialog";
@@ -10,24 +27,27 @@ import { MentionText } from "@/components/mentions/mention-text";
 import { MentionTextarea } from "@/components/mentions/mention-textarea";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
+import { formatDayMonth } from "@/lib/format";
+import { deadlineStatus } from "@/lib/schedule/deadline";
+import { RecurrenceSection } from "@/modules/schedule/recurrence-editor";
+import type { TaskSegment } from "@/lib/schedule/segments";
+import type { WorkCalendar } from "@/lib/working-days";
 import {
-  addCommentAction,
   clearOverdueFlagAction,
   deleteTaskAction,
   getTaskDrawerAction,
   markOverdueAction,
   updateTaskAction,
 } from "@/modules/tasks/actions";
-import {
-  setTaskAssignmentsAction,
-  setTaskParentAction,
-} from "@/modules/schedule/import/actions";
+import { setTaskParentAction } from "@/modules/schedule/import/actions";
 import { TASK_PRIORITIES } from "@/modules/tasks/schemas";
 import {
   CONSTRAINT_LABEL,
   CONSTRAINT_TYPES,
 } from "@/modules/schedule/constraints";
 import type {
+  ScheduleAssignment,
   ScheduleCalendar,
   ScheduleResource,
 } from "@/modules/schedule/import/store";
@@ -48,7 +68,33 @@ import type {
   TaskComment,
   TaskDateChange,
   TaskStatus,
+  TaskStatusEvent,
+  TaskStatusUpdate,
 } from "@/modules/tasks/store";
+import {
+  atRiskReason,
+  currentPulse,
+  latestPulse,
+  type TaskActivity,
+  type TimelineChange,
+  type TimelineFilter,
+} from "@/modules/tasks/activity";
+import {
+  getTaskActivityAction,
+  setCommentPinnedAction,
+} from "@/modules/tasks/activity-actions";
+import {
+  ActivityTimeline,
+  KeyDecisions,
+  PulseComposer,
+  PulsePill,
+} from "@/modules/tasks/task-activity";
+import { SuccessorsEditor } from "@/modules/tasks/successors-editor";
+import type { InputRequest } from "@/modules/input-requests/model";
+import {
+  OpenRequestsPill,
+  RequestInputForm,
+} from "@/modules/input-requests/request-ui";
 import {
   AssigneeSelect,
   BallInCourtSelect,
@@ -60,6 +106,28 @@ import { AtRiskBadge } from "@/modules/tasks/at-risk-badge";
 import { DueBadge, VarianceText } from "@/modules/tasks/due-badge";
 import { dueInfo, varianceDays } from "@/modules/tasks/overdue";
 import { TaskDateEditor } from "@/modules/tasks/task-date-editor";
+import { TaskResourcesEditor } from "@/modules/tasks/task-resources-editor";
+import { TaskSplitEditor } from "@/modules/tasks/task-split-editor";
+
+/** Timeline refresh after a live event or a task version bump (ms). */
+const ACTIVITY_REFRESH_MS = 350;
+
+/** Another session's comment / pulse / request: refresh this drawer's timeline. */
+const LIVE_ACTIVITY_TYPES = new Set([
+  "task_comment",
+  "task_status_update",
+  "input_request",
+]);
+
+/**
+ * After a talk push (1.20.0) the slower live-event path for the same save
+ * would fetch the timeline a second time; skip it inside this window.
+ */
+const TALK_COVERS_MS = 3_000;
+
+/** Elevated right-hand panel; slides via `.pm-drawer` (globals.css). */
+const DRAWER_PANEL_CLASS =
+  "pm-drawer bg-elevated text-foreground fixed inset-y-0 right-0 z-40 w-full max-w-md rounded-l-lg border-l shadow-[var(--elevation-float-hover)]";
 
 type Props = {
   taskId: string;
@@ -72,6 +140,10 @@ type Props = {
   onUpdated: (task: Task) => void;
   onCreated: (task: Task) => void;
   onDeleted?: (task: Task) => void;
+  /** A recurring series changed: its summary and occurrences, plus removed ids. */
+  onSeriesChanged?: (tasks: Task[], removedIds: string[]) => void;
+  /** Open another task in the drawer (e.g. an occurrence's series). */
+  onOpenTask?: (taskId: string) => void;
 };
 
 export function TaskDrawer({
@@ -84,10 +156,11 @@ export function TaskDrawer({
   onUpdated,
   onCreated,
   onDeleted,
+  onSeriesChanged,
+  onOpenTask,
 }: Props) {
   const [task, setTask] = useState<Task | null>(null);
   const [comments, setComments] = useState<TaskComment[]>([]);
-  const [body, setBody] = useState("");
   const [checkText, setCheckText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [addingSubtask, setAddingSubtask] = useState(false);
@@ -95,6 +168,14 @@ export function TaskDrawer({
   const [description, setDescription] = useState("");
   const [editingDates, setEditingDates] = useState(false);
   const [dateChanges, setDateChanges] = useState<TaskDateChange[]>([]);
+  const [statusEvents, setStatusEvents] = useState<TaskStatusEvent[]>([]);
+  const [statusUpdates, setStatusUpdates] = useState<TaskStatusUpdate[]>([]);
+  const [inputRequests, setInputRequests] = useState<InputRequest[]>([]);
+  const [requesting, setRequesting] = useState(false);
+  const [requestNote, setRequestNote] = useState<string | null>(null);
+  const [auditChanges, setAuditChanges] = useState<TimelineChange[]>([]);
+  const [activityFilter, setActivityFilter] = useState<TimelineFilter>("all");
+  const pulseInputRef = useRef<HTMLTextAreaElement>(null);
   const [held, setHeld] = useState<{
     status: TaskStatus;
     message: string;
@@ -105,12 +186,24 @@ export function TaskDrawer({
   const [title, setTitle] = useState("");
   const [calendars, setCalendars] = useState<ScheduleCalendar[]>([]);
   const [resources, setResources] = useState<ScheduleResource[]>([]);
-  const [assignedIds, setAssignedIds] = useState<string[]>([]);
+  const [assignments, setAssignments] = useState<ScheduleAssignment[]>([]);
+  const [costCodes, setCostCodes] = useState<{ id: string; code: string; name: string }[]>([]);
+  /** The contract deadline's date for contract-generated tasks ("from contract"). */
+  const [contractDeadline, setContractDeadline] = useState<string | null>(null);
+  const [workCalendar, setWorkCalendar] = useState<WorkCalendar | null>(null);
+  /** A split task's pieces (from the Split block), for the effort maths. */
+  const [segments, setSegments] = useState<TaskSegment[]>([]);
   const { byId } = useMentionDirectory();
   const [pending, start] = useTransition();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [conflictOpen, setConflictOpen] = useState(false);
   const recordUndo = useRecordTaskUndo();
+  const drawer = useSlideDrawer(onClose);
+  const viewers = usePresence(
+    "task",
+    taskId,
+    editingTitle || editingDescription || editingDates || flagging || requesting
+  );
 
   function noteSaveError(res: {
     error?: string;
@@ -129,9 +222,16 @@ export function TaskDrawer({
         setTask(data.task);
         setComments(data.comments);
         setDateChanges(data.dateChanges);
+        setStatusEvents(data.statusEvents ?? []);
+        setStatusUpdates(data.statusUpdates ?? []);
+        setInputRequests(data.inputRequests ?? []);
+        setAuditChanges(data.changes ?? []);
         setCalendars(data.calendars ?? []);
         setResources(data.resources ?? []);
-        setAssignedIds((data.assignments ?? []).map((a) => a.resource_id));
+        setAssignments(data.assignments ?? []);
+        setCostCodes(data.costCodes ?? []);
+        setContractDeadline(data.contractDeadline ?? null);
+        setWorkCalendar(data.workCalendar ?? null);
       }
     });
   }, [taskId]);
@@ -150,11 +250,112 @@ export function TaskDrawer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectTasks, taskId]);
 
+  const applyActivity = useCallback((a: TaskActivity) => {
+    setComments(a.comments);
+    setDateChanges(a.dateChanges);
+    setStatusEvents(a.statusEvents);
+    setStatusUpdates(a.statusUpdates);
+    setInputRequests(a.inputRequests ?? []);
+    setAuditChanges(a.changes);
+  }, []);
+
+  // One timeline fetch at a time; a push during a fetch runs one more after
+  // it, so the newest comment is never left out and answers never race.
+  const activityFetch = useRef({ running: false, again: false });
+  const currentTaskId = useRef(taskId);
+  currentTaskId.current = taskId;
+  const refreshActivity = useCallback(async () => {
+    const st = activityFetch.current;
+    if (st.running) {
+      st.again = true;
+      return;
+    }
+    st.running = true;
+    try {
+      do {
+        st.again = false;
+        // The task open now (it may have changed while a fetch ran).
+        const id = currentTaskId.current;
+        const a = await getTaskActivityAction(id);
+        if (a && currentTaskId.current === id) applyActivity(a);
+      } while (st.again);
+    } catch {
+      /* offline: the next push or resync fetches again */
+    } finally {
+      st.running = false;
+    }
+  }, [applyActivity]);
+
+  // Task conversations (1.20.0): a comment, reply, pulse, request or answer
+  // on this task is pushed the moment it is saved, on any worker. Fetch at
+  // once (no debounce), and again when the stream comes back after a gap.
+  const lastTalkAt = useRef(0);
+  useEffect(() => {
+    return subscribeLive((msg) => {
+      const mine =
+        msg.type === "talk" &&
+        msg.talk.taskId === taskId &&
+        talkTouchesActivity(msg.talk);
+      if (!mine && msg.type !== "resync") return;
+      lastTalkAt.current = Date.now();
+      void refreshActivity();
+    });
+  }, [taskId, refreshActivity]);
+
+  // Any saved edit bumps the task version (here or from another session via
+  // the live task list): pull the timeline again so the change shows up.
+  const version = task?.version ?? null;
+  const seenVersion = useRef<number | null>(null);
+  useEffect(() => {
+    if (version === null) return;
+    if (seenVersion.current === null || seenVersion.current === version) {
+      seenVersion.current = version;
+      return;
+    }
+    seenVersion.current = version;
+    const timer = setTimeout(() => void refreshActivity(), ACTIVITY_REFRESH_MS);
+    return () => clearTimeout(timer);
+  }, [version, refreshActivity]);
+
+  // Comments, pulses and requests don't touch the task row: follow them live.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function onLive(e: Event) {
+      const detail = (e as CustomEvent<LiveEvent>).detail;
+      if (!detail || !LIVE_ACTIVITY_TYPES.has(detail.entityType)) return;
+      if (document.documentElement.dataset.liveHold === "1") return;
+      // Already fetched for this save when its push arrived.
+      if (Date.now() - lastTalkAt.current < TALK_COVERS_MS) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => void refreshActivity(), ACTIVITY_REFRESH_MS);
+    }
+    window.addEventListener(LIVE_EVENT_NAME, onLive);
+    return () => {
+      window.removeEventListener(LIVE_EVENT_NAME, onLive);
+      clearTimeout(timer);
+    };
+  }, [refreshActivity]);
+
+  const activity = useMemo<TaskActivity>(
+    () => ({
+      comments,
+      dateChanges,
+      statusEvents,
+      statusUpdates,
+      inputRequests,
+      changes: auditChanges,
+    }),
+    [comments, dateChanges, statusEvents, statusUpdates, inputRequests, auditChanges]
+  );
+
   const { canWrite } = useProjectAcl();
 
   if (!task) {
     return (
-      <div className="bg-background fixed inset-y-0 right-0 z-40 w-full max-w-md border-l p-6 shadow-lg">
+      <div
+        {...drawer.panelProps}
+        className={cn(DRAWER_PANEL_CLASS, "p-6")}
+      >
         Loading…
       </div>
     );
@@ -165,6 +366,69 @@ export function TaskDrawer({
     (canEditTaskAs(role, actorId, task) ||
       !roleHasPermission(role, "tasks.edit"));
   const canComment = canWrite;
+  /** A successor's link lives on that task, so its edit rights apply. */
+  const canEditOther = (t: Task) =>
+    canWrite &&
+    (canEditTaskAs(role, actorId, t) || !roleHasPermission(role, "tasks.edit"));
+  const latest = latestPulse(statusUpdates);
+  const pulseView = currentPulse(task, latest);
+
+  function upsertComment(c: TaskComment) {
+    setComments((list) =>
+      list.some((x) => x.id === c.id)
+        ? list.map((x) => (x.id === c.id ? c : x))
+        : [...list, c]
+    );
+  }
+
+  function jumpToComment(commentId: string) {
+    setActivityFilter("all");
+    requestAnimationFrame(() => {
+      const el = document.getElementById(`comment-${commentId}`);
+      if (!el) return;
+      el.scrollIntoView({
+        block: "center",
+        behavior: motionAllowed() ? "smooth" : "auto",
+      });
+      el.classList.remove("mention-highlight");
+      void el.offsetWidth;
+      el.classList.add("mention-highlight");
+      setTimeout(() => el.classList.remove("mention-highlight"), 6000);
+    });
+  }
+
+  function upsertRequest(r: InputRequest) {
+    setInputRequests((list) =>
+      list.some((x) => x.id === r.id)
+        ? list.map((x) => (x.id === r.id ? r : x))
+        : [...list, r]
+    );
+  }
+
+  function jumpToRequest(requestId: string) {
+    setActivityFilter("all");
+    requestAnimationFrame(() => {
+      const el = document.getElementById(`request-${requestId}`);
+      if (!el) return;
+      el.scrollIntoView({
+        block: "center",
+        behavior: motionAllowed() ? "smooth" : "auto",
+      });
+      el.classList.remove("mention-highlight");
+      void el.offsetWidth;
+      el.classList.add("mention-highlight");
+      setTimeout(() => el.classList.remove("mention-highlight"), 6000);
+    });
+  }
+
+  function focusPulse() {
+    const el = document.getElementById("task-pulse");
+    el?.scrollIntoView({
+      block: "center",
+      behavior: motionAllowed() ? "smooth" : "auto",
+    });
+    pulseInputRef.current?.focus({ preventScroll: true });
+  }
   const canDelete = canWrite && roleHasPermission(role, "tasks.delete");
   const canOverride = roleHasPermission(role, "tasks.manage");
   const due = dueInfo(task, today);
@@ -215,12 +479,14 @@ export function TaskDrawer({
 
   return (
     <div
+      {...drawer.panelProps}
       role="dialog"
       aria-label={task.title}
-      className="bg-background fixed inset-y-0 right-0 z-40 flex w-full max-w-md flex-col border-l shadow-lg"
+      className={cn(DRAWER_PANEL_CLASS, "flex flex-col")}
     >
       <div className="flex items-start justify-between border-b p-4">
         <div className="min-w-0 flex-1">
+          <PresenceAvatars viewers={viewers} className="mb-1.5" />
           {editingTitle && canEdit ? (
             <form
               className="flex gap-2"
@@ -246,13 +512,13 @@ export function TaskDrawer({
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 aria-label="Task title"
-                className="rounded-none"
+                className="rounded-md"
                 maxLength={200}
               />
               <Button
                 type="submit"
                 size="sm"
-                className="rounded-none"
+                className="rounded-md"
                 disabled={pending}
               >
                 Save
@@ -271,21 +537,121 @@ export function TaskDrawer({
               {task.title}
             </button>
           )}
-          <p className="text-muted-foreground text-xs">
-            v{task.version} · {task.status}
-            {task.wbs_code ? ` · WBS ${task.wbs_code}` : ""}
-          </p>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+            {pulseView ? (
+              <PulsePill
+                key={pulseView.update?.id ?? pulseView.pulse}
+                view={pulseView}
+                onClick={canEdit ? focusPulse : undefined}
+              />
+            ) : null}
+            <OpenRequestsPill requests={inputRequests} onJump={jumpToRequest} />
+            <p className="text-muted-foreground text-xs tabular-nums">
+              v{task.version} · {task.status}
+              {task.wbs_code ? ` · WBS ${task.wbs_code}` : ""}
+            </p>
+          </div>
         </div>
-        <div className="flex flex-col items-end gap-2">
-          <Button type="button" variant="ghost" size="sm" onClick={onClose}>
+        {/* Header actions: Close, Request input (1.12.0) and undo. */}
+        <div
+          data-slot="drawer-actions"
+          className="flex max-w-[45%] flex-col items-end gap-2"
+        >
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={drawer.requestClose}
+          >
             Close
           </Button>
+          {canComment ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="rounded-md"
+              data-testid="request-input-open"
+              aria-expanded={requesting}
+              title="Flag blocker / Request input: ask a project member, with a deadline"
+              onClick={() => {
+                setRequestNote(null);
+                setRequesting((v) => !v);
+              }}
+            >
+              <MessageCircleQuestion aria-hidden className="size-4" />
+              Request input
+            </Button>
+          ) : null}
           <TaskUndoControls />
         </div>
       </div>
 
+      {requesting ? (
+        <RequestInputForm
+          key={task.id}
+          task={task}
+          today={today}
+          canEditTask={canEdit}
+          onCancel={() => setRequesting(false)}
+          onFailed={noteSaveError}
+          onCreated={(res) => {
+            setError(null);
+            setRequesting(false);
+            setRequestNote(res.pulseNote);
+            upsertRequest(res.request);
+            if (res.pulse) setStatusUpdates((list) => [res.pulse!, ...list]);
+            if (res.task.version !== task.version) setTask(res.task);
+            // A Blocked pulse may have flagged the task: let the host refresh.
+            if (res.pulse) onUpdated(res.task);
+            jumpToRequest(res.request.id);
+          }}
+        />
+      ) : requestNote ? (
+        <p role="status" className="text-muted-foreground border-b px-4 py-2 text-xs">
+          {requestNote}
+        </p>
+      ) : null}
+
+      <KeyDecisions
+        comments={comments}
+        canPin={canEdit}
+        pending={pending}
+        onJump={jumpToComment}
+        onUnpin={(c) =>
+          start(async () => {
+            const res = await setCommentPinnedAction({
+              commentId: c.id,
+              pinned: false,
+            });
+            if (!res.ok) {
+              noteSaveError(res);
+              return;
+            }
+            upsertComment(res.comment);
+          })
+        }
+      />
+
       <div className="flex-1 space-y-6 overflow-y-auto p-4">
         {error ? <p className="text-destructive text-sm">{error}</p> : null}
+
+        {task.recurrence_id ? (
+          <RecurrenceSection
+            task={task}
+            onOpenTask={onOpenTask}
+            onNotesOpened={onClose}
+            onSeriesChanged={(res) => {
+              const mine = res.tasks.find((t) => t.id === task.id);
+              if (mine) setTask(mine);
+              if (onSeriesChanged) onSeriesChanged(res.tasks, res.removedIds);
+              else {
+                const known = new Set(projectTasks.map((t) => t.id));
+                res.tasks.forEach((t) => (known.has(t.id) ? onUpdated(t) : onCreated(t)));
+              }
+            }}
+          />
+        ) : null}
 
         <section id="task-description" className="space-y-2">
           <div className="flex items-center justify-between gap-2">
@@ -295,7 +661,7 @@ export function TaskDrawer({
                 type="button"
                 size="sm"
                 variant="ghost"
-                className="h-7 rounded-none text-xs"
+                className="h-7 rounded-md text-xs"
                 onClick={() => {
                   setDescription(task.description);
                   setEditingDescription(true);
@@ -341,7 +707,7 @@ export function TaskDrawer({
                 <Button
                   type="submit"
                   size="sm"
-                  className="rounded-none"
+                  className="rounded-md"
                   disabled={pending}
                 >
                   Save
@@ -350,7 +716,7 @@ export function TaskDrawer({
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="rounded-none"
+                  className="rounded-md"
                   onClick={() => setEditingDescription(false)}
                 >
                   Cancel
@@ -399,7 +765,7 @@ export function TaskDrawer({
                   type="date"
                   aria-label="Actual start"
                   data-actual-start
-                  className="h-8 rounded-none"
+                  className="h-8 rounded-md"
                   key={`${task.id}-as-${task.version}`}
                   defaultValue={task.actual_start ?? ""}
                   disabled={pending}
@@ -428,7 +794,7 @@ export function TaskDrawer({
                   type="date"
                   aria-label="Actual finish"
                   data-actual-finish
-                  className="h-8 rounded-none"
+                  className="h-8 rounded-md"
                   key={`${task.id}-af-${task.version}`}
                   defaultValue={task.actual_finish ?? ""}
                   disabled={pending}
@@ -472,7 +838,7 @@ export function TaskDrawer({
                 type="button"
                 size="sm"
                 variant="outline"
-                className="rounded-none"
+                className="rounded-md"
                 disabled={Boolean(task.date_locked)}
                 onClick={() => setEditingDates(true)}
               >
@@ -480,6 +846,19 @@ export function TaskDrawer({
               </Button>
             )
           ) : null}
+          <TaskSplitEditor
+            task={task}
+            canEdit={canEdit}
+            onSegments={setSegments}
+            onSaved={(t) => {
+              setTask(t);
+              onUpdated(t);
+              void getTaskDrawerAction(t.id).then((d) => {
+                if (d) setDateChanges(d.dateChanges);
+              });
+            }}
+            onSuccessorsMoved={(moved) => moved.forEach(onUpdated)}
+          />
           <div className="space-y-1">
             <h4 className="text-muted-foreground text-xs font-semibold uppercase">
               Assignee
@@ -523,7 +902,7 @@ export function TaskDrawer({
               </span>
               <select
                 aria-label="Priority"
-                className="border-input bg-background h-8 rounded-none border px-2"
+                className="border-input bg-background h-8 rounded-md border px-2"
                 value={task.priority}
                 disabled={!canEdit || pending}
                 onChange={(e) => {
@@ -556,7 +935,7 @@ export function TaskDrawer({
                 key={`${task.id}-wbs-${task.version}`}
                 defaultValue={task.wbs_code ?? ""}
                 aria-label="WBS code"
-                className="h-8 rounded-none"
+                className="h-8 rounded-md"
                 disabled={!canEdit || pending}
                 onBlur={(e) => {
                   const wbs_code = e.target.value.trim() || null;
@@ -581,7 +960,7 @@ export function TaskDrawer({
               </span>
               <select
                 aria-label="Parent task"
-                className="border-input bg-background h-8 rounded-none border px-2"
+                className="border-input bg-background h-8 rounded-md border px-2"
                 value={task.parent_id ?? ""}
                 disabled={!canEdit || pending}
                 onChange={(e) => {
@@ -616,7 +995,7 @@ export function TaskDrawer({
               </span>
               <select
                 aria-label="Task calendar"
-                className="border-input bg-background h-8 rounded-none border px-2"
+                className="border-input bg-background h-8 rounded-md border px-2"
                 value={task.calendar_id ?? ""}
                 disabled={!canEdit || pending || calendars.length === 0}
                 onChange={(e) => {
@@ -666,6 +1045,26 @@ export function TaskDrawer({
             />
             Milestone
           </label>
+          <DeadlineField
+            task={task}
+            contractDeadline={contractDeadline}
+            workCalendar={workCalendar}
+            disabled={!canEdit || pending}
+            onSave={(deadline) => {
+              if (deadline === (task.deadline ?? null)) return;
+              start(async () => {
+                const res = await updateTaskAction({
+                  taskId: task.id,
+                  version: task.version,
+                  deadline,
+                });
+                if (res.ok) {
+                  setTask(res.task);
+                  onUpdated(res.task);
+                } else noteSaveError(res);
+              });
+            }}
+          />
           <div className="grid grid-cols-2 gap-2">
             <label className="grid gap-1 text-xs">
               <span className="text-muted-foreground font-semibold uppercase">
@@ -673,7 +1072,7 @@ export function TaskDrawer({
               </span>
               <select
                 aria-label="Constraint type"
-                className="border-input bg-background h-8 rounded-none border px-2"
+                className="border-input bg-background h-8 rounded-md border px-2"
                 value={task.constraint_type ?? "ASAP"}
                 disabled={!canEdit || pending}
                 onChange={(e) => {
@@ -705,7 +1104,7 @@ export function TaskDrawer({
               <Input
                 type="date"
                 aria-label="Constraint date"
-                className="h-8 rounded-none"
+                className="h-8 rounded-md"
                 key={`${task.id}-cd-${task.version}`}
                 defaultValue={task.constraint_date ?? ""}
                 disabled={!canEdit || pending}
@@ -727,16 +1126,19 @@ export function TaskDrawer({
                 }}
               />
             </label>
-            <label className="grid gap-1 text-xs">
+            <label
+              className="grid gap-1 text-xs"
+              title="The task's own cost (TT$). It counts in schedule cost only when the task's resources carry no cost."
+            >
               <span className="text-muted-foreground font-semibold uppercase">
-                Schedule cost
+                Fixed cost
               </span>
               <Input
                 type="number"
                 min={0}
                 step="0.01"
-                aria-label="Schedule cost"
-                className="h-8 rounded-none"
+                aria-label="Fixed cost"
+                className="h-8 rounded-md"
                 key={`${task.id}-cost-${task.version}`}
                 defaultValue={task.cost_amount ?? ""}
                 disabled={!canEdit || pending}
@@ -758,6 +1160,40 @@ export function TaskDrawer({
                 }}
               />
             </label>
+            <label className="grid gap-1 text-xs">
+              <span className="text-muted-foreground font-semibold uppercase">
+                Cost code
+              </span>
+              <select
+                aria-label="Task cost code"
+                title="Schedule cost on this task goes to this budget line when its resources have no cost code"
+                className="border-input bg-background h-8 rounded-md border px-2 text-xs"
+                value={task.cost_code_id ?? ""}
+                disabled={!canEdit || pending}
+                onChange={(e) => {
+                  const cost_code_id = e.target.value || null;
+                  if (cost_code_id === (task.cost_code_id ?? null)) return;
+                  start(async () => {
+                    const res = await updateTaskAction({
+                      taskId: task.id,
+                      version: task.version,
+                      cost_code_id,
+                    });
+                    if (res.ok) {
+                      setTask(res.task);
+                      onUpdated(res.task);
+                    } else noteSaveError(res);
+                  });
+                }}
+              >
+                <option value="">None</option>
+                {costCodes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.code} · {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
           {task.custom_fields && Object.keys(task.custom_fields).length ? (
             <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
@@ -768,7 +1204,7 @@ export function TaskDrawer({
                     <Input
                       defaultValue={v}
                       aria-label={`Custom field ${k}`}
-                      className="h-7 rounded-none"
+                      className="h-7 rounded-md"
                       disabled={!canEdit || pending}
                       onBlur={(e) => {
                         const value = e.target.value;
@@ -794,42 +1230,32 @@ export function TaskDrawer({
               ))}
             </dl>
           ) : null}
-          {resources.length ? (
-            <div className="space-y-1">
+          {resources.length || canEdit ? (
+            <div className="space-y-1" id="task-resources">
               <h4 className="text-muted-foreground text-xs font-semibold uppercase">
                 Resources
               </h4>
-              <ul className="space-y-1 text-xs">
-                {resources.map((r) => (
-                  <li key={r.id}>
-                    <label className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={assignedIds.includes(r.id)}
-                        disabled={!canEdit || pending}
-                        aria-label={`Assign ${r.name}`}
-                        onChange={(e) => {
-                          const next = e.target.checked
-                            ? [...assignedIds, r.id]
-                            : assignedIds.filter((id) => id !== r.id);
-                          setAssignedIds(next);
-                          start(async () => {
-                            const res = await setTaskAssignmentsAction({
-                              taskId: task.id,
-                              rows: next.map((id) => ({
-                                resource_id: id,
-                                units: 1,
-                              })),
-                            });
-                            if (!res.ok) setError(res.error);
-                          });
-                        }}
-                      />
-                      {r.name} · {r.type}
-                    </label>
-                  </li>
-                ))}
-              </ul>
+              <TaskResourcesEditor
+                task={task}
+                resources={resources}
+                assignments={assignments}
+                calendars={calendars}
+                canEdit={canEdit}
+                segments={segments}
+                onSaved={(t, rows) => {
+                  setAssignments(rows);
+                  setTask(t);
+                  onUpdated(t);
+                  void getTaskDrawerAction(t.id).then((d) => {
+                    if (d) setDateChanges(d.dateChanges);
+                  });
+                }}
+                onTask={(t) => {
+                  setTask(t);
+                  onUpdated(t);
+                }}
+                onSuccessorsMoved={(moved) => moved.forEach(onUpdated)}
+              />
             </div>
           ) : null}
           {dateChanges.length ? (
@@ -870,7 +1296,7 @@ export function TaskDrawer({
           <h3 className="text-sm font-semibold">Status</h3>
           <select
             aria-label="Task status"
-            className="border-input bg-background h-8 w-full rounded-none border px-2 text-sm"
+            className="border-input bg-background h-8 w-full rounded-md border px-2 text-sm"
             value={task.status}
             disabled={!canEdit || pending}
             onChange={(e) => changeStatus(e.target.value as TaskStatus)}
@@ -881,7 +1307,9 @@ export function TaskDrawer({
               </option>
             ))}
           </select>
-          {isAtRisk(task) ? <AtRiskBadge /> : null}
+          {isAtRisk(task) ? (
+            <AtRiskBadge reason={atRiskReason(task, latest) ?? undefined} />
+          ) : null}
           <WaitingOnText
             task={task}
             tasks={projectTasks}
@@ -897,6 +1325,44 @@ export function TaskDrawer({
               onCancel={() => setHeld(null)}
             />
           ) : null}
+          <div id="task-pulse" className="space-y-1.5 pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-muted-foreground text-xs font-semibold uppercase">
+                Status pulse
+              </h4>
+              {latest ? (
+                <span className="text-muted-foreground text-xs">
+                  Last: {latest.author_name}
+                </span>
+              ) : null}
+            </div>
+            {canEdit ? (
+              <PulseComposer
+                key={task.id}
+                task={task}
+                initial={latest?.pulse ?? (task.at_risk ? "at_risk" : "on_track")}
+                textareaRef={pulseInputRef}
+                onFailed={noteSaveError}
+                onPosted={(update, t) => {
+                  setError(null);
+                  setStatusUpdates((list) => [update, ...list]);
+                  if (t.version !== task.version) setTask(t);
+                  // Even when the flag didn't move, the Gantt's at-risk reason
+                  // (late delivery → status pulse) may have: let it refresh.
+                  onUpdated(t);
+                }}
+              />
+            ) : latest ? (
+              <p className="text-sm">
+                <PulsePill
+                  view={{ pulse: latest.pulse, source: "pulse", update: latest }}
+                />{" "}
+                {latest.summary}
+              </p>
+            ) : (
+              <p className="text-muted-foreground text-sm">No pulse yet.</p>
+            )}
+          </div>
         </section>
 
         <section id="task-overdue-flag" className="space-y-2">
@@ -925,7 +1391,7 @@ export function TaskDrawer({
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="rounded-none"
+                  className="rounded-md"
                   disabled={pending}
                   onClick={() =>
                     start(async () => {
@@ -980,7 +1446,7 @@ export function TaskDrawer({
                   value={flagReason}
                   onChange={(e) => setFlagReason(e.target.value)}
                   placeholder="e.g. Contractor has not mobilised"
-                  className="border-input bg-background h-8 rounded-none border px-2 text-sm"
+                  className="border-input bg-background h-8 rounded-md border px-2 text-sm"
                   autoFocus
                 />
                 <div className="flex gap-2">
@@ -988,7 +1454,7 @@ export function TaskDrawer({
                     type="submit"
                     size="sm"
                     variant="destructive"
-                    className="rounded-none"
+                    className="rounded-md"
                     disabled={pending || !flagReason.trim()}
                   >
                     Mark overdue
@@ -997,7 +1463,7 @@ export function TaskDrawer({
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="rounded-none"
+                    className="rounded-md"
                     onClick={() => setFlagging(false)}
                   >
                     Cancel
@@ -1009,7 +1475,7 @@ export function TaskDrawer({
                 type="button"
                 size="sm"
                 variant="outline"
-                className="rounded-none"
+                className="rounded-md"
                 onClick={() => setFlagging(true)}
               >
                 Mark overdue…
@@ -1032,6 +1498,19 @@ export function TaskDrawer({
             canEdit={canEdit}
             onSaved={(t) => {
               setTask(t);
+              onUpdated(t);
+            }}
+          />
+        </section>
+
+        <section id="task-successors" className="space-y-2">
+          <h3 className="text-sm font-semibold">Successors</h3>
+          <SuccessorsEditor
+            task={task}
+            tasks={projectTasks.map((t) => (t.id === task.id ? task : t))}
+            canEditTask={canEditOther}
+            onSaved={(t) => {
+              if (t.id === task.id) setTask(t);
               onUpdated(t);
             }}
           />
@@ -1060,7 +1539,7 @@ export function TaskDrawer({
                 disabled={!canEdit || pending}
                 aria-label="Planned quantity"
                 data-testid="qty-planned"
-                className="rounded-none"
+                className="rounded-md"
                 onBlur={(e) => {
                   const raw = e.target.value.trim();
                   const n = raw === "" ? null : Number(raw);
@@ -1091,7 +1570,7 @@ export function TaskDrawer({
                 disabled={!canEdit || pending}
                 aria-label="Measured quantity"
                 data-testid="qty-measured"
-                className="rounded-none"
+                className="rounded-md"
                 onBlur={(e) => {
                   const raw = e.target.value.trim();
                   const n = raw === "" ? null : Number(raw);
@@ -1118,7 +1597,7 @@ export function TaskDrawer({
                 defaultValue={task.qty_unit ?? ""}
                 disabled={!canEdit || pending}
                 aria-label="Quantity unit"
-                className="rounded-none"
+                className="rounded-md"
                 placeholder="m³"
                 onBlur={(e) => {
                   const unit = e.target.value.trim() || null;
@@ -1145,7 +1624,7 @@ export function TaskDrawer({
             max={100}
             step={1}
             aria-label="Progress percent"
-            className="rounded-none"
+            className="rounded-md"
             defaultValue={task.progress}
             disabled={!canEdit || pending}
             onBlur={(e) => {
@@ -1211,7 +1690,7 @@ export function TaskDrawer({
                 type="button"
                 size="sm"
                 variant="outline"
-                className="rounded-none"
+                className="rounded-md"
                 onClick={() => setAddingSubtask(true)}
               >
                 Add subtask
@@ -1311,7 +1790,7 @@ export function TaskDrawer({
                   type="button"
                   size="sm"
                   variant="destructive"
-                  className="rounded-none"
+                  className="rounded-md"
                   disabled={pending}
                   data-testid="task-delete"
                   onClick={() => setDeleteOpen(true)}
@@ -1349,76 +1828,122 @@ export function TaskDrawer({
                     });
                   }}
                 />
-                <ConflictDialog
-                  open={conflictOpen}
-                  onOpenChange={setConflictOpen}
-                  entityLabel={task.title}
-                  onReload={() => {
-                    start(async () => {
-                      const data = await getTaskDrawerAction(taskId);
-                      if (data) setTask(data.task);
-                    });
-                  }}
-                />
               </>
             )}
           </section>
         ) : null}
+        {/* Any save can hit a newer version, so the dialog is always there. */}
+        <ConflictDialog
+          open={conflictOpen}
+          onOpenChange={setConflictOpen}
+          entityLabel={task.title}
+          onReload={() => {
+            start(async () => {
+              const data = await getTaskDrawerAction(taskId);
+              if (data) setTask(data.task);
+            });
+          }}
+        />
 
-        <section className="space-y-2">
-          <h3 className="text-sm font-semibold">Comments</h3>
-          <ul className="space-y-2 text-sm">
-            {comments.map((c) => (
-              <li key={c.id} id={`comment-${c.id}`} className="border-b pb-2">
-                <div className="font-medium">
-                  {byId.get(c.author_id)?.name ?? c.author_name}
-                </div>
-                <MentionText text={c.body} className="block" />
-              </li>
-            ))}
-          </ul>
-          {canComment ? (
-            <form
-              data-testid="task-comment-form"
-              className="grid gap-2"
-              action={(fd) =>
-                start(async () => {
-                  const res = await addCommentAction(fd);
-                  if (res.ok) {
-                    setComments((c) => [...c, res.comment]);
-                    setBody("");
-                    setError(null);
-                  } else {
-                    noteSaveError(res);
-                  }
-                })
-              }
-            >
-              <input type="hidden" name="task_id" value={task.id} />
-              <MentionTextarea
-                name="body"
-                value={body}
-                onValueChange={setBody}
-                projectId={task.project_id}
-                aria-label="Comment"
-                className="bg-background"
-                placeholder="Comment — type @ to mention someone (Ctrl+Enter to post)"
-                required
-              />
-              <Button type="submit" size="sm" disabled={pending}>
-                Post
-              </Button>
-            </form>
-          ) : (
-            <p
-              data-testid="task-comment-readonly"
-              className="text-muted-foreground text-sm"
-            >
-              Comments are read-only for viewers.
-            </p>
-          )}
+        <section id="task-activity" className="space-y-2">
+          <h3 className="text-sm font-semibold">Activity</h3>
+          <ActivityTimeline
+            task={task}
+            activity={activity}
+            filter={activityFilter}
+            onFilter={setActivityFilter}
+            canComment={canComment}
+            canPin={canEdit}
+            onComment={(c) => {
+              setError(null);
+              upsertComment(c);
+            }}
+            onCommentChanged={upsertComment}
+            onFailed={noteSaveError}
+            viewerId={actorId}
+            today={today}
+            canCancelAnyRequest={canWrite && roleHasPermission(role, "tasks.manage")}
+            onRequestChanged={upsertRequest}
+          />
         </section>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Deadline (1.15): a date the task should finish by. It never moves the
+ * task; the words say how the planned finish sits against it. A task made
+ * from a contract deadline shows that date instead, "from contract".
+ */
+function DeadlineField({
+  task,
+  contractDeadline,
+  workCalendar,
+  disabled,
+  onSave,
+}: {
+  task: Task;
+  contractDeadline: string | null;
+  workCalendar: WorkCalendar | null;
+  disabled: boolean;
+  onSave: (deadline: string | null) => void;
+}) {
+  const fromContract = Boolean(task.contract_deadline_id && contractDeadline);
+  const deadline = fromContract ? contractDeadline : (task.deadline ?? null);
+  const status = deadline
+    ? deadlineStatus({
+        deadline,
+        finish: task.end_date,
+        actualFinish: task.actual_finish ?? null,
+        done: task.status === "done" || task.progress >= 100,
+        calendar: workCalendar,
+      })
+    : null;
+  const late = status?.state === "late" || status?.state === "missed";
+  return (
+    <div className="grid grid-cols-2 items-end gap-2">
+      <label
+        className="grid gap-1 text-xs"
+        title="A date the task should finish by. Unlike a constraint it never moves the task; the Gantt marks it and float goes negative when the task would finish after it."
+      >
+        <span className="text-muted-foreground font-semibold uppercase">
+          Deadline
+        </span>
+        {fromContract ? (
+          <span
+            data-testid="task-deadline-contract"
+            className="border-input bg-muted/40 flex h-8 items-center gap-1.5 rounded-md border px-2"
+          >
+            <span className="tabular-nums">{formatDayMonth(deadline)}</span>
+            <span className="text-muted-foreground">from contract</span>
+          </span>
+        ) : (
+          <Input
+            type="date"
+            aria-label="Deadline"
+            className="h-8 rounded-md"
+            key={`${task.id}-dl-${task.version}`}
+            defaultValue={task.deadline ?? ""}
+            disabled={disabled}
+            onBlur={(e) => onSave(e.target.value || null)}
+          />
+        )}
+      </label>
+      <p
+        data-testid="task-deadline-status"
+        data-state={status?.state ?? "none"}
+        className={cn(
+          "pb-2 text-xs",
+          late ? "text-status-delayed font-semibold" : "text-muted-foreground"
+        )}
+      >
+        {status
+          ? status.text
+          : deadline
+            ? "No finish date yet"
+            : "No deadline"}
+      </p>
     </div>
   );
 }

@@ -27,10 +27,8 @@ export function OverdueTile({
   const tile = (
     <KpiTile
       label="Overdue tasks"
-      className={cn(
-        "h-full",
-        late > 0 && !asFilter && "border-health-delayed border-l-4"
-      )}
+      health={late > 0 ? "delayed" : "on_track"}
+      className="h-full"
       value={
         <span className={late > 0 ? "text-health-delayed" : undefined}>
           {late}

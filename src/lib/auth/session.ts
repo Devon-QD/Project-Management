@@ -5,21 +5,31 @@ export type SessionPayload = {
   email: string;
   full_name: string;
   org_id: string;
+  /** Primary role (Admin preferred when multi-role). */
   role_id: string;
   role_name: string;
+  /** All org roles; OR'd for permission grants. Legacy cookies may omit. */
+  role_ids?: string[];
+  role_names?: string[];
   status: string;
   mfa_required: boolean;
   mfa_ok: boolean;
+  /** Admin-issued or default password: only /account/password is reachable. */
+  pwd_change?: boolean;
   sid: string;
   iat: number;
   exp: number;
 };
 
 function secret() {
+  const fromEnv = process.env.AUTH_SECRET?.trim();
+  if (fromEnv) return fromEnv;
+  // Production / Docker Postgres refuse the in-source HMAC fallback.
+  if (process.env.PM_TU_REQUIRE_PG === "1") {
+    throw new Error("AUTH_SECRET is required (set it in Portainer stack env)");
+  }
   return (
-    process.env.AUTH_SECRET ??
-    process.env.SUPABASE_SERVICE_ROLE_KEY ??
-    "pm-tu-dev-secret-change-me"
+    process.env.SUPABASE_SERVICE_ROLE_KEY ?? "pm-tu-dev-secret-change-me"
   );
 }
 

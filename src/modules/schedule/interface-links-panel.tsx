@@ -15,7 +15,7 @@ import { DEPENDENCY_LABEL, DEPENDENCY_TYPES } from "@/modules/tasks/dependencies
 import type { DependencyType } from "@/modules/tasks/store";
 
 const fieldClass =
-  "border-input bg-background h-8 rounded-none border px-2 text-sm";
+  "border-input bg-background h-8 rounded-md border px-2 text-sm";
 
 export type InterfacePickerProject = {
   projectId: string;
@@ -149,7 +149,7 @@ export function InterfaceLinksPanel({
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="text-destructive rounded-none"
+                    className="text-destructive rounded-md"
                     disabled={pending}
                     data-testid={`interface-delete-${l.id}`}
                     onClick={() =>
@@ -223,7 +223,7 @@ export function InterfaceLinksPanel({
             <label className="flex flex-col gap-1 text-xs">
               <span className="font-medium">Lag (whole days)</span>
               <Input
-                className="rounded-none"
+                className="rounded-md"
                 type="number"
                 step={1}
                 min={-365}
@@ -242,7 +242,7 @@ export function InterfaceLinksPanel({
               <Button
                 type="submit"
                 size="sm"
-                className="rounded-none"
+                className="rounded-md"
                 disabled={pending || !predTask || !succTask}
                 data-testid="interface-add"
               >
@@ -323,7 +323,7 @@ function Picker({
         ))}
       </select>
       <Input
-        className="rounded-none"
+        className="rounded-md"
         value={query}
         onChange={(e) => onQuery(e.target.value)}
         placeholder="Filter tasks"

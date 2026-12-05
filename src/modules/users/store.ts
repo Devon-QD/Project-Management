@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { dismissLinkedNotices } from "@/modules/notifications/dismiss";
 
 import { DEFAULT_AUTH_POLICY } from "@/lib/auth/constants";
@@ -33,6 +33,8 @@ export type InviteInput = {
   email: string;
   full_name: string;
   role_name: string;
+  /** Optional extra roles (dual-role). Primary is role_name. */
+  role_names?: string[];
 };
 
 export type CreateUserInput = InviteInput & {
@@ -47,6 +49,8 @@ export function listUsers() {
     full_name: u.full_name,
     role_name: u.role_name,
     role_id: u.role_id,
+    role_names: u.role_names,
+    role_ids: u.role_ids,
     status: u.status,
     mfa_required: u.mfa_required,
     failed_login_count: u.failed_login_count,
@@ -69,23 +73,37 @@ export function createUser(input: CreateUserInput): LocalUser | { error: string 
       };
     }
   }
-  const resolved = findLiveRole(input.role_name) ?? findLiveRole("Viewer");
-  const role_name = resolved?.name ?? "Viewer";
+  const requestedNames = [
+    input.role_name,
+    ...(input.role_names ?? []),
+  ].filter(Boolean);
+  const resolvedRoles = resolveRoleList(requestedNames);
+  if (resolvedRoles.length === 0) {
+    return { error: "Select at least one role" };
+  }
+  const primary =
+    pickPrimaryFromResolved(resolvedRoles) ?? resolvedRoles[0]!;
+  const role_name = primary.name;
   const user: LocalUser = {
     id: randomUUID(),
     org_id: DEMO_ORG_ID,
     email,
     password_hash: hashPassword(password ?? DEFAULT_LOCAL_PASSWORD),
+    // Admin-chosen or default passwords are temporary in live databases.
+    must_change_password: forcePasswordChangeByDefault(),
     full_name: input.full_name.trim() || email.split("@")[0] || "User",
-    role_id: resolved?.id ?? ROLE_IDS.Viewer,
+    role_id: primary.id,
     role_name,
+    role_ids: resolvedRoles.map((r) => r.id),
+    role_names: resolvedRoles.map((r) => r.name),
     // Local AUTH_MODE: create as active so login + permission checks work.
     // Non-local keeps invited until accept/activate.
     status: isLocalAuthMode() ? "active" : "invited",
-    mfa_required: isAdminRole(role_name, resolved?.id),
+    mfa_required: resolvedRoles.some((r) => isAdminRole(r.name, r.id)),
     mfa_secret: null,
     failed_login_count: 0,
     locked_until: null,
+    weekly_capacity_hours: 40,
   };
   saveLocalUser(user);
   return user;
@@ -100,26 +118,68 @@ export function bulkInvite(rows: InviteInput[]) {
   return rows.map((r) => ({ input: r, result: inviteUser(r) }));
 }
 
-export function updateUserRole(userId: string, role_name: string) {
+function resolveRoleList(names: string[]) {
+  const out: NonNullable<ReturnType<typeof findLiveRole>>[] = [];
+  const seen = new Set<string>();
+  for (const raw of names) {
+    const role = findLiveRole(raw);
+    if (!role || seen.has(role.id)) continue;
+    seen.add(role.id);
+    out.push(role);
+  }
+  return out;
+}
+
+function pickPrimaryFromResolved(
+  roles: NonNullable<ReturnType<typeof findLiveRole>>[]
+) {
+  return (
+    roles.find((r) => isAdminRole(r.name, r.id)) ??
+    roles.find((r) => r.system_key === "Procurement Officer") ??
+    roles[0] ??
+    null
+  );
+}
+
+function userIsAdmin(user: LocalUser) {
+  return (
+    isAdminRole(user.role_name, user.role_id) ||
+    (user.role_ids ?? []).some((id, i) =>
+      isAdminRole(user.role_names?.[i] ?? null, id)
+    ) ||
+    (user.role_names ?? []).some((n) => isAdminRole(n))
+  );
+}
+
+/** Assign one or more org roles (OR semantics for permissions). */
+export function updateUserRoles(userId: string, role_names: string[]) {
   const user = listLocalUsers().find((u) => u.id === userId);
   if (!user) return { error: "Not found" };
-  const role = findLiveRole(role_name);
-  if (!role) return { error: "Invalid role" };
-  const wasAdmin = isAdminRole(user.role_name, user.role_id);
-  const willBeAdmin = isAdminRole(role.name, role.id);
+  const resolved = resolveRoleList(role_names);
+  if (resolved.length === 0) return { error: "Select at least one role" };
+  const wasAdmin = userIsAdmin(user);
+  const willBeAdmin = resolved.some((r) => isAdminRole(r.name, r.id));
   if (wasAdmin && !willBeAdmin) {
     const remainingAdmins = listLocalUsers().filter(
-      (u) => u.id !== userId && isAdminRole(u.role_name, u.role_id)
+      (u) => u.id !== userId && userIsAdmin(u)
     );
     if (remainingAdmins.length === 0) {
       return { error: "Cannot remove the last admin role." };
     }
   }
-  user.role_name = role.name;
-  user.role_id = role.id;
+  const primary = pickPrimaryFromResolved(resolved)!;
+  user.role_id = primary.id;
+  user.role_name = primary.name;
+  user.role_ids = resolved.map((r) => r.id);
+  user.role_names = resolved.map((r) => r.name);
   user.mfa_required = willBeAdmin;
   saveLocalUser(user);
   return { ok: true, user };
+}
+
+/** @deprecated Prefer updateUserRoles for dual-role support. */
+export function updateUserRole(userId: string, role_name: string) {
+  return updateUserRoles(userId, [role_name]);
 }
 
 export function updateUserFullName(userId: string, full_name: string) {
@@ -133,7 +193,11 @@ export function updateUserFullName(userId: string, full_name: string) {
   return { ok: true as const, user };
 }
 
-export function setUserPassword(userId: string, password: string) {
+export function setUserPassword(
+  userId: string,
+  password: string,
+  opts: { mustChange?: boolean } = {}
+) {
   if (!isLocalAuthMode()) {
     return {
       error: "Password changes require local auth (AUTH_MODE=local)." as const,
@@ -142,6 +206,7 @@ export function setUserPassword(userId: string, password: string) {
   const user = listLocalUsers().find((u) => u.id === userId);
   if (!user) return { error: "Not found" as const };
   user.password_hash = hashPassword(password);
+  user.must_change_password = opts.mustChange ?? forcePasswordChangeByDefault();
   user.failed_login_count = 0;
   user.locked_until = null;
   if (user.status === "locked") user.status = "active";
@@ -149,8 +214,38 @@ export function setUserPassword(userId: string, password: string) {
   return { ok: true as const, user };
 }
 
+/**
+ * Live office databases (PM_TU_REQUIRE_PG=1) force a change after any
+ * admin-set password. Dev / test benches keep seed logins usable.
+ */
+function forcePasswordChangeByDefault() {
+  return process.env.PM_TU_REQUIRE_PG === "1";
+}
+
+/** Readable one-time password (no 0/O/1/l) the admin passes on once. */
+export function generateTemporaryPassword(length = 14) {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+  const bytes = randomBytes(length);
+  let out = "";
+  for (let i = 0; i < length; i++) out += alphabet[bytes[i]! % alphabet.length];
+  return out;
+}
+
+/**
+ * Admin reset: a fresh random password per reset (never the shared default),
+ * and the user must replace it at next login.
+ */
+export function resetUserPasswordToTemporary(userId: string) {
+  const temporaryPassword = generateTemporaryPassword();
+  const result = setUserPassword(userId, temporaryPassword, { mustChange: true });
+  if ("error" in result && result.error) return { error: result.error };
+  if (!("user" in result) || !result.user) return { error: "Not found" as const };
+  return { ok: true as const, user: result.user, temporaryPassword };
+}
+
+/** Tests / seeds only. */
 export function resetUserPasswordToDefault(userId: string) {
-  return setUserPassword(userId, DEFAULT_LOCAL_PASSWORD);
+  return setUserPassword(userId, DEFAULT_LOCAL_PASSWORD, { mustChange: true });
 }
 
 export function setUserStatus(
@@ -172,7 +267,7 @@ export function setUserTotpSecret(userId: string, secret: string | null) {
   const user = listLocalUsers().find((u) => u.id === userId);
   if (!user) return { error: "Not found" as const };
   user.mfa_secret = secret;
-  user.mfa_required = secret != null ? true : isAdminRole(user.role_name, user.role_id);
+  user.mfa_required = secret != null ? true : userIsAdmin(user);
   saveLocalUser(user);
   return { ok: true as const, enrolled: secret != null, user };
 }
@@ -217,9 +312,9 @@ export function assertUserDeletable(
     return { error: "You cannot delete the signed-in account." };
   }
   const remainingAdmins = listLocalUsers().filter(
-    (u) => u.id !== userId && isAdminRole(u.role_name, u.role_id)
+    (u) => u.id !== userId && userIsAdmin(u)
   );
-  if (isAdminRole(user.role_name, user.role_id) && remainingAdmins.length === 0) {
+  if (userIsAdmin(user) && remainingAdmins.length === 0) {
     return { error: "Cannot delete the last admin." };
   }
   return user;

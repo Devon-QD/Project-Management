@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { KpiTile } from "@/components/kpi-tile";
 import { PageHeader } from "@/components/page-header";
 import { PageShell } from "@/components/page-shell";
+import { RecordPresence } from "@/components/live/presence";
 import { formatMoney } from "@/lib/format";
 import { requireSession } from "@/modules/auth/actions";
 import { listAlertsFor } from "@/modules/announcements/store";
@@ -29,6 +30,7 @@ export default async function PODetailPage({ params }: Props) {
         description={`${po.supplier?.name ?? po.supplier_name ?? "Supplier"} · ${po.status}`}
         backHref="/procurement/orders"
       />
+      <RecordPresence entityType="purchase_order" entityId={id} />
       {alerts.length > 0 ? (
         <ul className="space-y-2">
           {alerts.map((a) => (
@@ -87,7 +89,7 @@ export default async function PODetailPage({ params }: Props) {
           <iframe
             title={pdf.number}
             srcDoc={pdf.html}
-            className="h-80 w-full rounded-md border bg-white"
+            className="h-80 w-full rounded-lg border bg-white"
           />
         </section>
       ) : null}

@@ -1,11 +1,21 @@
 "use server";
 
+import { describeDifferences } from "@/modules/schedule/import/differences";
+import { parseChangeSummary } from "@/modules/schedule/import/change-summary";
+import { canViewProject } from "@/lib/permissions/project-acl";
+import { preparePgRequest } from "@/lib/persistence/sync";
 import { revalidatePath } from "next/cache";
+import type { z } from "zod";
 import { logAudit } from "@/lib/audit/log";
+import { commitLiveProject } from "@/lib/live/resolve-project";
 import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
 import { requirePermission } from "@/lib/permissions/check";
 import { isUpload } from "@/lib/files/store";
 import type { WorkCalendar } from "@/lib/working-days";
+import { deadlineDate } from "@/lib/schedule/deadline";
+import { contractDeadlineDates } from "@/modules/schedule/deadlines";
+import { workingDayTest } from "@/lib/schedule/overallocation";
+import { spreadAssignment } from "@/lib/schedule/timephased";
 import { requireSession } from "@/modules/auth/actions";
 import { SampleQaProjectError } from "@/lib/persistence/state";
 import {
@@ -19,7 +29,18 @@ import {
   applyCanonical,
   undoLastImport,
 } from "@/modules/schedule/import/apply";
+import { diffScheduleImport } from "@/modules/schedule/import/diff";
+import {
+  convertMspdiToFormat,
+  mppRefuseMessage,
+  mppSidecarStatus,
+} from "@/modules/schedule/import/mpp-sidecar";
 import { parseSchedule } from "@/modules/schedule/import/parse";
+import {
+  applyScheduleDiffSelection,
+  scheduleDiffSelectionSchema,
+  type ScheduleDiffSelection,
+} from "@/modules/schedule/import/selective-apply";
 import {
   compareCanonicalToCpm,
   cpmWouldMove,
@@ -38,19 +59,57 @@ import {
   type ImportMode,
 } from "@/modules/schedule/import/types";
 import {
+  summarizeValidationStats,
+  validateCanonicalSchedule,
+} from "@/modules/schedule/import/validate";
+import {
+  formatValidationReportJson,
+  formatValidationReportText,
+  reportPayloadFromValidation,
+  validationReportBasename,
+} from "@/modules/schedule/import/validation-report";
+import {
   exportMspXml,
   tasksToExportShape,
 } from "@/modules/schedule/import/msp-xml";
 import {
+  addResource,
+  currentStandardRate,
+  effectiveRateRows,
+  assignmentDaysByAssignment,
+  getCalendar,
+  getResource,
+  listResourceRates,
+  normalizeRateRows,
+  sameRateRows,
+  setRateInForce,
+  setResourceRates,
   lastImportBatch,
+  listImportBatches,
   listAssignments,
   listCalendars,
   listResources,
+  overallocCalendars,
   projectWorkCalendar,
   setTaskAssignments,
   updateCalendar,
   updateResource,
+  type RateInput,
+  type ScheduleResource,
+  type ScheduleResourcePatch,
 } from "@/modules/schedule/import/store";
+import {
+  createResourceSchema,
+  setTaskAssignmentsSchema,
+  updateResourceSchema,
+  type TaskEffortFields,
+} from "@/modules/schedule/resource-schemas";
+import { getCostCode, listCostCodes } from "@/modules/budget/store";
+import { projectScheduleCost } from "@/modules/budget/schedule-cost";
+import { segmentsByTask } from "@/modules/schedule/segments-store";
+import { rateInForce, rollUpTaskCosts, type RateRow } from "@/lib/schedule/cost-loading";
+import { tzDateIso } from "@/lib/schedule/progress";
+import { listLocalUsers } from "@/lib/auth/local-users";
 import {
   listTasks,
   reparentTask,
@@ -77,6 +136,10 @@ function parseCsvRemap(raw: unknown): CsvRemap | undefined {
     const v = (obj as Record<string, unknown>)[key];
     if (typeof v === "string" && v.trim()) out[key] = v.trim();
   }
+  const order = (obj as Record<string, unknown>).dateOrder;
+  if (order === "dmy" || order === "mdy") out.dateOrder = order;
+  const sheet = (obj as Record<string, unknown>).sheet;
+  if (typeof sheet === "string" && sheet.trim()) out.sheet = sheet.trim().slice(0, 120);
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -86,6 +149,7 @@ function previewFrom(
   payloadB64: string
 ) {
   const cpmDeltas = compareCanonicalToCpm(parsed);
+  const deltaByUid = new Map(cpmDeltas.map((d) => [d.uid, d]));
   const moved = cpmDeltas.filter(cpmWouldMove);
   const warnings = [...parsed.warnings];
   if (moved.length) {
@@ -93,6 +157,19 @@ function previewFrom(
       `CPM would move start/finish on ${moved.length} task(s). File dates are kept; this is a warning overlay.`
     );
   }
+  const validation = validateCanonicalSchedule(parsed);
+  if (moved.length) {
+    validation.issues.push({
+      severity: "warning",
+      code: "cpm_overlay",
+      message: `CPM would move start/finish on ${moved.length} task(s). File dates are kept; this is a warning overlay.`,
+      area: "task",
+    });
+    validation.stats.warningCount += 1;
+  }
+  const errors = validation.issues.filter((i) => i.severity === "error");
+  const warnIssues = validation.issues.filter((i) => i.severity === "warning");
+  const infoIssues = validation.issues.filter((i) => i.severity === "info");
   return {
     filename,
     name: parsed.name,
@@ -101,9 +178,13 @@ function previewFrom(
     mapping: parsed.mapping,
     csvHeaders: parsed.csvHeaders ?? [],
     csvRemap: parsed.csvRemap ?? {},
+    csvSheets: parsed.csvSheets ?? [],
+    differences: describeDifferences(parsed),
+    csvDateOrderAmbiguous: parsed.csvDateOrderAmbiguous ?? false,
     cpmDeltas,
     tasks: parsed.tasks.map((t) => {
-      const delta = cpmDeltas.find((d) => d.uid === t.uid);
+      // Map lookup: .find() per task was O(n²) on 5k-task schedules.
+      const delta = deltaByUid.get(t.uid);
       return {
         uid: t.uid,
         wbs: t.wbs,
@@ -144,15 +225,29 @@ function previewFrom(
     unsupported: parsed.unsupported,
     recomputed: parsed.recomputed,
     warnings,
+    /** Structured validation (errors block apply; warnings ≠ unsupported info). */
+    validation,
+    validationSummary: summarizeValidationStats(validation.stats),
+    blockingErrors: errors,
+    warningIssues: warnIssues,
+    infoIssues,
+    canApply: validation.stats.canApply,
     hasFileWbs: fileHasWbsCodes(parsed.tasks),
   };
+}
+
+function blockingValidationError(parsed: CanonicalSchedule): string | null {
+  const { stats, issues } = validateCanonicalSchedule(parsed);
+  if (stats.canApply) return null;
+  const first = issues.find((i) => i.severity === "error");
+  return first?.message ?? "Import failed validation.";
 }
 
 export async function previewScheduleImportAction(formData: FormData) {
   const session = await requireSession();
   const projectId = formData.get("project_id");
   if (projectId) {
-    await requirePermission(session, "schedule.manage", {
+    await requirePermission(session, "schedule.import", {
       projectId: String(projectId),
     });
     const project = projectForSession(session, projectId);
@@ -160,12 +255,14 @@ export async function previewScheduleImportAction(formData: FormData) {
       return { ok: false as const, error: "Choose a valid project." };
   } else {
     await requirePermission(session, "projects.create");
+    await requirePermission(session, "schedule.import");
   }
   const upload = formData.get("file");
   if (!isUpload(upload)) {
     return {
       ok: false as const,
-      error: "Drop or choose a schedule file (XML, MPP, CSV, XLSX, or XER).",
+      error:
+        "Drop or choose a schedule file (XML, MPP/MPT/MPX, CSV, XLSX, XER, or MPXJ formats .pp/.ppx/.gan/.planner).",
     };
   }
   const bytes = new Uint8Array(await upload.arrayBuffer());
@@ -192,6 +289,58 @@ function parseMode(raw: unknown): ImportMode {
     : "append";
 }
 
+/**
+ * Rebuild a downloadable validation report from the same parse path as preview.
+ * Agent C / wizard can also call `downloadValidationReport` client-side from
+ * `preview.validation` without this round-trip.
+ */
+export async function scheduleValidationReportAction(input: {
+  filename: string;
+  payloadB64: string;
+  csvRemap?: CsvRemap;
+  projectId?: string | null;
+  format?: "text" | "json";
+}) {
+  const session = await requireSession();
+  if (input.projectId) {
+    await requirePermission(session, "schedule.import", {
+      projectId: String(input.projectId),
+    });
+    const project = projectForSession(session, input.projectId);
+    if (!project)
+      return { ok: false as const, error: "Choose a valid project." };
+  } else {
+    await requirePermission(session, "projects.create");
+    await requirePermission(session, "schedule.import");
+  }
+  const bytes = decodePayload(input.payloadB64);
+  const parsed = parseSchedule(input.filename || "import.xml", bytes, {
+    csvRemap: parseCsvRemap(input.csvRemap),
+  });
+  if (!parsed.ok) return { ok: false as const, error: parsed.error };
+  const report = validateCanonicalSchedule(parsed.parsed);
+  const payload = reportPayloadFromValidation(
+    {
+      filename: input.filename,
+      format: parsed.parsed.format,
+      name: parsed.parsed.name,
+    },
+    report
+  );
+  const kind = input.format === "json" ? "json" : "text";
+  const body =
+    kind === "json"
+      ? formatValidationReportJson(payload)
+      : formatValidationReportText(payload);
+  return {
+    ok: true as const,
+    format: kind,
+    filename: `${validationReportBasename(input.filename)}.${kind === "json" ? "json" : "txt"}`,
+    body,
+    report,
+  };
+}
+
 export async function remapSchedulePreviewAction(input: {
   filename: string;
   payloadB64: string;
@@ -200,12 +349,15 @@ export async function remapSchedulePreviewAction(input: {
 }) {
   const session = await requireSession();
   if (input.projectId) {
-    await requirePermission(session, "schedule.manage");
+    await requirePermission(session, "schedule.import", {
+      projectId: String(input.projectId),
+    });
     const project = projectForSession(session, input.projectId);
     if (!project)
       return { ok: false as const, error: "Choose a valid project." };
   } else {
     await requirePermission(session, "projects.create");
+    await requirePermission(session, "schedule.import");
   }
   const bytes = decodePayload(input.payloadB64);
   const parsed = parseSchedule(input.filename || "import.csv", bytes, {
@@ -230,7 +382,9 @@ export async function applyScheduleImportAction(input: {
   assignOutlineNumbers?: boolean;
 }) {
   const session = await requireSession();
-  await requirePermission(session, "schedule.manage");
+  await requirePermission(session, "schedule.import", {
+    projectId: input.projectId,
+  });
   const project = projectForSession(session, input.projectId);
   if (!project) return { ok: false as const, error: "Choose a valid project." };
   const mode = parseMode(input.mode);
@@ -245,6 +399,8 @@ export async function applyScheduleImportAction(input: {
     csvRemap: parseCsvRemap(input.csvRemap),
   });
   if (!parsed.ok) return { ok: false as const, error: parsed.error };
+  const blocked = blockingValidationError(parsed.parsed);
+  if (blocked) return { ok: false as const, error: blocked };
   let result;
   try {
     result = applyCanonical({
@@ -286,6 +442,105 @@ export async function applyScheduleImportAction(input: {
   return { ok: true as const, ...result };
 }
 
+/**
+ * Match-mode diff for Agent C compare UI.
+ * Returns added / removed / modified / unchanged with field-level deltas + protection flags.
+ */
+export async function diffScheduleImportAction(input: {
+  projectId: string;
+  filename: string;
+  payloadB64: string;
+  csvRemap?: CsvRemap;
+  assignOutlineNumbers?: boolean;
+}) {
+  const session = await requireSession();
+  await requirePermission(session, "schedule.import", {
+    projectId: input.projectId,
+  });
+  const project = projectForSession(session, input.projectId);
+  if (!project) return { ok: false as const, error: "Choose a valid project." };
+  const bytes = decodePayload(input.payloadB64);
+  const parsed = parseSchedule(input.filename || "import.xml", bytes, {
+    csvRemap: parseCsvRemap(input.csvRemap),
+  });
+  if (!parsed.ok) return { ok: false as const, error: parsed.error };
+  const diff = diffScheduleImport({
+    projectId: project.id,
+    parsed: parsed.parsed,
+    assignOutlineNumbers: input.assignOutlineNumbers,
+  });
+  return { ok: true as const, diff, format: parsed.parsed.format };
+}
+
+/**
+ * Selective apply: accept_all | reject_all | accept_selected (change IDs from diff).
+ * zod → permission → write → audit → flushPersistence.
+ */
+export async function applyScheduleDiffSelectionAction(input: {
+  projectId: string;
+  filename: string;
+  payloadB64: string;
+  selection: ScheduleDiffSelection;
+  csvRemap?: CsvRemap;
+  assignOutlineNumbers?: boolean;
+}) {
+  const session = await requireSession();
+  await requirePermission(session, "schedule.import", {
+    projectId: input.projectId,
+  });
+  const project = projectForSession(session, input.projectId);
+  if (!project) return { ok: false as const, error: "Choose a valid project." };
+  const selectionParsed = scheduleDiffSelectionSchema.safeParse(input.selection);
+  if (!selectionParsed.success) {
+    return {
+      ok: false as const,
+      error: selectionParsed.error.issues[0]?.message ?? "Invalid selection.",
+    };
+  }
+  const bytes = decodePayload(input.payloadB64);
+  const parsed = parseSchedule(input.filename || "import.xml", bytes, {
+    csvRemap: parseCsvRemap(input.csvRemap),
+  });
+  if (!parsed.ok) return { ok: false as const, error: parsed.error };
+  let result;
+  try {
+    result = applyScheduleDiffSelection({
+      org_id: session.org_id,
+      project_id: project.id,
+      filename: input.filename,
+      actor: { id: session.sub, name: session.full_name },
+      parsed: parsed.parsed,
+      selection: selectionParsed.data,
+      assignOutlineNumbers: input.assignOutlineNumbers,
+    });
+  } catch (err) {
+    return { ok: false as const, error: (err as Error).message };
+  }
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "schedule_import_diff_applied",
+    entity_type: "project",
+    entity_id: project.id,
+    entity_label: input.filename,
+    project_id: project.id,
+    after_data: {
+      mode: selectionParsed.data.mode,
+      created: result.created,
+      updated: result.updated,
+      removed: result.removed,
+      skipped: result.skipped,
+      rejected: result.rejected,
+      appliedChangeIds: result.appliedChangeIds,
+      skippedChangeIds: result.skippedChangeIds,
+    },
+  });
+  revalidatePath(`/projects/${project.id}/schedule`);
+  revalidatePath(`/projects/${project.id}/tasks`);
+  await flushPersistence(null);
+  return { ok: true as const, ...result };
+}
+
 export async function createProjectFromImportAction(input: {
   filename: string;
   payloadB64: string;
@@ -296,16 +551,21 @@ export async function createProjectFromImportAction(input: {
 }) {
   const session = await requireSession();
   await requirePermission(session, "projects.create");
-  await requirePermission(session, "schedule.manage");
+  await requirePermission(session, "schedule.import");
   const bytes = decodePayload(input.payloadB64);
   const parsed = parseSchedule(input.filename || "import.xml", bytes, {
     csvRemap: parseCsvRemap(input.csvRemap),
   });
   if (!parsed.ok) return { ok: false as const, error: parsed.error };
-  const msp =
-    parsed.parsed.format === "msp_xml" || parsed.parsed.format === "mpp";
+  const blocked = blockingValidationError(parsed.parsed);
+  if (blocked) return { ok: false as const, error: blocked };
+  const needsProjectTitle =
+    parsed.parsed.format === "msp_xml" ||
+    parsed.parsed.format === "mpp" ||
+    parsed.parsed.format === "mpx" ||
+    parsed.parsed.format === "mpt";
   const name = (input.name || parsed.parsed.name || "").trim().slice(0, 200);
-  if (msp && !name) {
+  if (needsProjectTitle && !name) {
     return {
       ok: false as const,
       error:
@@ -361,16 +621,25 @@ export async function createProjectFromImportAction(input: {
   revalidatePath("/projects");
   revalidatePath(`/projects/${project.id}`);
   revalidatePath(`/projects/${project.id}/schedule`);
-  // Commit before returning the id. The wizard does location.assign to
-  // /projects/{id}/schedule; that GET reloads SQL on another of the 6 workers
-  // and notFound()s if the row is still RAM-only (write-behind kick).
-  await flushPersistence(null);
-  return { ok: true as const, project, ...result };
+  // Commit + SQL read-back before returning the id. The wizard does
+  // location.assign to /projects/{id}/schedule; that GET often lands on
+  // another of the 8 workers and notFound()s if the row is still RAM-only.
+  if (!(await commitLiveProject(project.id))) {
+    // Do not invite a second import — the project likely exists; open list.
+    return {
+      ok: false as const,
+      error:
+        "Project was saved but peers are still catching up. Open Projects and click it — do not import the same file again.",
+      project,
+      openProjectsList: true as const,
+    };
+  }
+  return { ok: true as const, project: getProject(project.id) ?? project, ...result };
 }
 
 export async function undoScheduleImportAction(projectId: string) {
   const session = await requireSession();
-  await requirePermission(session, "schedule.manage", { projectId });
+  await requirePermission(session, "schedule.import", { projectId });
   const project = projectForSession(session, projectId);
   if (!project) return { ok: false as const, error: "Choose a valid project." };
   const res = undoLastImport(project.id);
@@ -392,7 +661,7 @@ export async function undoScheduleImportAction(projectId: string) {
 
 export async function exportScheduleXmlAction(projectId: string) {
   const session = await requireSession();
-  await requirePermission(session, "schedule.view");
+  await requirePermission(session, "schedule.export", { projectId });
   const project = getProject(projectId);
   if (!project || project.org_id !== session.org_id) {
     return { ok: false as const, error: "Project not found." };
@@ -426,26 +695,120 @@ export async function exportScheduleXmlAction(projectId: string) {
         },
       ];
   const calUidById = calUidByRow;
+  const today = tzDateIso();
+  // Costs as the app loads them: resources × rates, else the task's own figure.
+  const cost = projectScheduleCost(projectId, { today, tasks });
+  const rolled = rollUpTaskCosts(tasks, cost.byTask);
+  const costByAssignment = new Map(
+    cost.byAssignment.map((a) => [`${a.task_id}:${a.resource_id}`, a.cost])
+  );
+  const resourceCostTasks = new Set(
+    cost.byAssignment.filter((a) => a.cost > 0).map((a) => a.task_id)
+  );
   const resourceRows = listResources(projectId);
   const resUidById = assignExportMspUids(resourceRows);
-  const resources = resourceRows.map((r) => ({
-    uid: resUidById.get(r.id) ?? 1,
-    name: r.name,
-    type: r.type,
-  }));
-  const assignments = listAssignments(projectId).flatMap((a) => {
+  const resources = resourceRows.map((r) => {
+    const rates = effectiveRateRows(r);
+    return {
+      uid: resUidById.get(r.id) ?? 1,
+      name: r.name,
+      type: r.type,
+      standardRate: rates.length ? currentStandardRate(rates, today) : (r.standard_rate ?? null),
+      overtimeRate: rates.length ? (rateInForce(rates as RateRow[], today)?.overtime_rate ?? null) : null,
+      costPerUse: r.cost_per_use ?? null,
+      rates: rates.map((x) => ({
+        effectiveFrom: x.effective_from,
+        standardRate: x.standard_rate,
+        overtimeRate: x.overtime_rate ?? null,
+      })),
+    };
+  });
+  const taskById = new Map(tasks.map((x) => [x.id, x]));
+  // Assignments edited by hand go out with their hours by day.
+  const typedDays = assignmentDaysByAssignment([projectId]);
+  const spreadCalendars = overallocCalendars();
+  const resourceById = new Map(resourceRows.map((r) => [r.id, r]));
+  const handEditedDays = (a: (typeof assignmentRows)[number]) => {
+    const typed = typedDays.get(a.id);
+    const task = taskById.get(a.task_id);
+    const res = resourceById.get(a.resource_id);
+    if (!typed?.length || !task?.start_date || !res) return null;
+    const ref = {
+      id: task.id,
+      start_date: task.start_date.slice(0, 10),
+      end_date: (task.end_date ?? task.start_date).slice(0, 10),
+      calendar_id: task.calendar_id,
+      project_id: task.project_id,
+    };
+    const spread = spreadAssignment(
+      { units: a.units, work_hours: a.work_hours, contour: a.contour, days: typed },
+      { start: ref.start_date, finish: ref.end_date, segments: spreadCalendars.segments?.(ref) ?? null },
+      { hoursPerDay: spreadCalendars.hoursPerDay?.(ref) ?? null },
+      { works: workingDayTest(ref, res, spreadCalendars) }
+    );
+    return spread.days.map((d) => ({ date: d.date, hours: d.hours }));
+  };
+  // Split tasks: their hours by day go out with the pauses (no hours in them).
+  const pieces = segmentsByTask([projectId]);
+  const splitDays = (a: (typeof assignmentRows)[number]) => {
+    const task = taskById.get(a.task_id);
+    const res = resourceById.get(a.resource_id);
+    const segs = pieces.get(a.task_id);
+    if (!segs || !task?.start_date || !res || res.type !== "work") return null;
+    const ref = {
+      id: task.id,
+      start_date: task.start_date.slice(0, 10),
+      end_date: (task.end_date ?? task.start_date).slice(0, 10),
+      calendar_id: task.calendar_id,
+      project_id: task.project_id,
+    };
+    const spread = spreadAssignment(
+      { units: a.units, work_hours: a.work_hours, contour: a.contour },
+      { start: ref.start_date, finish: ref.end_date, segments: segs },
+      { hoursPerDay: spreadCalendars.hoursPerDay?.(ref) ?? null },
+      { works: workingDayTest(ref, res, spreadCalendars) }
+    );
+    return spread.days.map((d) => ({ date: d.date, hours: d.hours }));
+  };
+  const assignmentRows = listAssignments(projectId);
+  const assignments = assignmentRows.flatMap((a) => {
     const taskUid = idToUid.get(a.task_id);
     const resourceUid = resUidById.get(a.resource_id);
     if (!taskUid || !resourceUid) return [];
-    return [{ taskUid, resourceUid, units: a.units }];
+    const days = handEditedDays(a);
+    return [
+      {
+        taskUid,
+        resourceUid,
+        units: a.units,
+        workHours:
+          a.work_hours ??
+          (days ? Math.round(days.reduce((s, d) => s + d.hours, 0) * 100) / 100 : null),
+        cost: costByAssignment.get(`${a.task_id}:${a.resource_id}`) ?? null,
+        contour: a.contour ?? null,
+        days,
+        splitDays: days ? null : splitDays(a),
+      },
+    ];
   });
-  const exportTasks = tasksToExportShape(tasks, idToUid).map((t) => ({
-    ...t,
-    calendarUid: (() => {
-      const task = tasks.find((x) => x.id === t.id);
-      return task?.calendar_id ? calUidById.get(task.calendar_id) : undefined;
-    })(),
-  }));
+  // Contract-generated tasks export their contract deadline, as the Gantt shows it.
+  const contractDeadlines = contractDeadlineDates(tasks);
+  const exportTasks = tasksToExportShape(tasks, idToUid).map((t) => {
+    const calendarId = taskById.get(t.id)?.calendar_id;
+    const own = taskById.get(t.id)?.cost_amount ?? null;
+    // Summaries carry their subtasks' total; tasks the schedule does not
+    // cost (cancelled, N/A) keep their own figure.
+    const total = rolled[t.id] ?? (t.summary ? null : own);
+    const fixed = !t.summary && !resourceCostTasks.has(t.id) && own != null && own > 0 ? own : null;
+    return {
+      ...t,
+      calendarUid: calendarId ? calUidById.get(calendarId) : undefined,
+      cost_amount: total,
+      fixed_cost: fixed,
+      deadline: deadlineDate(taskById.get(t.id) ?? t, contractDeadlines),
+      segments: t.summary ? null : (pieces.get(t.id) ?? null),
+    };
+  });
   const xml = exportMspXml({
     projectName: project.code
       ? `${project.code} · ${project.name}`
@@ -461,6 +824,31 @@ export async function exportScheduleXmlAction(projectId: string) {
     ok: true as const,
     xml,
     filename: `${safe}-${stamp}.xml`,
+    staysInPmTu: [...EXPORT_STAYS_IN_PMTU],
+  };
+}
+
+/** MSPDI via Node, then MPXJ UniversalProjectWriter → XER (one extra export path). */
+export async function exportScheduleXerAction(projectId: string) {
+  const session = await requireSession();
+  await requirePermission(session, "schedule.view");
+  const project = getProject(projectId);
+  if (!project || project.org_id !== session.org_id) {
+    return { ok: false as const, error: "Project not found." };
+  }
+  const xmlRes = await exportScheduleXmlAction(projectId);
+  if (!xmlRes.ok) return xmlRes;
+  if (!mppSidecarStatus().ready) {
+    return { ok: false as const, error: mppRefuseMessage("export") };
+  }
+  const converted = convertMspdiToFormat(xmlRes.xml, "xer");
+  if (!converted.ok) return converted;
+  const stamp = new Date().toISOString().slice(0, 10);
+  const safe = (project.code || "schedule").replace(/[^A-Za-z0-9_-]/g, "");
+  return {
+    ok: true as const,
+    xer: converted.bytes.toString("utf8"),
+    filename: `${safe}-${stamp}.xer`,
     staysInPmTu: [...EXPORT_STAYS_IN_PMTU],
   };
 }
@@ -505,49 +893,376 @@ export async function updateScheduleCalendarAction(input: {
   return { ok: true as const, calendar: row };
 }
 
-export async function updateScheduleResourceAction(input: {
-  resourceId: string;
-  name?: string;
-  type?: "work" | "material" | "cost";
-}) {
-  const session = await requireSession();
-  await requirePermission(session, "schedule.manage");
-  const row = updateResource(input.resourceId, {
-    name: input.name,
-    type: input.type,
-  });
-  if (!row) return { ok: false as const, error: "Resource not found." };
-  return { ok: true as const, resource: row };
+const RESOURCE_FIELDS = [
+  "name",
+  "type",
+  "user_id",
+  "calendar_id",
+  "max_units",
+  "standard_rate",
+  "unit_label",
+  "cost_per_use",
+  "cost_code_id",
+] as const;
+
+/**
+ * Links on a resource must point inside the same org / project. Returns an
+ * error message, or null when every link is fine.
+ */
+function resourceLinkError(
+  session: { org_id: string },
+  projectId: string,
+  patch: ScheduleResourcePatch
+): string | null {
+  if (patch.calendar_id) {
+    const cal = getCalendar(patch.calendar_id);
+    if (!cal || cal.project_id !== projectId) {
+      return "That calendar is not on this project.";
+    }
+  }
+  if (patch.user_id) {
+    const user = listLocalUsers().find((u) => u.id === patch.user_id);
+    if (!user || user.org_id !== session.org_id) {
+      return "That person is not in your directory.";
+    }
+  }
+  if (patch.cost_code_id) {
+    const code = getCostCode(patch.cost_code_id);
+    if (!code || code.org_id !== session.org_id) {
+      return "That cost code does not exist.";
+    }
+  }
+  return null;
 }
 
+/** Work-only and material-only fields are cleared when the type changes. */
+function normalizeResourcePatch(
+  patch: ScheduleResourcePatch,
+  type: ScheduleResource["type"]
+): ScheduleResourcePatch {
+  const out: ScheduleResourcePatch = { ...patch };
+  if (type !== "work") {
+    if ("user_id" in out || patch.type) out.user_id = null;
+    if ("max_units" in out || patch.type) out.max_units = null;
+  }
+  if (type !== "material" && ("unit_label" in out || patch.type)) {
+    out.unit_label = null;
+  }
+  if (out.unit_label === "") out.unit_label = null;
+  return out;
+}
+
+/** Cost codes for the resource editor's picker (this org only). */
+export async function scheduleResourceOptionsAction(projectId: string) {
+  const session = await requireSession();
+  await requirePermission(session, "schedule.view", { projectId });
+  return {
+    costCodes: listCostCodes()
+      .filter((c) => c.org_id === session.org_id)
+      .map((c) => ({ id: c.id, code: c.code, name: c.name }))
+      .sort((a, b) => a.code.localeCompare(b.code)),
+  };
+}
+
+function rateAuditRow(r: RateInput) {
+  return {
+    effective_from: r.effective_from,
+    standard_rate: r.standard_rate,
+    overtime_rate: r.overtime_rate ?? null,
+  };
+}
+
+/**
+ * A resource's rate table for the editor. A resource with a rate and no
+ * table yet shows that rate as its one row ("from the start").
+ */
+export async function resourceRatesAction(resourceId: string) {
+  const session = await requireSession();
+  const row = getResource(resourceId);
+  if (!row || (row.org_id && row.org_id !== session.org_id)) {
+    return { ok: false as const, error: "Resource not found." };
+  }
+  const project = getProject(row.project_id);
+  if (!project || project.org_id !== session.org_id) {
+    return { ok: false as const, error: "Resource not found." };
+  }
+  await requirePermission(session, "schedule.view", { projectId: row.project_id });
+  return {
+    ok: true as const,
+    rates: effectiveRateRows(row).map(rateAuditRow),
+    today: tzDateIso(),
+  };
+}
+
+/** Add a person, crew, material or cost resource to a project's schedule. */
+export async function createScheduleResourceAction(
+  input: z.input<typeof createResourceSchema>
+) {
+  const session = await requireSession();
+  const parsed = createResourceSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false as const,
+      error: parsed.error.issues[0]?.message ?? "Invalid resource.",
+    };
+  }
+  const { projectId, rates: rateRows, ...fields } = parsed.data;
+  const project = getProject(projectId);
+  if (!project || project.org_id !== session.org_id) {
+    return { ok: false as const, error: "Project not found." };
+  }
+  await requirePermission(session, "schedule.edit", {
+    projectId,
+    entityType: "schedule_resource",
+  });
+  const today = tzDateIso();
+  // Cost resources carry no rate. Otherwise the table, else the single rate.
+  const rates: RateInput[] =
+    fields.type === "cost"
+      ? []
+      : rateRows
+        ? normalizeRateRows(rateRows)
+        : fields.standard_rate != null
+          ? [{ effective_from: null, standard_rate: fields.standard_rate, overtime_rate: null }]
+          : [];
+  if (rateRows) fields.standard_rate = currentStandardRate(rates, today);
+  if (fields.type === "cost") fields.standard_rate = null;
+  const patch = normalizeResourcePatch(fields, fields.type);
+  const linkError = resourceLinkError(session, projectId, patch);
+  if (linkError) return { ok: false as const, error: linkError };
+  const row = addResource({
+    id: crypto.randomUUID(),
+    org_id: session.org_id,
+    project_id: projectId,
+    msp_uid: null,
+    name: fields.name,
+    type: fields.type,
+    user_id: patch.user_id ?? null,
+    calendar_id: patch.calendar_id ?? null,
+    max_units: patch.max_units ?? (fields.type === "work" ? 1 : null),
+    standard_rate: patch.standard_rate ?? null,
+    unit_label: patch.unit_label ?? null,
+    cost_per_use: patch.cost_per_use ?? null,
+    cost_code_id: patch.cost_code_id ?? null,
+  });
+  const saved = rates.length ? setResourceRates(row, rates, today).after : [];
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "create",
+    entity_type: "schedule_resource",
+    entity_id: row.id,
+    entity_label: row.name,
+    project_id: projectId,
+    after_data: { ...row, rates: saved.map(rateAuditRow) },
+    changed_fields: [
+      ...RESOURCE_FIELDS.filter((k) => row[k] != null),
+      ...(saved.length ? ["rates"] : []),
+    ],
+  });
+  await flushPersistence(null);
+  revalidatePath(`/projects/${projectId}/schedule`);
+  return { ok: true as const, resource: { ...row } };
+}
+
+/** Edit any of a resource's fields; fields left out stay as they are. */
+export async function updateScheduleResourceAction(
+  input: z.input<typeof updateResourceSchema>
+) {
+  const session = await requireSession();
+  const parsed = updateResourceSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false as const,
+      error: parsed.error.issues[0]?.message ?? "Invalid resource.",
+    };
+  }
+  const { resourceId, rates: rateRows, ...fields } = parsed.data;
+  const current = getResource(resourceId);
+  if (!current || (current.org_id && current.org_id !== session.org_id)) {
+    return { ok: false as const, error: "Resource not found." };
+  }
+  const project = getProject(current.project_id);
+  if (!project || project.org_id !== session.org_id) {
+    return { ok: false as const, error: "Resource not found." };
+  }
+  await requirePermission(session, "schedule.edit", {
+    projectId: current.project_id,
+    entityType: "schedule_resource",
+    entityId: current.id,
+  });
+  const type = fields.type ?? current.type;
+  const today = tzDateIso();
+  const beforeRates = effectiveRateRows(current);
+  // What the rate table should become: cleared for cost resources, the table
+  // given, or (a lone "Rate" edit) the row in force today changed.
+  let nextRates: RateInput[] | null = null;
+  if (type === "cost") {
+    if (beforeRates.length || listResourceRates(current.id).length) nextRates = [];
+    fields.standard_rate = null;
+  } else if (rateRows) {
+    nextRates = normalizeRateRows(rateRows);
+    fields.standard_rate = currentStandardRate(nextRates, today);
+  }
+  const ratesChange =
+    nextRates != null && !sameRateRows(nextRates, beforeRates);
+  const patch = normalizeResourcePatch(fields, type);
+  const linkError = resourceLinkError(session, current.project_id, patch);
+  if (linkError) return { ok: false as const, error: linkError };
+  const before = { ...current };
+  const changed: string[] = RESOURCE_FIELDS.filter(
+    (k) => patch[k] !== undefined && (patch[k] ?? null) !== (before[k] ?? null)
+  );
+  const rateOnly =
+    nextRates == null && changed.includes("standard_rate") && type !== "cost";
+  if (ratesChange || rateOnly) changed.push("rates");
+  if (!changed.length) return { ok: true as const, resource: before };
+  const row = updateResource(resourceId, patch);
+  if (!row) return { ok: false as const, error: "Resource not found." };
+  const rates = ratesChange
+    ? setResourceRates(row, nextRates!, today)
+    : rateOnly
+      ? setRateInForce({ ...before }, row.standard_rate ?? null, today)
+      : null;
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "update",
+    entity_type: "schedule_resource",
+    entity_id: row.id,
+    entity_label: row.name,
+    project_id: row.project_id,
+    before_data: rates ? { ...before, rates: beforeRates.map(rateAuditRow) } : before,
+    after_data: rates ? { ...row, rates: rates.after.map(rateAuditRow) } : row,
+    changed_fields: changed,
+  });
+  await flushPersistence(null);
+  revalidatePath(`/projects/${row.project_id}/schedule`);
+  return { ok: true as const, resource: { ...row } };
+}
+
+const EFFORT_FIELDS = [
+  "effort_type",
+  "effort_driven",
+  "work_hours",
+  "production_rate",
+] as const;
+
+/**
+ * Replace a task's resource assignments (units + hours) and, optionally, its
+ * effort settings. Dates are not changed here: the drawer moves them first
+ * through the audited changeTaskDatesAction.
+ */
 export async function setTaskAssignmentsAction(input: {
   taskId: string;
-  rows: { resource_id: string; units: number }[];
+  rows: { resource_id: string; units: number; work_hours?: number | null }[];
+  effort?: TaskEffortFields;
+  /** When given, refuse if the task changed since the editor loaded it. */
+  version?: number;
 }) {
   const session = await requireSession();
+  const parsed = setTaskAssignmentsSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false as const,
+      error: parsed.error.issues[0]?.message ?? "Invalid assignments.",
+    };
+  }
+  const { taskId, rows, effort, version } = parsed.data;
+  await reloadSqlCollections(
+    new Set([
+      "tasks",
+      "task_dependencies",
+      "task_checklist_items",
+      "task_date_changes",
+      "task_status_events",
+    ]),
+    { force: true }
+  );
   const { getTask } = await import("@/modules/tasks/store");
-  const task = getTask(input.taskId);
+  const task = getTask(taskId);
   if (!task) return { ok: false as const, error: "Task not found." };
   await requirePermission(session, "tasks.edit", {
     projectId: task.project_id,
     entityType: "task",
     entityId: task.id,
   });
-  const created = setTaskAssignments(task.project_id, task.id, input.rows);
-  const first = created[0]
-    ? listResources(task.project_id).find(
-        (r) => r.id === created[0]!.resource_id
-      )
-    : null;
-  if (first) {
-    updateTask(task.id, {
-      assignee_name: first.name,
-      assignee_id: first.user_id,
-    });
-  } else {
-    updateTask(task.id, { assignee_name: null, assignee_id: null });
+  const projectResources = listResources(task.project_id);
+  const byId = new Map(projectResources.map((r) => [r.id, r]));
+  if (rows.some((r) => !byId.has(r.resource_id))) {
+    return {
+      ok: false as const,
+      error: "That resource is not on this project.",
+    };
   }
-  return { ok: true as const, assignments: created };
+  const beforeRows = listAssignments(task.project_id, task.id).map((a) => ({
+    resource_id: a.resource_id,
+    units: a.units,
+    work_hours: a.work_hours ?? null,
+  }));
+  const beforeEffort = Object.fromEntries(
+    EFFORT_FIELDS.map((k) => [k, task[k] ?? null])
+  );
+  const first = rows[0] ? byId.get(rows[0].resource_id) : null;
+  const result = updateTask(
+    task.id,
+    {
+      assignee_name: first ? first.name : null,
+      assignee_id: first ? first.user_id : null,
+      ...(effort ?? {}),
+    },
+    version,
+    { actor: { id: session.sub, name: session.full_name } }
+  );
+  if (!result.ok) {
+    return {
+      ok: false as const,
+      error:
+        result.error === "conflict"
+          ? "Someone else changed this task. Reload it and try again."
+          : "Task not found.",
+      task: result.task,
+    };
+  }
+  const created = setTaskAssignments(task.project_id, task.id, rows);
+  const afterEffort = Object.fromEntries(
+    EFFORT_FIELDS.map((k) => [k, result.task[k] ?? null])
+  );
+  const changed = [
+    ...(JSON.stringify(beforeRows) !==
+    JSON.stringify(
+      created.map((a) => ({
+        resource_id: a.resource_id,
+        units: a.units,
+        work_hours: a.work_hours ?? null,
+      }))
+    )
+      ? ["assignments"]
+      : []),
+    ...EFFORT_FIELDS.filter((k) => beforeEffort[k] !== afterEffort[k]),
+  ];
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "resources_changed",
+    entity_type: "task",
+    entity_id: task.id,
+    entity_label: task.title,
+    project_id: task.project_id,
+    before_data: { assignments: beforeRows, ...beforeEffort },
+    after_data: {
+      assignments: created.map((a) => ({
+        resource_id: a.resource_id,
+        resource_name: byId.get(a.resource_id)?.name ?? null,
+        units: a.units,
+        work_hours: a.work_hours ?? null,
+      })),
+      ...afterEffort,
+    },
+    changed_fields: changed,
+  });
+  await flushPersistence(null);
+  return { ok: true as const, assignments: created, task: result.task };
 }
 
 export async function setTaskParentAction(input: {
@@ -589,4 +1304,27 @@ export async function setTaskParentAction(input: {
   revalidatePath(`/projects/${result.task.project_id}/tasks`);
   revalidatePath(`/projects/${result.task.project_id}/schedule`);
   return { ok: true as const, task: result.task };
+}
+
+/** Import history for the Schedule page (loaded when the panel opens). */
+export async function importHistoryAction(projectId: string) {
+  const session = await requireSession();
+  await requirePermission(session, "schedule.view");
+  if (!canViewProject(session, projectId)) return [];
+  await preparePgRequest(null);
+  return listImportBatches(projectId)
+    .slice()
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .slice(0, 25)
+    .map((b) => ({
+      id: b.id,
+      created_at: b.created_at,
+      created_by_name: b.created_by_name,
+      filename: b.filename,
+      format: b.format,
+      mode: b.mode ?? "append",
+      undone_at: b.undone_at,
+      created_count: b.task_ids.length,
+      summary: parseChangeSummary(b.change_summary),
+    }));
 }

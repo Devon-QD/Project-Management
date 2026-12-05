@@ -1,12 +1,18 @@
 import { CONTRACT_ENTITY_SPECS } from "@/lib/persistence/contract-entity-specs";
 
 /**
- * Declarative table registry for every PM-TU entity.
+ * Declarative table registry for every EdgeProjects entity.
  *
  * Each in-memory collection (array / map / singleton record) maps to one
  * table. Array-valued fields map to child tables so rows stay in 3NF.
  * `extra` (jsonb) on every entity table holds any field the code adds
  * before a column exists for it, so no field is ever silently dropped.
+ *
+ * Multi-view analytics (Board / Gantt / Workload / Roadmap): UX reference is
+ * Monday.com Work OS (same items across views) + Linear-like density for
+ * status / critical path. Effort estimates are hours only (no story points).
+ * See `task_status_events`, `tasks.estimate_hours`, `users.weekly_capacity_hours`,
+ * and `roadmap_horizon` / `target_quarter` on projects + tasks.
  */
 
 export type ColType =
@@ -288,7 +294,29 @@ export const ENTITY_SPECS: EntitySpec[] = [
       mfa_secret: "text",
       failed_login_count: "int",
       locked_until: "bigint",
+      must_change_password: "bool",
+      /** Workload view: hours/week; default 40 in SQL. */
+      weekly_capacity_hours: "float",
     },
+    children: [
+      {
+        kind: "scalar",
+        field: "role_ids",
+        table: "user_roles",
+        parentColumn: "user_id",
+        valueColumn: "role_id",
+        valueType: "text",
+        fk: { ref: "roles", onDelete: "cascade" },
+      },
+      {
+        kind: "scalar",
+        field: "role_names",
+        table: "user_role_names",
+        parentColumn: "user_id",
+        valueColumn: "role_name",
+        valueType: "text",
+      },
+    ],
     uniques: [["email"]],
     fks: [{ column: "role_id", ref: "roles" }],
     redact: ["password_hash", "mfa_secret"],
@@ -403,6 +431,9 @@ export const ENTITY_SPECS: EntitySpec[] = [
       site_address: "text",
       site_lat: "float",
       site_lng: "float",
+      /** Roadmap view: now | next | later | null. */
+      roadmap_horizon: "text",
+      target_quarter: "text",
       created_by: "text",
       version: "int",
       deleted_at: "ts",
@@ -498,9 +529,39 @@ export const ENTITY_SPECS: EntitySpec[] = [
       calendar_id: "text",
       constraint_type: "text",
       constraint_date: "date",
+      /**
+       * Project-style deadline (1.15): never moves the task, only caps its
+       * late finish so float goes negative when it would finish after it.
+       */
+      deadline: "date",
+      /**
+       * Recurring tasks (release E): the series this task belongs to. Set on
+       * the recurring summary (occurrence_index null) and on each occurrence.
+       */
+      recurrence_id: "text",
+      /** 1-based number of an occurrence in its series; null on the summary. */
+      occurrence_index: "int",
       cost_amount: "float",
       actual_start: "date",
       actual_finish: "date",
+      /** Workload / capacity: hours only (no story points). */
+      estimate_hours: "float",
+      /**
+       * Effort-driven scheduling (lib/schedule/effort.ts). Not `task_type`,
+       * which contracts use for certificate / contract_action rows.
+       * fixed_duration | fixed_units | fixed_work; null reads as fixed_duration.
+       */
+      effort_type: "text",
+      effort_driven: "bool",
+      /** Total planned work in hours (sum of schedule_assignments.work_hours). */
+      work_hours: "float",
+      /** Quantity per working day at 100% crew (drives duration from qty_planned). */
+      production_rate: "float",
+      /** Budget cost code for this task's schedule cost when its resources have none. */
+      cost_code_id: "text",
+      /** Roadmap view (milestones/summaries): now | next | later | null. */
+      roadmap_horizon: "text",
+      target_quarter: "text",
       version: "int",
       deleted_at: "ts",
       updated_at: "ts",
@@ -553,10 +614,80 @@ export const ENTITY_SPECS: EntitySpec[] = [
       },
       { column: "assignee_id", ref: "users", onDelete: "set null" },
       { column: "ball_in_court_id", ref: "users", onDelete: "set null" },
+      { column: "cost_code_id", ref: "cost_codes", onDelete: "set null" },
+      { column: "recurrence_id", ref: "task_recurrences", onDelete: "set null" },
     ],
     label: (r) => s(r.title),
     projectField: "project_id",
     source: "src/modules/tasks/store.ts (tasksMemory.tasks)",
+  },
+  {
+    /**
+     * A recurring task's pattern (release E). The series is a summary task
+     * (`summary_task_id`) whose subtasks are its occurrences, each a normal
+     * task with `tasks.recurrence_id` and `tasks.occurrence_index`.
+     * lib/schedule/recurrence.ts turns the pattern into dates.
+     */
+    key: "task_recurrences",
+    table: "task_recurrences",
+    module: "tasks",
+    entityType: "task_recurrence",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      summary_task_id: "text",
+      /** daily | weekly | monthly */
+      frequency: "text",
+      /** Every K days / weeks / months. */
+      interval: "int",
+      /** Daily: count working days instead of calendar days. */
+      workdays_only: "bool",
+      /** Weekly: Microsoft Project weekday bits (Sunday = 1 … Saturday = 64). */
+      weekdays: "int",
+      /** Monthly: day (day N) | nth ("2nd Tuesday"). */
+      monthly_mode: "text",
+      month_day: "int",
+      /** 1–5, or -1 = last. */
+      month_nth: "int",
+      /** 0 = Sunday … 6 = Saturday. */
+      month_weekday: "int",
+      start_date: "date",
+      /** count (ends after N occurrences) | until (ends by a date). */
+      end_mode: "text",
+      occurrence_count: "int",
+      end_date: "date",
+      /** Working days each occurrence lasts. */
+      duration_days: "int",
+      /** A date on a non-working day: next (next working day) | skip. */
+      non_working: "text",
+      version: "int",
+      created_by: "text",
+      created_by_name: "text",
+      created_at: "ts",
+      updated_by: "text",
+      updated_by_name: "text",
+      updated_at: "ts",
+    },
+    children: [
+      {
+        // Default resources: each new occurrence gets them at 100%.
+        kind: "scalar",
+        field: "resource_ids",
+        table: "task_recurrence_resources",
+        parentColumn: "recurrence_id",
+        valueColumn: "resource_id",
+        valueType: "text",
+      },
+    ],
+    fks: [
+      { column: "project_id", ref: "projects", onDelete: "cascade" },
+      { column: "summary_task_id", ref: "tasks", onDelete: "cascade" },
+    ],
+    projectField: "project_id",
+    source: "src/modules/schedule/recurrence-store.ts",
   },
   {
     key: "task_comments",
@@ -572,6 +703,15 @@ export const ENTITY_SPECS: EntitySpec[] = [
       author_name: "text",
       body: "text",
       created_at: "ts",
+      /**
+       * Reply to this comment (1.11.0). One level only: a reply to a reply
+       * is stored against the top comment of the thread. NULL = top level.
+       */
+      parent_id: "text",
+      /** Pinned as a key decision (1.11.0); NULL = not pinned. */
+      pinned_at: "ts",
+      pinned_by: "text",
+      pinned_by_name: "text",
     },
     children: [
       {
@@ -583,7 +723,10 @@ export const ENTITY_SPECS: EntitySpec[] = [
         valueType: "text",
       },
     ],
-    fks: [{ column: "task_id", ref: "tasks", onDelete: "cascade" }],
+    fks: [
+      { column: "task_id", ref: "tasks", onDelete: "cascade" },
+      { column: "parent_id", ref: "task_comments", onDelete: "set null" },
+    ],
     label: (r) => s(r.body)?.slice(0, 60) ?? null,
     source: "src/modules/tasks/store.ts (tasksMemory.comments)",
   },
@@ -616,6 +759,139 @@ export const ENTITY_SPECS: EntitySpec[] = [
     label: (r) => s(r.reason)?.slice(0, 60) ?? null,
     projectField: "project_id",
     source: "src/modules/tasks/store.ts (tasksMemory.dateChanges)",
+  },
+  /**
+   * Append-oriented status history (peer of task_date_changes).
+   * No created_at/version/deleted_at — same shape as date-change peers.
+   * UI Board/Gantt agents: call recordTaskStatusChange on status writes.
+   */
+  {
+    key: "task_status_events",
+    table: "task_status_events",
+    module: "tasks",
+    entityType: "task_status_event",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      task_id: "text",
+      from_status: "text",
+      to_status: "text",
+      changed_at: "ts",
+      changed_by: "text",
+      changed_by_name: "text",
+    },
+    fks: [
+      { column: "task_id", ref: "tasks", onDelete: "cascade" },
+      { column: "project_id", ref: "projects", onDelete: "cascade" },
+    ],
+    label: (r) =>
+      [s(r.from_status), s(r.to_status)].filter(Boolean).join(" → ") || null,
+    projectField: "project_id",
+    source: "src/modules/tasks/store.ts (tasksMemory.statusEvents)",
+  },
+  /**
+   * Status pulses (1.11.0): a person's short "how is this going" on a task —
+   * on_track | at_risk | blocked plus a summary of up to 280 characters.
+   * Append-only, like task_status_events. at_risk and blocked keep
+   * tasks.at_risk on; on_track clears it (see src/modules/tasks/activity.ts).
+   */
+  {
+    key: "task_status_updates",
+    table: "task_status_updates",
+    module: "tasks",
+    entityType: "task_status_update",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      task_id: "text",
+      pulse: "text",
+      summary: "text",
+      author_id: "text",
+      author_name: "text",
+      created_at: "ts",
+    },
+    fks: [
+      { column: "task_id", ref: "tasks", onDelete: "cascade" },
+      { column: "project_id", ref: "projects", onDelete: "cascade" },
+    ],
+    label: (r) =>
+      [s(r.pulse), s(r.summary)?.slice(0, 60)].filter(Boolean).join(": ") ||
+      null,
+    projectField: "project_id",
+    source: "src/modules/tasks/store.ts (tasksMemory.statusUpdates)",
+  },
+  /**
+   * Handover notes (1.13.0): short notes a PM leaves at the top of a project
+   * for whoever comes in next ("Hold Pour slab until the vendor confirms").
+   * Optional link to one task. Open → done (and back); either can be
+   * archived (and restored). Audited; live topic "project".
+   */
+  {
+    key: "project_handover_notes",
+    table: "project_handover_notes",
+    module: "projects",
+    entityType: "project_handover_note",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      body: "text",
+      /** Linked task; NULL when none (or when that task is deleted). */
+      task_id: "text",
+      author_id: "text",
+      author_name: "text",
+      created_at: "ts",
+      updated_at: "ts",
+      done_at: "ts",
+      done_by: "text",
+      done_by_name: "text",
+      archived_at: "ts",
+      archived_by: "text",
+      archived_by_name: "text",
+    },
+    fks: [
+      { column: "project_id", ref: "projects", onDelete: "cascade" },
+      { column: "task_id", ref: "tasks", onDelete: "set null" },
+    ],
+    label: (r) => s(r.body)?.slice(0, 60) ?? null,
+    projectField: "project_id",
+    source: "src/modules/handover/store.ts (handoverMemory.notes)",
+  },
+  /**
+   * Per person, per project (1.13.0): whether the handover card is
+   * collapsed, and when they last looked at the notes (drives the "new
+   * since your last visit" dot). A view preference, so not audited.
+   */
+  {
+    key: "project_handover_reads",
+    table: "project_handover_reads",
+    module: "projects",
+    entityType: "project_handover_read",
+    container: "array",
+    pk: "id",
+    columns: {
+      /** `${project_id}:${user_id}` */
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      user_id: "text",
+      /** NULL = never chosen (the card opens when there are open notes). */
+      collapsed: "bool",
+      last_seen_at: "ts",
+      updated_at: "ts",
+    },
+    fks: [{ column: "project_id", ref: "projects", onDelete: "cascade" }],
+    noAudit: true,
+    projectField: "project_id",
+    source: "src/modules/handover/store.ts (handoverMemory.reads)",
   },
   {
     key: "task_digest_runs",
@@ -725,6 +1001,11 @@ export const ENTITY_SPECS: EntitySpec[] = [
       calendar_id: "text",
       max_units: "float",
       standard_rate: "float",
+      /** Material unit label ("m³", "t"). */
+      unit_label: "text",
+      /** Phase 3 cost loading: charge per use and the cost code it rolls up to. */
+      cost_per_use: "float",
+      cost_code_id: "text",
     },
     fks: [
       { column: "project_id", ref: "projects", onDelete: "cascade" },
@@ -733,10 +1014,43 @@ export const ENTITY_SPECS: EntitySpec[] = [
         ref: "schedule_calendars",
         onDelete: "set null",
       },
+      { column: "cost_code_id", ref: "cost_codes", onDelete: "set null" },
     ],
     label: (r) => s(r.name),
     projectField: "project_id",
     source: "src/modules/schedule/import/store.ts (resources)",
+  },
+  {
+    /**
+     * Rate table: a resource's rate can change over time. Each row applies
+     * from `effective_from` (null = from the start) until the next row.
+     * Cost loading (lib/schedule/cost-loading.ts) uses the rate in force on
+     * each working day. `schedule_resources.standard_rate` mirrors the rate
+     * in force today.
+     */
+    key: "schedule_resource_rates",
+    table: "schedule_resource_rates",
+    module: "schedule",
+    entityType: "schedule_resource_rate",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      resource_id: "text",
+      effective_from: "date",
+      /** TT$ per hour (work) or per unit (material). */
+      standard_rate: "float",
+      /** Kept for Microsoft Project; schedule cost uses the standard rate. */
+      overtime_rate: "float",
+    },
+    fks: [
+      { column: "project_id", ref: "projects", onDelete: "cascade" },
+      { column: "resource_id", ref: "schedule_resources", onDelete: "cascade" },
+    ],
+    projectField: "project_id",
+    source: "src/modules/schedule/import/store.ts (resource rates)",
   },
   {
     key: "schedule_assignments",
@@ -752,6 +1066,14 @@ export const ENTITY_SPECS: EntitySpec[] = [
       task_id: "text",
       resource_id: "text",
       units: "float",
+      /** Planned hours on this assignment (duration × hours/day × units). */
+      work_hours: "float",
+      /**
+       * Work contour (lib/schedule/contours.ts): flat, back_loaded,
+       * front_loaded, double_peak, early_peak, late_peak, bell, turtle.
+       * Null reads as flat.
+       */
+      contour: "text",
     },
     fks: [
       { column: "project_id", ref: "projects", onDelete: "cascade" },
@@ -760,6 +1082,77 @@ export const ENTITY_SPECS: EntitySpec[] = [
     ],
     projectField: "project_id",
     source: "src/modules/schedule/import/store.ts (assignments)",
+  },
+  {
+    /**
+     * Hours a person typed for one day of an assignment (the usage grid, or
+     * a Project file's timephased work that differs from the contour). Only
+     * typed days are stored; the other days follow the contour
+     * (lib/schedule/timephased.ts). One row per assignment and date.
+     */
+    key: "schedule_assignment_days",
+    table: "schedule_assignment_days",
+    module: "schedule",
+    entityType: "schedule_assignment_day",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      assignment_id: "text",
+      date: "date",
+      /** Regular hours that day. */
+      hours: "float",
+      /** Planned overtime hours that day (release D). */
+      overtime_hours: "float",
+    },
+    fks: [
+      { column: "project_id", ref: "projects", onDelete: "cascade" },
+      { column: "assignment_id", ref: "schedule_assignments", onDelete: "cascade" },
+    ],
+    projectField: "project_id",
+    source: "src/modules/schedule/import/store.ts (assignment days)",
+  },
+  {
+    /**
+     * Pieces of a split task (lib/schedule/segments.ts). A task with no rows
+     * is not split. The task row keeps its overall start and finish; the
+     * pause before a piece is explained by that piece's `reason`. Rows with a
+     * `scenario_id` belong to a what-if draft (levelling that splits) and
+     * become the task's own when the draft is applied.
+     */
+    key: "task_segments",
+    table: "task_segments",
+    module: "schedule",
+    entityType: "task_segment",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      task_id: "text",
+      /** Null = the task's own pieces; else a what-if draft's. */
+      scenario_id: "text",
+      /** 0 = the first piece. */
+      seq: "int",
+      start: "date",
+      /** Inclusive. */
+      finish: "date",
+      /** Why the task paused before this piece ("Rain", "Crane crew on 'Pour slab L2'"). */
+      reason: "text",
+      /** manual | leveling */
+      source: "text",
+    },
+    fks: [
+      { column: "project_id", ref: "projects", onDelete: "cascade" },
+      { column: "task_id", ref: "tasks", onDelete: "cascade" },
+      { column: "scenario_id", ref: "schedule_scenarios", onDelete: "cascade" },
+    ],
+    projectField: "project_id",
+    label: (r) => s(r.reason),
+    source: "src/modules/schedule/segments-store.ts",
   },
   {
     key: "master_schedules",
@@ -880,6 +1273,37 @@ export const ENTITY_SPECS: EntitySpec[] = [
     source: "src/modules/schedule/scenario-store.ts (dates)",
   },
   {
+    /**
+     * Saved Gantt views: a name plus the Gantt's settings (filter, columns,
+     * zoom, date window, baseline / critical-path toggles) as JSON. Private
+     * views belong to `owner`; shared views are for the whole project team
+     * and need schedule.edit to save. The browser's own default stays in
+     * localStorage (`pm-tu:gantt-prefs:*`).
+     */
+    key: "schedule_views",
+    table: "schedule_views",
+    module: "schedule",
+    entityType: "schedule_view",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      name: "text",
+      /** User id of whoever saved it. */
+      owner: "text",
+      shared: "bool",
+      settings: "json",
+      created_at: "ts",
+      updated_at: "ts",
+    },
+    fks: [{ column: "project_id", ref: "projects", onDelete: "cascade" }],
+    label: (r) => s(r.name),
+    projectField: "project_id",
+    source: "src/modules/schedule/views-store.ts",
+  },
+  {
     key: "schedule_import_batches",
     table: "schedule_import_batches",
     module: "schedule",
@@ -897,6 +1321,7 @@ export const ENTITY_SPECS: EntitySpec[] = [
       created_by_name: "text",
       undone_at: "ts",
       unsupported_stash: "text",
+      change_summary: "text",
       mode: "text",
       backup_file_id: "text",
       replaced_task_ids: "json",
@@ -1410,6 +1835,89 @@ export const ENTITY_SPECS: EntitySpec[] = [
     source: "src/modules/documents/store.ts (documentTaskLinks)",
   },
 
+  // ---------------- meeting notes (1.14.0) ----------------
+  /**
+   * Meeting notes / scratchpad beside Schedule, Tasks and Documents: a
+   * title, a meeting date, attendees (project members) and a Markdown body.
+   * `version` guards autosave against a second editor's save. Attendees are
+   * user ids in a child table with no FK to users (project_members has
+   * none either), checked against the project team when saved.
+   */
+  {
+    key: "meeting_notes",
+    table: "meeting_notes",
+    module: "notes",
+    entityType: "meeting_note",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      title: "text",
+      meeting_date: "date",
+      body: "text",
+      version: "int",
+      created_by: "text",
+      created_by_name: "text",
+      created_at: "ts",
+      updated_by: "text",
+      updated_by_name: "text",
+      updated_at: "ts",
+      deleted_at: "ts",
+    },
+    children: [
+      {
+        kind: "scalar",
+        field: "attendee_ids",
+        table: "meeting_note_attendees",
+        parentColumn: "note_id",
+        valueColumn: "user_id",
+        valueType: "text",
+      },
+    ],
+    fks: [{ column: "project_id", ref: "projects", onDelete: "cascade" }],
+    // Autosave writes an audit row per save; the full body on each would
+    // bloat the hash-chained log. Rows still say who changed which field.
+    redact: ["body"],
+    label: (r) => s(r.title),
+    projectField: "project_id",
+    source: "src/modules/notes/store.ts (notes)",
+  },
+  /**
+   * A task made from a note line with Convert to task. The task links back
+   * to its note through this row; the note line carries a link to the task.
+   * `line_text` is the line as it read when converted.
+   */
+  {
+    key: "meeting_note_task_links",
+    table: "meeting_note_task_links",
+    module: "notes",
+    entityType: "meeting_note_task_link",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      note_id: "text",
+      task_id: "text",
+      line_text: "text",
+      created_by: "text",
+      created_by_name: "text",
+      created_at: "ts",
+    },
+    fks: [
+      { column: "note_id", ref: "meeting_notes", onDelete: "cascade" },
+      { column: "task_id", ref: "tasks", onDelete: "cascade" },
+      { column: "project_id", ref: "projects", onDelete: "cascade" },
+    ],
+    uniques: [["note_id", "task_id"]],
+    label: (r) => s(r.line_text)?.slice(0, 60) ?? null,
+    projectField: "project_id",
+    source: "src/modules/notes/store.ts (noteTaskLinks)",
+  },
+
   // ---------------- field ----------------
   {
     key: "daily_logs",
@@ -1437,6 +1945,40 @@ export const ENTITY_SPECS: EntitySpec[] = [
     label: (r) => s(r.log_date),
     projectField: "project_id",
     source: "src/modules/field/daily-logs.ts (logs)",
+  },
+  {
+    key: "timesheet_entries",
+    table: "timesheet_entries",
+    module: "field",
+    entityType: "timesheet_entry",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      work_date: "date",
+      kind: "text",
+      name: "text",
+      trade: "text",
+      task_id: "text",
+      hours: "float",
+      overtime_hours: "float",
+      rate: "float",
+      notes: "text",
+      status: "text",
+      created_by: "text",
+      created_by_id: "text",
+      approved_by: "text",
+      approved_at: "ts",
+      created_at: "ts",
+      updated_at: "ts",
+      deleted_at: "ts",
+    },
+    fks: [{ column: "project_id", ref: "projects", onDelete: "cascade" }],
+    label: (r) => `${s(r.work_date)} · ${s(r.name)}`,
+    projectField: "project_id",
+    source: "src/modules/field/timesheets.ts (entries)",
   },
   {
     key: "site_photos",
@@ -1857,6 +2399,79 @@ export const ENTITY_SPECS: EntitySpec[] = [
     label: (r) => s(r.source_label),
     projectField: "project_id",
     source: "src/modules/mentions/store.ts (mentions)",
+  },
+  /**
+   * "Flag blocker / Request input" (1.12.0): one person asks another project
+   * member a short question about a task, with a deadline and an optional
+   * "this blocks the task". status: open | answered | acknowledged |
+   * cancelled. Listed after notifications (and mentions) so a flush writes
+   * the addressee's notification before the row that points at it.
+   */
+  {
+    key: "input_requests",
+    table: "input_requests",
+    module: "tasks",
+    entityType: "input_request",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      task_id: "text",
+      from_user_id: "text",
+      from_name: "text",
+      to_user_id: "text",
+      to_name: "text",
+      question: "text",
+      deadline: "date",
+      blocking: "bool",
+      status: "text",
+      answer: "text",
+      pulse_id: "text",
+      notification_id: "text",
+      created_at: "ts",
+      updated_at: "ts",
+      answered_at: "ts",
+      acknowledged_at: "ts",
+      cancelled_at: "ts",
+      cancelled_by_name: "text",
+    },
+    fks: [
+      { column: "task_id", ref: "tasks", onDelete: "cascade" },
+      { column: "project_id", ref: "projects", onDelete: "cascade" },
+      { column: "pulse_id", ref: "task_status_updates", onDelete: "set null" },
+      { column: "notification_id", ref: "notifications", onDelete: "set null" },
+    ],
+    label: (r) => s(r.question)?.slice(0, 60) ?? null,
+    projectField: "project_id",
+    source: "src/modules/input-requests/store.ts (input_requests)",
+  },
+  /**
+   * Needs my input → Acknowledge on items with no state of their own
+   * (1.12.0): an approval waiting on your role, or a task whose ball is in
+   * your court. `stamp` is what the item looked like then; a change brings
+   * the item back. item_type: approval | task (no FK: either table).
+   */
+  {
+    key: "inbox_acks",
+    table: "inbox_acks",
+    module: "notifications",
+    entityType: "inbox_ack",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      user_id: "text",
+      item_type: "text",
+      item_id: "text",
+      stamp: "text",
+      acknowledged_at: "ts",
+    },
+    uniques: [["user_id", "item_type", "item_id"]],
+    label: (r) => [s(r.item_type), s(r.item_id)].filter(Boolean).join(" ") || null,
+    source: "src/modules/inbox/ack-store.ts (inbox_acks)",
   },
 
   // ---------------- reports ----------------

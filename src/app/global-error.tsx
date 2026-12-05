@@ -1,10 +1,10 @@
 "use client";
 
-import * as Sentry from "@sentry/nextjs";
 import { useEffect } from "react";
 
 import { Button } from "@/components/ui/button";
 import { APP_NAME } from "@/lib/constants";
+import { reportError } from "@/lib/report-error";
 
 import "./globals.css";
 
@@ -16,14 +16,14 @@ export default function GlobalError({
   reset: () => void;
 }) {
   useEffect(() => {
-    Sentry.captureException(error);
+    reportError(error);
   }, [error]);
 
   return (
     <html lang="en-TT">
       <body className="flex min-h-dvh items-center justify-center bg-[#F3F4F6] px-6 text-center text-[#1B2635] antialiased">
         <div className="max-w-md">
-          <p className="text-sm font-semibold tracking-wide text-[#F26B1D] uppercase">
+          <p className="text-sm font-semibold tracking-wide text-[#5b3cf0] uppercase">
             {APP_NAME}
           </p>
           <h1 className="mt-2 text-2xl font-bold">Something broke</h1>

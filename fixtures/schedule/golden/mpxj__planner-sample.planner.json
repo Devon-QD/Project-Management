@@ -1,0 +1,28 @@
+{
+  "format": "planner",
+  "taskCount": 2,
+  "linkCount": 1,
+  "calendars": 7,
+  "resources": [
+    "Test Resource"
+  ],
+  "tasks": [
+    {
+      "name": "Task One",
+      "wbs": "1",
+      "outline": 1,
+      "start": "2007-02-22",
+      "finish": "2007-03-07"
+    },
+    {
+      "name": "Task Two",
+      "wbs": "2",
+      "outline": 1,
+      "start": "2007-03-08",
+      "finish": "2007-03-21",
+      "preds": [
+        "Task One FS"
+      ]
+    }
+  ]
+}

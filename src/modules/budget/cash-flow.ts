@@ -1,4 +1,6 @@
+import { rollUp } from "@/lib/schedule/cost-loading";
 import { isoDay, tzDateIso } from "@/lib/schedule/progress";
+import { projectScheduleCost } from "@/modules/budget/schedule-cost";
 import { budgetLineRows } from "@/modules/budget/store";
 import { listCostEntries } from "@/modules/budget/cost-entries";
 import { COMMITTED_PO_STATUSES } from "@/modules/budget/ledger";
@@ -7,9 +9,15 @@ import { getProject } from "@/modules/projects/store";
 
 export type CashFlowPoint = {
   date: string;
+  /** Revised budget spread evenly across the project months. */
   planned: number;
   committed: number;
   actual: number;
+  /**
+   * Cost-loaded schedule (resources × rates on the current task dates).
+   * Absent when the schedule carries no cost.
+   */
+  scheduled?: number;
 };
 
 function monthStart(iso: string) {
@@ -36,9 +44,10 @@ function poCashDate(po: {
 }
 
 /**
- * Cumulative cash-flow from revised budget (spread across project months)
- * plus committed POs at expected delivery (or approval/create) and actuals
- * by cost-entry date. No invented sample rows.
+ * Cumulative cash-flow from revised budget (spread across project months),
+ * the cost-loaded schedule by the month its work is planned, committed POs
+ * at expected delivery (or approval/create) and actuals by cost-entry date.
+ * No invented sample rows.
  */
 export function projectCashFlow(projectId: string, asOf = tzDateIso()): CashFlowPoint[] {
   const project = getProject(projectId);
@@ -69,6 +78,16 @@ export function projectCashFlow(projectId: string, asOf = tzDateIso()): CashFlow
     if (!months.includes(d)) months.push(d);
   }
 
+  const schedule = projectScheduleCost(projectId, { today: asOf });
+  const hasSchedule = schedule.total - schedule.undated > 0;
+  const scheduledInc = new Map<string, number>();
+  if (hasSchedule) {
+    for (const m of rollUp(schedule.byDay, monthStart)) {
+      scheduledInc.set(m.key, m.cost);
+      if (!months.includes(m.key)) months.push(m.key);
+    }
+  }
+
   const actualInc = new Map<string, number>();
   for (const e of listCostEntries(projectId)) {
     const d = monthStart(e.entry_date);
@@ -82,15 +101,18 @@ export function projectCashFlow(projectId: string, asOf = tzDateIso()): CashFlow
   let planned = 0;
   let committed = 0;
   let actual = 0;
+  let scheduled = 0;
   return ordered.map((date) => {
     planned += plannedInc.get(date) ?? 0;
     committed += committedInc.get(date) ?? 0;
     actual += actualInc.get(date) ?? 0;
+    scheduled += scheduledInc.get(date) ?? 0;
     return {
       date,
       planned: Math.round(planned * 100) / 100,
       committed: Math.round(committed * 100) / 100,
       actual: Math.round(actual * 100) / 100,
+      ...(hasSchedule ? { scheduled: Math.round(scheduled * 100) / 100 } : {}),
     };
   });
 }

@@ -1,4 +1,31 @@
 import {
+  effortTypeFromMsp,
+  effortTypeToMsp,
+  type EffortType,
+} from "@/lib/schedule/effort";
+import {
+  contourFromMsp,
+  contourOf,
+  contourToMsp,
+  type Contour,
+} from "@/lib/schedule/contours";
+import {
+  assignmentDays,
+  typedDaysFromTimephased,
+} from "@/lib/schedule/timephased";
+import type { MspRecurringData } from "@/lib/schedule/recurrence";
+import { isWorkingDay } from "@/lib/working-days";
+import { lagFromMspdi, resolveLagNotes } from "@/modules/schedule/import/lag";
+import {
+  rangesToDays,
+  rangesTotal,
+  pauseRanges,
+  piecesFromTimephased,
+  timephasedMatchesWork,
+  timephasedXml,
+  type MspTimephasedRange,
+} from "@/modules/schedule/import/timephased-xml";
+import {
   CONSTRAINT_TO_MSP,
   constraintOf,
 } from "@/modules/schedule/constraints";
@@ -7,6 +34,8 @@ import {
   MAX_IMPORT_TASKS,
   MSP_FIELD_MAP,
   type CanonicalCalendar,
+  type CanonicalRate,
+  type CanonicalResource,
   type CanonicalSchedule,
   type CanonicalTask,
   type RecomputedField,
@@ -43,6 +72,8 @@ const MAPPED_TASK = new Set([
   "Finish",
   "Duration",
   "DurationFormat",
+  "Work",
+  "EffortDriven",
   "PercentComplete",
   "PercentWorkComplete",
   "Summary",
@@ -70,6 +101,16 @@ const MAPPED_TASK = new Set([
   "CreateDate",
   "Active",
   "Manual",
+  "Deadline",
+  // Reported in plain language by noteMspTaskQuirks instead of as raw tags.
+  "DurationFormat",
+  // A recurring series: the summary becomes a recurring task over its subtasks.
+  "Recurring",
+  "RecurringData",
+  // Splits: read from the gaps in the assignments' hours by day (pieces);
+  // Stop / Resume are where Project's split around the status date falls.
+  "Stop",
+  "Resume",
 ]);
 
 const MAPPED_RESOURCE = new Set([
@@ -81,7 +122,18 @@ const MAPPED_RESOURCE = new Set([
   "CalendarUID",
   "MaxUnits",
   "StandardRate",
+  "StandardRateFormat",
+  "OvertimeRate",
+  "OvertimeRateFormat",
+  "CostPerUse",
+  "Rates",
+  "Rate",
+  "RatesFrom",
+  "RatesTo",
+  "RateTable",
   "Initials",
+  // Recalculated by cost loading.
+  "Cost",
 ]);
 
 const MAPPED_ASSIGNMENT = new Set([
@@ -89,8 +141,14 @@ const MAPPED_ASSIGNMENT = new Set([
   "TaskUID",
   "ResourceUID",
   "Units",
+  "Work",
+  "WorkContour",
   "Start",
   "Finish",
+  // Planned and actual work by day (Type 1 and 2); other types are skipped.
+  "TimephasedData",
+  // Recalculated by cost loading (resources × rates).
+  "Cost",
 ]);
 
 const MAPPED_CALENDAR = new Set([
@@ -303,6 +361,153 @@ function num(raw: string | null, fallback = 0) {
   return Number.isFinite(n) ? n : fallback;
 }
 
+/** A block without its nested records, whose tags (Type, Work…) would shadow the row's own. */
+function ownTags(block: string) {
+  return block.replace(
+    /<(PredecessorLink|Baseline|ExtendedAttribute|TimephasedData|RecurringData)(?:\s[^>]*)?>[\s\S]*?<\/\1>/g,
+    ""
+  );
+}
+
+/**
+ * Microsoft Project XML stores money (Cost, FixedCost, CostPerUse) in
+ * hundredths of the currency unit: TT$3,526.25 is written 352625. Rates
+ * (StandardRate, OvertimeRate) are plain amounts per hour, or per unit for
+ * materials. Checked against MPXJ's MPX → MSPDI conversion.
+ */
+export function mspMoney(raw: string | null | undefined): number | null {
+  if (raw == null || raw.trim() === "") return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.round(n) / 100 : null;
+}
+
+/** Currency units → MSPDI hundredths. */
+export function mspMoneyTag(amount: number): string {
+  return String(Math.round(amount * 100));
+}
+
+function addIsoDays(iso: string, days: number) {
+  const d = new Date(`${iso.slice(0, 10)}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Rate table dates at or before this are Microsoft Project's "from the start". */
+const MSP_RATES_START = "1984-01-01";
+const MSP_RATES_END = "2049-12-31T23:59:00";
+
+/** Resource tags without its rate table, availability or baselines. */
+function resourceOwnTags(block: string) {
+  return block.replace(
+    /<(Rates|AvailabilityPeriods|Baseline|ExtendedAttribute|TimephasedData)(?:\s[^>]*)?>[\s\S]*?<\/\1>/g,
+    ""
+  );
+}
+
+/** Rate table A (RateTable 0), oldest first; the first row applies from the start. */
+function parseRateTable(block: string): CanonicalResource["rates"] {
+  const rows = blocks(block, "Rate")
+    .filter((r) => num(tag(r, "RateTable"), 0) === 0)
+    .flatMap((r) => {
+      const std = tag(r, "StandardRate");
+      if (std == null || std === "" || !Number.isFinite(Number(std))) return [];
+      const from = toIsoDate(tag(r, "RatesFrom"));
+      const ot = tag(r, "OvertimeRate");
+      return [
+        {
+          effectiveFrom: from && from > MSP_RATES_START ? from : null,
+          standardRate: Number(std),
+          overtimeRate: ot != null && ot !== "" && Number.isFinite(Number(ot)) ? Number(ot) : null,
+        },
+      ];
+    })
+    .sort((a, b) => (a.effectiveFrom ?? "").localeCompare(b.effectiveFrom ?? ""));
+  if (rows[0]) rows[0] = { ...rows[0], effectiveFrom: null };
+  return rows;
+}
+
+/**
+ * MSPDI work ("PT80H0M0S", "PT7H30M0S") in hours. Days, if any, count as
+ * working days of `hoursPerDay`. Null when missing or unreadable.
+ */
+export function mspWorkHours(raw: string | null, hoursPerDay = 8): number | null {
+  if (!raw) return null;
+  const m = /^P(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$/.exec(
+    raw.trim()
+  );
+  if (!m || raw.trim() === "P" || raw.trim() === "PT") return null;
+  const hours =
+    Number(m[1] ?? 0) * hoursPerDay +
+    Number(m[2] ?? 0) +
+    Number(m[3] ?? 0) / 60 +
+    Number(m[4] ?? 0) / 3600;
+  return Number.isFinite(hours) ? Math.round(hours * 100) / 100 : null;
+}
+
+/** Hours → MSPDI work ("PT7H30M0S"). */
+export function mspWorkTag(hours: number) {
+  const totalMinutes = Math.max(0, Math.round(hours * 60));
+  return `PT${Math.floor(totalMinutes / 60)}H${totalMinutes % 60}M0S`;
+}
+
+/**
+ * Microsoft Project null/unassigned ResourceUID (MSPDI / VBA / MPXJ).
+ * Assignments with this UID mean “no named resource”, not a missing labour row.
+ */
+export const MSP_UNASSIGNED_RESOURCE_UID = -65535;
+
+/** Other known MSP “no resource” UIDs (rare; keep explicit — do not invent labour). */
+const MSP_NULL_RESOURCE_UIDS = new Set<number>([
+  MSP_UNASSIGNED_RESOURCE_UID,
+]);
+
+export function isMspUnassignedResourceUid(uid: number): boolean {
+  return MSP_NULL_RESOURCE_UIDS.has(uid);
+}
+
+const MSP_UNASSIGNED_RESOURCE_NAME = "Unassigned";
+
+/** MSP Type: 0 material, 1 work, 2 cost. */
+function mspResourceTypeLabel(typeNum: number): string {
+  if (typeNum === 0) return "Material";
+  if (typeNum === 2) return "Cost";
+  return "Work";
+}
+
+/**
+ * Display name when MSP Resource/Name is blank — Initials, then Type label,
+ * then `Resource {uid}`. UID 0 placeholders are skipped before this runs.
+ * Sentinel unassigned UID always maps to “Unassigned”.
+ */
+function mspResourceDisplayName(
+  name: string | null,
+  initials: string | null,
+  typeRaw: string | null,
+  typeNum: number,
+  uid: number
+): string {
+  if (isMspUnassignedResourceUid(uid)) return MSP_UNASSIGNED_RESOURCE_NAME;
+  const fromName = (name ?? "").trim();
+  if (fromName) return fromName.slice(0, 120);
+  const fromInitials = (initials ?? "").trim();
+  if (fromInitials) return fromInitials.slice(0, 120);
+  if (typeRaw != null && typeRaw !== "") {
+    return mspResourceTypeLabel(typeNum);
+  }
+  return `Resource ${uid}`;
+}
+
+function makeUnassignedResource(): CanonicalSchedule["resources"][number] {
+  return {
+    uid: MSP_UNASSIGNED_RESOURCE_UID,
+    name: MSP_UNASSIGNED_RESOURCE_NAME,
+    type: "work",
+    calendarUid: null,
+    maxUnits: null,
+    standardRate: null,
+  };
+}
+
 function priorityFromMsp(raw: string | null): TaskPriority {
   const n = num(raw, 500);
   if (n <= 200) return "low";
@@ -315,10 +520,13 @@ function priorityToMsp(p: TaskPriority) {
   return { low: 200, medium: 500, high: 700, critical: 900 }[p];
 }
 
-function lagDays(linkLag: string | null, minutesPerDay: number) {
-  const tenths = num(linkLag, 0);
-  const perDay = Math.max(1, minutesPerDay) * 10;
-  return Math.round(tenths / perDay);
+function lagOf(
+  linkLag: string | null,
+  lagFormat: string | null,
+  minutesPerDay: number
+) {
+  const fmt = lagFormat == null || lagFormat === "" ? null : Number(lagFormat);
+  return lagFromMspdi(num(linkLag, 0), Number.isFinite(fmt) ? fmt : null, minutesPerDay);
 }
 
 function bump(
@@ -339,6 +547,39 @@ function bump(
     count: 1,
     sample: sample ? sample.slice(0, 80) : null,
   });
+}
+
+/** MSPDI duration/lag formats that count calendar (24h) time. */
+const ELAPSED_FORMATS = new Set([4, 6, 8, 10, 12, 20, 36, 38, 40, 42, 44, 52]);
+
+/**
+ * MS Project features EdgeProjects cannot show the same way. Each becomes one
+ * plain-language "will look different" row instead of being dropped silently.
+ */
+function noteMspTaskQuirks(
+  block: string,
+  name: string,
+  into: UnsupportedField[]
+) {
+  if (tag(block, "Active") === "0") {
+    bump(into, "task", "Inactive tasks (imported as normal tasks)", name);
+  }
+  if (tag(block, "Manual") === "1") {
+    bump(into, "task", "Manually scheduled tasks (file dates kept; our schedule may move them)", name);
+  }
+  const fmt = Number(tag(block, "DurationFormat"));
+  if (ELAPSED_FORMATS.has(fmt)) {
+    bump(into, "task", "Elapsed (24h) durations (shown on working days)", name);
+  }
+  const extra = blocks(block, "Baseline").filter((b) => num(tag(b, "Number")) > 0);
+  if (extra.length) {
+    bump(
+      into,
+      "task",
+      "Baselines 1–10 (only Baseline 0 is kept)",
+      `${name}: Baseline ${extra.map((b) => tag(b, "Number")).join(", ")}`
+    );
+  }
 }
 
 function collectUnsupported(
@@ -407,6 +648,10 @@ function parseCalendar(block: string, hoursPerDay: number): CanonicalCalendar {
 
 function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
   if (tag(block, "IsNull") === "1") return null;
+  const own = ownTags(block);
+  const typeRaw = tag(own, "Type");
+  const effortDrivenRaw = tag(own, "EffortDriven");
+  const work = mspWorkHours(tag(own, "Work"), minutesPerDay / 60);
   const uid = num(tag(block, "UID"));
   const name = (tag(block, "Name") ?? "").trim();
   const outlineLevel = num(tag(block, "OutlineLevel"), 1);
@@ -416,13 +661,19 @@ function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
     100,
     Math.max(0, Math.round(num(tag(block, "PercentComplete"))))
   );
-  const predecessors = blocks(block, "PredecessorLink").map((p) => ({
-    uid: num(tag(p, "PredecessorUID")),
-    type: PRED_FROM_MSP[tag(p, "Type") ?? "1"] ?? "FS",
-    lagDays: lagDays(tag(p, "LinkLag"), minutesPerDay),
-  }));
+  const predecessors = blocks(block, "PredecessorLink").map((p) => {
+    const lag = lagOf(tag(p, "LinkLag"), tag(p, "LagFormat"), minutesPerDay);
+    return {
+      uid: num(tag(p, "PredecessorUID")),
+      type: PRED_FROM_MSP[tag(p, "Type") ?? "1"] ?? "FS",
+      lagDays: lag.days,
+      ...(lag.percent != null ? { lagPercent: lag.percent } : {}),
+      ...(lag.approx && lag.days !== 0 || lag.percent != null ? { lagApprox: true } : {}),
+    };
+  });
   const baselineBlock = blocks(block, "Baseline")[0];
-  const costRaw = tag(block, "Cost") ?? tag(block, "FixedCost");
+  // Task-level only (`own`): <Baseline> blocks carry their own <Cost>.
+  const costRaw = tag(own, "Cost") ?? tag(own, "FixedCost");
   const customFields: Record<string, string> = {};
   for (const ea of blocks(block, "ExtendedAttribute")) {
     const fieldId = tag(ea, "FieldID") ?? tag(ea, "FieldID");
@@ -464,10 +715,41 @@ function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
         ? num(tag(block, "ConstraintType"))
         : null,
     constraintDate: toIsoDate(tag(block, "ConstraintDate")),
-    cost: costRaw != null && costRaw !== "" ? num(costRaw) : null,
+    deadline: toIsoDate(tag(own, "Deadline")),
+    cost: mspMoney(costRaw),
     customFields,
     actualStart: toIsoDate(tag(block, "ActualStart")),
     actualFinish: toIsoDate(tag(block, "ActualFinish")),
+    effortType:
+      typeRaw != null && typeRaw !== "" ? effortTypeFromMsp(Number(typeRaw)) : null,
+    effortDriven:
+      effortDrivenRaw === "1" ? true : effortDrivenRaw === "0" ? false : null,
+    workHours: work != null && work > 0 ? work : null,
+    ...(tag(own, "Recurring") === "1"
+      ? { recurring: true, recurringData: recurringDataOf(blocks(block, "RecurringData")[0]) }
+      : {}),
+  };
+}
+
+/** `<RecurringData>` when a file has one (calendar exception encoding). */
+function recurringDataOf(block: string | undefined): MspRecurringData | null {
+  if (!block) return null;
+  const n = (name: string) => {
+    const v = tag(block, name);
+    if (v == null || v === "") return null;
+    const x = Number(v);
+    return Number.isFinite(x) ? x : null;
+  };
+  return {
+    type: n("Type"),
+    period: n("Period"),
+    daysOfWeek: n("DaysOfWeek"),
+    monthDay: n("MonthDay"),
+    monthItem: n("MonthItem"),
+    monthPosition: n("MonthPosition"),
+    occurrences: n("Occurrences"),
+    fromDate: toIsoDate(tag(block, "FromDate")),
+    toDate: toIsoDate(tag(block, "ToDate")),
   };
 }
 
@@ -537,6 +819,7 @@ export function parseMspProject(text: string): CanonicalSchedule {
     collectUnsupported(b, MAPPED_TASK, "task", unsupported, "Task");
     const t = parseTask(b, minutesPerDay);
     if (!t) continue;
+    noteMspTaskQuirks(b, t.name, unsupported);
     if (
       t.constraintType != null &&
       t.constraintType !== 0 &&
@@ -555,6 +838,21 @@ export function parseMspProject(text: string): CanonicalSchedule {
     }
     tasks.push(t);
   }
+  // A recurring task is a summary over its occurrences. Project (and MPXJ)
+  // also flag the occurrences themselves; those are normal tasks here. A
+  // recurring row with no occurrences under it imports as a normal task.
+  const flagged = tasks.map((t) => Boolean(t.recurring));
+  tasks.forEach((t, i) => {
+    if (!t.recurring) return;
+    const next = tasks[i + 1];
+    if (next && next.outlineLevel > t.outlineLevel) return;
+    t.recurring = false;
+    delete t.recurringData;
+    let parent = i - 1;
+    while (parent >= 0 && tasks[parent]!.outlineLevel >= t.outlineLevel) parent -= 1;
+    if (parent >= 0 && flagged[parent]) return;
+    bump(unsupported, "task", "Recurring tasks without occurrences (imported as one task)", t.name);
+  });
   if (truncated) {
     warnings.push(`Stopped at ${MAX_IMPORT_TASKS} tasks.`);
     bump(
@@ -575,32 +873,159 @@ export function parseMspProject(text: string): CanonicalSchedule {
   }
 
   const resources = blocks(xml, "Resource").flatMap((b) => {
-    collectUnsupported(b, MAPPED_RESOURCE, "resource", unsupported, "Resource");
     const uid = num(tag(b, "UID"));
-    const rName = (tag(b, "Name") ?? "").trim();
-    if (uid === 0 || !rName) return [];
-    const typeNum = num(tag(b, "Type"), 1);
+    const isNull = tag(b, "IsNull") === "1";
+    // UID 0 / IsNull stubs are MSP chrome — do not inflate unsupported appendix.
+    // Keep the unassigned sentinel (−65535) even when IsNull=1.
+    const skipStub =
+      uid === 0 || (isNull && !isMspUnassignedResourceUid(uid));
+    if (!skipStub) {
+      collectUnsupported(
+        b,
+        MAPPED_RESOURCE,
+        "resource",
+        unsupported,
+        "Resource"
+      );
+    }
+    if (skipStub) return [];
+    if (isMspUnassignedResourceUid(uid)) {
+      return [makeUnassignedResource()];
+    }
+    const own = resourceOwnTags(b);
+    const typeRaw = tag(own, "Type");
+    const typeNum = num(typeRaw, 1);
+    const rName = mspResourceDisplayName(
+      tag(own, "Name"),
+      tag(own, "Initials"),
+      typeRaw,
+      typeNum,
+      uid
+    );
+    const rates = parseRateTable(b) ?? [];
+    const overtime = tag(own, "OvertimeRate");
     return [
       {
         uid,
-        name: rName.slice(0, 120),
+        name: rName,
         type: (typeNum === 0
           ? "material"
           : typeNum === 2
             ? "cost"
             : "work") as CanonicalSchedule["resources"][number]["type"],
-        calendarUid: tag(b, "CalendarUID") ? num(tag(b, "CalendarUID")) : null,
+        calendarUid: tag(own, "CalendarUID") ? num(tag(own, "CalendarUID")) : null,
         maxUnits:
-          tag(b, "MaxUnits") != null ? num(tag(b, "MaxUnits"), 1) : null,
+          tag(own, "MaxUnits") != null ? num(tag(own, "MaxUnits"), 1) : null,
         standardRate:
-          tag(b, "StandardRate") != null ? num(tag(b, "StandardRate")) : null,
+          tag(own, "StandardRate") != null ? num(tag(own, "StandardRate")) : null,
+        overtimeRate: overtime != null && overtime !== "" ? num(overtime) : null,
+        costPerUse: mspMoney(tag(own, "CostPerUse")),
+        ...(rates.length ? { rates } : {}),
       },
     ];
   });
 
+  const resourceUids = new Set(resources.map((r) => r.uid));
+  // Hours by day: read on the days the app will spread the assignment on
+  // (lib/schedule/overallocation.ts workingDayTest, with these calendars).
+  const calByUid = new Map(calendars.map((c) => [c.uid, c]));
+  const projectCal =
+    (projectCalendarUid != null ? calByUid.get(projectCalendarUid) : undefined) ??
+    calendars.find((c) => c.isBase) ??
+    calendars[0] ??
+    null;
+  const resCalByUid = new Map(resources.map((r) => [r.uid, r.calendarUid]));
+  const taskByUid = new Map(tasks.map((t) => [t.uid, t]));
+  const worksFor = (task: CanonicalTask, resourceUid: number) => {
+    const resCalUid = resCalByUid.get(resourceUid);
+    const res = resCalUid != null ? (calByUid.get(resCalUid) ?? null) : null;
+    const own = task.calendarUid != null ? (calByUid.get(task.calendarUid) ?? null) : null;
+    if (res && own) return (d: string) => isWorkingDay(d, res) && isWorkingDay(d, own);
+    if (res) return (d: string) => isWorkingDay(d, res);
+    const cal = own ?? projectCal;
+    return (d: string) => isWorkingDay(d, cal);
+  };
+  const rangesOf = (b: string): MspTimephasedRange[] =>
+    blocks(b, "TimephasedData").map((td) => ({
+      type: num(tag(td, "Type"), 0),
+      start: tag(td, "Start") ?? "",
+      finish: tag(td, "Finish") ?? "",
+      hours: mspWorkHours(tag(td, "Value"), hoursPerDay) ?? 0,
+    }));
+  // Split tasks: a stretch inside a task where no assignment has any work is
+  // a pause (timephased-xml.ts piecesFromTimephased). Only tasks whose every
+  // assignment with work has hours by day that add up can say; the rest
+  // stay as the file's dates say (segments absent).
+  const hoursByTask = new Map<
+    number,
+    { works: (d: string) => boolean; days: { date: string; hours: number }[] }[] | null
+  >();
+  for (const b of blocks(xml, "Assignment")) {
+    const taskUid = num(tag(b, "TaskUID"));
+    const resourceUid = num(tag(b, "ResourceUID"));
+    const task = taskByUid.get(taskUid);
+    if (!task?.start || resourceUid === 0 || hoursByTask.get(taskUid) === null) continue;
+    const workHours = mspWorkHours(tag(ownTags(b), "Work"), hoursPerDay);
+    if (!(workHours != null && workHours > 0)) continue;
+    const ranges = rangesOf(b);
+    if (!ranges.length || !timephasedMatchesWork(rangesTotal(ranges), workHours)) {
+      hoursByTask.set(taskUid, null);
+      continue;
+    }
+    const works = worksFor(task, resourceUid);
+    const list = hoursByTask.get(taskUid) ?? [];
+    list.push({ works, days: rangesToDays(ranges, works) });
+    hoursByTask.set(taskUid, list);
+  }
+  for (const [uid, list] of hoursByTask) {
+    const task = taskByUid.get(uid);
+    if (!task?.start || !list || task.summary || task.milestone) continue;
+    const own = task.calendarUid != null ? (calByUid.get(task.calendarUid) ?? null) : null;
+    const taskCal = own ?? projectCal;
+    task.segments = piecesFromTimephased(
+      { start: task.start, finish: task.finish },
+      (d) => isWorkingDay(d, taskCal),
+      list
+    );
+  }
+  let timephasedMismatch = 0;
+  const shapeOf = (
+    b: string,
+    taskUid: number,
+    resourceUid: number,
+    workHours: number | null
+  ): { contour?: Contour; days?: { date: string; hours: number }[] } => {
+    const contour = contourFromMsp(
+      tag(ownTags(b), "WorkContour") != null ? num(tag(ownTags(b), "WorkContour"), -1) : null
+    );
+    const out: { contour?: Contour; days?: { date: string; hours: number }[] } =
+      contour && contour !== "flat" ? { contour } : {};
+    const ranges = rangesOf(b);
+    const task = taskByUid.get(taskUid);
+    if (!ranges.length || !task?.start) return out;
+    if (!timephasedMatchesWork(rangesTotal(ranges), workHours)) {
+      if (rangesTotal(ranges) > 0) timephasedMismatch += 1;
+      return out;
+    }
+    const works = worksFor(task, resourceUid);
+    // A split task's hours fall only in its pieces.
+    const { working } = assignmentDays(
+      { start: task.start, finish: task.finish, segments: task.segments?.length ? task.segments : null },
+      works
+    );
+    const days = typedDaysFromTimephased(rangesToDays(ranges, works), {
+      contour: contourOf(contour),
+      working,
+    });
+    if (days.length) out.days = days;
+    return out;
+  };
+  let droppedMissingResource = 0;
+  const missingResourceSamples = new Set<number>();
+  let unassignedAssignmentCount = 0;
   const assignments = blocks(xml, "Assignment").flatMap((b) => {
     collectUnsupported(
-      b,
+      b.replace(/<TimephasedData(?:\s[^>]*)?>[\s\S]*?<\/TimephasedData>/g, "<TimephasedData></TimephasedData>"),
       MAPPED_ASSIGNMENT,
       "assignment",
       unsupported,
@@ -608,9 +1033,58 @@ export function parseMspProject(text: string): CanonicalSchedule {
     );
     const taskUid = num(tag(b, "TaskUID"));
     const resourceUid = num(tag(b, "ResourceUID"));
-    if (!taskUid || !resourceUid) return [];
-    return [{ taskUid, resourceUid, units: num(tag(b, "Units"), 1) || 1 }];
+    const workHours = mspWorkHours(tag(ownTags(b), "Work"), hoursPerDay);
+    // ResourceUID 0 is junk; −65535 is the unassigned sentinel (truthy — keep).
+    if (!taskUid || resourceUid === 0) return [];
+    if (isMspUnassignedResourceUid(resourceUid)) {
+      unassignedAssignmentCount += 1;
+      if (!resourceUids.has(MSP_UNASSIGNED_RESOURCE_UID)) {
+        resources.push(makeUnassignedResource());
+        resourceUids.add(MSP_UNASSIGNED_RESOURCE_UID);
+      }
+      return [
+        {
+          taskUid,
+          resourceUid: MSP_UNASSIGNED_RESOURCE_UID,
+          units: num(tag(b, "Units"), 1) || 1,
+          workHours,
+          ...shapeOf(b, taskUid, MSP_UNASSIGNED_RESOURCE_UID, workHours),
+        },
+      ];
+    }
+    if (!resourceUids.has(resourceUid)) {
+      droppedMissingResource += 1;
+      if (missingResourceSamples.size < 8) {
+        missingResourceSamples.add(resourceUid);
+      }
+      return [];
+    }
+    return [
+      {
+        taskUid,
+        resourceUid,
+        units: num(tag(b, "Units"), 1) || 1,
+        workHours,
+        ...shapeOf(b, taskUid, resourceUid, workHours),
+      },
+    ];
   });
+  if (unassignedAssignmentCount > 0) {
+    warnings.push(
+      `${unassignedAssignmentCount} assignment(s) use Microsoft Project’s unassigned resource (ResourceUID ${MSP_UNASSIGNED_RESOURCE_UID}); imported as schedule resource “${MSP_UNASSIGNED_RESOURCE_NAME}” (units kept; no user assignee).`
+    );
+  }
+  if (timephasedMismatch > 0) {
+    warnings.push(
+      `${timephasedMismatch} assignment(s) have hours by day that do not add up to their work; their contour is used instead.`
+    );
+  }
+  if (droppedMissingResource > 0) {
+    const sample = [...missingResourceSamples].join(", ");
+    warnings.push(
+      `${droppedMissingResource} assignment(s) reference missing resource UID(s): ${sample}. Those assignments were skipped (not the MSP unassigned sentinel ${MSP_UNASSIGNED_RESOURCE_UID}).`
+    );
+  }
 
   tasks.sort((a, b) => a.id - b.id || a.uid - b.uid);
   const name =
@@ -619,6 +1093,8 @@ export function parseMspProject(text: string): CanonicalSchedule {
       tag(projectHead, "Name"),
       mspOutlineDisplayName(tasks)
     ) ?? "";
+
+  resolveLagNotes(tasks, unsupported);
 
   return {
     format: "msp_xml",
@@ -641,6 +1117,17 @@ export function parseMspProject(text: string): CanonicalSchedule {
 function isoDateTime(iso: string | null, hours = "08:00:00") {
   if (!iso) return "";
   return `${iso}T${hours}`;
+}
+
+/** A split task's duration: its pieces' days, without the pauses. */
+function splitDurationTag(pieces: readonly { start: string; finish: string }[], hoursPerDay: number) {
+  let days = 0;
+  for (const p of pieces) {
+    const a = Date.parse(`${p.start.slice(0, 10)}T00:00:00Z`);
+    const b = Date.parse(`${p.finish.slice(0, 10)}T00:00:00Z`);
+    if (Number.isFinite(a) && Number.isFinite(b)) days += Math.max(0, Math.round((b - a) / 86_400_000) + 1);
+  }
+  return `PT${days * hoursPerDay}H0M0S`;
 }
 
 function durationTag(
@@ -681,9 +1168,28 @@ export type ExportInput = {
     baseline_due: string | null;
     constraint_type?: string | null;
     constraint_date?: string | null;
+    /** Deadline (YYYY-MM-DD); written as `<Deadline>` at the end of that day. */
+    deadline?: string | null;
+    /** Total cost (currency units): resources × rates, else the task's own figure. */
     cost_amount?: number | null;
+    /** The part of the cost that is the task's own figure (Microsoft Project FixedCost). */
+    fixed_cost?: number | null;
     actual_start?: string | null;
     actual_finish?: string | null;
+    /** Null = fixed_duration (the app default). */
+    effort_type?: EffortType | null;
+    effort_driven?: boolean | null;
+    work_hours?: number | null;
+    /**
+     * A recurring task's summary: written as `<Recurring>1</Recurring>`,
+     * with its occurrences as its subtasks (what Project itself writes).
+     */
+    recurring?: boolean;
+    /**
+     * A split task's pieces: its assignments' hours by day go out with a
+     * zero-work record over each pause, and its duration leaves the pauses out.
+     */
+    segments?: { start: string; finish: string }[] | null;
     uid: number;
   }[];
   calendars: CanonicalCalendar[];
@@ -691,8 +1197,34 @@ export type ExportInput = {
     uid: number;
     name: string;
     type: "work" | "material" | "cost";
+    /** The rate in force today (per hour, or per unit for materials). */
+    standardRate?: number | null;
+    overtimeRate?: number | null;
+    costPerUse?: number | null;
+    /** Rate table A, oldest first; the first row applies from the start. */
+    rates?: CanonicalRate[];
   }[];
-  assignments: { taskUid: number; resourceUid: number; units: number }[];
+  assignments: {
+    taskUid: number;
+    resourceUid: number;
+    units: number;
+    workHours?: number | null;
+    /** Cost-loaded cost of this assignment (currency units). */
+    cost?: number | null;
+    /** Work contour; null/flat writes nothing unless `days` is given. */
+    contour?: Contour | string | null;
+    /**
+     * Hours by day for an assignment edited by hand: written as
+     * `<TimephasedData>` with `<WorkContour>` 8 (Contoured).
+     */
+    days?: { date: string; hours: number }[] | null;
+    /**
+     * Hours by day of a split task's assignment that is not edited by hand
+     * (its contour spread over the pieces): written as `<TimephasedData>`
+     * with the pauses, keeping its own contour.
+     */
+    splitDays?: { date: string; hours: number }[] | null;
+  }[];
 };
 
 export function exportMspXml(input: ExportInput): string {
@@ -732,7 +1264,10 @@ ${days}
     .join("\n");
 
   const taskXml = input.tasks
-    .map((t) => {
+    // <ID> is the row number MS Project sorts by; UIDs are not in outline
+    // order (GanttProject ids, tasks added later), so writing UID as ID made
+    // exported files open scrambled.
+    .map((t, rowIndex) => {
       const preds = t.dependencies
         .map((d) => {
           const lag = Math.round((d.lag_days ?? 0) * minutes * 10);
@@ -756,10 +1291,17 @@ ${days}
           ? `\n        <ConstraintDate>${isoDateTime(t.constraint_date)}</ConstraintDate>`
           : ""
       }`;
+      // Project stores a deadline as the end of that working day.
+      const deadline = t.deadline
+        ? `\n        <Deadline>${isoDateTime(t.deadline.slice(0, 10), "17:00:00")}</Deadline>`
+        : "";
       const cost =
-        t.cost_amount != null && Number.isFinite(t.cost_amount)
-          ? `\n        <Cost>${t.cost_amount}</Cost>`
-          : "";
+        (t.cost_amount != null && Number.isFinite(t.cost_amount)
+          ? `\n        <Cost>${mspMoneyTag(t.cost_amount)}</Cost>`
+          : "") +
+        (t.fixed_cost != null && Number.isFinite(t.fixed_cost) && t.fixed_cost > 0
+          ? `\n        <FixedCost>${mspMoneyTag(t.fixed_cost)}</FixedCost>`
+          : "");
       const actual =
         (t.actual_start
           ? `\n        <ActualStart>${isoDateTime(t.actual_start)}</ActualStart>`
@@ -775,19 +1317,42 @@ ${days}
           <Finish>${isoDateTime(t.baseline_due ?? t.baseline_start, "17:00:00")}</Finish>
         </Baseline>`
           : "";
+      const effortType = t.effort_type ?? "fixed_duration";
+      const work =
+        t.work_hours != null && Number.isFinite(t.work_hours) && t.work_hours > 0
+          ? `\n        <Work>${mspWorkTag(t.work_hours)}</Work>`
+          : "";
       return `      <Task>
         <UID>${t.uid}</UID>
-        <ID>${t.uid}</ID>
+        <ID>${rowIndex + 1}</ID>
         <Name>${esc(t.title)}</Name>
+        <Type>${effortTypeToMsp(effortType)}</Type>
         <OutlineLevel>${t.outlineLevel}</OutlineLevel>
         <WBS>${esc(t.wbs ?? String(t.outlineLevel))}</WBS>
         <Priority>${priorityToMsp(t.priority)}</Priority>
         <Start>${isoDateTime(t.start_date)}</Start>
-        <Finish>${isoDateTime(t.end_date, "17:00:00")}</Finish>
-        <Duration>${durationTag(t.start_date, t.end_date, hours)}</Duration>
+        <Finish>${isoDateTime(t.end_date, "17:00:00")}</Finish>${
+          // Primavera (XER/PMXML via MPXJ) takes activity dates from the early
+          // dates; without them every exported activity arrived dateless.
+          t.start_date
+            ? `\n        <EarlyStart>${isoDateTime(t.start_date)}</EarlyStart>`
+            : ""
+        }${
+          t.end_date
+            ? `\n        <EarlyFinish>${isoDateTime(t.end_date, "17:00:00")}</EarlyFinish>`
+            : ""
+        }
+        <Duration>${
+          t.segments && t.segments.length >= 2
+            ? splitDurationTag(t.segments, hours)
+            : durationTag(t.start_date, t.end_date, hours)
+        }</Duration>${work}
+        <EffortDriven>${t.effort_driven || effortType === "fixed_work" ? 1 : 0}</EffortDriven>${
+          t.recurring && t.summary ? "\n        <Recurring>1</Recurring>" : ""
+        }
         <PercentComplete>${Math.round(t.progress)}</PercentComplete>
         <Summary>${t.summary ? 1 : 0}</Summary>
-        <Milestone>${t.milestone ? 1 : 0}</Milestone>${notes}${cal}${constraint}${cost}${actual}
+        <Milestone>${t.milestone ? 1 : 0}</Milestone>${notes}${cal}${constraint}${deadline}${cost}${actual}
 ${preds}${base}
       </Task>`;
     })
@@ -796,24 +1361,76 @@ ${preds}${base}
   const resXml = input.resources
     .map((r) => {
       const type = r.type === "material" ? 0 : r.type === "cost" ? 2 : 1;
+      // 2 = per hour; 8 = material rate (per unit).
+      const format = r.type === "material" ? 8 : 2;
+      const money = (n: number | null | undefined) => n != null && Number.isFinite(n);
+      const perUse = money(r.costPerUse) ? mspMoneyTag(r.costPerUse!) : null;
+      const rates = r.type === "cost" ? [] : (r.rates ?? []);
+      const rateXml = rates
+        .map((x, i) => {
+          const next = rates[i + 1]?.effectiveFrom;
+          const to = next ? `${addIsoDays(next, -1)}T23:59:00` : MSP_RATES_END;
+          return `          <Rate>
+            <RatesFrom>${i === 0 || !x.effectiveFrom ? `${MSP_RATES_START}T00:00:00` : `${x.effectiveFrom}T00:00:00`}</RatesFrom>
+            <RatesTo>${to}</RatesTo>
+            <RateTable>0</RateTable>
+            <StandardRate>${x.standardRate}</StandardRate>
+            <StandardRateFormat>${format}</StandardRateFormat>${
+              x.overtimeRate != null
+                ? `\n            <OvertimeRate>${x.overtimeRate}</OvertimeRate>
+            <OvertimeRateFormat>2</OvertimeRateFormat>`
+                : ""
+            }${perUse != null ? `\n            <CostPerUse>${perUse}</CostPerUse>` : ""}
+          </Rate>`;
+        })
+        .join("\n");
+      const fields = [
+        r.type !== "cost" && money(r.standardRate)
+          ? `        <StandardRate>${r.standardRate}</StandardRate>\n        <StandardRateFormat>${format}</StandardRateFormat>`
+          : "",
+        r.type === "work" && money(r.overtimeRate)
+          ? `        <OvertimeRate>${r.overtimeRate}</OvertimeRate>\n        <OvertimeRateFormat>2</OvertimeRateFormat>`
+          : "",
+        perUse != null ? `        <CostPerUse>${perUse}</CostPerUse>` : "",
+        rateXml ? `        <Rates>\n${rateXml}\n        </Rates>` : "",
+      ].filter(Boolean);
       return `      <Resource>
         <UID>${r.uid}</UID>
         <ID>${r.uid}</ID>
         <Name>${esc(r.name)}</Name>
-        <Type>${type}</Type>
+        <Type>${type}</Type>${fields.length ? `\n${fields.join("\n")}` : ""}
       </Resource>`;
     })
     .join("\n");
 
+  const pausesByUid = new Map(
+    input.tasks
+      .filter((t) => t.segments && t.segments.length >= 2)
+      .map((t) => [t.uid, pauseRanges(t.segments)])
+  );
   const asgXml = input.assignments
-    .map(
-      (a, i) => `      <Assignment>
+    .map((a, i) => {
+      const pauses = pausesByUid.get(a.taskUid) ?? [];
+      const byDay = a.days?.length ? a.days : pauses.length && a.splitDays?.length ? a.splitDays : null;
+      return `      <Assignment>
         <UID>${i + 1}</UID>
         <TaskUID>${a.taskUid}</TaskUID>
         <ResourceUID>${a.resourceUid}</ResourceUID>
-        <Units>${a.units}</Units>
-      </Assignment>`
-    )
+        <Units>${a.units}</Units>${
+          a.workHours != null && Number.isFinite(a.workHours)
+            ? `\n        <Work>${mspWorkTag(a.workHours)}</Work>`
+            : ""
+        }${
+          a.days?.length || contourOf(a.contour) !== "flat"
+            ? `\n        <WorkContour>${contourToMsp(a.contour, Boolean(a.days?.length))}</WorkContour>`
+            : ""
+        }${
+          a.cost != null && Number.isFinite(a.cost)
+            ? `\n        <Cost>${mspMoneyTag(a.cost)}</Cost>`
+            : ""
+        }${byDay ? `\n${timephasedXml(i + 1, byDay, mspWorkTag, undefined, pauses)}` : ""}
+      </Assignment>`;
+    })
     .join("\n");
 
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -907,7 +1524,7 @@ export function sampleMspXml(stamp = "QA") {
       <Summary>0</Summary>
       <Milestone>0</Milestone>
       <Work>PT40H0M0S</Work>
-      <Cost>12000</Cost>
+      <Cost>1200000</Cost>
       <ActualStart>2026-02-02T08:00:00</ActualStart>
       <ActualFinish>2026-02-06T17:00:00</ActualFinish>
       <BaselineStart>2026-02-02T08:00:00</BaselineStart>
@@ -954,7 +1571,7 @@ export function sampleMspXml(stamp = "QA") {
   </Resources>
   <Assignments>
     <Assignment><UID>1</UID><TaskUID>2</TaskUID><ResourceUID>1</ResourceUID><Units>1</Units></Assignment>
-    <Assignment><UID>2</UID><TaskUID>3</TaskUID><ResourceUID>1</ResourceUID><Units>1</Units><Cost>8000</Cost></Assignment>
+    <Assignment><UID>2</UID><TaskUID>3</TaskUID><ResourceUID>1</ResourceUID><Units>1</Units><Cost>800000</Cost></Assignment>
   </Assignments>
 </Project>`;
 }
@@ -1000,9 +1617,14 @@ export function tasksToExportShape(
     baseline_due: t.baseline_due ?? null,
     constraint_type: t.constraint_type ?? null,
     constraint_date: t.constraint_date ?? null,
+    deadline: t.deadline ?? null,
     cost_amount: t.cost_amount ?? null,
     actual_start: t.actual_start ?? null,
     actual_finish: t.actual_finish ?? null,
+    effort_type: t.effort_type ?? null,
+    effort_driven: t.effort_driven ?? null,
+    work_hours: t.work_hours ?? null,
+    recurring: Boolean(t.recurrence_id) && t.occurrence_index == null && children.has(t.id),
     uid: idToUid.get(t.id) ?? 0,
   }));
 }

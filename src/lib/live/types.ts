@@ -5,6 +5,12 @@ export const LIVE_TOPICS = [
   "budget",
   "my-work",
   "project",
+  /**
+   * Meeting notes (1.14.0). Only the notes pane listens: an autosave every
+   * second or so must not refresh the Gantt, Tasks or Documents page under
+   * everyone else on the project.
+   */
+  "notes",
 ] as const;
 
 export type LiveTopic = (typeof LIVE_TOPICS)[number];
@@ -24,11 +30,16 @@ export const LIVE_CHANNEL = "pm_tu_live";
 const COLLECTION_TOPIC: Record<string, LiveTopic> = {
   projects: "project",
   project_members: "project",
+  project_handover_notes: "project",
   tasks: "schedule",
   task_dependencies: "schedule",
   task_checklist_items: "schedule",
   task_comments: "schedule",
   task_date_changes: "schedule",
+  task_status_events: "schedule",
+  task_status_updates: "schedule",
+  input_requests: "schedule",
+  task_recurrences: "schedule",
   procurement_packages: "procurement",
   purchase_requests: "procurement",
   purchase_request_items: "procurement",
@@ -41,6 +52,7 @@ const COLLECTION_TOPIC: Record<string, LiveTopic> = {
   cost_entries: "budget",
   forecast_lines: "budget",
   daily_logs: "field",
+  timesheet_entries: "field",
   site_photos: "field",
   rfis: "field",
   submittals: "field",
@@ -50,9 +62,17 @@ const COLLECTION_TOPIC: Record<string, LiveTopic> = {
   drawing_pins: "field",
   notifications: "my-work",
   mentions: "my-work",
+  inbox_acks: "my-work",
   in_record_alerts: "my-work",
   user_sessions: "my-work",
+  // Identity (name/roles) — LISTEN must refresh resident `users` on other workers.
+  users: "my-work",
+  meeting_notes: "notes",
+  meeting_note_task_links: "notes",
 };
+
+/** Topics whose events stay out of My Work and page refreshes. */
+export const PANE_ONLY_TOPICS: readonly LiveTopic[] = ["notes"];
 
 export const TOPIC_COLLECTION_KEYS: Record<LiveTopic, readonly string[]> = {
   schedule: [
@@ -61,6 +81,10 @@ export const TOPIC_COLLECTION_KEYS: Record<LiveTopic, readonly string[]> = {
     "task_dependencies",
     "task_checklist_items",
     "task_date_changes",
+    "task_status_events",
+    "task_status_updates",
+    "input_requests",
+    "task_recurrences",
     "projects",
   ],
   procurement: [
@@ -76,6 +100,7 @@ export const TOPIC_COLLECTION_KEYS: Record<LiveTopic, readonly string[]> = {
   ],
   field: [
     "daily_logs",
+    "timesheet_entries",
     "site_photos",
     "rfis",
     "submittals",
@@ -99,10 +124,14 @@ export const TOPIC_COLLECTION_KEYS: Record<LiveTopic, readonly string[]> = {
     "daily_logs",
     "notifications",
     "mentions",
+    "input_requests",
+    "inbox_acks",
     "projects",
     "user_sessions",
+    "users",
   ],
-  project: ["projects", "project_members"],
+  project: ["projects", "project_members", "project_handover_notes"],
+  notes: ["meeting_notes", "meeting_note_task_links", "projects"],
 };
 
 export function topicFromCollection(key: string): LiveTopic | null {

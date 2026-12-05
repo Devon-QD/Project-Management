@@ -54,12 +54,16 @@ describe("runOverdueDigest", () => {
     expect(siteNote?.title).toContain("1 overdue");
     expect(siteNote?.title).toContain("1 due soon");
     expect(siteNote?.body).toContain("Rebar inspection");
-    expect(siteNote?.href).toBe(`/projects/${project.id}/tasks?due=attention`);
+    expect(siteNote?.entity_id).toBe(late.id);
+    expect(siteNote?.project_id).toBe(project.id);
+    expect(siteNote?.href).toBe(`/projects/${project.id}/tasks?task=${late.id}`);
 
     const pmNote = listNotifications(PM).find((n) => n.event_key === "task.overdue_digest");
     expect(pmNote?.title).toContain("seriously overdue escalated");
     expect(pmNote?.body).toContain("Escalated: Rebar inspection");
     expect(pmNote?.body).not.toContain("Order formwork");
+    expect(pmNote?.entity_id).toBe(late.id);
+    expect(pmNote?.href).toBe(`/projects/${project.id}/tasks?task=${late.id}`);
 
     const again = await runOverdueDigest({ now });
     expect(again.notified).toBe(0);

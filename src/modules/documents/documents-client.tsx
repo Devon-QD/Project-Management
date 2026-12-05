@@ -1,10 +1,13 @@
 "use client";
 
+import { Eye } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { previewKind, type PreviewFile } from "@/lib/files/preview-kind";
 import { cn } from "@/lib/utils";
 import {
   addRevisionAction,
@@ -13,6 +16,7 @@ import {
   unlinkDrawingTaskAction,
 } from "@/modules/documents/actions";
 import type { ProjectDocument } from "@/modules/documents/store";
+import { useNotesDock } from "@/modules/notes/notes-dock-context";
 
 const ACCEPT =
   ".pdf,.dwg,.dxf,.png,.jpg,.jpeg,.webp,.gif,.doc,.docx,.xls,.xlsx,.csv,.txt,.zip";
@@ -26,6 +30,7 @@ export function DocumentsClient({
   canEdit,
   tasks,
   links: initialLinks,
+  files = {},
   drawingsOnly,
 }: {
   projectId: string;
@@ -33,8 +38,12 @@ export function DocumentsClient({
   canEdit: boolean;
   tasks: TaskOpt[];
   links: Link[];
+  /** Uploaded files by id (1.14.0): PDFs and images can be previewed. */
+  files?: Record<string, PreviewFile>;
   drawingsOnly?: boolean;
 }) {
+  const dock = useNotesDock();
+  const router = useRouter();
   const [docs, setDocs] = useState(initial);
   const [links, setLinks] = useState(initialLinks);
   const [error, setError] = useState<string | null>(null);
@@ -53,7 +62,7 @@ export function DocumentsClient({
       {canEdit ? (
         <form
           key={`new-${formKey}`}
-          className="grid max-w-lg gap-2 rounded-none border p-4"
+          className="grid max-w-lg gap-2 rounded-lg border p-4"
           action={(fd) =>
             start(async () => {
               setError(null);
@@ -62,6 +71,8 @@ export function DocumentsClient({
               if (res.ok) {
                 setDocs((d) => [res.doc, ...d]);
                 setFormKey((k) => k + 1);
+                // The new file's type (for Preview) comes from the server.
+                router.refresh();
               } else setError(res.error);
             })
           }
@@ -75,7 +86,7 @@ export function DocumentsClient({
           />
           <Input name="file" type="file" accept={ACCEPT} required aria-label="File" />
           <Input name="notes" placeholder="Notes (optional)" />
-          <Button type="submit" disabled={pending} className="rounded-none">
+          <Button type="submit" disabled={pending} className="rounded-md">
             {pending ? "Uploading…" : drawingsOnly ? "Add drawing" : "Upload document"}
           </Button>
           {error ? <p className="text-destructive text-xs">{error}</p> : null}
@@ -86,7 +97,7 @@ export function DocumentsClient({
         {shown.map((d) => {
           const linked = links.filter((l) => l.document_id === d.id);
           return (
-            <li key={d.id} className="rounded-none border p-4 text-sm">
+            <li key={d.id} className="rounded-md border p-4 text-sm">
               <div className="font-medium">
                 {d.title}{" "}
                 <span className="text-muted-foreground">
@@ -100,7 +111,7 @@ export function DocumentsClient({
                     <li
                       key={r.id}
                       className={cn(
-                        "relative overflow-hidden rounded-none border p-2 text-xs",
+                        "relative overflow-hidden rounded-md border p-2 text-xs",
                         !current && "bg-muted/40"
                       )}
                     >
@@ -133,6 +144,24 @@ export function DocumentsClient({
                           </span>
                         )}
                         {r.notes ? ` — ${r.notes}` : ""}
+                        {(() => {
+                          const f = r.file_id ? files[r.file_id] : undefined;
+                          if (!f || !previewKind(f.mime) || !dock?.available) return null;
+                          return (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              className="ml-2 rounded-md align-middle"
+                              onClick={() => dock.openPreview(f)}
+                              aria-label={`Preview ${r.file_name}`}
+                              data-testid="document-preview"
+                            >
+                              <Eye data-icon="inline-start" />
+                              Preview
+                            </Button>
+                          );
+                        })()}
                       </div>
                     </li>
                   );
@@ -186,7 +215,7 @@ export function DocumentsClient({
                         </option>
                       ))}
                     </Select>
-                    <Button type="submit" size="sm" className="rounded-none" disabled={pending}>
+                    <Button type="submit" size="sm" className="rounded-md" disabled={pending}>
                       Link
                     </Button>
                   </form>
@@ -216,7 +245,7 @@ export function DocumentsClient({
                           type="submit"
                           size="sm"
                           variant="outline"
-                          className="rounded-none"
+                          className="rounded-md"
                           disabled={pending}
                         >
                           Unlink{" "}
@@ -239,6 +268,7 @@ export function DocumentsClient({
                         setDocs((list) =>
                           list.map((x) => (x.id === d.id ? res.doc : x))
                         );
+                        router.refresh();
                       } else setError(res.error);
                     })
                   }
@@ -252,7 +282,7 @@ export function DocumentsClient({
                     className="w-56"
                   />
                   <Input name="notes" placeholder="Notes" className="min-w-40 flex-1" />
-                  <Button type="submit" size="sm" className="rounded-none" disabled={pending}>
+                  <Button type="submit" size="sm" className="rounded-md" disabled={pending}>
                     Add revision
                   </Button>
                 </form>

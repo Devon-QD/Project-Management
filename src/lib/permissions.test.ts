@@ -57,6 +57,22 @@ describe("permissions catalogue", () => {
     expect(permissionKey("tasks", "edit")).toBe("tasks.edit");
   });
 
+  it("includes schedule.import and schedule.export", () => {
+    const keys = Object.values(ROLE_PERMISSION_MATRIX).flatMap((rows) =>
+      rows.map((p) => p.key)
+    );
+    expect(keys).toContain("schedule.import");
+    expect(keys).toContain("schedule.export");
+    const pm = new Set(
+      ROLE_PERMISSION_MATRIX["Project Manager"].map((p) => p.key)
+    );
+    expect(pm.has("schedule.import")).toBe(true);
+    expect(pm.has("schedule.export")).toBe(true);
+    const viewer = new Set(ROLE_PERMISSION_MATRIX.Viewer.map((p) => p.key));
+    expect(viewer.has("schedule.export")).toBe(true);
+    expect(viewer.has("schedule.import")).toBe(false);
+  });
+
   it("lists five system roles", () => {
     expect(SYSTEM_ROLES).toHaveLength(5);
     expect(SYSTEM_ROLES).toContain("Admin");

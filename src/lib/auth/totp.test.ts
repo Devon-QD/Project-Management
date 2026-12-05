@@ -31,11 +31,11 @@ describe("local TOTP", () => {
     const uri = otpauthUri({
       secret: "JBSWY3DPEHPK3PXP",
       account: "d3serv@outlook.com",
-      issuer: "PM-TU",
+      issuer: "EdgeProjects",
     });
     expect(uri).toContain("otpauth://totp/");
     expect(uri).toContain("secret=JBSWY3DPEHPK3PXP");
-    expect(uri).toContain("issuer=PM-TU");
+    expect(uri).toContain("issuer=EdgeProjects");
   });
 
   it("reads the bypass env as off unless explicitly set", () => {

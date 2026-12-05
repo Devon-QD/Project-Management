@@ -10,6 +10,7 @@ import {
   weightedPctComplete,
   weightedPctExact,
 } from "@/lib/schedule/progress";
+import { contractDeadlineDates } from "@/modules/schedule/deadlines";
 import { memoTaskWorkCalendar } from "@/modules/schedule/import/store";
 import type { Project } from "@/modules/projects/store";
 import { isAtRisk } from "@/modules/tasks/at-risk";
@@ -40,7 +41,11 @@ export function projectKpis(tasks: Task[], asOf = tzDateIso()): ProjectHealthKpi
   const overdue = overdueTasks(tasks, asOf);
   const projectId = tasks[0]?.project_id;
   const calFor = projectId ? memoTaskWorkCalendar(projectId) : () => null;
-  const critical = criticalTaskIds(tasks, (t) => calFor(t.calendar_id));
+  const critical = criticalTaskIds(
+    tasks,
+    (t) => calFor(t.calendar_id),
+    contractDeadlineDates(tasks)
+  );
   const sv = scheduleVariance(tasks, { asOf });
   const { health, reasons } = assessHealth({
     taskCount,

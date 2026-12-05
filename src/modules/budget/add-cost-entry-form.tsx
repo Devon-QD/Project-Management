@@ -21,7 +21,7 @@ export function AddCostEntryForm({
   return (
     <form
       key={formKey}
-      className="flex max-w-3xl flex-wrap gap-2 rounded-md border p-3"
+      className="flex max-w-3xl flex-wrap gap-2 rounded-lg border p-3"
       action={(fd) =>
         start(async () => {
           const res = await addCostEntryAction(fd);

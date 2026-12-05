@@ -24,6 +24,7 @@ export default async function MasterGanttPopoutPage({ params }: Props) {
       projectId={id}
       initialTasks={data.tasks}
       initialCpm={data.cpm}
+      initialContractDeadlines={data.contractDeadlines}
       initialBaselines={data.baselines}
       contractMilestones={data.contractMilestones}
       canEdit={false}
@@ -34,6 +35,7 @@ export default async function MasterGanttPopoutPage({ params }: Props) {
       groups={data.groups}
       initialInterfaceLinks={data.interfaceLinks}
       initialCpmOverlay={data.overlay}
+      initialSegments={data.segments}
       interfacePicker={data.picker}
     />
   );

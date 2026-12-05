@@ -1,9 +1,9 @@
 import type { SessionPayload } from "@/lib/auth/session";
-import { ROLE_IDS } from "@/lib/permissions";
 import {
   isTeamWriteKey,
   isWritePermissionKey,
 } from "@/lib/permissions/project-acl-keys";
+import { sessionIsAdmin } from "@/lib/permissions/session-roles";
 import {
   listProjectMembers,
   listProjectMembershipsForUser,
@@ -15,7 +15,7 @@ import {
 
 export type ProjectAclSession = Pick<
   SessionPayload,
-  "sub" | "role_name" | "role_id"
+  "sub" | "role_name" | "role_id" | "role_ids" | "role_names"
 >;
 
 export type ProjectAcl = {
@@ -28,11 +28,10 @@ export type ProjectAcl = {
 /**
  * Org Admin may access a project without membership. Match the stable role
  * id first so a renamed Admin still bypasses and a custom role named
- * "Admin" does not. Empty `role_id` falls back to the display name.
+ * "Admin" does not. Dual-role users bypass when Admin is among their roles.
  */
 export function orgBypassesProjectMembership(session: ProjectAclSession) {
-  if (session.role_id) return session.role_id === ROLE_IDS.Admin;
-  return session.role_name === "Admin";
+  return sessionIsAdmin(session);
 }
 
 export function projectTeamRole(

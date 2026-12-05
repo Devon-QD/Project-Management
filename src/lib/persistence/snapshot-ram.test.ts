@@ -8,9 +8,11 @@ import {
 import {
   SQL_SOT_KEYS,
   SQL_SOT_RESIDENT_KEYS,
+  TASK_CHILD_KEYS,
   evictIdleSqlSot,
   hasPendingPersistence,
   liveFlushShouldPublish,
+  pruneOrphanTaskChildren,
   shouldDiffCollection,
   shouldSkipListenReload,
   sqlSotContainersHydrated,
@@ -33,6 +35,8 @@ describe("SQL SoT snapshot RAM", () => {
       "notifications",
       "mentions",
       "task_comments",
+      "task_status_events",
+      "task_date_changes",
       "users",
       "user_sessions",
     ]) {
@@ -41,6 +45,61 @@ describe("SQL SoT snapshot RAM", () => {
     expect(SQL_SOT_RESIDENT_KEYS.has("users")).toBe(true);
     expect(SQL_SOT_RESIDENT_KEYS.has("user_sessions")).toBe(true);
     expect(SQL_SOT_RESIDENT_KEYS.has("tasks")).toBe(false);
+    expect(TASK_CHILD_KEYS.has("task_status_events")).toBe(true);
+  });
+
+  it("prunes orphan task_status_events when parent task is missing from RAM", () => {
+    const g = persistGlobal();
+    g.hydrationPending = true;
+    const tasks = persistentArray("tasks", () => []);
+    const events = persistentArray("task_status_events", () => []);
+    g.snapshot = new Map([
+      ["tasks", [{ id: "t-live", title: "Live" }]],
+      [
+        "task_status_events",
+        [
+          {
+            id: "e-ok",
+            task_id: "t-live",
+            to_status: "todo",
+            from_status: null,
+          },
+          {
+            id: "e-orphan",
+            task_id: "t-missing",
+            to_status: "done",
+            from_status: null,
+          },
+        ],
+      ],
+    ]);
+    g.initialized = new Set(["tasks", "task_status_events"]);
+    rehydrateContainersFromSnapshot();
+    expect(tasks).toHaveLength(1);
+    expect(events).toHaveLength(2);
+    expect(pruneOrphanTaskChildren()).toBe(1);
+    expect(events).toHaveLength(1);
+    expect(events[0]?.id).toBe("e-ok");
+  });
+
+  it("does not flush-prune when tasks SoT is evicted", () => {
+    const g = persistGlobal();
+    g.hydrationPending = true;
+    persistentArray("tasks", () => []);
+    const events = persistentArray("task_status_events", () => []);
+    g.snapshot = new Map([
+      ["tasks", [{ id: "t1" }]],
+      [
+        "task_status_events",
+        [{ id: "e1", task_id: "t1", to_status: "todo", from_status: null }],
+      ],
+    ]);
+    g.initialized = new Set(["tasks", "task_status_events"]);
+    rehydrateContainersFromSnapshot();
+    expect(evictIdleSqlSot({ force: true })).toBe(true);
+    expect(pruneOrphanTaskChildren()).toBe(-1);
+    // Eviction clears SQL SoT children too once they are in SQL_SOT_KEYS.
+    expect(events).toHaveLength(0);
   });
 
   it("shares the snapshot array with the live container", () => {

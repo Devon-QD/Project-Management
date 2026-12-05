@@ -114,6 +114,7 @@ export function DirectoryClient({
     start(async () => {
       const res = await updateCompanyAction({
         id: selected.id,
+        expected: { name: selected.name, company_type: selected.company_type, email: selected.email, phone: selected.phone, city: selected.city },
         name: name.trim(),
         company_type: companyType,
         email,
@@ -121,7 +122,7 @@ export function DirectoryClient({
         city,
       });
       if (!res.ok) {
-        setMessage(res.error);
+        setMessage("message" in res && res.message ? res.message : res.error);
         return;
       }
       const row = toRow(res.company);
@@ -166,7 +167,7 @@ export function DirectoryClient({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search name, type, or city"
             aria-label="Search companies"
-            className="rounded-none pl-8"
+            className="rounded-md pl-8"
           />
         </div>
         <table className={dataTableCompactClass}>
@@ -308,7 +309,7 @@ export function DirectoryClient({
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     disabled={pending}
-                    className="rounded-none"
+                    className="rounded-md"
                     aria-label={`Edit name for ${selected.name}`}
                   />
                 </div>
@@ -319,7 +320,7 @@ export function DirectoryClient({
                     value={companyType}
                     onChange={(e) => setCompanyType(e.target.value as CompanyTypeOption)}
                     disabled={pending}
-                    className="rounded-none"
+                    className="rounded-md"
                   >
                     {COMPANY_TYPE_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
@@ -336,7 +337,7 @@ export function DirectoryClient({
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     disabled={pending}
-                    className="rounded-none"
+                    className="rounded-md"
                   />
                 </div>
                 <div className={formFieldClass}>
@@ -346,7 +347,7 @@ export function DirectoryClient({
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     disabled={pending}
-                    className="rounded-none"
+                    className="rounded-md"
                   />
                 </div>
                 <div className={formFieldClass}>
@@ -356,7 +357,7 @@ export function DirectoryClient({
                     value={city}
                     onChange={(e) => setCity(e.target.value)}
                     disabled={pending}
-                    className="rounded-none"
+                    className="rounded-md"
                   />
                 </div>
                 <CardFooter>

@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 
-/** Square radius — sibling square-cards agent owns this; do not reintroduce rounded-lg. */
-export const floatRadiusClass = "rounded-none";
+/** Cards: slightly rounded (8px at --radius 0.5rem), matching the 1.5 theme look. */
+export const floatRadiusClass = "rounded-lg";
 
 /** Resting elevation — soft neutral grey (zinc), not steel-navy / colored glow. */
 export const floatElevationClass =
@@ -25,7 +25,7 @@ export const floatHoverClass =
  * Also tags sibling `.panel-float` so globals elevation vars apply (incl. dark).
  */
 export const floatSurfaceClass =
-  "panel-float rounded-none border border-border bg-card/90 shadow-[0_1px_2px_rgba(24,24,27,0.06),0_8px_24px_rgba(24,24,27,0.08)] backdrop-blur-[20px]";
+  "panel-float rounded-lg border border-border bg-card/90 shadow-[0_1px_2px_rgba(24,24,27,0.06),0_8px_24px_rgba(24,24,27,0.08)] backdrop-blur-[20px]";
 
 /**
  * Dense Monday-style padding — tags sibling `.panel-dense` (globals.css
@@ -42,7 +42,7 @@ export const formActionsClass = "form-actions";
 
 /** Recessed board lane — tags sibling `.surface-mica` when present. */
 export const micaLaneClass =
-  "surface-mica rounded-none border border-border bg-muted/50 backdrop-blur-[18px]";
+  "surface-mica rounded-lg border border-border bg-muted/50 backdrop-blur-[18px]";
 
 /** Dense list row hover — tags sibling `.board-row` when present. */
 export const boardRowClass =

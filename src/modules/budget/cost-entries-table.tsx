@@ -33,7 +33,7 @@ type Props = {
 };
 
 const selectClass =
-  "border-input bg-background h-9 rounded-none border px-3 text-sm";
+  "border-input bg-background h-9 rounded-md border px-3 text-sm";
 
 export function CostEntriesTable({
   projectId,
@@ -161,7 +161,7 @@ export function CostEntriesTable({
                         <Button
                           type="submit"
                           size="sm"
-                          className="rounded-none"
+                          className="rounded-md"
                           disabled={pending}
                         >
                           {pending ? "Saving…" : "Save"}
@@ -170,7 +170,7 @@ export function CostEntriesTable({
                           type="button"
                           size="sm"
                           variant="outline"
-                          className="rounded-none"
+                          className="rounded-md"
                           onClick={() => setEditingId(null)}
                         >
                           Cancel

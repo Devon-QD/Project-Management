@@ -20,10 +20,10 @@ type TopBarProps = {
 };
 
 const controlClass =
-  "text-muted-foreground hover:bg-muted/70 hover:text-foreground rounded-none";
+  "text-muted-foreground hover:bg-muted/70 hover:text-foreground rounded-md";
 
 const profileBadgeClass =
-  "pm-profile-badge rounded-none border border-border bg-card/90 p-0 text-foreground hover:bg-card";
+  "pm-profile-badge rounded-md border border-border bg-card/90 p-0 text-foreground hover:bg-card";
 
 export function TopBar({ user, onMenuClick, className }: TopBarProps) {
   return (

@@ -39,7 +39,7 @@ export default async function FieldCalendarPage({ params }: Props) {
           {window.from} – {window.to}
         </p>
         <ul
-          className="divide-y rounded-none border text-sm"
+          className="divide-y rounded-lg border text-sm"
           data-testid="field-lookahead"
         >
           {ahead.length === 0 ? (
@@ -66,7 +66,7 @@ export default async function FieldCalendarPage({ params }: Props) {
       </section>
       <section className="space-y-2">
         <h2 className="text-lg font-semibold">Calendar</h2>
-        <ul className="divide-y rounded-md border text-sm">
+        <ul className="divide-y rounded-lg border text-sm">
           {events.map((e) => (
             <li key={e.id} className="flex justify-between p-3">
               <span>{e.title}</span>

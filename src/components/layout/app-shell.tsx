@@ -23,6 +23,8 @@ type AppShellProps = {
   /** Sidebar header label from org settings. */
   brandName?: string;
   actorId?: string | null;
+  /** Neutral sidebar rail (the Amber theme) instead of tinted glass. */
+  softRail?: boolean;
   className?: string;
 };
 
@@ -38,6 +40,7 @@ export function AppShell({
   user,
   brandName,
   actorId,
+  softRail = false,
   className,
 }: AppShellProps) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -65,6 +68,7 @@ export function AppShell({
         <div className="pm-sidebar-dock hidden md:block">
           <Sidebar
             brandName={brandName}
+            soft={softRail}
             collapsed={collapsed}
             onToggleCollapsed={toggle}
           />
@@ -73,19 +77,19 @@ export function AppShell({
         <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
           <SheetContent
             side="left"
-            className="bg-sidebar text-sidebar-foreground w-60 border-0 p-0"
+            className="bg-sidebar text-sidebar-foreground w-72 border-0 p-0"
           >
             <SheetHeader className="sr-only">
               <SheetTitle>Navigation</SheetTitle>
             </SheetHeader>
-            <Sidebar className="w-full" brandName={brandName} />
+            <Sidebar className="w-full" brandName={brandName} soft={softRail} />
           </SheetContent>
         </Sheet>
 
         <div className="flex min-w-0 flex-1 flex-col">
           <TopBar user={user} onMenuClick={() => setMobileNavOpen(true)} />
           <main
-            className={cn("flex-1 overflow-y-auto", className)}
+            className={cn("pm-page-slot flex-1 overflow-y-auto", className)}
             id="main-content"
           >
             {children}

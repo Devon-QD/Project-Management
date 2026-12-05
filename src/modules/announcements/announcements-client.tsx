@@ -43,7 +43,7 @@ export function AnnouncementsClient({
 
       {canManage ? (
         <form
-          className="grid max-w-lg gap-2 rounded-md border p-4"
+          className="grid max-w-lg gap-2 rounded-lg border p-4"
           action={(fd) =>
             start(async () => {
               const res = await createAnnouncementAction(fd);
@@ -74,7 +74,7 @@ export function AnnouncementsClient({
         </form>
       ) : null}
 
-      <ul className="divide-y rounded-md border">
+      <ul className="divide-y rounded-lg border">
         {items.map((a) => (
           <li key={a.id} id={`announcement-${a.id}`} className="p-4 text-sm">
             <div className="font-medium">

@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { Monitor } from "lucide-react";
+import dynamic from "next/dynamic";
+import { ChevronDown, FlaskConical, Monitor, Repeat } from "lucide-react";
 import {
   Fragment,
   useCallback,
@@ -26,6 +27,17 @@ import {
 } from "@/components/progress-fill";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -34,15 +46,32 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { CpmResult } from "@/lib/schedule/cpm";
+import {
+  deadlineOf,
+  deadlineStatus,
+  type ResolvedDeadline,
+} from "@/lib/schedule/deadline";
 import type { OverallocResult } from "@/lib/schedule/overallocation";
+import {
+  pauseLabel,
+  segmentDayTest,
+  segmentGaps,
+  segmentWorkDays,
+  type TaskSegment,
+} from "@/lib/schedule/segments";
 import type { WorkCalendar } from "@/lib/working-days";
 import { cn } from "@/lib/utils";
 import {
   getGanttAction,
   rescheduleTaskAction,
+  resizeTaskDatesAction,
   saveBaselineAction,
 } from "@/modules/schedule/actions";
 import { getMasterGanttAction } from "@/modules/schedule/master-actions";
+import {
+  editTaskSegmentsAction,
+  type SegmentOp,
+} from "@/modules/schedule/segment-actions";
 import {
   GANTT_SPLIT_DEFAULT,
   clampGanttSplit,
@@ -104,8 +133,45 @@ import {
   scrollTopForIndex,
   virtualWindow,
 } from "@/modules/schedule/gantt-virtual";
-import { OverallocHeatmap } from "@/modules/schedule/overalloc-heatmap";
+import { ResourceLoadStrip } from "@/modules/schedule/overalloc-heatmap";
+import { UsageGrid } from "@/modules/schedule/usage-grid";
+import {
+  FILTER_CHIPS,
+  filterLabel,
+  keepWithAncestors,
+  isMissedDeadlineRow,
+  rowMatches,
+  scheduleStats,
+  timeLeftLabel,
+  type QuickFilter,
+} from "@/modules/schedule/gantt-filters";
+import {
+  RESOURCES_CHANGED_EVENT,
+  WHATIF_REFRESH_EVENT,
+} from "@/modules/schedule/resource-events";
+import {
+  GANTT_FILTER_EVENT,
+  type GanttFilterDetail,
+} from "@/modules/schedule/resources-drawer";
 import { WhatIfPanel } from "@/modules/schedule/what-if-panel";
+import {
+  DEFAULT_GANTT_COLUMNS,
+  GANTT_COLUMNS,
+  GANTT_COLUMN_LABEL,
+  defaultViewSettings,
+  normalizeColumns,
+  parseViewSettings,
+  tableColumnsLayout,
+  windowedRange,
+  type GanttColumn,
+  type GanttDateWindow,
+  type GanttLinkMode,
+  type GanttViewSettings,
+} from "@/modules/schedule/view-settings";
+import {
+  GanttDateWindowButton,
+  GanttViewsMenu,
+} from "@/modules/schedule/views-menu";
 import {
   ensureWhatIfAction,
   getWhatIfAction,
@@ -114,6 +180,20 @@ import {
 import type { ScenarioOverlay } from "@/modules/schedule/scenario-store";
 import styles from "@/modules/schedule/gantt.module.css";
 import {
+  GanttLinkLayer,
+  type GanttLinkShape,
+} from "@/modules/schedule/gantt-link-layer";
+import {
+  buildLinkGraph,
+  linkChain,
+  linkGeometry,
+  linkLabel,
+  linksInRows,
+  type BarBox,
+  type LinkChain,
+  type LinkEdge,
+} from "@/modules/schedule/gantt-links";
+import {
   InterfaceLinksPanel,
   type InterfacePickerProject,
 } from "@/modules/schedule/interface-links-panel";
@@ -121,17 +201,30 @@ import type {
   CpmOverlay,
   InterfaceLinkView,
 } from "@/modules/schedule/interface-links";
-import { formatLink, linkLag, linkType } from "@/modules/tasks/dependencies";
+import {
+  DEPENDENCY_LABEL,
+  dependencyList,
+  formatLink,
+  linkLag,
+  linkType,
+} from "@/modules/tasks/dependencies";
 import { DueBadge } from "@/modules/tasks/due-badge";
 import { dueInfo } from "@/modules/tasks/overdue";
-import { TaskDrawer } from "@/modules/tasks/task-drawer";
+import { TaskDrawer } from "@/modules/tasks/task-drawer-lazy";
+import { RecurringMark } from "@/modules/schedule/recurring-mark";
 import {
   TaskUndoControls,
   TaskUndoProvider,
   applyTaskUndoResult,
   useRecordTaskUndo,
 } from "@/modules/tasks/task-undo";
-import type { Task, TaskPriority } from "@/modules/tasks/store";
+import type { DependencyType, Task, TaskPriority } from "@/modules/tasks/store";
+
+/** Loaded when first opened: most visits never make a recurring task. */
+const NewRecurringTaskDialog = dynamic(
+  () => import("@/modules/schedule/new-recurring-task-dialog").then((m) => m.NewRecurringTaskDialog),
+  { ssr: false, loading: () => null }
+);
 
 export type GanttPackage = {
   id: string;
@@ -167,6 +260,8 @@ type Props = {
   projectId: string;
   initialTasks: Task[];
   initialCpm: CpmResult[];
+  /** Task id → contract deadline date, for contract-generated tasks (getGanttAction). */
+  initialContractDeadlines?: Record<string, string>;
   initialBaselines: Baseline[];
   contractMilestones?: GanttContractMilestone[];
   canEdit: boolean;
@@ -177,7 +272,13 @@ type Props = {
   packages: GanttPackage[];
   /** Imported project calendar; omitted = TT Mon–Fri. */
   workCalendar?: WorkCalendar | null;
+  /** From roadmap “Gantt · Quarter” or ?zoom=quarter. */
+  initialZoom?: GanttZoom;
   initialOverallocation?: OverallocResult;
+  /** Flagged task id → why ("status pulse", "late delivery"); from getGanttAction. */
+  initialAtRiskReasons?: Record<string, string>;
+  /** Split tasks' pieces by task id (getGanttAction). */
+  initialSegments?: Record<string, TaskSegment[]>;
   /** `popout` / `master-popout` = chart-only second-screen window. `master` = read-only multi-project. */
   variant?: GanttViewVariant;
   /** Member projects when `variant` is `master` or `master-popout`. */
@@ -216,10 +317,21 @@ type HoverTarget =
 type Hover = HoverTarget & { x: number; y: number };
 
 const ROW_H = 36;
-const LEFT_MIN_W = 712;
 const PROC_GROUP = "__procurement";
 const EMPTY_MASTER_GROUPS: GanttMemberGroup[] = [];
-const LEFT_COLS = "minmax(200px,1fr) 88px 72px 44px 34px 70px 70px 44px";
+const EMPTY_SEGMENTS: Record<string, TaskSegment[]> = {};
+/** Table header text per optional column (the column chooser uses the long labels). */
+const COLUMN_HEAD: Record<GanttColumn, string> = {
+  status: "Status",
+  progress: "%",
+  priority: "Pri",
+  assignee: "Who",
+  start: "Start",
+  finish: "Finish",
+  deadline: "Deadline",
+  duration: "Dur",
+};
+const EMPTY_DEADLINES: Record<string, string> = {};
 
 const TONE_FILL: Record<BarTone, string> = {
   done: "bg-health-on-track",
@@ -258,7 +370,12 @@ const ZOOMS: { key: GanttZoom; label: string }[] = [
   { key: "day", label: "Day" },
   { key: "week", label: "Week" },
   { key: "month", label: "Month" },
+  { key: "quarter", label: "Quarter" },
 ];
+
+function isCoarseZoom(zoom: GanttZoom) {
+  return zoom === "month" || zoom === "quarter";
+}
 
 function phaseSpan(p: GanttPhase): Span | null {
   if (!p.start || !p.end) return null;
@@ -280,10 +397,38 @@ function packageSummary(pkg: GanttPackage) {
   return { span, pct };
 }
 
+type DragMode = "move" | "start" | "end";
+
+/**
+ * New stored dates for a bar drag. move: both shift; start/end: one edge
+ * moves and may not cross the other (a 1-day task stays ≥ 1 day).
+ * null when nothing would change.
+ */
+function draggedDates(
+  task: Pick<Task, "start_date" | "end_date">,
+  delta: number,
+  mode: DragMode
+): { start: string; end: string | null } | null {
+  if (!task.start_date || !delta) return null;
+  const s = isoToDay(task.start_date);
+  const e = task.end_date ? isoToDay(task.end_date) : null;
+  if (mode === "move") {
+    return { start: dayToIso(s + delta), end: e == null ? null : dayToIso(e + delta) };
+  }
+  if (e == null) return null;
+  if (mode === "start") {
+    const ns = Math.min(s + delta, e);
+    return ns === s ? null : { start: dayToIso(ns), end: task.end_date };
+  }
+  const ne = Math.max(e + delta, s);
+  return ne === e ? null : { start: task.start_date, end: dayToIso(ne) };
+}
+
 export function GanttView({
   projectId,
   initialTasks,
   initialCpm,
+  initialContractDeadlines = EMPTY_DEADLINES,
   initialBaselines,
   contractMilestones = [],
   canEdit,
@@ -292,7 +437,10 @@ export function GanttView({
   today: todayIso,
   packages,
   workCalendar = null,
+  initialZoom,
   initialOverallocation,
+  initialAtRiskReasons,
+  initialSegments = EMPTY_SEGMENTS,
   variant = "schedule",
   groups = [],
   initialInterfaceLinks = [],
@@ -316,6 +464,7 @@ export function GanttView({
         setTasks={setTasks}
         undoEpoch={undoEpoch}
         initialCpm={initialCpm}
+        initialContractDeadlines={initialContractDeadlines}
         initialBaselines={initialBaselines}
         contractMilestones={contractMilestones}
         canEdit={canEdit && variant !== "master" && variant !== "master-popout"}
@@ -324,7 +473,10 @@ export function GanttView({
         todayIso={todayIso}
         packages={packages}
         workCalendar={workCalendar}
+        initialZoom={initialZoom}
         initialOverallocation={initialOverallocation}
+        initialAtRiskReasons={initialAtRiskReasons}
+        initialSegments={initialSegments}
         variant={variant}
         groups={groups}
         initialInterfaceLinks={initialInterfaceLinks}
@@ -342,6 +494,7 @@ function GanttViewInner({
   setTasks,
   undoEpoch,
   initialCpm,
+  initialContractDeadlines,
   initialBaselines,
   contractMilestones,
   canEdit,
@@ -350,7 +503,10 @@ function GanttViewInner({
   todayIso,
   packages,
   workCalendar,
+  initialZoom,
   initialOverallocation,
+  initialAtRiskReasons,
+  initialSegments,
   variant,
   groups,
   initialInterfaceLinks,
@@ -363,6 +519,7 @@ function GanttViewInner({
   setTasks: Dispatch<SetStateAction<Task[]>>;
   undoEpoch: number;
   initialCpm: CpmResult[];
+  initialContractDeadlines: Record<string, string>;
   initialBaselines: Baseline[];
   contractMilestones: GanttContractMilestone[];
   canEdit: boolean;
@@ -371,7 +528,10 @@ function GanttViewInner({
   todayIso: string;
   packages: GanttPackage[];
   workCalendar: WorkCalendar | null;
+  initialZoom?: GanttZoom;
   initialOverallocation?: OverallocResult;
+  initialAtRiskReasons?: Record<string, string>;
+  initialSegments: Record<string, TaskSegment[]>;
   variant: GanttViewVariant;
   groups: GanttMemberGroup[];
   initialInterfaceLinks: InterfaceLinkView[];
@@ -383,11 +543,19 @@ function GanttViewInner({
   const isMaster = variant === "master" || variant === "master-popout";
   const popoutKind: GanttPopoutKind = isMaster ? "master" : "project";
   const [cpm, setCpm] = useState(initialCpm);
+  const [contractDeadlines, setContractDeadlines] = useState(initialContractDeadlines);
   const [baselines, setBaselines] = useState(initialBaselines);
   const [overallocation, setOverallocation] = useState(
     initialOverallocation ?? { cells: [], over: [] }
   );
-  const [zoom, setZoom] = useState<GanttZoom>("week");
+  const [atRiskReasons, setAtRiskReasons] = useState<Record<string, string>>(
+    initialAtRiskReasons ?? {}
+  );
+  /** Split tasks' pieces by task id (lib/schedule/segments.ts). */
+  const [segments, setSegments] = useState<Record<string, TaskSegment[]>>(initialSegments);
+  /** "Does the project work on this day", for pause labels. */
+  const segDayTest = useMemo(() => segmentDayTest(workCalendar), [workCalendar]);
+  const [zoom, setZoom] = useState<GanttZoom>(initialZoom ?? "week");
   const [horizon, setHorizon] = useState<GanttHorizon>("full");
   const savedZoomRef = useRef<GanttZoom>("week");
   const savedCollapsedRef = useRef<Set<string> | null>(null);
@@ -395,8 +563,20 @@ function GanttViewInner({
     () => new Set(defaultCollapsedParentIds(tasks))
   );
   const [showDeps, setShowDeps] = useState(true);
+  /** All links (faint at rest) or only the selected / hovered chain. */
+  const [linkMode, setLinkMode] = useState<GanttLinkMode>("all");
+  const [showCritical, setShowCritical] = useState(true);
   const [showBaseline, setShowBaseline] = useState(true);
   const [showOverlay, setShowOverlay] = useState(true);
+  /** Optional table columns shown (Task is always there). */
+  const [tableCols, setTableCols] = useState<GanttColumn[]>(() => [...DEFAULT_GANTT_COLUMNS]);
+  /** Fixed chart dates (full programme only); null ends follow the programme. */
+  const [dateWindow, setDateWindow] = useState<GanttDateWindow>({ from: null, to: null });
+  /** Saved view picked from the Views menu; null = this browser's own default. */
+  const [activeViewId, setActiveViewId] = useState<string | null>(null);
+  const tableLayout = useMemo(() => tableColumnsLayout(tableCols), [tableCols]);
+  const [quickFilter, setQuickFilterState] = useState<QuickFilter | null>(null);
+  const [filterResourceName, setFilterResourceName] = useState<string | null>(null);
   const [interfaceLinks, setInterfaceLinks] = useState(initialInterfaceLinks);
   const [cpmOverlay, setCpmOverlay] = useState(initialCpmOverlay);
   const [whatIfOn, setWhatIfOn] = useState(false);
@@ -406,14 +586,40 @@ function GanttViewInner({
   const [whatIfOverlay, setWhatIfOverlay] = useState<ScenarioOverlay[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [hover, setHover] = useState<Hover | null>(null);
+  /** Connector under the mouse (tooltip + chain through that link). */
+  const [linkHover, setLinkHover] = useState<{
+    key: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  /** move = whole bar; start / end = edge handles (change one date). */
   const [drag, setDrag] = useState<{
     id: string;
     originX: number;
     delta: number;
+    mode: DragMode;
   } | null>(null);
   const [pendingMove, setPendingMove] = useState<{
     task: Task;
     delta: number;
+    mode: DragMode;
+  } | null>(null);
+  /** Dragging a later piece of a split task (widens or closes the pause before it). */
+  const [pieceDrag, setPieceDrag] = useState<{
+    id: string;
+    index: number;
+    originX: number;
+    delta: number;
+  } | null>(null);
+  /** Right-click menu on a bar: "Split here", "Join pieces", "Open task". */
+  const [barMenu, setBarMenu] = useState<{
+    taskId: string;
+    x: number;
+    y: number;
+    /** Chart day under the pointer. */
+    day: number;
+    /** Pause under the pointer (the piece index after it). */
+    gap: number | null;
   } | null>(null);
   const [shiftOffer, setShiftOffer] = useState<{
     taskId: string;
@@ -423,6 +629,7 @@ function GanttViewInner({
   } | null>(null);
   const [moveReason, setMoveReason] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  const [newRecurringOpen, setNewRecurringOpen] = useState(false);
   const [conflictOpen, setConflictOpen] = useState(false);
   const [conflictLabel, setConflictLabel] = useState<string | undefined>();
   const [pending, start] = useTransition();
@@ -442,6 +649,9 @@ function GanttViewInner({
   const collapsedRef = useRef<Set<string>>(collapsed);
   const lineIndexRef = useRef<Map<string, number>>(new Map());
   const [split, setSplit] = useState(GANTT_SPLIT_DEFAULT);
+  const loadScroll = useRef<HTMLDivElement>(null);
+  /** Where the chart starts, so the load strip's weeks sit under the Gantt's. */
+  const [chartLeft, setChartLeft] = useState(0);
   const [splitDragging, setSplitDragging] = useState(false);
   const [popoutLive, setPopoutLive] = useState(() =>
     Boolean(!chartOnly && heldGanttPopout(projectId, popoutKind))
@@ -450,7 +660,7 @@ function GanttViewInner({
 
   const today = isoToDay(todayIso);
   const px = ZOOM_DAY_PX[zoom];
-  const displayTasks = useMemo(
+  const baseTasks = useMemo(
     () =>
       horizon === "lookahead"
         ? filterLookaheadTasks(tasks, todayIso)
@@ -459,6 +669,201 @@ function GanttViewInner({
   );
 
   const cpmMap = useMemo(() => new Map(cpm.map((c) => [c.id, c])), [cpm]);
+  const memberGroupsForBase = isMaster ? groups : EMPTY_MASTER_GROUPS;
+  /** Every row before the quick filter — the summary strip counts these. */
+  const baseAllRows = useMemo(() => {
+    if (!isMaster) return buildGanttRows(baseTasks, new Set());
+    return memberGroupsForBase.flatMap((g) =>
+      buildGanttRows(
+        baseTasks.filter((t) => t.project_id === g.projectId),
+        new Set()
+      )
+    );
+  }, [isMaster, memberGroupsForBase, baseTasks]);
+  const isCritical = useCallback(
+    (id: string) => Boolean(cpmMap.get(id)?.critical),
+    [cpmMap]
+  );
+  /** The deadline a task works to: its contract's, else its own. */
+  const deadlineFor = useCallback(
+    (t: Task): ResolvedDeadline | null => deadlineOf(t, contractDeadlines),
+    [contractDeadlines]
+  );
+  const resourceTaskIds = useMemo(() => {
+    if (!quickFilter?.startsWith("res:")) return undefined;
+    return new Set(overallocation.resourceTasks?.[quickFilter.slice(4)] ?? []);
+  }, [quickFilter, overallocation]);
+  const filtered = useMemo(() => {
+    if (!quickFilter) return { tasks: baseTasks, matches: 0 };
+    const ctx = {
+      today: isoToDay(todayIso),
+      critical: isCritical,
+      actorId,
+      resourceTaskIds,
+      deadline: (t: Task) => deadlineFor(t)?.date ?? null,
+    };
+    const ids = new Set(
+      baseAllRows
+        .filter((r) => rowMatches(quickFilter, r, ctx))
+        .map((r) => r.task.id)
+    );
+    return { tasks: keepWithAncestors(baseTasks, ids), matches: ids.size };
+  }, [quickFilter, baseTasks, baseAllRows, todayIso, isCritical, actorId, resourceTaskIds, deadlineFor]);
+  const displayTasks = filtered.tasks;
+  const collapsedBeforeFilter = useRef<Set<string> | null>(null);
+  /** Filtering opens every branch (matches would hide under collapsed parents); clearing restores it. */
+  const quickFilterRef = useRef<QuickFilter | null>(null);
+  quickFilterRef.current = quickFilter;
+  const setQuickFilter = useCallback(
+    (next: QuickFilter | null, resourceName?: string) => {
+      const prev = quickFilterRef.current;
+      if (prev === null && next !== null) {
+        collapsedBeforeFilter.current = collapsedRef.current;
+        setCollapsed(new Set());
+      } else if (prev !== null && next === null && collapsedBeforeFilter.current) {
+        setCollapsed(collapsedBeforeFilter.current);
+        collapsedBeforeFilter.current = null;
+      }
+      quickFilterRef.current = next;
+      setQuickFilterState(next);
+      setFilterResourceName(next?.startsWith("res:") ? (resourceName ?? null) : null);
+    },
+    []
+  );
+
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<GanttFilterDetail>).detail;
+      if (!d || d.projectId !== projectId) return;
+      setQuickFilter(`res:${d.resourceId}`, d.name);
+    };
+    window.addEventListener(GANTT_FILTER_EVENT, on);
+    return () => window.removeEventListener(GANTT_FILTER_EVENT, on);
+  }, [projectId, setQuickFilter]);
+
+  // This browser's default view per person and project (zoom, columns, date
+  // window, overlays, load strip). Saved views (Views menu) sit on top: while
+  // one is picked, changes stay with it and this default is left alone.
+  const prefsKey = `pm-tu:gantt-prefs:${variant}:${projectId}`;
+  // The key whose saved choices are in state. State, not a ref: saving starts
+  // on the render that already holds them. With a ref the first pass saved the
+  // defaults over them, and a quick remount then read the defaults back (the
+  // choices were lost on reload); a new key waits for its own restore too.
+  const [prefsReadyFor, setPrefsReadyFor] = useState<string | null>(null);
+  const [loadStripOpen, setLoadStripOpen] = useState(true);
+  /** Gantt bars, or hours by day: task → assignments / resource → tasks. */
+  const [usageView, setUsageView] = useState<"gantt" | "task" | "resource">("gantt");
+  const readBrowserDefault = useCallback((): Partial<GanttViewSettings> | null => {
+    try {
+      const raw = window.localStorage.getItem(prefsKey);
+      if (!raw) return null;
+      const p = JSON.parse(raw) as Record<string, unknown>;
+      const s = parseViewSettings(p);
+      const out: Partial<GanttViewSettings> = {};
+      if (typeof p.zoom === "string" && p.zoom in ZOOM_DAY_PX) out.zoom = s.zoom;
+      for (const k of ["deps", "critical", "baseline", "load"] as const) {
+        if (typeof p[k] === "boolean") out[k] = s[k];
+      }
+      if (typeof p.links === "string") out.links = s.links;
+      if (Array.isArray(p.columns)) out.columns = normalizeColumns(p.columns);
+      if (p.window) out.window = s.window;
+      return out;
+    } catch {
+      /* private window / blocked storage: defaults are fine */
+      return null;
+    }
+  }, [prefsKey]);
+  useEffect(() => {
+    if (chartOnly) return;
+    const p = readBrowserDefault();
+    if (p) {
+      if (!initialZoom && p.zoom) setZoom(p.zoom);
+      if (p.deps !== undefined) setShowDeps(p.deps);
+      if (p.links !== undefined) setLinkMode(p.links);
+      if (p.critical !== undefined) setShowCritical(p.critical);
+      if (p.baseline !== undefined) setShowBaseline(p.baseline);
+      if (p.load !== undefined) setLoadStripOpen(p.load);
+      if (p.columns) setTableCols(p.columns);
+      if (p.window) setDateWindow(p.window);
+    }
+    setPrefsReadyFor(prefsKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefsKey]);
+  useEffect(() => {
+    if (chartOnly || prefsReadyFor !== prefsKey || horizon === "lookahead") return;
+    if (activeViewId) return;
+    try {
+      window.localStorage.setItem(
+        prefsKey,
+        JSON.stringify({
+          zoom,
+          deps: showDeps,
+          links: linkMode,
+          critical: showCritical,
+          baseline: showBaseline,
+          load: loadStripOpen,
+          columns: tableCols,
+          window: dateWindow,
+        })
+      );
+    } catch {
+      /* ignore */
+    }
+  }, [
+    chartOnly,
+    prefsReadyFor,
+    prefsKey,
+    horizon,
+    activeViewId,
+    zoom,
+    showDeps,
+    linkMode,
+    showCritical,
+    showBaseline,
+    loadStripOpen,
+    tableCols,
+    dateWindow,
+  ]);
+
+  /** What a saved view would keep of the Gantt as it is now. */
+  const viewSettings = useMemo<GanttViewSettings>(
+    () => ({
+      filter: quickFilter,
+      horizon,
+      zoom,
+      columns: tableCols,
+      window: dateWindow,
+      baseline: showBaseline,
+      critical: showCritical,
+      deps: showDeps,
+      links: linkMode,
+      load: loadStripOpen,
+    }),
+    [
+      quickFilter,
+      horizon,
+      zoom,
+      tableCols,
+      dateWindow,
+      showBaseline,
+      showCritical,
+      showDeps,
+      linkMode,
+      loadStripOpen,
+    ]
+  );
+
+  useEffect(() => {
+    const el = chartPane.current;
+    const root = splitRoot.current;
+    if (!el || !root) return;
+    const measure = () => setChartLeft(el.offsetLeft);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(root);
+    if (tablePane.current) ro.observe(tablePane.current);
+    return () => ro.disconnect();
+  }, [split, dockedToPopout, loadStripOpen]);
   const overlayById = useMemo(
     () => new Map(cpmOverlay.map((o) => [o.id, o])),
     [cpmOverlay]
@@ -626,22 +1031,24 @@ function GanttViewInner({
 
   const range = useMemo(() => {
     if (horizon === "lookahead") return lookaheadSpan(today);
-    const spans: (Span | null)[] = allRows.map((r) => r.span);
+    const spans: (Span | null)[] = baseAllRows.map((r) => r.span);
     for (const s of pkgSummaries.values()) spans.push(s.span);
     if (showOverlay) {
       for (const o of cpmOverlay) {
         spans.push({ start: isoToDay(o.start), end: isoToDay(o.finish) });
       }
     }
-    return timelineRange(spans, today, zoom);
-  }, [horizon, allRows, pkgSummaries, today, zoom, showOverlay, cpmOverlay]);
+    return windowedRange(timelineRange(spans, today, zoom), dateWindow, isoToDay);
+  }, [horizon, baseAllRows, pkgSummaries, today, zoom, showOverlay, cpmOverlay, dateWindow]);
+  const windowOn =
+    horizon !== "lookahead" && Boolean(dateWindow.from || dateWindow.to);
 
   const scale = useMemo(
     () => buildScale(range, zoom, today, workCalendar),
     [range, zoom, today, workCalendar]
   );
   const offDays = useMemo(
-    () => (zoom === "month" ? [] : nonWorkingDays(range, workCalendar)),
+    () => (isCoarseZoom(zoom) ? [] : nonWorkingDays(range, workCalendar)),
     [range, zoom, workCalendar]
   );
   const totalDays = range.end - range.start + 1;
@@ -652,36 +1059,10 @@ function GanttViewInner({
   );
   const todayX = x(today) + px / 2;
 
-  const stats = useMemo(() => {
-    const live = allRows.filter((r) => r.task.status !== "cancelled");
-    const leaves = live.filter((r) => !r.hasChildren && r.task.status !== "na");
-    let w = 0;
-    let acc = 0;
-    for (const r of leaves) {
-      const d = r.span ? r.span.end - r.span.start + 1 : 1;
-      w += d;
-      acc += d * r.progress;
-    }
-    const spans = live.map((r) => r.span).filter((s): s is Span => !!s);
-    return {
-      total: live.length,
-      progress: w
-        ? Math.round(acc / w)
-        : live.some((r) => r.task.status === "na")
-          ? 100
-          : 0,
-      active: live.filter((r) => r.task.status === "in_progress").length,
-      overdue: live.filter(
-        (r) => barTone(r.task.status, r.span, r.progress, today) === "overdue"
-      ).length,
-      atRisk: live.filter((r) => isAtRisk(r.task)).length,
-      blocked: live.filter((r) => r.task.status === "blocked").length,
-      milestones: live.filter((r) => r.milestone).length,
-      critical: live.filter((r) => cpmMap.get(r.task.id)?.critical).length,
-      start: spans.length ? Math.min(...spans.map((s) => s.start)) : null,
-      end: spans.length ? Math.max(...spans.map((s) => s.end)) : null,
-    };
-  }, [allRows, cpmMap, today]);
+  const stats = useMemo(
+    () => scheduleStats(baseAllRows, isCritical, today),
+    [baseAllRows, isCritical, today]
+  );
 
   const scrollToToday = useCallback(() => {
     const el = chartPane.current;
@@ -720,6 +1101,70 @@ function GanttViewInner({
     setHorizon("full");
   }
 
+  /** Put the Gantt into a saved view's (or the browser default's) settings. */
+  function applyViewSettings(next: GanttViewSettings) {
+    if (next.horizon === "lookahead" && horizon !== "lookahead") {
+      savedZoomRef.current = zoom;
+      savedCollapsedRef.current = collapsed;
+      setCollapsed(new Set());
+    } else if (next.horizon === "full" && horizon === "lookahead") {
+      if (savedCollapsedRef.current) setCollapsed(savedCollapsedRef.current);
+    }
+    setHorizon(next.horizon);
+    setZoom(next.zoom);
+    setTableCols(next.columns);
+    setDateWindow(next.window);
+    setShowBaseline(next.baseline);
+    setShowCritical(next.critical);
+    setShowDeps(next.deps);
+    setLinkMode(next.links);
+    setLoadStripOpen(next.load);
+    const resId = next.filter?.startsWith("res:") ? next.filter.slice(4) : null;
+    const resName = resId
+      ? overallocation.cells.find((c) => c.resourceId === resId)?.resourceName
+      : undefined;
+    setQuickFilter(next.filter, resName);
+  }
+
+  function applyBrowserDefault() {
+    setActiveViewId(null);
+    applyViewSettings({
+      ...defaultViewSettings(),
+      ...(initialZoom ? { zoom: initialZoom } : {}),
+      ...(readBrowserDefault() ?? {}),
+    });
+  }
+
+  function toggleWhatIf() {
+    start(async () => {
+      if (whatIfOn) {
+        setWhatIfOn(false);
+        return;
+      }
+      const res = await ensureWhatIfAction(
+        isMaster ? { masterId: projectId } : { projectId }
+      );
+      if (!res.ok) return;
+      setWhatIfId(res.scenario.id);
+      setWhatIfOverlay(res.overlay);
+      setWhatIfOn(true);
+    });
+  }
+
+  /** A recurring series was made or changed: its tasks in, removed ones out. */
+  function mergeSeries(changed: Task[], removedIds: string[]) {
+    const gone = new Set(removedIds);
+    const byId = new Map(changed.map((t) => [t.id, t]));
+    setTasks((list) => {
+      const known = new Set(list.map((t) => t.id));
+      return [
+        ...list.filter((t) => !gone.has(t.id)).map((t) => byId.get(t.id) ?? t),
+        ...changed.filter((t) => !known.has(t.id)),
+      ];
+    });
+    refresh();
+  }
+
   function refresh() {
     start(async () => {
       if (isMaster) {
@@ -727,17 +1172,22 @@ function GanttViewInner({
         if (!data) return;
         setTasks(data.tasks);
         setCpm(data.cpm);
+        setContractDeadlines(data.contractDeadlines);
         setBaselines(data.baselines);
         setInterfaceLinks(data.interfaceLinks);
         setCpmOverlay(data.overlay);
         if (data.overallocation) setOverallocation(data.overallocation);
+        setSegments(data.segments ?? {});
         return;
       }
       const data = await getGanttAction(projectId);
       setTasks(data.tasks);
       setCpm(data.cpm);
+      setContractDeadlines(data.contractDeadlines);
       setBaselines(data.baselines);
       if (data.overallocation) setOverallocation(data.overallocation);
+      setAtRiskReasons(data.atRiskReasons);
+      setSegments(data.segments ?? {});
     });
   }
 
@@ -747,6 +1197,22 @@ function GanttViewInner({
     // Refresh CPM after an undo applied to the shared task list.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [undoEpoch]);
+
+  // Resources or a task's crew changed: the load heatmap must follow.
+  useEffect(() => {
+    function onResourcesChanged(ev: Event) {
+      const id = (ev as CustomEvent<{ projectId?: string }>).detail?.projectId;
+      if (isMaster) {
+        if (id && !memberGroups.some((g) => g.projectId === id)) return;
+      } else if (id && id !== projectId) return;
+      refresh();
+    }
+    window.addEventListener(RESOURCES_CHANGED_EVENT, onResourcesChanged);
+    return () =>
+      window.removeEventListener(RESOURCES_CHANGED_EVENT, onResourcesChanged);
+    // refresh reads latest projectId/setters from this render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId]);
 
   useEffect(() => {
     function onImportRefresh(ev: Event) {
@@ -760,17 +1226,22 @@ function GanttViewInner({
           if (!data) return;
           setTasks(data.tasks);
           setCpm(data.cpm);
+          setContractDeadlines(data.contractDeadlines);
           setBaselines(data.baselines);
           setInterfaceLinks(data.interfaceLinks);
           setCpmOverlay(data.overlay);
+          setSegments(data.segments ?? {});
           setCollapsed(new Set(defaultCollapsedParentIds(data.tasks)));
           return;
         }
         const data = await getGanttAction(projectId);
         setTasks(data.tasks);
         setCpm(data.cpm);
+        setContractDeadlines(data.contractDeadlines);
         setBaselines(data.baselines);
         if (data.overallocation) setOverallocation(data.overallocation);
+        setAtRiskReasons(data.atRiskReasons);
+        setSegments(data.segments ?? {});
         setCollapsed(new Set(defaultCollapsedParentIds(data.tasks)));
       });
     }
@@ -782,7 +1253,7 @@ function GanttViewInner({
   }, [projectId]);
 
   useEffect(() => {
-    if (drag || pendingMove) {
+    if (drag || pendingMove || pieceDrag) {
       document.documentElement.dataset.liveHold = "1";
     } else {
       delete document.documentElement.dataset.liveHold;
@@ -790,17 +1261,17 @@ function GanttViewInner({
     return () => {
       delete document.documentElement.dataset.liveHold;
     };
-  }, [drag, pendingMove]);
+  }, [drag, pendingMove, pieceDrag]);
 
   useEffect(() => {
     function onLive() {
-      if (drag || pendingMove) return;
+      if (drag || pendingMove || pieceDrag) return;
       refresh();
     }
     window.addEventListener(LIVE_EVENT_NAME, onLive);
     return () => window.removeEventListener(LIVE_EVENT_NAME, onLive);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, drag, pendingMove]);
+  }, [projectId, drag, pendingMove, pieceDrag]);
 
   useEffect(() => {
     setSplit(readGanttSplit(projectId));
@@ -819,6 +1290,26 @@ function GanttViewInner({
     return () => {
       cancelled = true;
     };
+  }, [projectId, isMaster]);
+
+  // The draft changed elsewhere (levelling preview, apply, discard): reload
+  // it and show the overlay while it moves anything.
+  useEffect(() => {
+    if (isMaster) return;
+    function onWhatIf(ev: Event) {
+      const id = (ev as CustomEvent<{ projectId?: string }>).detail?.projectId;
+      if (id && id !== projectId) return;
+      void getWhatIfAction({ projectId }).then((data) => {
+        const moving = data?.scenario
+          ? data.overlay.some((o) => o.wouldMove)
+          : false;
+        setWhatIfId(data?.scenario?.id ?? null);
+        setWhatIfOverlay(data?.scenario ? data.overlay : []);
+        setWhatIfOn(moving);
+      });
+    }
+    window.addEventListener(WHATIF_REFRESH_EVENT, onWhatIf);
+    return () => window.removeEventListener(WHATIF_REFRESH_EVENT, onWhatIf);
   }, [projectId, isMaster]);
 
   useEffect(() => {
@@ -1009,13 +1500,13 @@ function GanttViewInner({
     });
   }
 
-  function overlayShift(task: Task, deltaDays: number) {
+  function overlayShift(task: Task, deltaDays: number, mode: DragMode = "move") {
     const scenarioId = whatIfIdRef.current ?? whatIfId;
     if (!scenarioId || !task.start_date || !deltaDays) return;
-    const startDate = dayToIso(isoToDay(task.start_date) + deltaDays);
-    const endDate = task.end_date
-      ? dayToIso(isoToDay(task.end_date) + deltaDays)
-      : null;
+    const next = draggedDates(task, deltaDays, mode);
+    if (!next) return;
+    const startDate = next.start;
+    const endDate = next.end;
     start(async () => {
       const res = await setWhatIfDateAction({
         scenarioId,
@@ -1031,6 +1522,46 @@ function GanttViewInner({
       } else {
         setNotice(`Could not overlay “${task.title}”`);
       }
+    });
+  }
+
+  /** Edge drag: new start or new finish only, same reason/undo/shift flow. */
+  function resizeDates(task: Task, deltaDays: number, mode: "start" | "end", reason: string) {
+    const next = draggedDates(task, deltaDays, mode);
+    if (!next || !task.start_date || !task.end_date) return;
+    setTasks((list) =>
+      list.map((t) =>
+        t.id === task.id ? { ...t, start_date: next.start, end_date: next.end } : t
+      )
+    );
+    start(async () => {
+      const res = await resizeTaskDatesAction({
+        taskId: task.id,
+        start_date: next.start,
+        end_date: next.end!,
+        version: task.version,
+        reason,
+      });
+      if (res.ok) {
+        recordUndo({
+          kind: "dates",
+          label: `Dates · ${task.title}`,
+          source: "gantt",
+          items: [{ taskId: task.id, start_date: task.start_date, end_date: task.end_date }],
+        });
+      } else if (isConflictResult(res)) {
+        setConflictLabel(task.title);
+        setConflictOpen(true);
+      }
+      setNotice(
+        res.ok
+          ? `${mode === "start" ? "Start" : "Finish"} of “${task.title}” → ${formatDay(isoToDay(mode === "start" ? next.start : next.end!))}`
+          : `Could not change “${task.title}” (${res.message})`
+      );
+      if (res.ok && res.successorShifts.length) {
+        setShiftOffer({ taskId: task.id, title: task.title, reason, shifts: res.successorShifts });
+      }
+      refresh();
     });
   }
 
@@ -1096,11 +1627,32 @@ function GanttViewInner({
       !!row.task.start_date &&
       !row.task.date_locked;
     if (!draggable) return;
+    const target = e.target as HTMLElement;
+    const handle = target
+      .closest("[data-gantt-handle]")
+      ?.getAttribute("data-gantt-handle");
+    // A later piece of a split task: drag it to widen (or close) the pause before it.
+    const piece = Number(
+      target.closest("[data-gantt-piece]")?.getAttribute("data-gantt-piece") ?? -1
+    );
+    if (!handle && piece >= 1 && !whatIfOn && segments[row.task.id]?.[piece]) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      setPieceDrag({ id: row.task.id, index: piece, originX: e.clientX, delta: 0 });
+      return;
+    }
+    const mode: DragMode =
+      (handle === "start" || handle === "end") && row.task.end_date ? handle : "move";
     e.currentTarget.setPointerCapture(e.pointerId);
-    setDrag({ id: row.task.id, originX: e.clientX, delta: 0 });
+    setDrag({ id: row.task.id, originX: e.clientX, delta: 0, mode });
   }
 
   function onBarPointerMove(e: ReactPointerEvent<HTMLElement>) {
+    if (pieceDrag) {
+      const delta = Math.round((e.clientX - pieceDrag.originX) / px);
+      if (delta !== pieceDrag.delta) setPieceDrag({ ...pieceDrag, delta });
+      if (Math.abs(e.clientX - pieceDrag.originX) > 3) setHover(null);
+      return;
+    }
     if (!drag) return;
     const delta = Math.round((e.clientX - drag.originX) / px);
     if (delta !== drag.delta) setDrag({ ...drag, delta });
@@ -1108,20 +1660,229 @@ function GanttViewInner({
   }
 
   function onBarPointerUp(e: ReactPointerEvent<HTMLElement>, row: GanttRow) {
+    if (pieceDrag && pieceDrag.id === row.task.id) {
+      const moved = Math.abs(e.clientX - pieceDrag.originX) > 3;
+      const { index, delta } = pieceDrag;
+      setPieceDrag(null);
+      if (moved) {
+        const segs = segments[row.task.id];
+        const piece = segs?.[index];
+        const prev = segs?.[index - 1];
+        if (delta && piece && prev) {
+          // Dropped against (or past) the piece before: the two join.
+          const to = Math.max(isoToDay(piece.start) + delta, isoToDay(prev.finish) + 1);
+          const joins = to === isoToDay(prev.finish) + 1;
+          runSegmentOp(
+            row.task,
+            { kind: "move", index, to: dayToIso(to) },
+            joins
+              ? `Joined two pieces of “${row.task.title}”`
+              : `Moved piece ${index + 1} of “${row.task.title}” to ${formatDay(to)}`
+          );
+        }
+        return;
+      }
+    }
     if (drag && drag.id === row.task.id) {
       const moved = Math.abs(e.clientX - drag.originX) > 3;
       const delta = drag.delta;
+      const mode = drag.mode;
       setDrag(null);
       if (moved) {
-        if (delta) {
+        if (delta && draggedDates(row.task, delta, mode)) {
           setMoveReason("");
-          setPendingMove({ task: row.task, delta });
+          setPendingMove({ task: row.task, delta, mode });
         }
         return;
       }
     }
     setSelected(row.task.id);
   }
+
+  /** Right-click (or the menu key) on a bar: open its menu at the pointer. */
+  function openBarMenu(e: ReactMouseEvent<HTMLElement>, row: GanttRow, barStart: number) {
+    if (row.hasChildren || row.milestone) return;
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const keyboard = e.clientX === 0 && e.clientY === 0;
+    const cx = keyboard ? rect.left + Math.min(rect.width / 2, 24) : e.clientX;
+    const cy = keyboard ? rect.bottom : e.clientY;
+    const gap = (e.target as HTMLElement)
+      .closest("[data-gantt-gap]")
+      ?.getAttribute("data-gantt-gap");
+    setHover(null);
+    setBarMenu({
+      taskId: row.task.id,
+      x: cx,
+      y: cy,
+      day: barStart + Math.floor((cx - rect.left) / px),
+      gap: gap ? Number(gap) : null,
+    });
+  }
+
+  /** The bar's right-click menu: "Split here", "Join pieces", "Open task". */
+  function renderBarMenu() {
+    const menu = barMenu;
+    const task = menu ? taskById.get(menu.taskId) : undefined;
+    if (!menu || !task) return null;
+    const split = (segments[task.id]?.length ?? 0) >= 2;
+    const editable =
+      canEdit && !task.date_locked && !task.milestone && !!task.start_date && !!task.end_date;
+    const inside =
+      !!task.start_date &&
+      !!task.end_date &&
+      menu.day > isoToDay(task.start_date) &&
+      menu.day <= isoToDay(task.end_date);
+    const splitWhy = !canEdit
+      ? "You can view this schedule but not change it."
+      : task.date_locked
+        ? "This task's dates are locked."
+        : whatIfOn
+          ? "Turn what-if off to split tasks."
+          : menu.gap != null
+            ? "This is a pause already."
+            : !inside
+              ? "Pick a day after the task's first day."
+              : null;
+    const item =
+      "hover:bg-muted focus-visible:bg-muted flex w-full items-center px-3 py-1.5 text-left text-xs disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none";
+    const close = () => setBarMenu(null);
+    return (
+      <>
+        <div
+          aria-hidden
+          className="fixed inset-0 z-40"
+          onPointerDown={close}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            close();
+          }}
+        />
+        <div
+          role="menu"
+          aria-label={`Actions for ${task.title}`}
+          data-testid="gantt-bar-menu"
+          className="bg-popover text-popover-foreground border-border fixed z-50 min-w-48 rounded-sm border py-1 shadow-md"
+          style={{
+            left: Math.min(menu.x, window.innerWidth - 220),
+            top: Math.min(menu.y, window.innerHeight - 140),
+          }}
+          ref={(el) => {
+            if (el && !el.contains(document.activeElement)) {
+              el.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+            }
+          }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className={item}
+            data-testid="gantt-menu-split"
+            disabled={!editable || !!splitWhy || pending}
+            title={splitWhy ?? `The task pauses on ${formatDay(menu.day)} and its later work moves one working day`}
+            onClick={() => {
+              close();
+              runSegmentOp(
+                task,
+                { kind: "pause", from: dayToIso(menu.day), days: 1, reason: null },
+                `Split “${task.title}”: paused on ${formatDay(menu.day)}`
+              );
+            }}
+          >
+            Split here
+            <span className="text-muted-foreground ml-auto pl-3 tabular-nums">
+              {formatDay(menu.day)}
+            </span>
+          </button>
+          {split && menu.gap != null ? (
+            <button
+              type="button"
+              role="menuitem"
+              className={item}
+              data-testid="gantt-menu-join"
+              disabled={!editable || whatIfOn || pending}
+              title={whatIfOn ? "Turn what-if off to join pieces." : "Remove this pause; the later work moves in"}
+              onClick={() => {
+                close();
+                runSegmentOp(
+                  task,
+                  { kind: "join", index: menu.gap! },
+                  `Joined two pieces of “${task.title}”`
+                );
+              }}
+            >
+              Join pieces
+            </button>
+          ) : null}
+          <button
+            type="button"
+            role="menuitem"
+            className={item}
+            data-testid="gantt-menu-open"
+            onClick={() => {
+              close();
+              setSelected(task.id);
+            }}
+          >
+            Open task
+          </button>
+        </div>
+      </>
+    );
+  }
+
+  /** One split edit through the audited action; the chart follows. */
+  function runSegmentOp(task: Task, op: SegmentOp, done: string) {
+    start(async () => {
+      const res = await editTaskSegmentsAction({
+        taskId: task.id,
+        version: task.version,
+        op,
+      });
+      if (!res.ok) {
+        if (res.task && res.task.version !== task.version) {
+          setConflictLabel(task.title);
+          setConflictOpen(true);
+        }
+        setNotice(`Could not change “${task.title}” (${res.error})`);
+        refresh();
+        return;
+      }
+      setTasks((list) => list.map((t) => (t.id === res.task.id ? res.task : t)));
+      setSegments((prev) => {
+        const next = { ...prev };
+        if (res.view.segments.length >= 2) next[task.id] = res.view.segments;
+        else delete next[task.id];
+        return next;
+      });
+      setNotice(done);
+      if (res.successorShifts.length) {
+        setShiftOffer({
+          taskId: task.id,
+          title: task.title,
+          reason: done,
+          shifts: res.successorShifts,
+        });
+      }
+      refresh();
+    });
+  }
+
+  useEffect(() => {
+    if (!barMenu) return;
+    const close = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setBarMenu(null);
+    };
+    const away = () => setBarMenu(null);
+    window.addEventListener("keydown", close);
+    window.addEventListener("resize", away);
+    window.addEventListener("scroll", away, true);
+    return () => {
+      window.removeEventListener("keydown", close);
+      window.removeEventListener("resize", away);
+      window.removeEventListener("scroll", away, true);
+    };
+  }, [barMenu]);
 
   const lineIndex = useMemo(() => {
     const m = new Map<string, number>();
@@ -1132,100 +1893,147 @@ function GanttViewInner({
   }, [lines]);
   lineIndexRef.current = lineIndex;
 
-  const depPaths = useMemo(() => {
-    if (!showDeps || !selected) return [];
-    const paths: {
-      key: string;
-      d: string;
-      critical: boolean;
-      kind: ReturnType<typeof linkType>;
-      label: string | null;
-      lx: number;
-      ly: number;
-      iface: boolean;
-    }[] = [];
-    function pushPath(
-      predId: string,
-      succId: string,
-      type: ReturnType<typeof linkType>,
-      label: string | null,
-      iface: boolean
-    ) {
-      const pred = rowById.get(predId);
-      const succ = rowById.get(succId);
-      const pi = lineIndex.get(predId);
-      const si = lineIndex.get(succId);
-      if (pi === undefined || si === undefined || !pred?.span || !succ?.span)
-        return;
-      const fromEnd = type === "FS" || type === "FF";
-      const toStart = type === "FS" || type === "SS";
-      const x1 = fromEnd ? x(pred.span.end + 1) : x(pred.span.start);
-      const y1 = pi * ROW_H + ROW_H / 2;
-      const x2 = toStart ? x(succ.span.start) : x(succ.span.end + 1);
-      const y2 = si * ROW_H + ROW_H / 2;
-      const gap = 8;
-      const out = fromEnd ? x1 + gap : x1 - gap;
-      const inn = toStart ? x2 - gap : x2 + gap;
-      const mid = y2 - (y2 > y1 ? ROW_H / 2 : -ROW_H / 2);
-      const d =
-        type === "FS" && x2 - gap >= x1 + gap
-          ? `M${x1},${y1} H${x1 + gap} V${y2} H${x2}`
-          : `M${x1},${y1} H${out} V${mid} H${inn} V${y2} H${x2}`;
-      const critical =
-        !!cpmMap.get(predId)?.critical && !!cpmMap.get(succId)?.critical;
-      paths.push({
-        key: `${iface ? "if-" : ""}${predId}-${succId}`,
-        d,
-        critical,
-        kind: type,
-        label,
-        lx: inn,
-        ly: mid,
-        iface,
-      });
-    }
-    for (const line of lines) {
-      if (line.kind !== "task") continue;
-      const succ = line.row;
-      if (!succ.span) continue;
-      for (const link of succ.task.dependencies ?? []) {
-        const predId = link.depends_on_task_id;
-        if (predId !== selected && succ.task.id !== selected) continue;
-        const type = linkType(link);
-        const lag = linkLag(link);
-        pushPath(
-          predId,
-          succ.task.id,
-          type,
-          type !== "FS" || lag ? formatLink(link) : null,
-          false
-        );
+  /**
+   * Every link: task dependencies, plus interface links on a master. Built
+   * from all tasks (not just visible rows) so a chain runs through
+   * collapsed or filtered tasks.
+   */
+  const linkEdges = useMemo(() => {
+    const out: (LinkEdge & { type: DependencyType; lag: number; iface: boolean })[] = [];
+    for (const t of tasks) {
+      for (const link of dependencyList(t)) {
+        out.push({
+          key: `${link.depends_on_task_id}>${t.id}`,
+          pred: link.depends_on_task_id,
+          succ: t.id,
+          type: linkType(link),
+          lag: linkLag(link),
+          iface: false,
+        });
       }
     }
-    for (const link of interfaceLinks) {
-      if (link.pred_task_id !== selected && link.succ_task_id !== selected)
-        continue;
-      pushPath(
-        link.pred_task_id,
-        link.succ_task_id,
-        link.type,
-        link.label,
-        true
-      );
+    for (const l of interfaceLinks) {
+      out.push({
+        key: `if:${l.pred_task_id}>${l.succ_task_id}`,
+        pred: l.pred_task_id,
+        succ: l.succ_task_id,
+        type: linkType(l),
+        lag: linkLag(l),
+        iface: true,
+      });
     }
-    return paths;
-  }, [
-    showDeps,
-    selected,
-    lines,
-    lineIndex,
-    rowById,
-    x,
-    cpmMap,
-    interfaceLinks,
-  ]);
+    return out;
+  }, [tasks, interfaceLinks]);
+  const linkGraph = useMemo(() => buildLinkGraph(linkEdges), [linkEdges]);
+  const linkByKey = useMemo(
+    () => new Map(linkEdges.map((e) => [e.key, e])),
+    [linkEdges]
+  );
+
+  /**
+   * Geometry for every link whose two ends have rows, memoised on layout
+   * (rows, zoom, dates), not on scroll. Milestones join at the diamond.
+   */
+  const linkShapes = useMemo<GanttLinkShape[]>(() => {
+    if (!showDeps) return [];
+    const box = (row: GanttRow, idx: number): BarBox => {
+      const span = row.span!;
+      const y = idx * ROW_H + ROW_H / 2;
+      if (row.milestone) {
+        const cx = x(span.start) + px / 2;
+        return { left: cx - 8, right: cx + 8, y };
+      }
+      const left = x(span.start);
+      return { left, right: left + Math.max(px, (span.end - span.start + 1) * px), y };
+    };
+    const out: GanttLinkShape[] = [];
+    for (const e of linkEdges) {
+      const pi = lineIndex.get(e.pred);
+      const si = lineIndex.get(e.succ);
+      if (pi === undefined || si === undefined || pi === si) continue;
+      const pred = rowById.get(e.pred);
+      const succ = rowById.get(e.succ);
+      if (!pred?.span || !succ?.span) continue;
+      const g = linkGeometry(e.type, box(pred, pi), box(succ, si), {
+        rowHeight: ROW_H,
+      });
+      out.push({
+        ...e,
+        critical:
+          !!cpmMap.get(e.pred)?.critical && !!cpmMap.get(e.succ)?.critical,
+        d: g.d,
+        arrow: g.arrow,
+        labelX: g.labelX,
+        labelY: g.labelY,
+        labelAnchor: g.labelAnchor,
+        fromRow: pi,
+        toRow: si,
+      });
+    }
+    return out;
+  }, [showDeps, linkEdges, lineIndex, rowById, x, px, cpmMap]);
+
+  // The lit chain: a hovered connector, else a hovered bar that has links,
+  // else the selected task.
+  const hoverTaskId = hover?.kind === "task" ? hover.id : null;
+  const linkHoverKey = linkHover?.key ?? null;
+  const chain = useMemo<LinkChain | null>(() => {
+    if (!showDeps) return null;
+    const hovered = linkHoverKey ? linkByKey.get(linkHoverKey) : undefined;
+    if (hovered) return linkChain(linkGraph, { link: hovered });
+    const hasLinks = (id: string) =>
+      Boolean(linkGraph.in.get(id)?.length || linkGraph.out.get(id)?.length);
+    const focus =
+      hoverTaskId && hasLinks(hoverTaskId) ? hoverTaskId : selected;
+    return focus ? linkChain(linkGraph, { task: focus }) : null;
+  }, [showDeps, linkHoverKey, linkByKey, linkGraph, hoverTaskId, selected]);
+  const chainLinks = chain?.links ?? null;
+
+  /** Links to draw now: in the mode's pool and crossing the rendered rows. */
+  const drawnLinks = useMemo(() => {
+    const pool =
+      linkMode === "all"
+        ? linkShapes
+        : chainLinks
+          ? linkShapes.filter((l) => chainLinks.has(l.key))
+          : [];
+    return linksInRows(pool, virt.start, virt.end - 1);
+  }, [linkShapes, linkMode, chainLinks, virt.start, virt.end]);
+
+  const onLinkHover = useCallback((key: string, cx: number, cy: number) => {
+    setLinkHover((prev) =>
+      prev && prev.key === key && prev.x === cx && prev.y === cy
+        ? prev
+        : { key, x: cx, y: cy }
+    );
+  }, []);
+  const onLinkLeave = useCallback(() => setLinkHover(null), []);
 
   const hoverCard = hover ? renderHover(hover) : null;
+
+  /** The connector under the mouse, with both task names for its tooltip. */
+  const tipLink = useMemo(() => {
+    const e = linkHoverKey ? linkByKey.get(linkHoverKey) : undefined;
+    if (!e) return null;
+    const view = e.iface
+      ? interfaceLinks.find(
+          (l) => `if:${l.pred_task_id}>${l.succ_task_id}` === e.key
+        )
+      : undefined;
+    const name = (id: string, end?: { project_code: string; title: string }) =>
+      end
+        ? `${end.project_code} · ${end.title}`
+        : (taskById.get(id)?.title ?? "Unknown task");
+    return {
+      ...e,
+      critical:
+        showCritical &&
+        !!cpmMap.get(e.pred)?.critical &&
+        !!cpmMap.get(e.succ)?.critical,
+      predName: name(e.pred, view?.pred),
+      succName: name(e.succ, view?.succ),
+    };
+  }, [linkHoverKey, linkByKey, interfaceLinks, taskById, showCritical, cpmMap]);
 
   function renderHover(h: Hover) {
     if (h.kind === "task") {
@@ -1235,6 +2043,8 @@ function GanttViewInner({
       const meta = cpmMap.get(t.id);
       const tone = barTone(t.status, row.span, row.progress, today);
       const st = spanStats(row.span, workCalendar);
+      const hoverPauses = pauseLabels(t.id);
+      const hoverWork = splitWorkDays(t.id) ?? st.workingDays;
       const preds = (t.dependencies ?? [])
         .map((d) => {
           const title = taskById.get(d.depends_on_task_id)?.title;
@@ -1254,6 +2064,16 @@ function GanttViewInner({
         base?.end_date && t.end_date
           ? isoToDay(t.end_date) - isoToDay(base.end_date)
           : null;
+      const hoverDeadline = deadlineFor(t);
+      const hoverDeadlineStatus = hoverDeadline
+        ? deadlineStatus({
+            deadline: hoverDeadline.date,
+            finish: row.span ? dayToIso(row.span.end) : t.end_date,
+            actualFinish: t.actual_finish ?? null,
+            done: t.status === "done" || t.progress >= 100,
+            calendar: workCalendar,
+          })
+        : null;
       return (
         <>
           <div className="flex items-start justify-between gap-3">
@@ -1282,7 +2102,9 @@ function GanttViewInner({
               <>
                 <dt className="text-muted-foreground">Risk</dt>
                 <dd data-testid="gantt-hover-at-risk">
-                  At risk · late delivery (dates unchanged)
+                  At risk ·{" "}
+                  {atRiskReasons[t.id] ?? "late delivery or status pulse"}{" "}
+                  (dates unchanged)
                 </dd>
               </>
             ) : null}
@@ -1296,8 +2118,30 @@ function GanttViewInner({
             </dd>
             <dt className="text-muted-foreground">Duration</dt>
             <dd>
-              {st.calendarDays} days · {st.workingDays} working
+              {st.calendarDays} days · {hoverWork} working
             </dd>
+            {hoverPauses.length ? (
+              <>
+                <dt className="text-muted-foreground">Split</dt>
+                <dd data-testid="gantt-hover-pauses">
+                  {hoverPauses.map((w, i) => (
+                    <span key={i} className="block">
+                      {w}
+                    </span>
+                  ))}
+                </dd>
+              </>
+            ) : null}
+            {hoverDeadline ? (
+              <>
+                <dt className="text-muted-foreground">Deadline</dt>
+                <dd data-testid="gantt-hover-deadline">
+                  {formatDay(isoToDay(hoverDeadline.date))}
+                  {hoverDeadline.source === "contract" ? " (from contract)" : ""}
+                  {hoverDeadlineStatus ? ` · ${hoverDeadlineStatus.text}` : ""}
+                </dd>
+              </>
+            ) : null}
             {parent ? (
               <>
                 <dt className="text-muted-foreground">Parent</dt>
@@ -1323,7 +2167,9 @@ function GanttViewInner({
                 <dt className="text-muted-foreground">CPM</dt>
                 <dd data-free-float={meta.freeFloat}>
                   {meta.critical
-                    ? "Critical path"
+                    ? meta.slack < 0
+                      ? `Critical path · ${meta.slack}d total slack`
+                      : "Critical path"
                     : `${meta.slack}d total slack`}
                   {` · ${meta.freeFloat}d free float`}
                 </dd>
@@ -1353,7 +2199,7 @@ function GanttViewInner({
           />
           <p className="text-muted-foreground text-[10px]">
             Click to open
-            {canEdit && !row.hasChildren ? " · drag to reschedule" : ""}
+            {canEdit && !row.hasChildren ? " · drag to move · drag an end to change start or finish" : ""}
           </p>
         </>
       );
@@ -1434,6 +2280,108 @@ function GanttViewInner({
     setHover({ ...h, x: e.clientX, y: e.clientY });
   }
 
+  /** Working days of work of a split task (its pieces); null when unsplit. */
+  function splitWorkDays(taskId: string): number | null {
+    const segs = segments[taskId];
+    return segs && segs.length >= 2 ? segmentWorkDays(segs, segDayTest) : null;
+  }
+
+  /** "Paused 12–14 Jan: Rain" for each pause of a split task, in order. */
+  function pauseLabels(taskId: string): string[] {
+    const segs = segments[taskId];
+    if (!segs || segs.length < 2) return [];
+    const gaps = segmentGaps(segs, segDayTest);
+    const out: string[] = [];
+    for (let i = 1; i < segs.length; i++) {
+      const g = gaps.find((x) => x.index === i);
+      out.push(
+        g
+          ? pauseLabel(g)
+          : pauseLabel({
+              start: dayToIso(isoToDay(segs[i - 1]!.finish) + 1),
+              finish: dayToIso(isoToDay(segs[i]!.start) - 1),
+              reason: segs[i]!.reason ?? null,
+            })
+      );
+    }
+    return out;
+  }
+
+  /**
+   * A split bar's insides: each piece as a bar (progress fills the pieces in
+   * order), each pause as a dotted line that names why on hover. Positions
+   * are relative to the bar, which spans first start to last finish.
+   */
+  function splitBarParts(
+    pieces: { s: number; e: number }[],
+    barStart: number,
+    o: {
+      taskId: string;
+      tone: ReturnType<typeof barTone>;
+      live: boolean;
+      critical: boolean;
+      pct: number;
+      pauseWords: string[];
+      draggable: boolean;
+    }
+  ) {
+    const total = pieces.reduce((n, p) => n + (p.e - p.s + 1), 0);
+    let done = (Math.max(0, Math.min(100, o.pct)) / 100) * total;
+    return (
+      <>
+        {pieces.map((p, i) => {
+          const len = p.e - p.s + 1;
+          const fill = Math.max(0, Math.min(len, done));
+          done -= fill;
+          const prev = i > 0 ? pieces[i - 1]! : null;
+          const words = o.pauseWords[i - 1] ?? "Paused";
+          return (
+            <Fragment key={i}>
+              {prev && p.s > prev.e + 1 ? (
+                <span
+                  data-gantt-gap={i}
+                  data-testid={`gantt-pause-${o.taskId}-${i}`}
+                  title={words}
+                  className="absolute inset-y-0"
+                  style={{ left: (prev.e + 1 - barStart) * px, width: (p.s - prev.e - 1) * px }}
+                >
+                  <span
+                    aria-hidden
+                    className="border-foreground/50 absolute inset-x-0 top-1/2 -translate-y-1/2 border-t-2 border-dotted"
+                  />
+                </span>
+              ) : null}
+              <span
+                data-gantt-piece={i}
+                data-testid={`gantt-piece-${o.taskId}-${i}`}
+                title={
+                  i > 0 && o.draggable
+                    ? `${words}. Drag this piece to widen the pause, or back to join it`
+                    : undefined
+                }
+                className={cn(
+                  "border-border bg-muted absolute inset-y-0 overflow-hidden rounded-sm border",
+                  o.critical && "border-health-delayed/70",
+                  i > 0 && o.draggable && "cursor-ew-resize"
+                )}
+                style={{ left: (p.s - barStart) * px, width: Math.max(px, len * px) }}
+              >
+                <span
+                  className={cn(
+                    "absolute inset-y-0 left-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]",
+                    TONE_FILL[o.tone],
+                    o.live && styles.fillPulse
+                  )}
+                  style={{ width: `${(fill / len) * 100}%` }}
+                />
+              </span>
+            </Fragment>
+          );
+        })}
+      </>
+    );
+  }
+
   function renderTaskBar(row: GanttRow) {
     if (!row.span) {
       return (
@@ -1448,14 +2396,78 @@ function GanttViewInner({
     const t = row.task;
     const meta = cpmMap.get(t.id);
     const tone = barTone(t.status, row.span, row.progress, today);
-    const dragDelta =
+    const dragging =
       drag?.id === t.id
-        ? drag.delta
+        ? { delta: drag.delta, mode: drag.mode }
         : pendingMove?.task.id === t.id
-          ? pendingMove.delta
-          : 0;
-    const left = x(row.span.start + dragDelta);
-    const width = Math.max(px, (row.span.end - row.span.start + 1) * px);
+          ? { delta: pendingMove.delta, mode: pendingMove.mode }
+          : null;
+    const dragDelta = dragging?.delta ?? 0;
+    let barStart = row.span.start;
+    let barEnd = row.span.end;
+    if (dragging?.mode === "start") barStart = Math.min(barStart + dragDelta, barEnd);
+    else if (dragging?.mode === "end") barEnd = Math.max(barEnd + dragDelta, barStart);
+    else {
+      barStart += dragDelta;
+      barEnd += dragDelta;
+    }
+    // A split task: its pieces as chart days, following any drag.
+    const storedPieces =
+      !row.milestone && !row.hasChildren ? segments[t.id] : undefined;
+    let pieces =
+      storedPieces && storedPieces.length >= 2
+        ? storedPieces.map((p) => ({ s: isoToDay(p.start), e: isoToDay(p.finish) }))
+        : null;
+    if (pieces) {
+      const last = pieces.length - 1;
+      if (dragging?.mode === "start") {
+        pieces[0] = { ...pieces[0]!, s: Math.min(barStart, pieces[0]!.e) };
+      } else if (dragging?.mode === "end") {
+        pieces[last] = { ...pieces[last]!, e: Math.max(barEnd, pieces[last]!.s) };
+      } else if (dragDelta) {
+        pieces = pieces.map((p) => ({ s: p.s + dragDelta, e: p.e + dragDelta }));
+      }
+      const pd = pieceDrag?.id === t.id ? pieceDrag : null;
+      if (pd && pd.index >= 1 && pd.index <= last) {
+        const from = pd.index;
+        // Never past the piece before: dragged against it, the two join.
+        const k = Math.max(pd.delta, pieces[from - 1]!.e + 1 - pieces[from]!.s);
+        pieces = pieces.map((p, i) => (i >= from ? { s: p.s + k, e: p.e + k } : p));
+      }
+      barStart = pieces[0]!.s;
+      barEnd = pieces[last]!.e;
+    }
+    const left = x(barStart);
+    const width = Math.max(px, (barEnd - barStart + 1) * px);
+    const pauseWords = storedPieces && pieces ? pauseLabels(t.id) : [];
+    // Deadline: a down-arrow at the end of its day, red once the bar
+    // (as dragged) finishes after it.
+    const dl = deadlineFor(t);
+    const dlDay = dl ? isoToDay(dl.date) : null;
+    const dlMissed =
+      dlDay != null && barEnd > dlDay && t.status !== "cancelled" && t.status !== "na";
+    const deadlineMark =
+      dl && dlDay != null ? (
+        <span
+          role="img"
+          data-testid={`gantt-deadline-${t.id}`}
+          data-missed={dlMissed ? "true" : "false"}
+          aria-label={`Deadline ${formatDay(dlDay)}${dl.source === "contract" ? " (from contract)" : ""}${dlMissed ? ": finishes after it" : ""}`}
+          title={`Deadline ${formatDay(dlDay)}${dl.source === "contract" ? " (from contract)" : ""}${dlMissed ? " · finishes after it" : ""}`}
+          className={cn(
+            "absolute top-0 z-20 -translate-x-1/2",
+            dlMissed ? "text-status-delayed" : "text-status-complete"
+          )}
+          style={{ left: x(dlDay + 1) }}
+        >
+          <svg width="10" height="7" viewBox="0 0 10 7" aria-hidden className="block">
+            <path d="M0 0h10L5 7z" fill="currentColor" />
+          </svg>
+        </span>
+      ) : null;
+    const resizable =
+      canEdit && !row.hasChildren && !!t.start_date && !!t.end_date && !t.date_locked;
+    const pieceDraggable = resizable && !whatIfOn;
     const live = t.status === "in_progress";
     const handlers = {
       onMouseMove: (e: ReactMouseEvent) =>
@@ -1477,8 +2489,8 @@ function GanttViewInner({
     const aria = `${t.title}: ${STATUS_LABEL[t.status]}, ${
       t.status === "na" ? "not applicable" : `${row.progress}% complete`
     }, ${formatDay(row.span.start)} to ${formatDay(row.span.end)}${
-      isAtRisk(t) ? ", at risk" : ""
-    }`;
+      pieces ? `, split in ${pieces.length} pieces (${pauseWords.join("; ")})` : ""
+    }${isAtRisk(t) ? ", at risk" : ""}`;
     const base = showBaseline ? baselineById.get(t.id) : undefined;
     const moved = baselineDatesMoved(t, base);
     const slipDays =
@@ -1524,25 +2536,37 @@ function GanttViewInner({
           }}
         />
       ) : null;
-    const whatIfBar =
-      whatIf?.wouldMove && whatIf.finish ? (
-        <span
-          aria-hidden
-          data-testid={`gantt-whatif-overlay-${t.id}`}
-          title={`What-if ${whatIf.start} → ${whatIf.finish} (stored dates unchanged)`}
-          className="bg-health-at-risk pointer-events-none absolute top-[7px] h-[4px]"
-          style={{
-            left: x(isoToDay(whatIf.start)),
-            width: Math.max(
-              px,
-              (isoToDay(whatIf.finish) - isoToDay(whatIf.start) + 1) * px
-            ),
-          }}
-        />
-      ) : null;
+    // The what-if draft's dates; a draft split (levelling) shows its pieces.
+    const whatIfPieces =
+      whatIf?.wouldMove && whatIf.finish
+        ? whatIf.segments && whatIf.segments.length >= 2
+          ? whatIf.segments
+          : [{ start: whatIf.start, finish: whatIf.finish }]
+        : null;
+    const whatIfBar = whatIfPieces ? (
+      <>
+        {whatIfPieces.map((p, i) => (
+          <span
+            key={`${p.start}-${i}`}
+            aria-hidden
+            data-testid={
+              i === 0 ? `gantt-whatif-overlay-${t.id}` : `gantt-whatif-piece-${t.id}-${i}`
+            }
+            title={`What-if ${whatIf!.start} → ${whatIf!.finish}${
+              whatIfPieces.length > 1 ? `, in ${whatIfPieces.length} pieces` : ""
+            } (stored dates unchanged)`}
+            className="bg-health-at-risk pointer-events-none absolute top-[7px] h-[4px]"
+            style={{
+              left: x(isoToDay(p.start)),
+              width: Math.max(px, (isoToDay(p.finish) - isoToDay(p.start) + 1) * px),
+            }}
+          />
+        ))}
+      </>
+    ) : null;
     const label = (
       <span className="text-muted-foreground pointer-events-none absolute top-1/2 ml-2 -translate-y-1/2 truncate text-[11px] whitespace-nowrap">
-        {zoom !== "month" ? t.title : null}
+        {!isCoarseZoom(zoom) ? t.title : null}
         {t.assignee_name ? (
           <span className="text-foreground/70"> · {t.assignee_name}</span>
         ) : null}
@@ -1556,6 +2580,7 @@ function GanttViewInner({
           {baseBar}
           {overlayBar}
           {whatIfBar}
+          {deadlineMark}
           <div
             role="button"
             tabIndex={0}
@@ -1563,7 +2588,7 @@ function GanttViewInner({
             className={cn(
               "border-foreground/40 focus-visible:ring-ring absolute top-1/2 z-10 size-3.5 -translate-x-1/2 -translate-y-1/2 rotate-45 cursor-pointer border focus-visible:ring-2 focus-visible:outline-none",
               TONE_FILL[tone],
-              meta?.critical && "ring-health-delayed ring-1",
+              showCritical && meta?.critical && "ring-health-delayed ring-1",
               isAtRisk(t) && "outline-health-at-risk outline outline-1"
             )}
             style={{ left: left + px / 2 }}
@@ -1585,6 +2610,7 @@ function GanttViewInner({
           {baseBar}
           {overlayBar}
           {whatIfBar}
+          {deadlineMark}
           <div
             role="button"
             tabIndex={0}
@@ -1609,7 +2635,7 @@ function GanttViewInner({
               <span className="pointer-events-none absolute top-1/2 ml-2 -translate-y-1/2 text-[11px] font-extrabold whitespace-nowrap tabular-nums">
                 {row.progress}%
                 <span className="text-muted-foreground font-normal">
-                  {zoom !== "month" ? ` · ${t.title}` : ""}
+                  {!isCoarseZoom(zoom) ? ` · ${t.title}` : ""}
                 </span>
               </span>
             </span>
@@ -1624,15 +2650,20 @@ function GanttViewInner({
         {baseBar}
         {overlayBar}
         {whatIfBar}
+        {deadlineMark}
         <div
           role="button"
           tabIndex={0}
           aria-label={aria}
+          data-split={pieces ? "true" : undefined}
           className={cn(
-            "border-border bg-muted absolute top-[7px] z-10 h-[20px] overflow-hidden rounded-none border",
+            "absolute top-[7px] z-10 h-[20px]",
+            pieces
+              ? "rounded-sm"
+              : "border-border bg-muted overflow-hidden rounded-sm border",
             "soft-hover focus-visible:ring-ring hover:shadow-[var(--elevation-float-hover)] focus-visible:ring-2 focus-visible:outline-none",
             canEdit ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
-            meta?.critical && "border-health-delayed/70",
+            !pieces && showCritical && meta?.critical && "border-health-delayed/70",
             isAtRisk(t) && "ring-health-at-risk ring-1",
             (tone === "cancelled" || tone === "na") && "opacity-50",
             live && styles.barPulse,
@@ -1642,19 +2673,49 @@ function GanttViewInner({
             left,
             width,
             touchAction: "none",
-            ["--gantt-pulse" as string]: `var(--${tone === "overdue" ? "health-at-risk" : "primary"})`,
+            // Glow colour per canvas: --gantt-glow / --gantt-glow-risk (globals.css).
+            ["--gantt-pulse" as string]: `var(--${tone === "overdue" ? "gantt-glow-risk" : "gantt-glow"})`,
           }}
           {...handlers}
+          onContextMenu={(e: ReactMouseEvent<HTMLElement>) => openBarMenu(e, row, barStart)}
         >
-          <span
-            className={cn(
-              "absolute inset-y-0 left-0 rounded-none shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]",
-              "transition-[width] duration-[var(--motion-duration)] ease-[var(--motion-ease)]",
-              TONE_FILL[tone],
-              live && styles.fillPulse
-            )}
-            style={{ width: `${t.status === "na" ? 100 : row.progress}%` }}
-          />
+          {pieces ? (
+            splitBarParts(pieces, barStart, {
+              taskId: t.id,
+              tone,
+              live,
+              critical: showCritical && !!meta?.critical,
+              pct: t.status === "na" ? 100 : row.progress,
+              pauseWords,
+              draggable: pieceDraggable,
+            })
+          ) : (
+            <span
+              className={cn(
+                "absolute inset-y-0 left-0 rounded-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]",
+                "transition-[width] duration-[var(--motion-duration)] ease-[var(--motion-ease)]",
+                TONE_FILL[tone],
+                live && styles.fillPulse
+              )}
+              style={{ width: `${t.status === "na" ? 100 : row.progress}%` }}
+            />
+          )}
+          {resizable ? (
+            <>
+              <span
+                data-gantt-handle="start"
+                data-testid={`gantt-handle-start-${t.id}`}
+                title="Drag to change the start date"
+                className="hover:bg-primary/50 absolute inset-y-0 left-0 z-20 w-2 cursor-ew-resize"
+              />
+              <span
+                data-gantt-handle="end"
+                data-testid={`gantt-handle-end-${t.id}`}
+                title="Drag to change the finish date"
+                className="hover:bg-primary/50 absolute inset-y-0 right-0 z-20 w-2 cursor-ew-resize"
+              />
+            </>
+          ) : null}
           {labelInside ? (
             <span className="text-foreground pointer-events-none absolute inset-y-0 left-1.5 flex items-center text-[11px] font-extrabold tracking-tight tabular-nums [text-shadow:0_1px_1px_rgba(0,0,0,0.35)]">
               {pctLabel}
@@ -1669,7 +2730,7 @@ function GanttViewInner({
               <span className="pointer-events-none absolute top-1/2 ml-2 -translate-y-1/2 text-[11px] whitespace-nowrap">
                 <span className="font-extrabold tabular-nums">{pctLabel}</span>
                 <span className="text-muted-foreground">
-                  {zoom !== "month" ? ` · ${t.title}` : ""}
+                  {!isCoarseZoom(zoom) ? ` · ${t.title}` : ""}
                 </span>
                 {slipTag}
               </span>
@@ -1677,6 +2738,21 @@ function GanttViewInner({
           </span>
         </span>
       </>
+    );
+  }
+
+  /** One table row: the task cell, then the view's optional columns in order. */
+  function gridRow(task: ReactNode, cells: Record<GanttColumn, ReactNode>) {
+    return (
+      <div
+        className="grid h-full items-center text-xs"
+        style={{ gridTemplateColumns: tableLayout.template }}
+      >
+        {task}
+        {tableLayout.columns.map((c) => (
+          <Fragment key={c}>{cells[c]}</Fragment>
+        ))}
+      </div>
     );
   }
 
@@ -1702,106 +2778,114 @@ function GanttViewInner({
     }
     if (line.kind === "package") {
       const key = `pkg:${line.pkg.id}`;
-      return (
-        <div
-          className="grid h-full items-center text-xs"
-          style={{ gridTemplateColumns: LEFT_COLS }}
-        >
-          <div className="flex min-w-0 items-center gap-1.5 pl-6">
+      return gridRow(
+        <div className="flex min-w-0 items-center gap-1.5 pl-6">
+          <button
+            type="button"
+            aria-label={
+              line.collapsed ? "Expand package" : "Collapse package"
+            }
+            aria-expanded={!line.collapsed}
+            className="hover:bg-muted flex size-5 items-center justify-center"
+            onClick={() => toggle(key)}
+          >
+            <Caret open={!line.collapsed} />
+          </button>
+          {line.pkg.task_id && taskById.has(line.pkg.task_id) ? (
             <button
               type="button"
-              aria-label={
-                line.collapsed ? "Expand package" : "Collapse package"
-              }
-              aria-expanded={!line.collapsed}
-              className="hover:bg-muted flex size-5 items-center justify-center"
-              onClick={() => toggle(key)}
+              className="truncate text-left font-semibold hover:underline"
+              onClick={() => setSelected(line.pkg.task_id)}
             >
-              <Caret open={!line.collapsed} />
+              {line.pkg.title}
             </button>
-            {line.pkg.task_id && taskById.has(line.pkg.task_id) ? (
-              <button
-                type="button"
-                className="truncate text-left font-semibold hover:underline"
-                onClick={() => setSelected(line.pkg.task_id)}
-              >
-                {line.pkg.title}
-              </button>
-            ) : (
-              <Link
-                href={`/projects/${projectId}/procurement`}
-                className="truncate font-semibold hover:underline"
-              >
-                {line.pkg.title}
-              </Link>
-            )}
-          </div>
-          <span className="text-muted-foreground capitalize">
-            {line.pkg.status}
-          </span>
-          <div className="pr-2">
-            <ProgressFill
-              value={line.pct}
-              layout="inline"
-              label={`${line.pkg.title} progress`}
-              className="gap-1"
-            />
-          </div>
-          <span className="text-muted-foreground">{line.pkg.method}</span>
-          <span />
-          <DateCell day={line.span?.start} />
-          <DateCell day={line.span?.end} />
-          <span className="text-muted-foreground pr-3 text-right tabular-nums">
-            {line.pct}%
-          </span>
-        </div>
+          ) : (
+            <Link
+              href={`/projects/${projectId}/procurement`}
+              className="truncate font-semibold hover:underline"
+            >
+              {line.pkg.title}
+            </Link>
+          )}
+        </div>,
+        {
+          status: (
+            <span className="text-muted-foreground capitalize">
+              {line.pkg.status}
+            </span>
+          ),
+          progress: (
+            <div className="min-w-0 overflow-hidden pr-2">
+              <ProgressFill
+                value={line.pct}
+                layout="inline"
+                compact
+                label={`${line.pkg.title} progress`}
+              />
+            </div>
+          ),
+          priority: <span className="text-muted-foreground">{line.pkg.method}</span>,
+          assignee: <span />,
+          start: <DateCell day={line.span?.start} />,
+          finish: <DateCell day={line.span?.end} />,
+          deadline: <span />,
+          duration: (
+            <span className="text-muted-foreground pr-3 text-right tabular-nums">
+              {line.pct}%
+            </span>
+          ),
+        }
       );
     }
     if (line.kind === "phase") {
       const span = phaseSpan(line.phase);
       const st = spanStats(span, workCalendar);
-      return (
-        <div
-          className="grid h-full items-center text-xs"
-          style={{ gridTemplateColumns: LEFT_COLS }}
-        >
-          <div className="flex min-w-0 items-center gap-2 pl-[3.25rem]">
-            <span
-              className={cn(
-                "flex size-4 shrink-0 items-center justify-center text-[10px] font-extrabold text-white",
-                PHASE_FILL[line.phase.status]
-              )}
-            >
-              {line.phase.id}
-            </span>
-            <span className="truncate">{line.phase.name}</span>
-          </div>
-          <span className="text-muted-foreground capitalize">
-            {line.phase.status.replace("_", " ")}
-          </span>
-          <div className="pr-2">
-            <ProgressFill
-              value={line.phase.pct}
-              layout="inline"
-              label={`${line.phase.name} progress`}
-              className="gap-1"
-            />
-          </div>
-          <span />
-          <span />
-          <DateCell day={span?.start} />
-          <DateCell day={span?.end} />
+      return gridRow(
+        <div className="flex min-w-0 items-center gap-2 pl-[3.25rem]">
           <span
-            className="text-muted-foreground pr-3 text-right tabular-nums"
-            title={
-              span
-                ? `${st.calendarDays} calendar days · ${st.workingDays} working`
-                : undefined
-            }
+            className={cn(
+              "flex size-4 shrink-0 items-center justify-center text-[10px] font-extrabold text-white",
+              PHASE_FILL[line.phase.status]
+            )}
           >
-            {span ? `${st.calendarDays}d` : "—"}
+            {line.phase.id}
           </span>
-        </div>
+          <span className="truncate">{line.phase.name}</span>
+        </div>,
+        {
+          status: (
+            <span className="text-muted-foreground capitalize">
+              {line.phase.status.replace("_", " ")}
+            </span>
+          ),
+          progress: (
+            <div className="min-w-0 overflow-hidden pr-2">
+              <ProgressFill
+                value={line.phase.pct}
+                layout="inline"
+                compact
+                label={`${line.phase.name} progress`}
+              />
+            </div>
+          ),
+          priority: <span />,
+          assignee: <span />,
+          start: <DateCell day={span?.start} />,
+          finish: <DateCell day={span?.end} />,
+          deadline: <span />,
+          duration: (
+            <span
+              className="text-muted-foreground pr-3 text-right tabular-nums"
+              title={
+                span
+                  ? `${st.calendarDays} calendar days · ${st.workingDays} working`
+                  : undefined
+              }
+            >
+              {span ? `${st.calendarDays}d` : "—"}
+            </span>
+          ),
+        }
       );
     }
     const row = line.row;
@@ -1809,124 +2893,149 @@ function GanttViewInner({
     const tone = barTone(t.status, row.span, row.progress, today);
     const critical = cpmMap.get(t.id)?.critical;
     const st = spanStats(row.span, workCalendar);
-    return (
+    return gridRow(
       <div
-        className="grid h-full items-center text-xs"
-        style={{ gridTemplateColumns: LEFT_COLS }}
+        className="flex min-w-0 items-center gap-1.5"
+        style={{ paddingLeft: 8 + row.depth * 18 }}
       >
-        <div
-          className="flex min-w-0 items-center gap-1.5"
-          style={{ paddingLeft: 8 + row.depth * 18 }}
-        >
-          {row.hasChildren ? (
-            <button
-              type="button"
-              aria-label={
-                row.collapsed ? `Expand ${t.title}` : `Collapse ${t.title}`
-              }
-              aria-expanded={!row.collapsed}
-              className="hover:bg-muted flex size-5 shrink-0 items-center justify-center"
-              onClick={() => toggle(t.id)}
-            >
-              <Caret open={!row.collapsed} />
-            </button>
-          ) : (
-            <span className="size-5 shrink-0" />
-          )}
-          <span
-            className="text-muted-foreground shrink-0 tabular-nums"
-            data-wbs={row.wbs}
-          >
-            {row.wbs}
-          </span>
+        {row.hasChildren ? (
           <button
             type="button"
-            title={t.title}
-            className={cn(
-              "min-w-0 truncate text-left hover:underline",
-              row.hasChildren ? "font-semibold" : "font-medium",
-              t.status === "cancelled" && "text-muted-foreground line-through",
-              t.status === "na" && "text-muted-foreground"
-            )}
-            onClick={() => setSelected(t.id)}
+            aria-label={
+              row.collapsed ? `Expand ${t.title}` : `Collapse ${t.title}`
+            }
+            aria-expanded={!row.collapsed}
+            className="hover:bg-muted flex size-5 shrink-0 items-center justify-center"
+            onClick={() => toggle(t.id)}
           >
-            {row.milestone ? (
-              <span aria-hidden className="mr-1">
-                ◆
-              </span>
-            ) : null}
-            {t.title}
+            <Caret open={!row.collapsed} />
           </button>
-          {critical ? (
-            <span
-              title="Critical path"
-              className="text-health-delayed shrink-0 text-[10px] font-bold"
-            >
-              ★
+        ) : (
+          <span className="size-5 shrink-0" />
+        )}
+        <span
+          className="text-muted-foreground shrink-0 tabular-nums"
+          data-wbs={row.wbs}
+        >
+          {row.wbs}
+        </span>
+        <button
+          type="button"
+          title={t.title}
+          className={cn(
+            "min-w-0 truncate text-left hover:underline",
+            row.hasChildren ? "font-semibold" : "font-medium",
+            t.status === "cancelled" && "text-muted-foreground line-through",
+            t.status === "na" && "text-muted-foreground"
+          )}
+          onClick={() => setSelected(t.id)}
+        >
+          {row.milestone ? (
+            <span aria-hidden className="mr-1">
+              ◆
             </span>
           ) : null}
-        </div>
-        <span className="flex items-center gap-1.5">
-          <span className={cn("size-2 shrink-0", TONE_FILL[tone])} />
-          {dueInfo(t, todayIso).state === "overdue" ||
-          dueInfo(t, todayIso).state === "seriously_overdue" ? (
-            <DueBadge
-              info={dueInfo(t, todayIso)}
-              compact
-              className="px-1 text-[10px]"
-            />
-          ) : (
-            <span className="truncate">{STATUS_LABEL[t.status]}</span>
-          )}
-          {isAtRisk(t) ? <AtRiskBadge compact className="px-1 text-[10px]" /> : null}
-        </span>
-        <div className="pr-2" data-testid={`gantt-pct-${t.id}`}>
-          {t.status === "na" ? (
-            <span className="text-muted-foreground text-[11px]">N/A</span>
-          ) : (
-            <ProgressFill
-              value={row.progress}
-              tone={TONE_PROGRESS[tone]}
-              layout="inline"
-              label={`${t.title} progress`}
-              className="gap-1"
-            />
-          )}
-        </div>
-        <span
-          className="flex items-center gap-1"
-          title={`Priority: ${t.priority}`}
-        >
+          {t.title}
+        </button>
+        {t.recurrence_id ? (
+          <RecurringMark occurrence={t.occurrence_index != null} />
+        ) : null}
+        {showCritical && critical ? (
           <span
-            className={cn("h-3 w-1 shrink-0", PRIORITY_CLASS[t.priority])}
-          />
-          <span className="text-muted-foreground">
-            {PRIORITY_LABEL[t.priority]}
+            title="Critical path"
+            className="text-health-delayed shrink-0 text-[10px] font-bold"
+          >
+            ★
           </span>
-        </span>
-        <span
-          title={t.assignee_name ?? "Unassigned"}
-          className={cn(
-            "flex size-6 items-center justify-center border text-[10px] font-bold",
-            t.assignee_name ? "bg-muted" : "text-muted-foreground border-dashed"
-          )}
-        >
-          {initials(t.assignee_name) || "–"}
-        </span>
-        <DateCell day={row.span?.start} />
-        <DateCell day={row.span?.end} />
-        <span
-          className="text-muted-foreground pr-3 text-right tabular-nums"
-          data-testid={`gantt-dur-${t.id}`}
-          title={
-            row.span
-              ? `${st.calendarDays} calendar days · ${st.workingDays} working`
-              : undefined
-          }
-        >
-          {row.span ? `${st.calendarDays}d` : "—"}
-        </span>
-      </div>
+        ) : null}
+      </div>,
+      {
+        status: (
+          <span className="flex items-center gap-1.5">
+            <span className={cn("size-2 shrink-0", TONE_FILL[tone])} />
+            {dueInfo(t, todayIso).state === "overdue" ||
+            dueInfo(t, todayIso).state === "seriously_overdue" ? (
+              <DueBadge
+                info={dueInfo(t, todayIso)}
+                compact
+                className="px-1 text-[10px]"
+              />
+            ) : (
+              <span className="truncate">{STATUS_LABEL[t.status]}</span>
+            )}
+            {isAtRisk(t) ? (
+              <AtRiskBadge
+                compact
+                reason={atRiskReasons[t.id]}
+                className="px-1 text-[10px]"
+              />
+            ) : null}
+          </span>
+        ),
+        progress: (
+          <div className="min-w-0 overflow-hidden pr-2" data-testid={`gantt-pct-${t.id}`}>
+            {t.status === "na" ? (
+              <span className="text-muted-foreground text-[11px]">N/A</span>
+            ) : (
+              <ProgressFill
+                value={row.progress}
+                tone={TONE_PROGRESS[tone]}
+                layout="inline"
+                compact
+                label={`${t.title} progress`}
+              />
+            )}
+          </div>
+        ),
+        priority: (
+          <span
+            className="flex items-center gap-1"
+            title={`Priority: ${t.priority}`}
+          >
+            <span
+              className={cn("h-3 w-1 shrink-0", PRIORITY_CLASS[t.priority])}
+            />
+            <span className="text-muted-foreground">
+              {PRIORITY_LABEL[t.priority]}
+            </span>
+          </span>
+        ),
+        assignee: (
+          <span
+            title={t.assignee_name ?? "Unassigned"}
+            className={cn(
+              "flex size-6 items-center justify-center border text-[10px] font-bold",
+              t.assignee_name ? "bg-muted" : "text-muted-foreground border-dashed"
+            )}
+          >
+            {initials(t.assignee_name) || "–"}
+          </span>
+        ),
+        start: <DateCell day={row.span?.start} />,
+        finish: <DateCell day={row.span?.end} />,
+        deadline: (
+          <DeadlineCell
+            taskId={t.id}
+            deadline={deadlineFor(t)}
+            missed={isMissedDeadlineRow(row, (task) => deadlineFor(task)?.date ?? null)}
+          />
+        ),
+        duration: (
+          <span
+            className="text-muted-foreground pr-3 text-right tabular-nums"
+            data-testid={`gantt-dur-${t.id}`}
+            title={
+              row.span
+                ? `${st.calendarDays} calendar days · ${splitWorkDays(t.id) ?? st.workingDays} working${
+                    splitWorkDays(t.id) != null ? " (split)" : ""
+                  }`
+                : undefined
+            }
+          >
+            {row.span ? `${st.calendarDays}d` : "—"}
+          </span>
+        ),
+      }
     );
   }
 
@@ -2000,7 +3109,7 @@ function GanttViewInner({
             "border-border bg-muted absolute top-[9px] z-10 h-4 overflow-hidden border",
             live && styles.barPulse
           )}
-          style={{ left, width }}
+          style={{ left, width, ["--gantt-pulse" as string]: "var(--gantt-glow)" }}
           onMouseMove={(e) =>
             hoverAt(e, {
               kind: "phase",
@@ -2109,6 +3218,43 @@ function GanttViewInner({
     return undefined;
   }
 
+  // The task drawer changes with the selected task and the task list, not
+  // with scrolling or hovering: memoised so scroll frames on a long plan do
+  // not re-render it (and its successor lists) every time.
+  const drawer = useMemo(
+    () =>
+      selected && !chartOnly && !isMaster ? (
+        <TaskDrawer
+          key={selected}
+          taskId={selected}
+          role={role}
+          actorId={actorId}
+          today={todayIso}
+          projectTasks={tasks}
+          onClose={() => setSelected(null)}
+          onUpdated={(task) => {
+            setTasks((list) => list.map((t) => (t.id === task.id ? task : t)));
+            refresh();
+          }}
+          onCreated={(task) => {
+            setTasks((list) => [...list, task]);
+            refresh();
+          }}
+          onDeleted={(task) => {
+            setTasks((list) => list.filter((t) => t.id !== task.id));
+            setSelected(null);
+            setNotice(`Deleted ${task.title}`);
+            refresh();
+          }}
+          onSeriesChanged={mergeSeries}
+          onOpenTask={(id) => setSelected(id)}
+        />
+      ) : null,
+    // Callbacks only use state setters and refresh(), whose inputs are stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selected, chartOnly, isMaster, role, actorId, todayIso, tasks]
+  );
+
   const hoverPos = hover
     ? {
         left: Math.min(
@@ -2137,7 +3283,10 @@ function GanttViewInner({
       data-gantt-docked={dockedToPopout ? "true" : undefined}
     >
       {chartOnly || dockedToPopout ? null : (
-        <div className="bg-border grid min-w-0 grid-cols-2 gap-px border sm:grid-cols-4 lg:grid-cols-4 xl:grid-cols-8">
+        <div
+          className="bg-border grid min-w-0 grid-cols-2 gap-px border sm:grid-cols-4 xl:grid-cols-8"
+          data-testid="gantt-summary"
+        >
           <Stat label="Overall progress">
             <span
               data-testid="gantt-overall-progress"
@@ -2157,24 +3306,53 @@ function GanttViewInner({
               )}
             </span>
           </Stat>
-          <Stat label="Tasks" value={stats.total} />
-          <Stat label="In progress" value={stats.active} />
+          <Stat
+            label="Tasks"
+            value={stats.total}
+            hint="Show all tasks"
+            active={quickFilter === null}
+            onClick={quickFilter ? () => setQuickFilter(null) : undefined}
+          />
+          <Stat
+            label="In progress"
+            value={stats.active}
+            filter="active"
+            current={quickFilter}
+            onFilter={setQuickFilter}
+          />
           <Stat
             label="Overdue"
             value={stats.overdue}
             tone={stats.overdue ? "text-health-at-risk" : undefined}
+            filter="overdue"
+            current={quickFilter}
+            onFilter={setQuickFilter}
           />
           <Stat
             label="At risk"
             value={stats.atRisk}
-            tone={stats.atRisk ? "text-health-at-risk" : undefined}
+            tone={stats.atRisk ? "text-health-delayed" : undefined}
+            hint="Flagged at risk, or due within 2 weeks and behind the expected progress"
+            filter="at_risk"
+            current={quickFilter}
+            onFilter={setQuickFilter}
           />
           <Stat
             label="Blocked"
             value={stats.blocked}
             tone={stats.blocked ? "text-health-delayed" : undefined}
+            filter="blocked"
+            current={quickFilter}
+            onFilter={setQuickFilter}
           />
-          <Stat label="Critical path" value={stats.critical} />
+          <Stat
+            label="Critical tasks"
+            value={stats.critical}
+            hint="Tasks on the critical path: any delay moves the finish date"
+            filter="critical"
+            current={quickFilter}
+            onFilter={setQuickFilter}
+          />
           {isMaster ? (
             <Stat label="Interfaces">
               <span
@@ -2186,17 +3364,36 @@ function GanttViewInner({
               </span>
             </Stat>
           ) : null}
-          <Stat
-            label={horizon === "lookahead" ? "Lookahead" : "Project window"}
-            value={
-              horizon === "lookahead"
-                ? `${formatDay(today)} – ${formatDay(today + LOOKAHEAD_DAYS - 1)}`
-                : stats.start !== null && stats.end !== null
-                  ? `${formatDay(stats.start)} – ${formatDay(stats.end)}`
-                  : "—"
-            }
-            small
-          />
+          {horizon === "lookahead" ? (
+            <Stat
+              label="Lookahead"
+              value={`${formatDay(today)} – ${formatDay(today + LOOKAHEAD_DAYS - 1)}`}
+              small
+            />
+          ) : (
+            <Stat label="Finish">
+              {stats.end !== null ? (
+                <span
+                  className="flex min-w-0 flex-col"
+                  title={
+                    stats.start !== null
+                      ? `${formatDay(stats.start)} – ${formatDay(stats.end)}`
+                      : undefined
+                  }
+                  data-testid="gantt-finish"
+                >
+                  <span className="truncate text-sm leading-5 font-extrabold tabular-nums">
+                    {formatDay(stats.end)}
+                  </span>
+                  <span className="text-muted-foreground truncate text-[11px]">
+                    {timeLeftLabel(stats.end, today)}
+                  </span>
+                </span>
+              ) : (
+                <span className="text-muted-foreground text-sm">—</span>
+              )}
+            </Stat>
+          )}
         </div>
       )}
 
@@ -2212,263 +3409,343 @@ function GanttViewInner({
         />
       ) : null}
 
-      {chartOnly || dockedToPopout ? null : (
-        <OverallocHeatmap result={overallocation} org={isMaster} />
-      )}
-
-      {chartOnly || dockedToPopout ? null : (
-        <WhatIfPanel
-          active={whatIfOn}
-          scenarioId={whatIfId}
-          overlayCount={whatIfOverlay.filter((o) => o.wouldMove).length}
-          canManage={canEdit || canManageLinks}
-          onToggle={() => {
-            start(async () => {
-              if (whatIfOn) {
-                setWhatIfOn(false);
-                return;
-              }
-              const res = await ensureWhatIfAction(
-                isMaster ? { masterId: projectId } : { projectId }
-              );
-              if (!res.ok) return;
-              setWhatIfId(res.scenario.id);
-              setWhatIfOverlay(res.overlay);
-              setWhatIfOn(true);
-            });
-          }}
-          onDiscarded={() => {
-            setWhatIfId(null);
-            setWhatIfOverlay([]);
-            setWhatIfOn(false);
-            setNotice("What-if overlay discarded. Stored dates unchanged.");
-          }}
-          onPromoted={() => {
-            setWhatIfId(null);
-            setWhatIfOverlay([]);
-            setWhatIfOn(false);
-            refresh();
-          }}
-        />
-      )}
-      {chartOnly || dockedToPopout || !whatIfOn || !selected ? null : (
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="rounded-none"
-          data-testid="whatif-plus-7"
-          disabled={pending || !whatIfId}
-          onClick={() => {
-            const task = tasks.find((t) => t.id === selected);
-            if (task) overlayShift(task, 7);
-          }}
-        >
-          +7d overlay on selected
-        </Button>
-      )}
-
       {chartOnly ? null : (
-        <div className="flex flex-wrap items-center gap-2">
-          {dockedToPopout ? null : (
-            <>
-              <div
-                role="group"
-                aria-label="Programme view"
-                data-testid="gantt-horizon"
-                className="flex border"
-              >
-                <button
-                  type="button"
-                  data-testid="gantt-horizon-lookahead"
-                  aria-pressed={horizon === "lookahead"}
-                  className={buttonVariants({
-                    variant: horizon === "lookahead" ? "default" : "ghost",
-                    size: "sm",
-                  })}
-                  onClick={() => applyHorizon("lookahead")}
+        <div className="space-y-2" data-testid="gantt-toolbar">
+          <div className="flex flex-wrap items-center gap-2">
+            {dockedToPopout || isMaster ? null : (
+              <GanttViewsMenu
+                projectId={projectId}
+                settings={viewSettings}
+                activeViewId={activeViewId}
+                onPick={(v) => {
+                  setActiveViewId(v.id);
+                  applyViewSettings(v.settings);
+                }}
+                onDefault={applyBrowserDefault}
+              />
+            )}
+            {dockedToPopout ? null : (
+              <>
+                <div
+                  role="group"
+                  aria-label="Programme view"
+                  data-testid="gantt-horizon"
+                  className="flex border"
                 >
-                  Lookahead
-                </button>
-                <button
-                  type="button"
-                  data-testid="gantt-horizon-full"
-                  aria-pressed={horizon === "full"}
-                  className={buttonVariants({
-                    variant: horizon === "full" ? "default" : "ghost",
-                    size: "sm",
-                  })}
-                  onClick={() => applyHorizon("full")}
-                >
-                  Full programme
-                </button>
-              </div>
-              {horizon === "lookahead" ? (
-                <span
-                  className="text-muted-foreground text-xs"
-                  data-testid="gantt-horizon-caption"
-                >
-                  Next {LOOKAHEAD_DAYS} days · {formatDay(today)} –{" "}
-                  {formatDay(today + LOOKAHEAD_DAYS - 1)}
-                </span>
-              ) : null}
-              <div role="group" aria-label="Zoom" className="flex border">
-                {ZOOMS.map((z) => (
                   <button
-                    key={z.key}
                     type="button"
-                    aria-pressed={zoom === z.key}
+                    data-testid="gantt-horizon-lookahead"
+                    aria-pressed={horizon === "lookahead"}
                     className={buttonVariants({
-                      variant: zoom === z.key ? "default" : "ghost",
+                      variant: horizon === "lookahead" ? "default" : "ghost",
                       size: "sm",
                     })}
-                    onClick={() => setZoom(z.key)}
+                    onClick={() => applyHorizon("lookahead")}
                   >
-                    {z.label}
+                    Lookahead
                   </button>
-                ))}
-              </div>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="rounded-none"
-                onClick={scrollToToday}
-              >
-                Today
-              </Button>
-              {isMaster ? null : <TaskUndoControls />}
-            </>
-          )}
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="rounded-none"
-            disabled={
-              !parents.length && !allPackages.length && !memberGroups.length
-            }
-            onClick={() => setCollapsed(new Set())}
-          >
-            Expand all
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="rounded-none"
-            disabled={
-              !parents.length && !allPackages.length && !memberGroups.length
-            }
-            onClick={() =>
-              setCollapsed(
-                new Set([
-                  ...parents,
-                  ...memberGroups.map((g) => masterProjectGroupId(g.projectId)),
-                  ...allPackages.map((p) => `pkg:${p.id}`),
-                ])
-              )
-            }
-          >
-            Collapse all
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="rounded-none"
-            data-gantt-wbs-level-2
-            disabled={!level2Collapsed.length && !memberGroups.length}
-            onClick={() =>
-              setCollapsed(
-                new Set([
-                  ...level2Collapsed,
-                  ...allPackages.map((p) => `pkg:${p.id}`),
-                ])
-              )
-            }
-          >
-            WBS level 2
-          </Button>
-          {dockedToPopout ? null : (
-            <>
-              <label className="flex items-center gap-1.5 text-xs">
-                <input
-                  type="checkbox"
-                  checked={showDeps}
-                  onChange={(e) => setShowDeps(e.target.checked)}
-                  className="accent-primary"
+                  <button
+                    type="button"
+                    data-testid="gantt-horizon-full"
+                    aria-pressed={horizon === "full"}
+                    className={buttonVariants({
+                      variant: horizon === "full" ? "default" : "ghost",
+                      size: "sm",
+                    })}
+                    onClick={() => applyHorizon("full")}
+                  >
+                    Full programme
+                  </button>
+                </div>
+                {horizon === "lookahead" ? (
+                  <span
+                    className="text-muted-foreground text-xs"
+                    data-testid="gantt-horizon-caption"
+                  >
+                    Next {LOOKAHEAD_DAYS} days · {formatDay(today)} –{" "}
+                    {formatDay(today + LOOKAHEAD_DAYS - 1)}
+                  </span>
+                ) : null}
+                {isMaster ? null : (
+                  <div
+                    role="group"
+                    aria-label="Chart"
+                    data-testid="gantt-usage-switch"
+                    className="flex border"
+                  >
+                    {(
+                      [
+                        ["gantt", "Gantt"],
+                        ["task", "Task usage"],
+                        ["resource", "Resource usage"],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        data-testid={`gantt-usage-${key}`}
+                        aria-pressed={usageView === key}
+                        className={buttonVariants({
+                          variant: usageView === key ? "default" : "ghost",
+                          size: "sm",
+                        })}
+                        onClick={() => setUsageView(key)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div role="group" aria-label="Zoom" className="flex border">
+                  {ZOOMS.map((z) => (
+                    <button
+                      key={z.key}
+                      type="button"
+                      aria-pressed={zoom === z.key}
+                      className={buttonVariants({
+                        variant: zoom === z.key ? "default" : "ghost",
+                        size: "sm",
+                      })}
+                      onClick={() => setZoom(z.key)}
+                    >
+                      {z.label}
+                    </button>
+                  ))}
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="rounded-sm"
+                  onClick={scrollToToday}
+                >
+                  Today
+                </Button>
+                <GanttDateWindowButton
+                  value={dateWindow}
+                  onChange={setDateWindow}
+                  disabled={horizon === "lookahead"}
+                  format={(iso) => formatDay(isoToDay(iso))}
                 />
-                Dependencies
-              </label>
-              {showDeps && !selected ? (
-                <span className="text-muted-foreground text-xs">
-                  Select a task to see links
-                </span>
-              ) : null}
-              {isMaster ? (
-                <label className="flex items-center gap-1.5 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={showOverlay}
-                    disabled={!cpmOverlay.length}
-                    onChange={(e) => setShowOverlay(e.target.checked)}
-                    className="accent-primary"
-                    data-testid="gantt-overlay-toggle"
+                {isMaster ? null : <TaskUndoControls />}
+              </>
+            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <button
+                    type="button"
+                    className={cn(
+                      buttonVariants({ variant: "outline", size: "sm" }),
+                      "rounded-sm"
+                    )}
+                    data-testid="gantt-outline-menu"
+                    disabled={
+                      !parents.length && !allPackages.length && !memberGroups.length
+                    }
                   />
-                  CPM overlay
-                </label>
-              ) : null}
-              <label className="flex items-center gap-1.5 text-xs">
-                <input
-                  type="checkbox"
-                  checked={showBaseline}
-                  disabled={!hasBaseline}
-                  onChange={(e) => setShowBaseline(e.target.checked)}
-                  className="accent-primary"
-                />
-                Baseline vs current
-              </label>
-              {hasBaseline && !anyBaselineMoved ? (
-                <span className="text-muted-foreground text-xs">
-                  Baseline matches current dates
-                </span>
-              ) : null}
-            </>
-          )}
-          {chartOnly ? null : (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="rounded-none"
-              data-testid="gantt-open-popout"
-              onClick={() => {
-                const w = openGanttPopout(projectId, popoutKind);
-                if (!w) {
-                  setNotice(
-                    "Pop-out was blocked. Allow pop-ups for this site."
-                  );
-                  return;
                 }
-                setPopoutLive(true);
-              }}
-            >
-              <Monitor data-icon="inline-start" className="size-3.5" />
-              Open Gantt on second screen
-            </Button>
-          )}
-          {dockedToPopout ? null : (
+              >
+                Outline
+                <ChevronDown className="size-3.5" aria-hidden />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="min-w-44 rounded-sm">
+                <DropdownMenuItem
+                  className="rounded-sm"
+                  onClick={() => setCollapsed(new Set())}
+                >
+                  Expand all
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="rounded-sm"
+                  onClick={() =>
+                    setCollapsed(
+                      new Set([
+                        ...parents,
+                        ...memberGroups.map((g) => masterProjectGroupId(g.projectId)),
+                        ...allPackages.map((p) => `pkg:${p.id}`),
+                      ])
+                    )
+                  }
+                >
+                  Collapse all
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="rounded-sm"
+                  data-gantt-wbs-level-2
+                  disabled={!level2Collapsed.length && !memberGroups.length}
+                  onClick={() =>
+                    setCollapsed(
+                      new Set([
+                        ...level2Collapsed,
+                        ...allPackages.map((p) => `pkg:${p.id}`),
+                      ])
+                    )
+                  }
+                >
+                  WBS level 2
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            {dockedToPopout ? null : (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <button
+                      type="button"
+                      className={cn(
+                        buttonVariants({ variant: "outline", size: "sm" }),
+                        "rounded-sm"
+                      )}
+                      data-testid="gantt-show-menu"
+                    />
+                  }
+                >
+                  Show
+                  <ChevronDown className="size-3.5" aria-hidden />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="min-w-56 rounded-sm">
+                  <DropdownMenuCheckboxItem
+                    className="rounded-sm"
+                    checked={showDeps}
+                    onCheckedChange={(v) => setShowDeps(Boolean(v))}
+                  >
+                    Dependency arrows
+                  </DropdownMenuCheckboxItem>
+                  <DropdownMenuRadioGroup
+                    value={linkMode}
+                    onValueChange={(v) =>
+                      setLinkMode(v === "selected" ? "selected" : "all")
+                    }
+                  >
+                    <DropdownMenuRadioItem
+                      className="rounded-sm pl-5"
+                      value="all"
+                      disabled={!showDeps}
+                      data-testid="gantt-links-all"
+                    >
+                      All links
+                    </DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem
+                      className="rounded-sm pl-5"
+                      value="selected"
+                      disabled={!showDeps}
+                      data-testid="gantt-links-selected"
+                    >
+                      Selected only
+                    </DropdownMenuRadioItem>
+                  </DropdownMenuRadioGroup>
+                  <DropdownMenuCheckboxItem
+                    className="rounded-sm"
+                    checked={showCritical}
+                    onCheckedChange={(v) => setShowCritical(Boolean(v))}
+                    data-testid="gantt-critical-toggle"
+                  >
+                    Critical path
+                  </DropdownMenuCheckboxItem>
+                  <DropdownMenuCheckboxItem
+                    className="rounded-sm"
+                    checked={showBaseline}
+                    disabled={!hasBaseline}
+                    onCheckedChange={(v) => setShowBaseline(Boolean(v))}
+                  >
+                    Baseline vs current
+                    {hasBaseline && !anyBaselineMoved ? (
+                      <span className="text-muted-foreground ml-auto pl-2 text-[10px]">
+                        no slips
+                      </span>
+                    ) : null}
+                  </DropdownMenuCheckboxItem>
+                  {isMaster ? (
+                    <DropdownMenuCheckboxItem
+                      className="rounded-sm"
+                      checked={showOverlay}
+                      disabled={!cpmOverlay.length}
+                      onCheckedChange={(v) => setShowOverlay(Boolean(v))}
+                      data-testid="gantt-overlay-toggle"
+                    >
+                      CPM overlay
+                    </DropdownMenuCheckboxItem>
+                  ) : null}
+                  {overallocation.cells.length ? (
+                    <DropdownMenuCheckboxItem
+                      className="rounded-sm"
+                      checked={loadStripOpen}
+                      onCheckedChange={(v) => setLoadStripOpen(Boolean(v))}
+                    >
+                      Resource load
+                    </DropdownMenuCheckboxItem>
+                  ) : null}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel>Columns</DropdownMenuLabel>
+                  {GANTT_COLUMNS.map((c) => (
+                    <DropdownMenuCheckboxItem
+                      key={c}
+                      className="rounded-sm"
+                      checked={tableCols.includes(c)}
+                      data-gantt-column-toggle={c}
+                      onCheckedChange={(v) =>
+                        setTableCols((cols) =>
+                          normalizeColumns(
+                            v ? [...cols, c] : cols.filter((x) => x !== c)
+                          )
+                        )
+                      }
+                    >
+                      {GANTT_COLUMN_LABEL[c]}
+                    </DropdownMenuCheckboxItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+            {showDeps && linkMode === "selected" && !selected && !dockedToPopout ? (
+              <span className="text-muted-foreground hidden text-xs lg:inline">
+                Select a task to see its links
+              </span>
+            ) : null}
             <div className="ml-auto flex items-center gap-2">
               {pending ? (
                 <span className="text-muted-foreground text-xs">Saving…</span>
               ) : null}
-              {canEdit && !chartOnly && !isMaster ? (
+              {dockedToPopout ? null : (
                 <Button
                   type="button"
                   size="sm"
-                  className="rounded-none"
+                  variant={whatIfOn ? "default" : "outline"}
+                  className="rounded-sm"
+                  data-testid="whatif-toggle"
+                  aria-pressed={whatIfOn}
+                  disabled={!(canEdit || canManageLinks) || pending}
+                  title="Try date changes on an overlay without moving stored dates"
+                  onClick={toggleWhatIf}
+                >
+                  <FlaskConical className="size-3.5" aria-hidden />
+                  {whatIfOn ? "What-if: on" : "What-if"}
+                </Button>
+              )}
+              {canEdit && !isMaster && !dockedToPopout ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="rounded-sm"
+                  data-testid="gantt-new-recurring"
+                  title="A meeting, walk or inspection that repeats: one summary task with an occurrence for each date"
+                  onClick={() => setNewRecurringOpen(true)}
+                >
+                  <Repeat className="size-3.5" aria-hidden />
+                  <span className="hidden lg:inline">New recurring task</span>
+                  <span className="lg:hidden">Recurring</span>
+                </Button>
+              ) : null}
+              {canEdit && !isMaster && !dockedToPopout ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="rounded-sm"
                   disabled={pending}
+                  title="Save today's dates as a baseline to compare slips against"
                   onClick={() =>
                     start(async () => {
                       const res = await saveBaselineAction(
@@ -2482,12 +3759,133 @@ function GanttViewInner({
                     })
                   }
                 >
-                  Save baseline snapshot
+                  Save baseline
                 </Button>
+              ) : null}
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="rounded-sm"
+                data-testid="gantt-open-popout"
+                aria-label="Open Gantt on second screen"
+                title="Open Gantt on second screen"
+                onClick={() => {
+                  const w = openGanttPopout(projectId, popoutKind);
+                  if (!w) {
+                    setNotice(
+                      "Pop-out was blocked. Allow pop-ups for this site."
+                    );
+                    return;
+                  }
+                  setPopoutLive(true);
+                }}
+              >
+                <Monitor className="size-3.5" aria-hidden />
+                <span className="hidden xl:inline">Second screen</span>
+              </Button>
+            </div>
+          </div>
+
+          {dockedToPopout ? null : (
+            <div
+              className="flex flex-wrap items-center gap-1.5"
+              role="group"
+              aria-label="Filter tasks"
+              data-testid="gantt-filters"
+            >
+              <span className="text-muted-foreground mr-1 text-xs">Show</span>
+              {FILTER_CHIPS.filter((c) => c.key !== "mine" || !isMaster).map((c) => {
+                const on = quickFilter === c.key;
+                return (
+                  <button
+                    key={c.key}
+                    type="button"
+                    aria-pressed={on}
+                    data-gantt-chip={c.key}
+                    onClick={() => setQuickFilter(on ? null : c.key)}
+                    className={cn(
+                      "h-7 border px-2.5 text-xs transition-colors",
+                      on
+                        ? "bg-primary text-primary-foreground border-primary"
+                        : "bg-background hover:bg-muted"
+                    )}
+                  >
+                    {c.label}
+                  </button>
+                );
+              })}
+              {quickFilter && !FILTER_CHIPS.some((c) => c.key === quickFilter) ? (
+                <span
+                  className="bg-primary text-primary-foreground flex h-7 items-center px-2.5 text-xs"
+                  data-gantt-chip="active"
+                >
+                  {filterLabel(quickFilter, filterResourceName ?? undefined)}
+                </span>
+              ) : null}
+              {quickFilter ? (
+                <>
+                  <span
+                    className="text-muted-foreground text-xs tabular-nums"
+                    data-testid="gantt-filter-count"
+                  >
+                    {filtered.matches} task
+                    {filtered.matches === 1 ? "" : "s"}
+                  </span>
+                  <button
+                    type="button"
+                    className="text-primary text-xs hover:underline"
+                    data-testid="gantt-filter-clear"
+                    onClick={() => setQuickFilter(null)}
+                  >
+                    Clear
+                  </button>
+                </>
               ) : null}
             </div>
           )}
         </div>
+      )}
+
+      {chartOnly || dockedToPopout || !whatIfOn ? null : (
+        <WhatIfPanel
+          active={whatIfOn}
+          scenarioId={whatIfId}
+          overlayCount={whatIfOverlay.filter((o) => o.wouldMove).length}
+          canManage={canEdit || canManageLinks}
+          hideToggle
+          onToggle={toggleWhatIf}
+          onDiscarded={() => {
+            setWhatIfId(null);
+            setWhatIfOverlay([]);
+            setWhatIfOn(false);
+            setNotice("What-if overlay discarded. Stored dates unchanged.");
+          }}
+          onPromoted={() => {
+            setWhatIfId(null);
+            setWhatIfOverlay([]);
+            setWhatIfOn(false);
+            refresh();
+          }}
+          extra={
+            selected ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="rounded-sm"
+                data-testid="whatif-plus-7"
+                disabled={pending || !whatIfId}
+                onClick={() => {
+                  const task = tasks.find((t) => t.id === selected);
+                  if (task) overlayShift(task, 7);
+                }}
+              >
+                +7d on selected task
+              </Button>
+            ) : null
+          }
+        />
       )}
 
       {notice && !chartOnly ? (
@@ -2509,23 +3907,28 @@ function GanttViewInner({
           if (!open) setPendingMove(null);
         }}
       >
-        <DialogContent className="rounded-none">
+        <DialogContent className="rounded-sm">
           <form
             className="grid gap-3"
             onSubmit={(e) => {
               e.preventDefault();
               if (!pendingMove) return;
               if (whatIfOn) {
-                overlayShift(pendingMove.task, pendingMove.delta);
+                overlayShift(pendingMove.task, pendingMove.delta, pendingMove.mode);
                 setPendingMove(null);
                 return;
               }
               if (!moveReason.trim()) return;
-              reschedule(
-                pendingMove.task,
-                pendingMove.delta,
-                moveReason.trim()
-              );
+              if (pendingMove.mode === "move") {
+                reschedule(pendingMove.task, pendingMove.delta, moveReason.trim());
+              } else {
+                resizeDates(
+                  pendingMove.task,
+                  pendingMove.delta,
+                  pendingMove.mode,
+                  moveReason.trim()
+                );
+              }
               setPendingMove(null);
             }}
           >
@@ -2537,7 +3940,14 @@ function GanttViewInner({
                 {pendingMove
                   ? whatIfOn
                     ? `Overlay “${pendingMove.task.title}” ${pendingMove.delta > 0 ? "later" : "earlier"} by ${Math.abs(pendingMove.delta)} day(s). Stored dates stay until Promote.`
-                    : `Move “${pendingMove.task.title}” ${pendingMove.delta > 0 ? "later" : "earlier"} by ${Math.abs(pendingMove.delta)} day(s). The baseline is kept.`
+                    : pendingMove.mode === "move"
+                      ? `Move “${pendingMove.task.title}” ${pendingMove.delta > 0 ? "later" : "earlier"} by ${Math.abs(pendingMove.delta)} day(s). The baseline is kept.`
+                      : (() => {
+                          const next = draggedDates(pendingMove.task, pendingMove.delta, pendingMove.mode);
+                          const which = pendingMove.mode === "start" ? "start" : "finish";
+                          const day = pendingMove.mode === "start" ? next?.start : next?.end;
+                          return `Change the ${which} of “${pendingMove.task.title}” to ${day ? formatDay(isoToDay(day)) : "—"}. The other date stays; the baseline is kept.`;
+                        })()
                   : null}
               </DialogDescription>
             </DialogHeader>
@@ -2551,7 +3961,7 @@ function GanttViewInner({
                 value={moveReason}
                 onChange={(e) => setMoveReason(e.target.value)}
                 placeholder="e.g. Crane availability pushed this a week"
-                className="border-input bg-background h-8 rounded-none border px-2 text-sm"
+                className="border-input bg-background h-8 rounded-sm border px-2 text-sm"
               />
             )}
             <DialogFooter>
@@ -2559,7 +3969,7 @@ function GanttViewInner({
                 type="button"
                 size="sm"
                 variant="outline"
-                className="rounded-none"
+                className="rounded-sm"
                 onClick={() => setPendingMove(null)}
               >
                 Cancel
@@ -2567,15 +3977,23 @@ function GanttViewInner({
               <Button
                 type="submit"
                 size="sm"
-                className="rounded-none"
+                className="rounded-sm"
                 disabled={pending || (!whatIfOn && !moveReason.trim())}
               >
-                {whatIfOn ? "Overlay dates" : "Move task"}
+                {whatIfOn
+                  ? "Overlay dates"
+                  : pendingMove?.mode === "start"
+                    ? "Change start"
+                    : pendingMove?.mode === "end"
+                      ? "Change finish"
+                      : "Move task"}
               </Button>
             </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
+
+      {barMenu ? renderBarMenu() : null}
 
       <Dialog
         open={shiftOffer !== null}
@@ -2583,7 +4001,7 @@ function GanttViewInner({
           if (!open) setShiftOffer(null);
         }}
       >
-        <DialogContent className="rounded-none sm:max-w-xl">
+        <DialogContent className="rounded-sm sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>Shift successors?</DialogTitle>
             <DialogDescription>
@@ -2624,15 +4042,27 @@ function GanttViewInner({
         </DialogContent>
       </Dialog>
 
+      {usageView !== "gantt" && !chartOnly && !dockedToPopout ? (
+        <UsageGrid
+          projectId={projectId}
+          tasks={tasks}
+          zoom={zoom}
+          mode={usageView}
+          canEdit={canEdit}
+          onChanged={refresh}
+        />
+      ) : null}
+
       <div
         ref={splitRoot}
+        hidden={usageView !== "gantt" && !chartOnly && !dockedToPopout}
         className={cn(
           "bg-background relative flex overflow-hidden border",
           chartOnly
             ? "min-h-0 flex-1 border-0"
             : dockedToPopout
               ? "max-h-[calc(100dvh-10rem)]"
-              : "max-h-[72vh]",
+              : "max-h-[max(24rem,calc(100dvh-15rem))]",
           splitDragging && "cursor-col-resize select-none",
           styles.board
         )}
@@ -2659,23 +4089,27 @@ function GanttViewInner({
             }}
             onScroll={(e) => {
               if (hover) setHover(null);
+              if (linkHover) setLinkHover(null);
               syncPaneScroll(e.currentTarget, chartPane.current);
               noteVirt(e.currentTarget);
             }}
           >
-            <div style={{ minWidth: LEFT_MIN_W }}>
+            <div style={{ minWidth: tableLayout.minWidth }}>
               <div
                 className="bg-background text-muted-foreground sticky top-0 z-40 grid items-end border-b pb-2 text-[11px] font-semibold tracking-wide uppercase"
-                style={{ height: 52, gridTemplateColumns: LEFT_COLS }}
+                style={{ height: 52, gridTemplateColumns: tableLayout.template }}
+                data-testid="gantt-table-head"
+                data-gantt-columns={tableLayout.columns.join(" ")}
               >
                 <span className="pl-[3.25rem]">Task</span>
-                <span>Status</span>
-                <span>%</span>
-                <span>Pri</span>
-                <span>Who</span>
-                <span>Start</span>
-                <span>Finish</span>
-                <span className="pr-3 text-right">Dur</span>
+                {tableLayout.columns.map((c) => (
+                  <span
+                    key={c}
+                    className={c === "duration" ? "pr-3 text-right" : undefined}
+                  >
+                    {COLUMN_HEAD[c]}
+                  </span>
+                ))}
               </div>
               {lines.length === 0 ? (
                 <div
@@ -2779,17 +4213,22 @@ function GanttViewInner({
             data-testid="gantt-chart-pane"
             onScroll={(e) => {
               if (hover) setHover(null);
+              if (linkHover) setLinkHover(null);
               if (!chartOnly)
                 syncPaneScroll(e.currentTarget, tablePane.current);
+              if (loadScroll.current)
+                loadScroll.current.scrollLeft = e.currentTarget.scrollLeft;
               noteVirt(e.currentTarget);
             }}
           >
             <div
               className={cn(
                 "relative",
-                horizon === "lookahead" && "overflow-hidden"
+                horizon === "lookahead" && "overflow-hidden",
+                windowOn && "overflow-clip"
               )}
               style={{ width: timelineW }}
+              data-gantt-window={windowOn ? `${dateWindow.from ?? ""}..${dateWindow.to ?? ""}` : undefined}
               data-gantt-days={totalDays}
               data-testid="gantt-timeline"
             >
@@ -2881,85 +4320,16 @@ function GanttViewInner({
                   })}
                 </div>
 
-                {depPaths.length ? (
-                  <svg
-                    aria-hidden
-                    className="pointer-events-none absolute top-0 z-[6] overflow-visible"
-                    style={{ left: 0 }}
-                    width={timelineW}
-                    height={lines.length * ROW_H}
-                  >
-                    <defs>
-                      <marker
-                        id="gantt-arrow"
-                        viewBox="0 0 8 8"
-                        refX="7"
-                        refY="4"
-                        markerWidth="6"
-                        markerHeight="6"
-                        orient="auto"
-                      >
-                        <path
-                          d="M0,0 L8,4 L0,8 z"
-                          fill="var(--muted-foreground)"
-                        />
-                      </marker>
-                      <marker
-                        id="gantt-arrow-crit"
-                        viewBox="0 0 8 8"
-                        refX="7"
-                        refY="4"
-                        markerWidth="6"
-                        markerHeight="6"
-                        orient="auto"
-                      >
-                        <path
-                          d="M0,0 L8,4 L0,8 z"
-                          fill="var(--health-delayed)"
-                        />
-                      </marker>
-                    </defs>
-                    {depPaths.map((p) => (
-                      <Fragment key={p.key}>
-                        <path
-                          d={p.d}
-                          fill="none"
-                          stroke={
-                            p.critical
-                              ? "var(--health-delayed)"
-                              : "var(--muted-foreground)"
-                          }
-                          strokeOpacity={p.critical ? 0.85 : 0.55}
-                          strokeWidth={p.critical ? 1.75 : 1.25}
-                          strokeDasharray={
-                            p.iface
-                              ? "2 3"
-                              : p.kind === "SS" || p.kind === "SF"
-                                ? "6 4"
-                                : undefined
-                          }
-                          data-interface={p.iface ? "true" : undefined}
-                          markerEnd={`url(#${p.critical ? "gantt-arrow-crit" : "gantt-arrow"})`}
-                        />
-                        {p.label ? (
-                          <text
-                            x={p.lx + 3}
-                            y={p.ly - 2}
-                            fontSize={9}
-                            fontWeight={700}
-                            fill={
-                              p.critical
-                                ? "var(--health-delayed)"
-                                : "var(--muted-foreground)"
-                            }
-                          >
-                            {p.label}
-                          </text>
-                        ) : null}
-                      </Fragment>
-                    ))}
-                  </svg>
-                ) : null}
+                <GanttLinkLayer
+                  links={drawnLinks}
+                  chain={chainLinks}
+                  mode={linkMode}
+                  showCritical={showCritical}
+                  width={timelineW}
+                  height={lines.length * ROW_H}
+                  onHover={onLinkHover}
+                  onLeave={onLinkLeave}
+                />
 
                 <div
                   style={{ height: lines.length * ROW_H }}
@@ -3008,6 +4378,29 @@ function GanttViewInner({
         )}
       </div>
 
+      {chartOnly || dockedToPopout || usageView !== "gantt" ? null : (
+        <ResourceLoadStrip
+          result={overallocation}
+          org={isMaster}
+          open={loadStripOpen}
+          onOpenChange={setLoadStripOpen}
+          leftWidth={chartLeft}
+          timelineWidth={timelineW}
+          x={x}
+          px={px}
+          rangeStart={range.start}
+          rangeEnd={range.end}
+          scrollRef={loadScroll}
+          chartPane={chartPane}
+          activeResourceId={
+            quickFilter?.startsWith("res:") ? quickFilter.slice(4) : null
+          }
+          onResource={(id, name) =>
+            setQuickFilter(id ? `res:${id}` : null, name)
+          }
+        />
+      )}
+
       {dockedToPopout ? null : (
         <div className={chartOnly ? "shrink-0 px-3 py-1" : undefined}>
           <Legend master={isMaster} />
@@ -3025,28 +4418,73 @@ function GanttViewInner({
         </div>
       ) : null}
 
-      {selected && !chartOnly && !isMaster ? (
-        <TaskDrawer
-          key={selected}
-          taskId={selected}
-          role={role}
-          actorId={actorId}
-          today={todayIso}
-          projectTasks={tasks}
-          onClose={() => setSelected(null)}
-          onUpdated={(task) => {
-            setTasks((list) => list.map((t) => (t.id === task.id ? task : t)));
-            refresh();
+      {linkHover && tipLink ? (
+        <div
+          role="tooltip"
+          data-testid="gantt-link-tip"
+          data-link-key={tipLink.key}
+          className="bg-popover text-popover-foreground pointer-events-none fixed z-50 flex max-w-80 flex-col gap-1.5 border p-2.5 shadow-[var(--elevation-float-hover)]"
+          style={{
+            left: Math.min(
+              linkHover.x + 14,
+              (typeof window === "undefined" ? 1200 : window.innerWidth) - 340
+            ),
+            top: Math.min(
+              linkHover.y + 14,
+              (typeof window === "undefined" ? 800 : window.innerHeight) - 120
+            ),
           }}
-          onCreated={(task) => {
-            setTasks((list) => [...list, task]);
-            refresh();
-          }}
-          onDeleted={(task) => {
-            setTasks((list) => list.filter((t) => t.id !== task.id));
-            setSelected(null);
-            setNotice(`Deleted ${task.title}`);
-            refresh();
+        >
+          <div className="flex items-center gap-2">
+            <span
+              data-testid="gantt-link-tip-type"
+              className={cn(
+                "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] leading-none font-bold whitespace-nowrap tabular-nums",
+                tipLink.critical
+                  ? "border-health-delayed bg-health-delayed/10 text-health-delayed"
+                  : "border-primary/40 bg-primary/10 text-primary"
+              )}
+            >
+              {linkLabel(tipLink.type, tipLink.lag)}
+            </span>
+            <span className="text-muted-foreground text-[11px] whitespace-nowrap">
+              {DEPENDENCY_LABEL[tipLink.type]}
+              {tipLink.lag > 0
+                ? ` · ${tipLink.lag}d lag`
+                : tipLink.lag < 0
+                  ? ` · ${-tipLink.lag}d lead`
+                  : ""}
+            </span>
+          </div>
+          <p className="text-xs leading-snug" data-testid="gantt-link-tip-names">
+            <span className="font-semibold">{tipLink.predName}</span>
+            <span className="text-muted-foreground"> → </span>
+            <span className="font-semibold">{tipLink.succName}</span>
+          </p>
+          {tipLink.iface || tipLink.critical ? (
+            <p className="text-muted-foreground text-[10px]">
+              {[
+                tipLink.iface ? "Interface link (another project)" : null,
+                tipLink.critical ? "On the critical path" : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {drawer}
+      {newRecurringOpen ? (
+        <NewRecurringTaskDialog
+          projectId={projectId}
+          open={newRecurringOpen}
+          onOpenChange={setNewRecurringOpen}
+          onCreated={(res) => {
+            mergeSeries(res.tasks, []);
+            setSelected(res.tasks[0]?.id ?? null);
+            const n = res.tasks.length - 1;
+            setNotice(`Made ${res.tasks[0]?.title ?? "the recurring task"}: ${n} occurrence${n === 1 ? "" : "s"}`);
           }}
         />
       ) : null}
@@ -3063,6 +4501,34 @@ function Caret({ open }: { open: boolean }) {
     >
       <path d="M3 1 L7 5 L3 9 z" fill="currentColor" />
     </svg>
+  );
+}
+
+/** Deadline column: the date, red when the task finishes after it. */
+function DeadlineCell({
+  taskId,
+  deadline,
+  missed,
+}: {
+  taskId: string;
+  deadline: ResolvedDeadline | null;
+  missed: boolean;
+}) {
+  if (!deadline) return <span className="text-muted-foreground">—</span>;
+  return (
+    <span
+      data-testid={`gantt-deadline-cell-${taskId}`}
+      data-missed={missed ? "true" : "false"}
+      className={cn("flex items-center gap-0.5", missed && "text-status-delayed font-semibold")}
+      title={`${deadline.source === "contract" ? "Contract deadline" : "Deadline"}${missed ? " · finishes after it" : ""}`}
+    >
+      <DateCell day={isoToDay(deadline.date)} />
+      {deadline.source === "contract" ? (
+        <span aria-label="from contract" className="text-muted-foreground text-[9px]">
+          C
+        </span>
+      ) : null}
+    </span>
   );
 }
 
@@ -3085,24 +4551,37 @@ function Stat({
   tone,
   small,
   children,
+  hint,
+  filter,
+  current,
+  onFilter,
+  active,
+  onClick,
 }: {
   label: string;
   value?: number | string;
   tone?: string;
   small?: boolean;
   children?: ReactNode;
+  hint?: string;
+  /** Clicking the tile shows only these tasks; clicking again clears it. */
+  filter?: QuickFilter;
+  current?: QuickFilter | null;
+  onFilter?: (f: QuickFilter | null) => void;
+  active?: boolean;
+  onClick?: () => void;
 }) {
-  return (
-    <div className="bg-background flex min-w-0 flex-col justify-center gap-1 overflow-hidden px-3 py-2">
+  const on = active ?? (filter !== undefined && current === filter);
+  const click = filter && onFilter ? () => onFilter(on ? null : filter) : onClick;
+  const body = (
+    <>
       <span
-        title={label}
         className="text-muted-foreground line-clamp-2 text-[10px] font-semibold tracking-wide break-words uppercase"
       >
         {label}
       </span>
       {children ?? (
         <span
-          title={value == null ? undefined : String(value)}
           className={cn(
             "min-w-0 truncate font-extrabold tabular-nums",
             small ? "text-xs" : "text-lg leading-6",
@@ -3112,7 +4591,47 @@ function Stat({
           {value}
         </span>
       )}
-    </div>
+    </>
+  );
+  const cls = cn(
+    "bg-background flex min-w-0 flex-col justify-center gap-1 overflow-hidden px-3 py-2 text-left",
+    on && filter && "ring-primary bg-primary/5 ring-2 ring-inset"
+  );
+  if (!click) {
+    return (
+      <div className={cls} title={hint} data-gantt-stat={filter ?? label.toLowerCase()}>
+        {body}
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={cn(cls, "hover:bg-muted/60 cursor-pointer transition-colors")}
+      title={hint ?? (on ? "Show all tasks" : `Show only: ${label.toLowerCase()}`)}
+      aria-pressed={filter ? on : undefined}
+      data-gantt-stat={filter ?? label.toLowerCase()}
+      onClick={click}
+    >
+      {body}
+    </button>
+  );
+}
+
+/** Legend sample of a rounded connector (critical = coral halo). */
+function LinkSwatch({ critical = false }: { critical?: boolean }) {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 22 12"
+      className={cn("h-3 w-[22px] overflow-visible", styles.links)}
+    >
+      <g className={cn(styles.link, styles.linkLit, critical && styles.linkCrit)}>
+        {critical ? <path className={styles.linkGlow} d="M1,2 H5 Q8,2 8,5 V7 Q8,10 11,10 H17" /> : null}
+        <path className={styles.linkLine} d="M1,2 H5 Q8,2 8,5 V7 Q8,10 11,10 H17" />
+        <path className={styles.linkHead} d="M21,10 L15,6.8 Q17.4,10 15,13.2 Z" />
+      </g>
+    </svg>
   );
 }
 
@@ -3159,6 +4678,14 @@ function Legend({ master = false }: { master?: boolean }) {
       node: (
         <span className="text-destructive text-[10px] font-extrabold">+3d</span>
       ),
+    },
+    {
+      label: "Link (dashed: from a start)",
+      node: <LinkSwatch />,
+    },
+    {
+      label: "Critical link",
+      node: <LinkSwatch critical />,
     },
     { label: "Non-working day", node: <span className="bg-muted h-2.5 w-5" /> },
     { label: "Today", node: <span className="bg-primary h-3 w-0.5" /> },

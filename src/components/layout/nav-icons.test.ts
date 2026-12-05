@@ -34,6 +34,11 @@ describe("navIconForPath", () => {
     expect(navIconForPath("/projects/p1/budget")).toBe(projects);
   });
 
+  it("uses Roadmap for org roadmap", () => {
+    const roadmap = LEFT_NAV_ICONS.find((i) => i.href === "/roadmap")!.icon;
+    expect(navIconForPath("/roadmap")).toBe(roadmap);
+  });
+
   it("uses Masters for master schedule pages", () => {
     const masters = LEFT_NAV_ICONS.find((i) => i.href === "/masters")!.icon;
     expect(navIconForPath("/masters")).toBe(masters);

@@ -1,0 +1,17 @@
+{
+  "format": "p6_xer",
+  "taskCount": 1,
+  "linkCount": 0,
+  "calendars": 1,
+  "resources": [],
+  "tasks": [
+    {
+      "name": "Test",
+      "wbs": "A1000",
+      "outline": 1,
+      "start": "2019-06-10",
+      "finish": "2019-06-12",
+      "percent": 100
+    }
+  ]
+}

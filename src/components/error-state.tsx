@@ -7,6 +7,7 @@ type ErrorStateProps = {
   title?: string;
   description?: string;
   onRetry?: () => void;
+  retryLabel?: string;
   className?: string;
 };
 
@@ -14,17 +15,18 @@ export function ErrorState({
   title = "Something went wrong",
   description = "Couldn't load this — check your connection and try again.",
   onRetry,
+  retryLabel = "Try again",
   className,
 }: ErrorStateProps) {
   return (
     <div
       className={cn(
-        "border-destructive/20 bg-card flex flex-col items-center justify-center rounded-none border px-6 py-16 text-center",
+        "border-destructive/20 bg-card flex flex-col items-center justify-center rounded-lg border px-6 py-16 text-center",
         className
       )}
       role="alert"
     >
-      <div className="bg-destructive/10 text-destructive mb-4 flex size-12 items-center justify-center rounded-none">
+      <div className="bg-destructive/10 text-destructive mb-4 flex size-12 items-center justify-center rounded-lg">
         <AlertCircle className="size-6" aria-hidden />
       </div>
       <h2 className="font-heading text-foreground text-lg font-semibold">
@@ -35,7 +37,7 @@ export function ErrorState({
       </p>
       {onRetry ? (
         <Button type="button" className="mt-6" onClick={onRetry}>
-          Try again
+          {retryLabel}
         </Button>
       ) : null}
     </div>

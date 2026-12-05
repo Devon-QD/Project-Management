@@ -38,7 +38,7 @@ export function DueBadge({
       data-due-state={info.state}
       title={DUE_STATE_LABEL[info.state]}
       className={cn(
-        "inline-flex items-center gap-1 rounded-none border px-1.5 py-0.5 text-[11px] leading-none font-bold whitespace-nowrap",
+        "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] leading-none font-bold whitespace-nowrap tabular-nums",
         BADGE_CLASS[info.state],
         className
       )}
