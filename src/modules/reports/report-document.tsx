@@ -106,7 +106,7 @@ function PageChrome({
   d: ProjectReportData;
   paper: "A4" | "Letter" | null;
 }) {
-  const left = cssString(`PM-TU · ${d.project.code} · ${d.project.name}`);
+  const left = cssString(`EdgeProjects · ${d.project.code} · ${d.project.name}`);
   const right = cssString(
     `Generated ${formatDate(d.generatedAt, { withTime: true })} (America/Port_of_Spain)`
   );
@@ -618,7 +618,7 @@ export function ReportDocument({
       <header className="rpt-cover">
         <div className="rpt-cover-top">
           <div>
-            <p className="rpt-eyebrow">PM-TU · Project report</p>
+            <p className="rpt-eyebrow">EdgeProjects · Project report</p>
             <h1 className="rpt-h1">{d.project.name}</h1>
             <p className="rpt-sub">
               {d.project.code}
@@ -1779,7 +1779,7 @@ export function ReportDocument({
           ))}
         </div>
         <p className="rpt-fine">
-          Report ID {meta.runId}. Figures are a snapshot of PM-TU data at
+          Report ID {meta.runId}. Figures are a snapshot of EdgeProjects data at
           generation time.
         </p>
       </Section>

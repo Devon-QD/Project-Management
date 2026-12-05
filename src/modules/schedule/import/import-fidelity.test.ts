@@ -169,7 +169,7 @@ describe("what will look different", () => {
       ["visible", "Deadlines"],
       ["kept", "Custom fields"],
       ["kept", "Optional columns missing"],
-      ["ignored", "Data PM-TU does not use"],
+      ["ignored", "Data EdgeProjects does not use"],
     ]);
   });
 });

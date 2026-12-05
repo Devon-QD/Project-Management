@@ -6,7 +6,7 @@
  *
  * - visible: dates, links, rows or progress on the Gantt differ from the source
  * - kept:    stored for reference but not shown on the Gantt
- * - ignored: source data PM-TU does not use (cost/work/flags…); no effect on
+ * - ignored: source data EdgeProjects does not use (cost/work/flags…); no effect on
  *            dates or links, so it never needs an acknowledgement
  */
 import type { CanonicalSchedule, UnsupportedField } from "@/modules/schedule/import/types";
@@ -37,15 +37,15 @@ const RULES: Rule[] = [
   { test: /(column not in file)/i, impact: "kept", title: "Optional columns missing", detail: "Those fields stay empty. Map a column in the Mapping step if the file has it under another name." },
   { test: /^truncated$/i, impact: "visible", title: "Some tasks were not imported", detail: "The file has more tasks than one import allows. Split the programme or import it in parts." },
   { test: /^Invalid date/i, impact: "visible", title: "Some dates are not real dates", detail: "Those cells were left blank. Fix them in the file, or check the Date order setting." },
-  { test: /^Lag converted/i, impact: "visible", title: "Some link lags were converted", detail: "PM-TU stores lag in whole working days. Hours, weeks, elapsed (24h) and % lags were converted and rounded." },
+  { test: /^Lag converted/i, impact: "visible", title: "Some link lags were converted", detail: "EdgeProjects stores lag in whole working days. Hours, weeks, elapsed (24h) and % lags were converted and rounded." },
   { test: /^Lag unit/i, impact: "visible", title: "Unknown lag units", detail: "The number was used as working days. Check those links." },
   { test: /^external_predecessor$/i, impact: "visible", title: "Links to tasks outside this file", detail: "Links to other projects or missing tasks were skipped." },
   { test: /^(Constraint \(unmapped\)|ConstraintType|cstr_type)/i, impact: "visible", title: "Unknown constraint types", detail: "Those tasks import without a constraint, so our schedule may place them differently." },
-  { test: /^Inactive tasks/i, impact: "visible", title: "Inactive tasks", detail: "PM-TU has no inactive state; these import as normal tasks and count toward progress." },
+  { test: /^Inactive tasks/i, impact: "visible", title: "Inactive tasks", detail: "EdgeProjects has no inactive state; these import as normal tasks and count toward progress." },
   { test: /^Manually scheduled/i, impact: "visible", title: "Manually scheduled tasks", detail: "File dates are kept, but our critical-path schedule may suggest different dates." },
   { test: /^Deadlines/i, impact: "visible", title: "Deadlines", detail: "Deadline markers are not shown. Add a Finish-no-later-than constraint if the date matters." },
   { test: /^Recurring tasks/i, impact: "visible", title: "Recurring tasks", detail: "Each recurring series imports as a single task." },
-  { test: /^Elapsed/i, impact: "visible", title: "Elapsed (24-hour) durations", detail: "PM-TU schedules on working days, so these bars may look shorter." },
+  { test: /^Elapsed/i, impact: "visible", title: "Elapsed (24-hour) durations", detail: "EdgeProjects schedules on working days, so these bars may look shorter." },
   { test: /^Baselines 1/i, impact: "visible", title: "Extra baselines", detail: "Only Baseline 0 is kept for variance. Baselines 1–10 are not imported." },
   { test: /^(duplicate_task_id|task_type)$/i, impact: "visible", title: "Activities skipped or simplified", detail: "Duplicate activity IDs were skipped, and unusual activity types imported as normal tasks." },
   { test: /^(Calendars|clndr_data|CalendarUID)$/i, impact: "visible", title: "Working calendars simplified", detail: "Non-standard working time may differ; check holidays on the project calendar." },
@@ -56,7 +56,7 @@ const RULES: Rule[] = [
 
 const IGNORED: Omit<Rule, "test"> = {
   impact: "ignored",
-  title: "Data PM-TU does not use",
+  title: "Data EdgeProjects does not use",
   detail: "Cost, work, overtime, earned-value and display flags from the source. They do not change dates, links or progress.",
 };
 

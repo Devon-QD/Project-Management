@@ -11,7 +11,7 @@ export const CONSTRAINT_TYPES = [
 
 export type ConstraintType = (typeof CONSTRAINT_TYPES)[number];
 
-/** MSPDI ConstraintType integer → PM-TU code. */
+/** MSPDI ConstraintType integer → EdgeProjects code. */
 export const CONSTRAINT_FROM_MSP: Record<number, ConstraintType> = {
   0: "ASAP",
   1: "ALAP",

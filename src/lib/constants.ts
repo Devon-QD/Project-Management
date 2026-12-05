@@ -1,6 +1,9 @@
 /** App-wide locale and identity defaults (SPEC §18). */
 
-export const APP_NAME = "PM-TU";
+export const APP_NAME = "EdgeProjects";
+export const APP_TAGLINE = "Intelligent Project Management";
+export const COMPANY_NAME = "Inverted Edge Solutions Limited";
+export const COMPANY_URL = "https://inverted-edge.com/";
 
 /** package.json `version`, inlined at build time by next.config.ts. */
 export const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0";

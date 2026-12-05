@@ -27,7 +27,7 @@ test.describe("Phase 0/1 smoke", () => {
     expect(res.ok()).toBeTruthy();
     const body = await res.json();
     expect(body.ok).toBe(true);
-    expect(body.app).toBe("PM-TU");
+    expect(body.app).toBe("EdgeProjects");
   });
 
   test("404 is branded", async ({ page }) => {

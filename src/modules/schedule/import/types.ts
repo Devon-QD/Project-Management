@@ -53,7 +53,7 @@ export type ImportMode = (typeof IMPORT_MODES)[number];
 /** Typed confirm for replace-schedule. Case-sensitive. */
 export const REPLACE_CONFIRM_TEXT = "REPLACE";
 
-/** CSV/Excel header → PM-TU field. Keys match `csv-schedule` column slots. */
+/** CSV/Excel header → EdgeProjects field. Keys match `csv-schedule` column slots. */
 export const CSV_REMAP_KEYS = [
   "title",
   "start",
@@ -466,7 +466,7 @@ export const MSP_FIELD_MAP: FieldMapRow[] = [
 export const MAX_IMPORT_TASKS = 5000;
 export const MAX_IMPORT_BYTES = 8 * 1024 * 1024;
 
-/** Fields that stay in PM-TU on XML export (shown on the confirmation dialog). */
+/** Fields that stay in EdgeProjects on XML export (shown on the confirmation dialog). */
 export const EXPORT_STAYS_IN_PMTU = [
   "Ball in court",
   "Contract clause / FIDIC time-bar",

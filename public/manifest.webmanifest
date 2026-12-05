@@ -1,7 +1,7 @@
 {
-  "name": "PM-TU",
-  "short_name": "PM-TU",
-  "description": "Project management for Trinidad & Tobago construction",
+  "name": "EdgeProjects",
+  "short_name": "EdgeProjects",
+  "description": "Intelligent Project Management",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0f1f17",

@@ -53,7 +53,7 @@ async function queueInviteEmail(session: SessionPayload, user: LocalUser) {
   const { html, subject } = await renderInviteEmail({
     inviteeName: user.full_name,
     inviterName: session.full_name,
-    orgName: "PM-TU Demo",
+    orgName: "EdgeProjects Demo",
     inviteUrl: `${process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000"}/login`,
     roleName: user.role_name,
   });

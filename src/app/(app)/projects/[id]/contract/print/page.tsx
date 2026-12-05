@@ -44,7 +44,7 @@ export default async function ContractPrintPage({ params }: Props) {
   return (
     <main className="mx-auto max-w-4xl bg-white p-8 text-black print:p-0">
       <header className="mb-6 border-b pb-4">
-        <p className="text-xs tracking-wide uppercase">PM-TU · Contract registers</p>
+        <p className="text-xs tracking-wide uppercase">EdgeProjects · Contract registers</p>
         <h1 className="text-2xl font-bold">{project.name}</h1>
         <p className="text-sm">
           {contract.reference} · our side {contract.our_side} · clause refs only, no FIDIC wording

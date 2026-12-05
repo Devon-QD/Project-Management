@@ -100,7 +100,7 @@ test("summary filters, menus, resources drawer and load strip", async ({ page })
   // Menus.
   await page.getByTestId("schedule-export-menu").click();
   await expect(page.getByRole("menuitem", { name: /MS Project \/ P6 file/ })).toBeVisible();
-  await expect(page.getByRole("menuitem", { name: /PM-TU backup/ })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: /EdgeProjects backup/ })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByTestId("schedule-import-menu").click();
   await expect(page.getByRole("menuitem", { name: /Import schedule/ })).toBeVisible();

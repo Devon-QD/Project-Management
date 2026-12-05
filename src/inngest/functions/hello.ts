@@ -19,7 +19,7 @@ export const helloWorld = inngest.createFunction(
         event.data.who != null
           ? String(event.data.who)
           : "world";
-      return `PM-TU Inngest OK · ${who}`;
+      return `EdgeProjects Inngest OK · ${who}`;
     });
     return { message };
   }

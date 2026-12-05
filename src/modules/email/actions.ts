@@ -117,7 +117,7 @@ export async function sendTestEmailAction(toEmail: string) {
   await requirePermission(session, "email_settings.manage");
 
   const email = z.string().email().parse(toEmail);
-  const { html, subject } = await renderTestEmail({ orgName: "PM-TU Demo" });
+  const { html, subject } = await renderTestEmail({ orgName: "EdgeProjects Demo" });
   const queued = await queueEmail({
     org_id: session.org_id,
     to_email: email,

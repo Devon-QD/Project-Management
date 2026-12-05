@@ -213,7 +213,7 @@ export function parseP6Xml(text: string): CanonicalSchedule {
     recomputed: [
       {
         field: "Float / critical",
-        reason: "CPM is recalculated in PM-TU.",
+        reason: "CPM is recalculated in EdgeProjects.",
       },
     ],
     warnings,

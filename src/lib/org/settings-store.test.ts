@@ -58,8 +58,8 @@ describe("org settings store", () => {
   });
 
   it("login chrome uses the stored org name, not the product default", () => {
-    expect(loginBrandName("PM-TU")).toBe("PM-TU");
+    expect(loginBrandName("EdgeProjects")).toBe("EdgeProjects");
     updateOrgSettings(DEMO_ORG_ID, { display_name: "TURHC" });
-    expect(loginBrandName("PM-TU")).toBe("TURHC");
+    expect(loginBrandName("EdgeProjects")).toBe("TURHC");
   });
 });

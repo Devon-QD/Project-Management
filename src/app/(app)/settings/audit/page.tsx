@@ -70,7 +70,7 @@ export default async function SettingsAuditPage({ searchParams }: Props) {
     <PageShell rhythm="loose" width="wide">
       <PageHeader
         title="Audit"
-        description="Every change, login and event across PM-TU — append-only, hash-chained, stored in the database."
+        description="Every change, login and event across EdgeProjects — append-only, hash-chained, stored in the database."
         backHref="/settings"
         crumbs={[{ label: "Settings", href: "/settings" }, { label: "Audit" }]}
       />

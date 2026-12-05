@@ -4,7 +4,7 @@ import type {
 } from "@/modules/schedule/import/types";
 
 /**
- * Lag conversion shared by every import path. PM-TU stores lag as whole
+ * Lag conversion shared by every import path. EdgeProjects stores lag as whole
  * working days (`task_dependencies.lag_days int`), so anything finer or in
  * calendar ("elapsed") time is converted and flagged as approximate.
  */

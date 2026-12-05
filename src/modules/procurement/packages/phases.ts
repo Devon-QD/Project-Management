@@ -1,4 +1,4 @@
-/** TURHCL Master Schedule phases A–H → PM-TU package steps. */
+/** TURHCL Master Schedule phases A–H → EdgeProjects package steps. */
 
 export type PhaseId = "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H";
 

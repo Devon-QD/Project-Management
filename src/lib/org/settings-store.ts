@@ -48,7 +48,7 @@ export function isOrgMfaEnabled(orgId: string): boolean {
   return getOrgSettings(orgId).mfa_enabled === true;
 }
 
-export function orgDisplayName(orgId: string, fallback = "PM-TU") {
+export function orgDisplayName(orgId: string, fallback = "EdgeProjects") {
   const name = getOrgSettings(orgId).display_name.trim();
   return name || fallback;
 }
@@ -57,7 +57,7 @@ export function orgDisplayName(orgId: string, fallback = "PM-TU") {
  * Unauthenticated chrome (login / MFA) uses the stored organisation name,
  * not the product default. DEMO_ORG_ID first, then any other named org.
  */
-export function loginBrandName(fallback = "PM-TU") {
+export function loginBrandName(fallback = "EdgeProjects") {
   const primary = getOrgSettings(DEMO_ORG_ID).display_name.trim();
   if (primary) return primary;
   for (const row of settings.values()) {

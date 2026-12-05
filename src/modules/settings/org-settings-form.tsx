@@ -54,13 +54,13 @@ export function OrgSettingsForm({ initialName, initialColor }: Props) {
           <span className="font-medium">Organization name</span>
           <span className="text-muted-foreground text-xs">
             Shown in the sidebar header and on the sign-in card. Leave empty to
-            keep the default PM-TU label.
+            keep the default EdgeProjects label.
           </span>
           <Input
             name="display_name"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="PM-TU"
+            placeholder="EdgeProjects"
             maxLength={80}
             data-testid="org-display-name"
           />

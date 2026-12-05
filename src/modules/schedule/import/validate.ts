@@ -76,7 +76,7 @@ export function severityForUnsupported(
     return "info";
   }
   // Only data that changes what the Gantt shows needs an acknowledgement;
-  // cost/work/flag fields PM-TU never uses are info (see differences.ts).
+  // cost/work/flag fields EdgeProjects never uses are info (see differences.ts).
   return differenceImpactOf(field) === "visible" ? "warning" : "info";
 }
 
@@ -350,7 +350,7 @@ export function collapseUnsupportedIssues(
     const bits = formatUnsupportedFieldBits(fieldRows, topN);
     const verb =
       severity === "info"
-        ? "not used by PM-TU (no effect on dates or links)"
+        ? "not used by EdgeProjects (no effect on dates or links)"
         : "not imported";
     collapsed.push({
       severity,

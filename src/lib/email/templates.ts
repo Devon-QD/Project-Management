@@ -20,10 +20,10 @@ export async function renderPasswordResetEmail(props: {
   resetUrl: string;
 }) {
   const html = await render(PasswordResetEmail(props));
-  return { html, subject: "Reset your PM-TU password" };
+  return { html, subject: "Reset your EdgeProjects password" };
 }
 
 export async function renderTestEmail(props: { orgName: string }) {
   const html = await render(TestEmail(props));
-  return { html, subject: "PM-TU test email" };
+  return { html, subject: "EdgeProjects test email" };
 }

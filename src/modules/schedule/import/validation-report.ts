@@ -53,7 +53,7 @@ export function formatValidationReportText(
   const s = payload.stats;
   const appendix = collectUnsupportedAppendix(payload.issues);
   const lines: string[] = [
-    "PM-TU schedule import — validation report",
+    "EdgeProjects schedule import — validation report",
     `Generated: ${at}`,
     `File: ${payload.filename}`,
     `Format: ${payload.format}`,

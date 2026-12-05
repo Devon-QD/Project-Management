@@ -158,7 +158,7 @@ export function ChangePasswordDialog({
         <DialogHeader>
           <DialogTitle>Change password</DialogTitle>
           <DialogDescription>
-            Update the password used to sign in to PM-TU.
+            Update the password used to sign in to EdgeProjects.
           </DialogDescription>
         </DialogHeader>
         {open ? (

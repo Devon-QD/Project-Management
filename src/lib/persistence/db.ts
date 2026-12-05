@@ -81,7 +81,7 @@ function acquireDirLock(dir: string) {
     const pid = Number(fs.readFileSync(lockPath, "utf8").trim());
     if (pid && pid !== process.pid && pidAlive(pid)) {
       throw new Error(
-        `PM-TU data dir ${dir} is in use by PID ${pid}. Stop it before starting another server.`
+        `EdgeProjects data dir ${dir} is in use by PID ${pid}. Stop it before starting another server.`
       );
     }
   }

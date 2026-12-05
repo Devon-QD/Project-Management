@@ -231,7 +231,7 @@ describe("formatUnsupportedFieldBits / collapseUnsupportedIssues", () => {
       i.code.startsWith("unsupported_fields:")
     );
     expect(summaries).toHaveLength(1);
-    expect(summaries[0]!.message).toMatch(/^41 task fields not used by PM-TU/);
+    expect(summaries[0]!.message).toMatch(/^41 task fields not used by EdgeProjects/);
     expect(summaries[0]!.message).toContain("ActualCost×374");
     expect(summaries[0]!.children).toHaveLength(41);
     expect(issues.some((i) => i.code === "unsupported:truncated")).toBe(true);
@@ -372,7 +372,7 @@ describe("validation-report", () => {
       stats: report.stats,
     };
     const text = formatValidationReportText(payload);
-    expect(text).toContain("PM-TU schedule import — validation report");
+    expect(text).toContain("EdgeProjects schedule import — validation report");
     expect(text).toContain("WARNINGS");
     expect(text).toContain("can apply: yes");
     const json = JSON.parse(formatValidationReportJson(payload));
@@ -401,7 +401,7 @@ describe("validation-report", () => {
     };
     const text = formatValidationReportText(payload);
     expect(text).toContain("unsupported_fields:task");
-    expect(text).toContain("3 task fields not used by PM-TU");
+    expect(text).toContain("3 task fields not used by EdgeProjects");
     expect(text).toContain("UNSUPPORTED FIELDS APPENDIX (3)");
     expect(text).toContain("[unsupported:ActualCost]");
     expect(text).toContain("[unsupported:Work]");

@@ -1,7 +1,7 @@
 import { CONTRACT_ENTITY_SPECS } from "@/lib/persistence/contract-entity-specs";
 
 /**
- * Declarative table registry for every PM-TU entity.
+ * Declarative table registry for every EdgeProjects entity.
  *
  * Each in-memory collection (array / map / singleton record) maps to one
  * table. Array-valued fields map to child tables so rows stay in 3NF.

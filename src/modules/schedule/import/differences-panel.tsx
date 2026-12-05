@@ -6,7 +6,7 @@ import type { DifferenceItem } from "@/modules/schedule/import/differences";
 
 /**
  * Import preview: what will look different from the source file, in plain
- * language. "Visible" rows are open by default; data PM-TU does not use is
+ * language. "Visible" rows are open by default; data EdgeProjects does not use is
  * collapsed so it never buries the rows that matter.
  */
 export function DifferencesPanel({ items }: { items: DifferenceItem[] }) {
@@ -55,7 +55,7 @@ export function DifferencesPanel({ items }: { items: DifferenceItem[] }) {
             onClick={() => setShowIgnored((v) => !v)}
             aria-expanded={showIgnored}
           >
-            {showIgnored ? "Hide" : "Show"} {ignoredCount} source field(s) PM-TU does not use
+            {showIgnored ? "Hide" : "Show"} {ignoredCount} source field(s) EdgeProjects does not use
           </button>
           {showIgnored ? (
             <p className="mt-1 font-mono break-words" data-import-differences-ignored>

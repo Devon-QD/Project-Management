@@ -186,8 +186,8 @@ export async function processMentions(input: {
         org_id: input.session.org_id,
         to_email: user.email,
         to_name: user.full_name,
-        subject: `[PM-TU] ${input.session.full_name} mentioned you in ${where}`,
-        html: `<p><strong>${escapeHtml(input.session.full_name)}</strong> mentioned you in ${escapeHtml(where)}:</p><blockquote>${escapeHtml(plain)}</blockquote><p><a href="${escapeHtml(base + href)}">Open in PM-TU</a></p>`,
+        subject: `[EdgeProjects] ${input.session.full_name} mentioned you in ${where}`,
+        html: `<p><strong>${escapeHtml(input.session.full_name)}</strong> mentioned you in ${escapeHtml(where)}:</p><blockquote>${escapeHtml(plain)}</blockquote><p><a href="${escapeHtml(base + href)}">Open in EdgeProjects</a></p>`,
         template_key: "mention",
         meta: { mention_id: mention.id, href },
       });

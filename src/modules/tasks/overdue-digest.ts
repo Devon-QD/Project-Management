@@ -200,7 +200,7 @@ export async function runOverdueDigest(opts: { now?: Date; baseUrl?: string } = 
         org_id: user.org_id,
         to_email: user.email,
         to_name: user.full_name,
-        subject: `[PM-TU] Daily task digest — ${parts.join(", ")}`,
+        subject: `[EdgeProjects] Daily task digest — ${parts.join(", ")}`,
         html: [
           `<p>Good morning ${escapeHtml(user.full_name)}, here are the tasks that need you today (${escapeHtml(date)}).</p>`,
           mine.length ? `<h3>Ball in your court</h3><ul>${list(mine)}</ul>` : "",

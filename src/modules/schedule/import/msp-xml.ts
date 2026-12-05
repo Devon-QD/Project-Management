@@ -411,7 +411,7 @@ function bump(
 const ELAPSED_FORMATS = new Set([4, 6, 8, 10, 12, 20, 36, 38, 40, 42, 44, 52]);
 
 /**
- * MS Project features PM-TU cannot show the same way. Each becomes one
+ * MS Project features EdgeProjects cannot show the same way. Each becomes one
  * plain-language "will look different" row instead of being dropped silently.
  */
 function noteMspTaskQuirks(

@@ -6,7 +6,6 @@ import {
   Briefcase,
   ClipboardList,
   GanttChart,
-  HardHat,
   Map,
   Package,
   PanelLeft,
@@ -20,7 +19,15 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { APP_NAME, APP_VERSION, COPYRIGHT_YEAR } from "@/lib/constants";
+import { EdgeLogo } from "@/components/brand/edge-logo";
+import {
+  APP_NAME,
+  APP_TAGLINE,
+  APP_VERSION,
+  COMPANY_NAME,
+  COMPANY_URL,
+  COPYRIGHT_YEAR,
+} from "@/lib/constants";
 import { cn } from "@/lib/utils";
 
 import "./sidebar.css";
@@ -37,7 +44,7 @@ const WORKSPACE_NAV = [
 type SidebarProps = {
   collapsed?: boolean;
   className?: string;
-  /** Organisation display name — falls back to PM-TU when empty. */
+  /** Organisation display name — falls back to EdgeProjects when empty. */
   brandName?: string;
   /** Desktop dock only — mobile sheet stays expanded. */
   onToggleCollapsed?: () => void;
@@ -132,21 +139,15 @@ export function Sidebar({
             : "h-16 border-b"
         )}
       >
-        <div className="pm-sidebar-logo bg-sidebar-primary text-sidebar-primary-foreground flex size-9 shrink-0 items-center justify-center rounded-none">
-          <HardHat className="size-5" aria-hidden />
-        </div>
+        <EdgeLogo className="pm-sidebar-mark size-6" title={APP_NAME} />
         {!collapsed && (
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="min-w-0 truncate font-heading text-lg font-bold tracking-tight">
-              {title}
-            </span>
-            <span
-              className="pm-sidebar-version ml-auto shrink-0 rounded-none text-[10px] font-medium tabular-nums tracking-tight"
-              title={`v${APP_VERSION}`}
-            >
-              v{APP_VERSION}
-            </span>
-          </div>
+          <span
+            className="min-w-0 flex-1 truncate font-heading text-lg font-bold tracking-tight"
+            data-testid="sidebar-brand"
+            title={APP_TAGLINE}
+          >
+            {title}
+          </span>
         )}
         {onToggleCollapsed ? (
           <Tooltip>
@@ -214,17 +215,33 @@ export function Sidebar({
         </div>
       </nav>
 
-      <p
+      <div
         className={cn(
-          "pm-sidebar-footer border-sidebar-border text-sidebar-foreground/65 shrink-0 border-t px-5 py-3.5 text-center text-[11px] tabular-nums",
+          "pm-sidebar-footer border-sidebar-border text-sidebar-foreground/65 shrink-0 border-t px-2 py-3 text-center text-[10px] leading-snug",
           collapsed && "px-1"
         )}
-        title={`© ${COPYRIGHT_YEAR} Devon Dumas`}
+        data-testid="sidebar-footer"
       >
-        {collapsed
-          ? `© ${COPYRIGHT_YEAR}`
-          : `© ${COPYRIGHT_YEAR} Devon Dumas`}
-      </p>
+        {collapsed ? (
+          <span className="whitespace-nowrap tabular-nums" title={`${APP_NAME} v${APP_VERSION} · ${COMPANY_NAME}`}>
+            v{APP_VERSION}
+          </span>
+        ) : (
+          <>
+            <a
+              href={COMPANY_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-sidebar-foreground block underline-offset-2 hover:underline"
+            >
+              A product of {COMPANY_NAME}
+            </a>
+            <span className="block tabular-nums" data-testid="sidebar-version">
+              {APP_NAME} v{APP_VERSION} · © {COPYRIGHT_YEAR}
+            </span>
+          </>
+        )}
+      </div>
     </aside>
   );
 }

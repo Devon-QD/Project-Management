@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-/** Native PM-TU package format version (v1 = schedule-focused). */
+/** Native EdgeProjects package format version (v1 = schedule-focused). */
 export const PMTU_FORMAT_VERSION = 1 as const;
 
 export const PMTU_FORMAT_ID = "pmtu" as const;

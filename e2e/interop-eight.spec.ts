@@ -93,7 +93,7 @@ test.describe("Interop eight consider items", () => {
     await page.getByRole("menuitem", { name: /MS Project \/ P6 file/ }).click();
     await expect(page.locator("[data-export-confirm]")).toBeVisible();
     await expect(page.locator("[data-export-confirm]")).toContainText(
-      /Stays in PM-TU/i
+      /Stays in EdgeProjects/i
     );
     await page.screenshot({
       path: path.join(MEDIA, "interop-eight.png"),

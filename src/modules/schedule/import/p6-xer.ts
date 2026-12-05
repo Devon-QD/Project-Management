@@ -378,7 +378,7 @@ export function parseP6Xer(text: string): CanonicalSchedule {
     recomputed: [
       {
         field: "Float / critical / remaining duration",
-        reason: "CPM is recalculated in PM-TU; P6 remaining/actuals are not applied.",
+        reason: "CPM is recalculated in EdgeProjects; P6 remaining/actuals are not applied.",
       },
     ],
     warnings,

@@ -12,7 +12,7 @@ const NOMINATIM = "https://nominatim.openstreetmap.org";
 
 function userAgent() {
   const version = process.env.NEXT_PUBLIC_APP_VERSION ?? "1.0";
-  return `PM-TU/${version} (construction PM; site pin; local)`;
+  return `EdgeProjects/${version} (construction PM; site pin; local)`;
 }
 
 async function nominatimJson(path: string, params: Record<string, string>) {

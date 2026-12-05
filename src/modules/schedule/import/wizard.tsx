@@ -672,7 +672,7 @@ export function ScheduleImportBar({
                     onClick={() => pmtuApi.current?.exportPmtu()}
                   >
                     <Archive className="size-3.5" />
-                    PM-TU backup (.pmtu)
+                    EdgeProjects backup (.pmtu)
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -885,7 +885,7 @@ export function ScheduleImportBar({
                 {csvLike ? (
                   <p className="text-muted-foreground text-xs">
                     Contractor headers rarely match. Pick a source column for
-                    each PM-TU field — the preview re-parses without
+                    each EdgeProjects field — the preview re-parses without
                     re-uploading.
                   </p>
                 ) : null}
@@ -940,7 +940,7 @@ export function ScheduleImportBar({
                   <thead>
                     <tr className="border-b">
                       <th className="py-1 pr-2">Source</th>
-                      <th className="py-1">PM-TU</th>
+                      <th className="py-1">EdgeProjects</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1171,7 +1171,7 @@ export function ScheduleImportBar({
                     </p>
                   )}
                   <h3 className="mt-2 text-sm font-semibold">
-                    Recomputed in PM-TU
+                    Recomputed in EdgeProjects
                   </h3>
                   <ul className="list-disc pl-5 text-xs">
                     {preview.recomputed.map((r) => (
@@ -1263,7 +1263,7 @@ export function ScheduleImportBar({
                         .join("; ")} (details on Preview).`
                     : "Dates, links, outline and progress import as they are in the file."}{" "}
                   {preview.unsupported.length
-                    ? "Source data PM-TU does not use (cost, work, flags) is skipped."
+                    ? "Source data EdgeProjects does not use (cost, work, flags) is skipped."
                     : ""}{" "}
                   Cap is 500 tasks.
                 </p>
@@ -1516,7 +1516,7 @@ export function ScheduleImportBar({
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2 text-sm">
-            <p className="font-semibold">Stays in PM-TU (not written):</p>
+            <p className="font-semibold">Stays in EdgeProjects (not written):</p>
             <ul className="list-disc pl-5 text-xs">
               {exportStays.map((s) => (
                 <li key={s}>{s}</li>
