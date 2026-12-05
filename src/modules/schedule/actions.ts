@@ -48,16 +48,34 @@ import {
   type ScenarioOverlay,
 } from "@/modules/schedule/scenario-store";
 import { changeTaskDatesAction } from "@/modules/tasks/actions";
-import { getTask, listTasks, type Task } from "@/modules/tasks/store";
+import { atRiskReason } from "@/modules/tasks/activity";
+import {
+  getTask,
+  listStatusUpdates,
+  listTasks,
+  type Task,
+} from "@/modules/tasks/store";
 
 export async function getGanttAction(projectId: string) {
   const session = await requireSession();
   await requirePermission(session, "schedule.view", { projectId });
   await reloadSqlCollections(
-    new Set(["tasks", "task_dependencies", "task_checklist_items"]),
+    new Set([
+      "tasks",
+      "task_dependencies",
+      "task_checklist_items",
+      "task_status_updates",
+    ]),
     { force: true }
   );
   const tasks = listTasks(projectId);
+  // Flagged tasks only: "status pulse" or "late delivery" for the hover card.
+  const atRiskReasons: Record<string, string> = {};
+  for (const t of tasks) {
+    if (t.at_risk !== true) continue;
+    const reason = atRiskReason(t, listStatusUpdates(t.id)[0] ?? null);
+    if (reason) atRiskReasons[t.id] = reason;
+  }
   const origin = tasks
     .map((t) => t.start_date)
     .filter((d): d is string => Boolean(d))
@@ -97,6 +115,7 @@ export async function getGanttAction(projectId: string) {
     baselines: listBaselines(projectId),
     workCalendar: projectWorkCalendar(projectId),
     overallocation,
+    atRiskReasons,
   };
 }
 

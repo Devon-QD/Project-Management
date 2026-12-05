@@ -16,7 +16,16 @@ import { packPmtuSchedule } from "@/modules/schedule/pmtu/pack";
 import { unpackPmtu } from "@/modules/schedule/pmtu/unpack";
 import { restorePmtuPackage } from "@/modules/schedule/pmtu/restore";
 import { PMTU_FORMAT_VERSION } from "@/modules/schedule/pmtu/types";
-import { createTask, listTasks } from "@/modules/tasks/store";
+import {
+  addComment,
+  addStatusUpdate,
+  createTask,
+  listComments,
+  listStatusUpdates,
+  listTasks,
+  setCommentPinned,
+  updateTask,
+} from "@/modules/tasks/store";
 import {
   assertSafeZipPath,
   zipEntries,
@@ -346,6 +355,123 @@ describe("pmtu pack/unpack", () => {
       mode: "create",
     });
     expect(restored.views).toBe(0);
+    expect(restored.created).toBe(2);
+  });
+
+  it("keeps comments, replies, key decisions and status pulses (no user ids)", () => {
+    const KEVIN = "00000000-0000-4000-8000-000000000102";
+    const ANYA = "00000000-0000-4000-8000-000000000101";
+    const { project } = createProjectFromWizard({
+      org_id: DEMO_ORG_ID,
+      name: `PMTU activity ${Date.now()}`,
+      creator: { id: KEVIN, name: "Kevin Ramdial" },
+    });
+    const task = createTask({
+      org_id: project.org_id,
+      project_id: project.id,
+      title: "Pour slab",
+      start_date: "2026-05-04",
+      end_date: "2026-05-08",
+    });
+    updateTask(task.id, { at_risk: true });
+    const top = addComment({
+      task_id: task.id,
+      author_id: KEVIN,
+      author_name: "Kevin Ramdial",
+      body: `Which mix, @[Anya Admin](${ANYA})?`,
+      created_at: "2026-05-01T10:00:00.000Z",
+    });
+    const reply = addComment({
+      task_id: task.id,
+      author_id: ANYA,
+      author_name: "Anya Admin",
+      body: "32 MPa, agreed with the engineer",
+      parent_id: top.id,
+      created_at: "2026-05-01T11:00:00.000Z",
+    });
+    setCommentPinned(reply.id, true, { id: KEVIN, name: "Kevin Ramdial" }, "2026-05-01T12:00:00.000Z");
+    addComment({
+      task_id: task.id,
+      author_id: "gone-user",
+      author_name: "Former Staff",
+      body: "Old note",
+      created_at: "2026-04-30T09:00:00.000Z",
+    });
+    addStatusUpdate({
+      task,
+      pulse: "at_risk",
+      summary: "Pump booking not confirmed",
+      author: { id: KEVIN, name: "Kevin Ramdial" },
+      created_at: "2026-05-02T08:00:00.000Z",
+    });
+
+    const packed = packPmtuSchedule(project);
+    expect(packed.manifest.contents).toContain("schedule/activity.json");
+    const unpacked = unpackPmtu(packed.bytes);
+    const text = new TextDecoder().decode(unpacked.files.get("schedule/activity.json")!);
+    expect(text).not.toContain(KEVIN);
+    expect(text).not.toContain(ANYA);
+    expect(text).not.toContain("gone-user");
+    expect(text).toContain("Which mix, @Anya Admin?");
+
+    const restored = restorePmtuPackage({
+      archive: packed.bytes,
+      org_id: DEMO_ORG_ID,
+      actor: { id: "restorer", name: "Rita" },
+      mode: "create",
+    });
+    expect(restored.comments).toBe(3);
+    expect(restored.statusUpdates).toBe(1);
+    const [newTask] = listTasks(restored.project.id);
+    expect(newTask?.at_risk).toBe(true);
+    const comments = listComments(newTask!.id);
+    const newTop = comments.find((c) => c.body.startsWith("Which mix"))!;
+    const newReply = comments.find((c) => c.body.startsWith("32 MPa"))!;
+    const old = comments.find((c) => c.body === "Old note")!;
+    expect(newTop).toMatchObject({ author_id: KEVIN, author_name: "Kevin Ramdial", created_at: "2026-05-01T10:00:00.000Z" });
+    expect(newReply).toMatchObject({
+      parent_id: newTop.id,
+      author_id: ANYA,
+      pinned_at: "2026-05-01T12:00:00.000Z",
+      pinned_by: KEVIN,
+      pinned_by_name: "Kevin Ramdial",
+    });
+    expect(newTop.pinned_at ?? null).toBeNull();
+    // Someone not in this organisation keeps their name, with no user behind it.
+    expect(old).toMatchObject({ author_id: "", author_name: "Former Staff" });
+    expect(listStatusUpdates(newTask!.id)).toEqual([
+      expect.objectContaining({
+        pulse: "at_risk",
+        summary: "Pump booking not confirmed",
+        author_id: KEVIN,
+        project_id: restored.project.id,
+        created_at: "2026-05-02T08:00:00.000Z",
+      }),
+    ]);
+  });
+
+  it("restores packages from before comments and pulses (no activity.json)", () => {
+    const project = seedProject(`A${Date.now()}`);
+    const packed = packPmtuSchedule(project);
+    const unpacked = unpackPmtu(packed.bytes);
+    const files: Record<string, Uint8Array> = {};
+    for (const [k, v] of unpacked.files) {
+      if (k !== "schedule/activity.json" && k !== "manifest.json") files[k] = v;
+    }
+    const manifest = { ...unpacked.manifest, appVersion: "1.10.0" };
+    manifest.contents = manifest.contents.filter((c) => c !== "schedule/activity.json");
+    const { ["schedule/activity.json"]: _dropped, ...checksums } = manifest.checksums;
+    void _dropped;
+    manifest.checksums = checksums;
+    const old = zipEntries({ "manifest.json": encodeJsonForPack(manifest), ...files });
+    const restored = restorePmtuPackage({
+      archive: old,
+      org_id: "org-pmtu-1",
+      actor: { id: "user-pmtu", name: "Pat" },
+      mode: "create",
+    });
+    expect(restored.comments).toBe(0);
+    expect(restored.statusUpdates).toBe(0);
     expect(restored.created).toBe(2);
   });
 });

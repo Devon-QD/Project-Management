@@ -14,7 +14,11 @@ import {
 import type { Project } from "@/modules/projects/store";
 import type { GanttViewSettings } from "@/modules/schedule/view-settings";
 import { listProjectViews } from "@/modules/schedule/views-store";
+import { mentionsToPlain } from "@/lib/mentions/tokens";
+import type { TaskPulse } from "@/modules/tasks/activity";
 import {
+  listCommentsForTasks,
+  listProjectStatusUpdates,
   listTasks,
   type Task,
   type TaskDependency,
@@ -95,6 +99,33 @@ export type PmtuViewRow = {
   settings: GanttViewSettings;
 };
 
+/** A task comment; the author by name, mentions as plain "@Name" text. */
+export type PmtuCommentRow = {
+  id: string;
+  task_id: string;
+  author_name: string;
+  body: string;
+  created_at: string;
+  parent_id: string | null;
+  pinned_at: string | null;
+  pinned_by_name: string | null;
+};
+
+export type PmtuStatusUpdateRow = {
+  id: string;
+  task_id: string;
+  pulse: TaskPulse;
+  summary: string;
+  author_name: string;
+  created_at: string;
+};
+
+/** Comments, replies, key decisions and status pulses (1.11.0+). */
+export type PmtuActivity = {
+  comments: PmtuCommentRow[];
+  statusUpdates: PmtuStatusUpdateRow[];
+};
+
 /** Attachment stub for later “export with attachments”. */
 export type PmtuFilesIndex = {
   included: false;
@@ -112,6 +143,7 @@ export type PmtuScheduleSnapshot = {
   assignments: PmtuAssignmentRow[];
   baselines: PmtuBaselineRow[];
   views: PmtuViewRow[];
+  activity: PmtuActivity;
   files: PmtuFilesIndex;
 };
 
@@ -186,11 +218,46 @@ function viewRows(projectId: string): PmtuViewRow[] {
     .filter((v) => v.shared || v.owner_name);
 }
 
+/** Comments and pulses on the project's live tasks; never user ids. */
+function activityRows(taskIds: Set<string>, projectId: string): PmtuActivity {
+  const names = new Map(listLocalUsers().map((u) => [u.id, u.full_name]));
+  const plain = (text: string) => mentionsToPlain(text, (id) => names.get(id));
+  const comments = listCommentsForTasks(taskIds);
+  const ids = new Set(comments.map((c) => c.id));
+  return {
+    comments: comments
+      .map((c) => ({
+        id: c.id,
+        task_id: c.task_id,
+        author_name: names.get(c.author_id) ?? c.author_name,
+        body: plain(c.body),
+        created_at: c.created_at,
+        parent_id: c.parent_id && ids.has(c.parent_id) ? c.parent_id : null,
+        pinned_at: c.pinned_at ?? null,
+        pinned_by_name: c.pinned_at
+          ? ((c.pinned_by ? names.get(c.pinned_by) : null) ?? c.pinned_by_name ?? null)
+          : null,
+      }))
+      .filter((c) => c.body.trim()),
+    statusUpdates: listProjectStatusUpdates(projectId)
+      .filter((u) => taskIds.has(u.task_id))
+      .map((u) => ({
+        id: u.id,
+        task_id: u.task_id,
+        pulse: u.pulse,
+        summary: u.summary,
+        author_name: names.get(u.author_id) ?? u.author_name,
+        created_at: u.created_at,
+      })),
+  };
+}
+
 export function collectScheduleSnapshot(project: Project): PmtuScheduleSnapshot {
   const projectId = project.id;
+  const tasks = listTasks(projectId);
   return {
     project: projectMeta(project),
-    tasks: listTasks(projectId).map(taskRow),
+    tasks: tasks.map(taskRow),
     calendars: listCalendars(projectId).map((c) => ({
       id: c.id,
       project_id: c.project_id,
@@ -240,6 +307,7 @@ export function collectScheduleSnapshot(project: Project): PmtuScheduleSnapshot 
       })),
     })),
     views: viewRows(projectId),
+    activity: activityRows(new Set(tasks.map((t) => t.id)), projectId),
     files: {
       included: false,
       mode: "schedule-only",

@@ -484,6 +484,68 @@ html:not([data-motion="reduce"]) .pm-drawer[data-state="closing"] {
   pointer-events: none;
 }
 
+/* Command drawer (1.11.0): status pulse pills on the 1.9.0 status tokens.
+ * The tint and border come from the token; the text mixes it with the page's
+ * text colour so it stays readable in light, dark and Amber. */
+.pm-pulse,
+.pm-pulse-choice {
+  --pulse: var(--status-on-track);
+}
+.pm-pulse[data-pulse="at_risk"],
+.pm-pulse-choice[data-pulse="at_risk"] {
+  --pulse: var(--status-at-risk);
+}
+.pm-pulse[data-pulse="blocked"],
+.pm-pulse-choice[data-pulse="blocked"] {
+  --pulse: var(--status-blocked);
+}
+.pm-pulse {
+  color: color-mix(in srgb, var(--pulse) 64%, var(--text-primary));
+  background-color: color-mix(in srgb, var(--pulse) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--pulse) 45%, transparent);
+}
+.pm-pulse-dot {
+  background-color: var(--pulse);
+}
+/* Composer choice: the picked pulse fills with its tint. */
+.pm-pulse-choice[aria-checked="true"] {
+  border-color: var(--pulse);
+  background-color: color-mix(in srgb, var(--pulse) 14%, transparent);
+  color: color-mix(in srgb, var(--pulse) 64%, var(--text-primary));
+}
+
+/* New timeline items, replies, key decisions and a new pulse pill ease in
+ * when they mount (a first load, a filter switch, a new post). Opacity and a
+ * few pixels of travel only. Off under reduced motion. */
+@keyframes pm-activity-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@keyframes pm-pulse-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+html:not([data-motion="reduce"]) .pm-activity-enter {
+  animation: pm-activity-in 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+html:not([data-motion="reduce"]) .pm-pulse-enter {
+  animation: pm-pulse-pop 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+html:not([data-motion="reduce"]) .pm-pulse-choice {
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease;
+}
+
 html[data-motion="reduce"] .mention-highlight {
   animation-duration: 0.01s;
   animation-delay: 4s;

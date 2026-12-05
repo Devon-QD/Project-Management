@@ -351,7 +351,7 @@ export function assessHealth(input: {
   if (nonCriticalOverdue > 0) amber.push(`${nonCriticalOverdue} task(s) overdue`);
   const atRisk =
     input.atRiskCount && input.atRiskCount > 0
-      ? [`${input.atRiskCount} task(s) at risk from late delivery`]
+      ? [`${input.atRiskCount} task(s) flagged at risk`]
       : [];
   if (red.length) return { health: "red", reasons: [...red, ...amber, ...atRisk] };
   if (amber.length) return { health: "amber", reasons: [...amber, ...atRisk] };

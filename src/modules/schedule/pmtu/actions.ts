@@ -35,7 +35,9 @@ export async function exportPmtuPackageAction(projectId: string) {
     return { ok: false as const, error: "Project not found." };
   }
   try {
-    await reloadSqlCollections(new Set(["schedule_views"]));
+    await reloadSqlCollections(
+      new Set(["schedule_views", "task_comments", "task_status_updates"])
+    );
     const packed = packPmtuSchedule(project);
     await logAudit({
       session,
@@ -143,6 +145,8 @@ export async function restorePmtuPackageAction(input: {
         assignments: res.assignments,
         baselines: res.baselines,
         views: res.views,
+        comments: res.comments,
+        status_updates: res.statusUpdates,
         warnings: res.warnings.slice(0, 20),
       },
     });
@@ -169,6 +173,8 @@ export async function restorePmtuPackageAction(input: {
       assignments: res.assignments,
       baselines: res.baselines,
       views: res.views,
+      comments: res.comments,
+      statusUpdates: res.statusUpdates,
       warnings: res.warnings,
     };
   } catch (err) {

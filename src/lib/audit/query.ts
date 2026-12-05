@@ -216,6 +216,73 @@ export async function queryAuditLog(
   return { rows, total };
 }
 
+/** The audit columns a record's own history (task activity timeline) needs. */
+export type EntityAuditRow = Pick<
+  AuditEntry,
+  | "id"
+  | "occurred_at"
+  | "actor_id"
+  | "actor_name"
+  | "source"
+  | "action"
+  | "changed_fields"
+  | "before_data"
+  | "after_data"
+>;
+
+/**
+ * One record's audit rows in this org, newest first (uses the
+ * (entity_type, entity_id) index). Capped: the timeline shows recent history.
+ */
+export async function listEntityAudit(opts: {
+  orgId: string;
+  entityType: string;
+  entityId: string;
+  limit?: number;
+}): Promise<EntityAuditRow[]> {
+  const limit = Math.max(1, Math.min(500, Math.trunc(opts.limit ?? 200)));
+  const db = persistenceDb();
+  if (!db) {
+    return memoryEntries()
+      .filter(
+        (e) =>
+          e.org_id === opts.orgId &&
+          e.entity_type === opts.entityType &&
+          e.entity_id === opts.entityId
+      )
+      .slice(0, limit)
+      .map((e) => ({
+        id: e.id,
+        occurred_at: e.occurred_at,
+        actor_id: e.actor_id,
+        actor_name: e.actor_name,
+        source: e.source,
+        action: e.action,
+        changed_fields: e.changed_fields ?? [],
+        before_data: e.before_data,
+        after_data: e.after_data,
+      }));
+  }
+  const rows = (
+    await db.query<EntityAuditRow>(
+      `SELECT id, occurred_at, actor_id, actor_name, source, action, changed_fields, before_data, after_data
+         FROM audit_log
+        WHERE entity_type = $1 AND entity_id = $2 AND org_id = $3
+        ORDER BY seq DESC
+        LIMIT ${limit}`,
+      [opts.entityType, opts.entityId, opts.orgId]
+    )
+  ).rows;
+  return rows.map((r) => ({
+    ...r,
+    occurred_at:
+      typeof r.occurred_at === "string"
+        ? r.occurred_at
+        : new Date(r.occurred_at as unknown as Date).toISOString(),
+    changed_fields: Array.isArray(r.changed_fields) ? r.changed_fields : [],
+  }));
+}
+
 /** Every matching row (CSV export), newest first, capped for safety. */
 export async function exportAuditLog(filters: AuditFilters, cap = 50_000) {
   return (await queryAuditLog(filters, 1, cap)).rows;

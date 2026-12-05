@@ -622,6 +622,15 @@ export const ENTITY_SPECS: EntitySpec[] = [
       author_name: "text",
       body: "text",
       created_at: "ts",
+      /**
+       * Reply to this comment (1.11.0). One level only: a reply to a reply
+       * is stored against the top comment of the thread. NULL = top level.
+       */
+      parent_id: "text",
+      /** Pinned as a key decision (1.11.0); NULL = not pinned. */
+      pinned_at: "ts",
+      pinned_by: "text",
+      pinned_by_name: "text",
     },
     children: [
       {
@@ -633,7 +642,10 @@ export const ENTITY_SPECS: EntitySpec[] = [
         valueType: "text",
       },
     ],
-    fks: [{ column: "task_id", ref: "tasks", onDelete: "cascade" }],
+    fks: [
+      { column: "task_id", ref: "tasks", onDelete: "cascade" },
+      { column: "parent_id", ref: "task_comments", onDelete: "set null" },
+    ],
     label: (r) => s(r.body)?.slice(0, 60) ?? null,
     source: "src/modules/tasks/store.ts (tasksMemory.comments)",
   },
@@ -698,6 +710,40 @@ export const ENTITY_SPECS: EntitySpec[] = [
       [s(r.from_status), s(r.to_status)].filter(Boolean).join(" → ") || null,
     projectField: "project_id",
     source: "src/modules/tasks/store.ts (tasksMemory.statusEvents)",
+  },
+  /**
+   * Status pulses (1.11.0): a person's short "how is this going" on a task —
+   * on_track | at_risk | blocked plus a summary of up to 280 characters.
+   * Append-only, like task_status_events. at_risk and blocked keep
+   * tasks.at_risk on; on_track clears it (see src/modules/tasks/activity.ts).
+   */
+  {
+    key: "task_status_updates",
+    table: "task_status_updates",
+    module: "tasks",
+    entityType: "task_status_update",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      task_id: "text",
+      pulse: "text",
+      summary: "text",
+      author_id: "text",
+      author_name: "text",
+      created_at: "ts",
+    },
+    fks: [
+      { column: "task_id", ref: "tasks", onDelete: "cascade" },
+      { column: "project_id", ref: "projects", onDelete: "cascade" },
+    ],
+    label: (r) =>
+      [s(r.pulse), s(r.summary)?.slice(0, 60)].filter(Boolean).join(": ") ||
+      null,
+    projectField: "project_id",
+    source: "src/modules/tasks/store.ts (tasksMemory.statusUpdates)",
   },
   {
     key: "task_digest_runs",

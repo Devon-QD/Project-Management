@@ -131,7 +131,7 @@ test("assign crews, keep total hours, preview and save the new finish", async ({
   await expect(editor.getByTestId("effort-duration")).toHaveValue(String(half));
 
   // The finish moved through the audited date change: it is in date history.
-  await expect(drawer.getByText(/Crew 1 → 2 \(keep total hours\)/)).toBeVisible();
+  await expect(drawer.locator("#task-schedule").getByText(/Crew 1 → 2 \(keep total hours\)/)).toBeVisible();
 
   // More hours than the crew can do in the old window: the finish moves later
   // and the successor is offered a shift.

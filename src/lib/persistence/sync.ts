@@ -317,6 +317,11 @@ const DATA_FIXUPS: { name: string; sql: string }[] = [
       WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = e.task_id)`,
   },
   {
+    name: "task_status_updates orphan task_id dropped",
+    sql: `DELETE FROM task_status_updates e
+      WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = e.task_id)`,
+  },
+  {
     name: "task_comments orphan task_id dropped",
     sql: `DELETE FROM task_comments c
       WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = c.task_id)`,
@@ -1783,6 +1788,7 @@ export const SQL_SOT_KEYS = new Set([
   // were SQL-SoT-only caused infinite FK retry storms on flush.
   "task_status_events",
   "task_date_changes",
+  "task_status_updates",
   "purchase_requests",
   "purchase_request_items",
   "purchase_orders",
@@ -1826,6 +1832,7 @@ export const SQL_SOT_KEYS = new Set([
 export const TASK_CHILD_KEYS = new Set([
   "task_status_events",
   "task_date_changes",
+  "task_status_updates",
   "task_comments",
   "task_checklist_items",
   "task_dependencies",

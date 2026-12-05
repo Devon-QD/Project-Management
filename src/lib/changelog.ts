@@ -15,6 +15,24 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.11.0",
+    date: "2026-12-05",
+    title: "Command drawer",
+    highlights: [
+      "The task panel has one Activity list: comments, date moves (with the reason), status changes, status updates and edits such as priority, assignee or links, newest first. Switch between All, Comments and Changes at the top of the list.",
+      "Reply to a comment to keep a conversation together. Replies sit under the comment they answer, and @mentions in a reply notify people the same way a comment does.",
+      "Pin as key decision: anyone who can edit the task can pin a comment or reply. Pinned decisions show in a Key decisions strip at the top of the panel; click one to jump to it in the conversation.",
+      "Status pulse: post On track, At risk or Blocked with a short note (up to 280 characters). The latest pulse shows as a coloured pill at the top of the panel and in the Activity list. At risk and Blocked turn the task's at-risk flag on and On track turns it off, so the Gantt, reports and the at-risk filter agree with the pulse. The task's status (To do, In progress…) is not changed.",
+      "Successors: the task panel now lists the tasks that follow this one, with link type and lag or lead. Add, change or remove them right there. If a successor would now start too early, the panel offers to shift it, as it does for predecessors.",
+      "Schedule backups (.pmtu) now include comments, replies, key decisions and status pulses, and keep each task's at-risk flag when restored.",
+      "Because a status pulse can now flag a task, the at-risk tag in the task panel and on the Gantt (hover a bar) says why: \"status pulse\", \"blocked (status pulse)\" or \"late delivery\". Reports and project health say \"flagged at risk\" instead of \"at risk from late delivery\".",
+      "The \"successors now start too early\" box fits the task panel on narrow screens; dates wrap instead of running off the edge.",
+      "Fixed: a comment typed straight after posting another one could be wiped before it was sent. Comments and replies now keep what you type.",
+      "Fixed: when someone else changed a task while you were editing it, the \"changed by someone else\" dialog did not appear for people who cannot delete the task. It now appears for everyone.",
+      "New items in the Activity list and the pulse pill fade in gently. With Animations off (Profile menu → Animations) they appear without motion.",
+    ],
+  },
+  {
     version: "1.10.0",
     date: "2026-12-05",
     title: "Gantt links",

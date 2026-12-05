@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { EFFORT_TYPES } from "@/lib/schedule/effort";
+import { PULSE_SUMMARY_MAX, TASK_PULSES } from "@/modules/tasks/activity";
 
 const depSchema = z.object({
   depends_on_task_id: z.string().min(1),
@@ -150,6 +151,40 @@ export const pmtuViewSchema = z.object({
   shared: z.boolean(),
   owner_name: z.string().max(200).nullable().optional(),
   settings: z.record(z.string(), z.unknown()),
+});
+
+/**
+ * Task comments (1.11.0+). Authors travel by name, never by user id, and
+ * mentions are plain "@Name" text. `parent_id` points at another comment in
+ * the same package (one level deep); `pinned_at` marks a key decision.
+ */
+export const pmtuCommentSchema = z.object({
+  id: z.string().min(1),
+  task_id: z.string().min(1),
+  author_name: z.string().max(200),
+  body: z.string().min(1).max(8000),
+  created_at: z.string().min(1).max(64),
+  parent_id: z.string().nullable().optional(),
+  pinned_at: z.string().max(64).nullable().optional(),
+  pinned_by_name: z.string().max(200).nullable().optional(),
+});
+
+/** Status pulses (1.11.0+): On track / At risk / Blocked and a short summary. */
+export const pmtuStatusUpdateSchema = z.object({
+  id: z.string().min(1),
+  task_id: z.string().min(1),
+  pulse: z.enum(TASK_PULSES),
+  summary: z
+    .string()
+    .max(2000)
+    .transform((v) => v.slice(0, PULSE_SUMMARY_MAX)),
+  author_name: z.string().max(200),
+  created_at: z.string().min(1).max(64),
+});
+
+export const pmtuActivitySchema = z.object({
+  comments: z.array(pmtuCommentSchema).max(20_000).default([]),
+  statusUpdates: z.array(pmtuStatusUpdateSchema).max(20_000).default([]),
 });
 
 export const pmtuFilesIndexSchema = z.object({

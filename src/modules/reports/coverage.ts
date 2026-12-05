@@ -305,6 +305,9 @@ export const EXTRA_CSV: { csv: ReportCsvTable; csvLabel: string; relevant: (d: P
 export const DEFERRED_PROJECT_TABLES = [
   "task_date_changes",
   "task_status_events",
+  // Status pulses are the drawer's narrative. The signal itself is
+  // tasks.at_risk (kept in step with the latest pulse), which reports read.
+  "task_status_updates",
   "file_objects",
   "drawing_pins",
   "ai_summaries",

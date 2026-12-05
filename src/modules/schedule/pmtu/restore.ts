@@ -30,6 +30,7 @@ import {
 } from "@/modules/schedule/import/store";
 import { REPLACE_CONFIRM_TEXT } from "@/modules/schedule/import/types";
 import {
+  pmtuActivitySchema,
   pmtuAssignmentsArraySchema,
   pmtuBaselinesArraySchema,
   pmtuCalendarsArraySchema,
@@ -48,9 +49,12 @@ import {
 } from "@/modules/schedule/views-store";
 import { readPmtuJson, unpackPmtu } from "@/modules/schedule/pmtu/unpack";
 import {
+  addComment,
+  addStatusUpdate,
   createTask,
   forceSoftDeleteImportedTask,
   listTasks,
+  setCommentPinned,
   setTaskDependencies,
   type Task,
   type TaskDependency,
@@ -69,6 +73,10 @@ export type PmtuRestoreResult = {
   baselines: number;
   /** Saved Gantt views added or refreshed (1.8.0+ packages). */
   views: number;
+  /** Task comments and replies (1.11.0+ packages). */
+  comments: number;
+  /** Status pulses (1.11.0+ packages). */
+  statusUpdates: number;
   replaced: number;
   warnings: string[];
   batchId: string;
@@ -174,6 +182,10 @@ export function restorePmtuPackage(input: {
   const viewsIn = unpacked.files.has("schedule/views.json")
     ? readPmtuJson(unpacked, "schedule/views.json", pmtuViewsArraySchema)
     : [];
+  // Optional: packages from before 1.11.0 have no comments or pulses.
+  const activityIn = unpacked.files.has("schedule/activity.json")
+    ? readPmtuJson(unpacked, "schedule/activity.json", pmtuActivitySchema)
+    : { comments: [], statusUpdates: [] };
   readPmtuJson(unpacked, "files/index.json", pmtuFilesIndexSchema);
 
   const warnings: string[] = [];
@@ -321,6 +333,7 @@ export function restorePmtuPackage(input: {
       start_date: t.start_date,
       end_date: t.end_date,
       progress: t.progress,
+      at_risk: t.at_risk === true,
       assignee_id: user?.id ?? null,
       assignee_name: user?.full_name ?? t.assignee_name ?? null,
       baseline_start: t.baseline_start ?? null,
@@ -448,6 +461,62 @@ export function restorePmtuPackage(input: {
     views += 1;
   }
 
+  // Comments, replies and key decisions, then status pulses. People travel
+  // by name: someone not in this organisation keeps their name on the
+  // comment with no user behind it. Replies follow their parent comment.
+  let comments = 0;
+  const commentMap = new Map<string, string>();
+  const ordered_comments = [...activityIn.comments].sort(
+    (a, b) =>
+      Number(Boolean(a.parent_id)) - Number(Boolean(b.parent_id)) ||
+      a.created_at.localeCompare(b.created_at)
+  );
+  for (const c of ordered_comments) {
+    const taskId = idMap.get(c.task_id);
+    if (!taskId) continue;
+    const parentId = c.parent_id ? (commentMap.get(c.parent_id) ?? null) : null;
+    const author = matchUser(org_id, c.author_name);
+    const row = addComment({
+      task_id: taskId,
+      author_id: author?.id ?? "",
+      author_name: author?.full_name ?? (c.author_name || "Unknown"),
+      body: c.body,
+      parent_id: parentId,
+      created_at: c.created_at,
+    });
+    commentMap.set(c.id, row.id);
+    if (c.pinned_at) {
+      const by = matchUser(org_id, c.pinned_by_name);
+      setCommentPinned(
+        row.id,
+        true,
+        {
+          id: by?.id ?? "",
+          name: by?.full_name ?? (c.pinned_by_name || "Unknown"),
+        },
+        c.pinned_at
+      );
+    }
+    comments += 1;
+  }
+  let statusUpdates = 0;
+  for (const u of activityIn.statusUpdates) {
+    const taskId = idMap.get(u.task_id);
+    if (!taskId) continue;
+    const author = matchUser(org_id, u.author_name);
+    addStatusUpdate({
+      task: { id: taskId, org_id, project_id },
+      pulse: u.pulse,
+      summary: u.summary,
+      author: {
+        id: author?.id ?? "",
+        name: author?.full_name ?? (u.author_name || "Unknown"),
+      },
+      created_at: u.created_at,
+    });
+    statusUpdates += 1;
+  }
+
   const span = scheduleDateSpan(listTasks(project_id));
   if (span.start || span.end) {
     setProjectDates(project_id, {
@@ -487,6 +556,8 @@ export function restorePmtuPackage(input: {
     assignments,
     baselines,
     views,
+    comments,
+    statusUpdates,
     replaced,
     warnings,
     batchId,

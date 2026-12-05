@@ -1,8 +1,18 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
 
 import { PresenceAvatars, usePresence } from "@/components/live/presence";
+import { LIVE_EVENT_NAME } from "@/components/live/use-live-refresh";
+import { motionAllowed } from "@/lib/layout/motion-pref";
+import type { LiveEvent } from "@/lib/live/types";
 import { useSlideDrawer } from "@/hooks/use-slide-drawer";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -15,7 +25,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import {
-  addCommentAction,
   clearOverdueFlagAction,
   deleteTaskAction,
   getTaskDrawerAction,
@@ -50,7 +59,28 @@ import type {
   TaskComment,
   TaskDateChange,
   TaskStatus,
+  TaskStatusEvent,
+  TaskStatusUpdate,
 } from "@/modules/tasks/store";
+import {
+  atRiskReason,
+  currentPulse,
+  latestPulse,
+  type TaskActivity,
+  type TimelineChange,
+  type TimelineFilter,
+} from "@/modules/tasks/activity";
+import {
+  getTaskActivityAction,
+  setCommentPinnedAction,
+} from "@/modules/tasks/activity-actions";
+import {
+  ActivityTimeline,
+  KeyDecisions,
+  PulseComposer,
+  PulsePill,
+} from "@/modules/tasks/task-activity";
+import { SuccessorsEditor } from "@/modules/tasks/successors-editor";
 import {
   AssigneeSelect,
   BallInCourtSelect,
@@ -63,6 +93,12 @@ import { DueBadge, VarianceText } from "@/modules/tasks/due-badge";
 import { dueInfo, varianceDays } from "@/modules/tasks/overdue";
 import { TaskDateEditor } from "@/modules/tasks/task-date-editor";
 import { TaskResourcesEditor } from "@/modules/tasks/task-resources-editor";
+
+/** Timeline refresh after a live event or a task version bump (ms). */
+const ACTIVITY_REFRESH_MS = 350;
+
+/** Another session's comment / pulse: refresh this drawer's timeline. */
+const LIVE_ACTIVITY_TYPES = new Set(["task_comment", "task_status_update"]);
 
 /** Elevated right-hand panel; slides via `.pm-drawer` (globals.css). */
 const DRAWER_PANEL_CLASS =
@@ -94,7 +130,6 @@ export function TaskDrawer({
 }: Props) {
   const [task, setTask] = useState<Task | null>(null);
   const [comments, setComments] = useState<TaskComment[]>([]);
-  const [body, setBody] = useState("");
   const [checkText, setCheckText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [addingSubtask, setAddingSubtask] = useState(false);
@@ -102,6 +137,11 @@ export function TaskDrawer({
   const [description, setDescription] = useState("");
   const [editingDates, setEditingDates] = useState(false);
   const [dateChanges, setDateChanges] = useState<TaskDateChange[]>([]);
+  const [statusEvents, setStatusEvents] = useState<TaskStatusEvent[]>([]);
+  const [statusUpdates, setStatusUpdates] = useState<TaskStatusUpdate[]>([]);
+  const [auditChanges, setAuditChanges] = useState<TimelineChange[]>([]);
+  const [activityFilter, setActivityFilter] = useState<TimelineFilter>("all");
+  const pulseInputRef = useRef<HTMLTextAreaElement>(null);
   const [held, setHeld] = useState<{
     status: TaskStatus;
     message: string;
@@ -143,6 +183,9 @@ export function TaskDrawer({
         setTask(data.task);
         setComments(data.comments);
         setDateChanges(data.dateChanges);
+        setStatusEvents(data.statusEvents ?? []);
+        setStatusUpdates(data.statusUpdates ?? []);
+        setAuditChanges(data.changes ?? []);
         setCalendars(data.calendars ?? []);
         setResources(data.resources ?? []);
         setAssignments(data.assignments ?? []);
@@ -165,6 +208,62 @@ export function TaskDrawer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectTasks, taskId]);
 
+  const applyActivity = useCallback((a: TaskActivity) => {
+    setComments(a.comments);
+    setDateChanges(a.dateChanges);
+    setStatusEvents(a.statusEvents);
+    setStatusUpdates(a.statusUpdates);
+    setAuditChanges(a.changes);
+  }, []);
+
+  const refreshActivity = useCallback(async () => {
+    const a = await getTaskActivityAction(taskId);
+    if (a) applyActivity(a);
+  }, [taskId, applyActivity]);
+
+  // Any saved edit bumps the task version (here or from another session via
+  // the live task list): pull the timeline again so the change shows up.
+  const version = task?.version ?? null;
+  const seenVersion = useRef<number | null>(null);
+  useEffect(() => {
+    if (version === null) return;
+    if (seenVersion.current === null || seenVersion.current === version) {
+      seenVersion.current = version;
+      return;
+    }
+    seenVersion.current = version;
+    const timer = setTimeout(() => void refreshActivity(), ACTIVITY_REFRESH_MS);
+    return () => clearTimeout(timer);
+  }, [version, refreshActivity]);
+
+  // Comments and pulses don't touch the task row: follow them live.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function onLive(e: Event) {
+      const detail = (e as CustomEvent<LiveEvent>).detail;
+      if (!detail || !LIVE_ACTIVITY_TYPES.has(detail.entityType)) return;
+      if (document.documentElement.dataset.liveHold === "1") return;
+      clearTimeout(timer);
+      timer = setTimeout(() => void refreshActivity(), ACTIVITY_REFRESH_MS);
+    }
+    window.addEventListener(LIVE_EVENT_NAME, onLive);
+    return () => {
+      window.removeEventListener(LIVE_EVENT_NAME, onLive);
+      clearTimeout(timer);
+    };
+  }, [refreshActivity]);
+
+  const activity = useMemo<TaskActivity>(
+    () => ({
+      comments,
+      dateChanges,
+      statusEvents,
+      statusUpdates,
+      changes: auditChanges,
+    }),
+    [comments, dateChanges, statusEvents, statusUpdates, auditChanges]
+  );
+
   const { canWrite } = useProjectAcl();
 
   if (!task) {
@@ -183,6 +282,45 @@ export function TaskDrawer({
     (canEditTaskAs(role, actorId, task) ||
       !roleHasPermission(role, "tasks.edit"));
   const canComment = canWrite;
+  /** A successor's link lives on that task, so its edit rights apply. */
+  const canEditOther = (t: Task) =>
+    canWrite &&
+    (canEditTaskAs(role, actorId, t) || !roleHasPermission(role, "tasks.edit"));
+  const latest = latestPulse(statusUpdates);
+  const pulseView = currentPulse(task, latest);
+
+  function upsertComment(c: TaskComment) {
+    setComments((list) =>
+      list.some((x) => x.id === c.id)
+        ? list.map((x) => (x.id === c.id ? c : x))
+        : [...list, c]
+    );
+  }
+
+  function jumpToComment(commentId: string) {
+    setActivityFilter("all");
+    requestAnimationFrame(() => {
+      const el = document.getElementById(`comment-${commentId}`);
+      if (!el) return;
+      el.scrollIntoView({
+        block: "center",
+        behavior: motionAllowed() ? "smooth" : "auto",
+      });
+      el.classList.remove("mention-highlight");
+      void el.offsetWidth;
+      el.classList.add("mention-highlight");
+      setTimeout(() => el.classList.remove("mention-highlight"), 6000);
+    });
+  }
+
+  function focusPulse() {
+    const el = document.getElementById("task-pulse");
+    el?.scrollIntoView({
+      block: "center",
+      behavior: motionAllowed() ? "smooth" : "auto",
+    });
+    pulseInputRef.current?.focus({ preventScroll: true });
+  }
   const canDelete = canWrite && roleHasPermission(role, "tasks.delete");
   const canOverride = roleHasPermission(role, "tasks.manage");
   const due = dueInfo(task, today);
@@ -291,12 +429,25 @@ export function TaskDrawer({
               {task.title}
             </button>
           )}
-          <p className="text-muted-foreground text-xs tabular-nums">
-            v{task.version} · {task.status}
-            {task.wbs_code ? ` · WBS ${task.wbs_code}` : ""}
-          </p>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+            {pulseView ? (
+              <PulsePill
+                key={pulseView.update?.id ?? pulseView.pulse}
+                view={pulseView}
+                onClick={canEdit ? focusPulse : undefined}
+              />
+            ) : null}
+            <p className="text-muted-foreground text-xs tabular-nums">
+              v{task.version} · {task.status}
+              {task.wbs_code ? ` · WBS ${task.wbs_code}` : ""}
+            </p>
+          </div>
         </div>
-        <div className="flex flex-col items-end gap-2">
+        {/* Header actions: Close and undo; room for more task actions. */}
+        <div
+          data-slot="drawer-actions"
+          className="flex max-w-[45%] flex-col items-end gap-2"
+        >
           <Button
             type="button"
             variant="ghost"
@@ -308,6 +459,26 @@ export function TaskDrawer({
           <TaskUndoControls />
         </div>
       </div>
+
+      <KeyDecisions
+        comments={comments}
+        canPin={canEdit}
+        pending={pending}
+        onJump={jumpToComment}
+        onUnpin={(c) =>
+          start(async () => {
+            const res = await setCommentPinnedAction({
+              commentId: c.id,
+              pinned: false,
+            });
+            if (!res.ok) {
+              noteSaveError(res);
+              return;
+            }
+            upsertComment(res.comment);
+          })
+        }
+      />
 
       <div className="flex-1 space-y-6 overflow-y-auto p-4">
         {error ? <p className="text-destructive text-sm">{error}</p> : null}
@@ -932,7 +1103,9 @@ export function TaskDrawer({
               </option>
             ))}
           </select>
-          {isAtRisk(task) ? <AtRiskBadge /> : null}
+          {isAtRisk(task) ? (
+            <AtRiskBadge reason={atRiskReason(task, latest) ?? undefined} />
+          ) : null}
           <WaitingOnText
             task={task}
             tasks={projectTasks}
@@ -948,6 +1121,44 @@ export function TaskDrawer({
               onCancel={() => setHeld(null)}
             />
           ) : null}
+          <div id="task-pulse" className="space-y-1.5 pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-muted-foreground text-xs font-semibold uppercase">
+                Status pulse
+              </h4>
+              {latest ? (
+                <span className="text-muted-foreground text-xs">
+                  Last: {latest.author_name}
+                </span>
+              ) : null}
+            </div>
+            {canEdit ? (
+              <PulseComposer
+                key={task.id}
+                task={task}
+                initial={latest?.pulse ?? (task.at_risk ? "at_risk" : "on_track")}
+                textareaRef={pulseInputRef}
+                onFailed={noteSaveError}
+                onPosted={(update, t) => {
+                  setError(null);
+                  setStatusUpdates((list) => [update, ...list]);
+                  if (t.version !== task.version) setTask(t);
+                  // Even when the flag didn't move, the Gantt's at-risk reason
+                  // (late delivery → status pulse) may have: let it refresh.
+                  onUpdated(t);
+                }}
+              />
+            ) : latest ? (
+              <p className="text-sm">
+                <PulsePill
+                  view={{ pulse: latest.pulse, source: "pulse", update: latest }}
+                />{" "}
+                {latest.summary}
+              </p>
+            ) : (
+              <p className="text-muted-foreground text-sm">No pulse yet.</p>
+            )}
+          </div>
         </section>
 
         <section id="task-overdue-flag" className="space-y-2">
@@ -1083,6 +1294,19 @@ export function TaskDrawer({
             canEdit={canEdit}
             onSaved={(t) => {
               setTask(t);
+              onUpdated(t);
+            }}
+          />
+        </section>
+
+        <section id="task-successors" className="space-y-2">
+          <h3 className="text-sm font-semibold">Successors</h3>
+          <SuccessorsEditor
+            task={task}
+            tasks={projectTasks.map((t) => (t.id === task.id ? task : t))}
+            canEditTask={canEditOther}
+            onSaved={(t) => {
+              if (t.id === task.id) setTask(t);
               onUpdated(t);
             }}
           />
@@ -1400,74 +1624,39 @@ export function TaskDrawer({
                     });
                   }}
                 />
-                <ConflictDialog
-                  open={conflictOpen}
-                  onOpenChange={setConflictOpen}
-                  entityLabel={task.title}
-                  onReload={() => {
-                    start(async () => {
-                      const data = await getTaskDrawerAction(taskId);
-                      if (data) setTask(data.task);
-                    });
-                  }}
-                />
               </>
             )}
           </section>
         ) : null}
+        {/* Any save can hit a newer version, so the dialog is always there. */}
+        <ConflictDialog
+          open={conflictOpen}
+          onOpenChange={setConflictOpen}
+          entityLabel={task.title}
+          onReload={() => {
+            start(async () => {
+              const data = await getTaskDrawerAction(taskId);
+              if (data) setTask(data.task);
+            });
+          }}
+        />
 
-        <section className="space-y-2">
-          <h3 className="text-sm font-semibold">Comments</h3>
-          <ul className="space-y-2 text-sm">
-            {comments.map((c) => (
-              <li key={c.id} id={`comment-${c.id}`} className="border-b pb-2">
-                <div className="font-medium">
-                  {byId.get(c.author_id)?.name ?? c.author_name}
-                </div>
-                <MentionText text={c.body} className="block" />
-              </li>
-            ))}
-          </ul>
-          {canComment ? (
-            <form
-              data-testid="task-comment-form"
-              className="grid gap-2"
-              action={(fd) =>
-                start(async () => {
-                  const res = await addCommentAction(fd);
-                  if (res.ok) {
-                    setComments((c) => [...c, res.comment]);
-                    setBody("");
-                    setError(null);
-                  } else {
-                    noteSaveError(res);
-                  }
-                })
-              }
-            >
-              <input type="hidden" name="task_id" value={task.id} />
-              <MentionTextarea
-                name="body"
-                value={body}
-                onValueChange={setBody}
-                projectId={task.project_id}
-                aria-label="Comment"
-                className="bg-background"
-                placeholder="Comment — type @ to mention someone (Ctrl+Enter to post)"
-                required
-              />
-              <Button type="submit" size="sm" disabled={pending}>
-                Post
-              </Button>
-            </form>
-          ) : (
-            <p
-              data-testid="task-comment-readonly"
-              className="text-muted-foreground text-sm"
-            >
-              Comments are read-only for viewers.
-            </p>
-          )}
+        <section id="task-activity" className="space-y-2">
+          <h3 className="text-sm font-semibold">Activity</h3>
+          <ActivityTimeline
+            task={task}
+            activity={activity}
+            filter={activityFilter}
+            onFilter={setActivityFilter}
+            canComment={canComment}
+            canPin={canEdit}
+            onComment={(c) => {
+              setError(null);
+              upsertComment(c);
+            }}
+            onCommentChanged={upsertComment}
+            onFailed={noteSaveError}
+          />
         </section>
       </div>
     </div>

@@ -216,7 +216,7 @@ test("preview levelling on the Gantt, apply it, and find every move audited", as
   const href = await page.getByRole("link", { name: L2 }).first().getAttribute("href");
   await page.goto(href!);
   const taskDrawer = page.getByRole("dialog", { name: L2 });
-  await expect(taskDrawer.getByText(/Resource levelling: Delayed \d+ working days?: \S+ Crane crew busy on/)).toBeVisible({
+  await expect(taskDrawer.locator("#task-schedule").getByText(/Resource levelling: Delayed \d+ working days?: \S+ Crane crew busy on/)).toBeVisible({
     timeout: 30_000,
   });
 

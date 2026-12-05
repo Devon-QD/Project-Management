@@ -12,6 +12,7 @@ import {
   skipDemoSeed,
   touch,
 } from "@/lib/persistence/state";
+import type { TaskPulse } from "@/modules/tasks/activity";
 import { applyQtyProgress } from "@/modules/tasks/qty-progress";
 import {
   nextSiblingCode,
@@ -158,6 +159,25 @@ export type TaskComment = {
   /** Mentioned user ids (legacy rows may hold bare @handles). */
   mentions: string[];
   created_at: string;
+  /** Top comment this replies to (one level deep); null/absent = top level. */
+  parent_id?: string | null;
+  /** Pinned as a key decision: when and by whom (null/absent = not pinned). */
+  pinned_at?: string | null;
+  pinned_by?: string | null;
+  pinned_by_name?: string | null;
+};
+
+/** A status pulse: On track / At risk / Blocked plus a short summary (1.11.0). */
+export type TaskStatusUpdate = {
+  id: string;
+  org_id: string;
+  project_id: string;
+  task_id: string;
+  pulse: TaskPulse;
+  summary: string;
+  author_id: string;
+  author_name: string;
+  created_at: string;
 };
 
 export type TaskDateChangeSource =
@@ -211,6 +231,7 @@ function tasksMemory() {
     comments: persistentArray<TaskComment>("task_comments", () => []),
     dateChanges: persistentArray<TaskDateChange>("task_date_changes", () => []),
     statusEvents: persistentArray<TaskStatusEvent>("task_status_events", () => []),
+    statusUpdates: persistentArray<TaskStatusUpdate>("task_status_updates", () => []),
     dependencies: persistentArray<TaskDependencyRow>("task_dependencies", () => []),
     checklist: persistentArray<TaskChecklistItem>("task_checklist_items", () => []),
   };
@@ -331,6 +352,8 @@ export function createTask(input: {
   end_date?: string | null;
   progress?: number;
   status?: TaskStatus;
+  /** Late-delivery / status-pulse risk flag (restores keep it). */
+  at_risk?: boolean | null;
   assignee_id?: string | null;
   assignee_name?: string | null;
   dependencies?: TaskDependency[];
@@ -392,7 +415,7 @@ export function createTask(input: {
     description: input.description ?? "",
     status,
     priority: input.priority ?? "medium",
-    at_risk: false,
+    at_risk: input.at_risk === true,
     assignee_id: input.assignee_id ?? null,
     assignee_name: input.assignee_name ?? null,
     start_date: start,
@@ -593,6 +616,11 @@ export function getTask(id: string) {
   const task =
     tasksMemory().tasks.find((t) => t.id === id && !t.deleted_at) ?? null;
   return task ? attachTaskChildren(task) : null;
+}
+
+/** Title only (no child rows attached): cheap lookups for activity text. */
+export function getTaskTitle(id: string): string | null {
+  return tasksMemory().tasks.find((t) => t.id === id)?.title ?? null;
 }
 
 export function getTaskIncludingDeleted(id: string) {
@@ -1014,6 +1042,10 @@ export function addComment(input: {
   author_id: string;
   author_name: string;
   body: string;
+  /** Top comment of the thread when this is a reply. */
+  parent_id?: string | null;
+  /** Restores keep the original time; new comments use now. */
+  created_at?: string;
 }) {
   const mentions = parseMentionIds(input.body);
   const row: TaskComment = {
@@ -1023,11 +1055,81 @@ export function addComment(input: {
     author_name: input.author_name,
     body: input.body,
     mentions,
-    created_at: new Date().toISOString(),
+    created_at: input.created_at ?? new Date().toISOString(),
+    parent_id: input.parent_id ?? null,
+    pinned_at: null,
+    pinned_by: null,
+    pinned_by_name: null,
   };
   tasksMemory().comments.push(row);
   touch("task_comments");
   return row;
+}
+
+/**
+ * Pin or unpin a comment as a key decision. Returns the row and whether it
+ * changed (pinning a pinned comment keeps who pinned it first).
+ */
+export function setCommentPinned(
+  commentId: string,
+  pinned: boolean,
+  actor: { id: string; name: string },
+  at: string = new Date().toISOString()
+): { comment: TaskComment; changed: boolean } | null {
+  const row = tasksMemory().comments.find((c) => c.id === commentId);
+  if (!row) return null;
+  if (Boolean(row.pinned_at) === pinned) return { comment: row, changed: false };
+  row.pinned_at = pinned ? at : null;
+  row.pinned_by = pinned ? actor.id : null;
+  row.pinned_by_name = pinned ? actor.name : null;
+  touch("task_comments");
+  return { comment: row, changed: true };
+}
+
+export function addStatusUpdate(input: {
+  task: Pick<Task, "id" | "org_id" | "project_id">;
+  pulse: TaskPulse;
+  summary: string;
+  author: { id: string; name: string };
+  created_at?: string;
+}): TaskStatusUpdate {
+  const row: TaskStatusUpdate = {
+    id: crypto.randomUUID(),
+    org_id: input.task.org_id,
+    project_id: input.task.project_id,
+    task_id: input.task.id,
+    pulse: input.pulse,
+    summary: input.summary,
+    author_id: input.author.id,
+    author_name: input.author.name,
+    created_at: input.created_at ?? new Date().toISOString(),
+  };
+  tasksMemory().statusUpdates.push(row);
+  touch("task_status_updates");
+  return row;
+}
+
+/** Newest first (same moment: the one written last first). */
+export function listStatusUpdates(taskId: string): TaskStatusUpdate[] {
+  return tasksMemory()
+    .statusUpdates.map((u, i) => ({ u, i }))
+    .filter(({ u }) => u.task_id === taskId)
+    .sort((a, b) => b.u.created_at.localeCompare(a.u.created_at) || b.i - a.i)
+    .map(({ u }) => u);
+}
+
+/** Every pulse on a project's tasks, oldest first (.pmtu backups). */
+export function listProjectStatusUpdates(projectId: string): TaskStatusUpdate[] {
+  return tasksMemory()
+    .statusUpdates.filter((u) => u.project_id === projectId)
+    .sort((a, b) => a.created_at.localeCompare(b.created_at));
+}
+
+/** Every comment on a set of tasks, oldest first (.pmtu backups). */
+export function listCommentsForTasks(taskIds: Set<string>): TaskComment[] {
+  return tasksMemory()
+    .comments.filter((c) => taskIds.has(c.task_id))
+    .sort((a, b) => a.created_at.localeCompare(b.created_at));
 }
 
 export function getComment(id: string) {
@@ -1053,14 +1155,28 @@ export function renameUserDisplayNamesInTasks(
     }
   }
   for (const comment of mem.comments) {
+    let changed = false;
     if (comment.author_id === userId && comment.author_name !== full_name) {
       comment.author_name = full_name;
-      commentsTouched += 1;
+      changed = true;
+    }
+    if (comment.pinned_by === userId && comment.pinned_by_name !== full_name) {
+      comment.pinned_by_name = full_name;
+      changed = true;
+    }
+    if (changed) commentsTouched += 1;
+  }
+  let updatesTouched = 0;
+  for (const u of mem.statusUpdates) {
+    if (u.author_id === userId && u.author_name !== full_name) {
+      u.author_name = full_name;
+      updatesTouched += 1;
     }
   }
   if (tasksTouched) touch("tasks");
   if (commentsTouched) touch("task_comments");
-  return tasksTouched + commentsTouched;
+  if (updatesTouched) touch("task_status_updates");
+  return tasksTouched + commentsTouched + updatesTouched;
 }
 
 export function _seedTasks(rows: Task[]) {

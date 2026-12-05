@@ -44,7 +44,7 @@ export function generateNarrative(d: ProjectReportData): string {
       );
     if (d.schedule.atRisk?.length)
       sched.push(
-        `${plural(d.schedule.atRisk.length, "task")} at risk from late delivery (${d.schedule.atRisk
+        `${plural(d.schedule.atRisk.length, "task")} flagged at risk (${d.schedule.atRisk
           .slice(0, 3)
           .map((t) => t.title)
           .join(", ")}${d.schedule.atRisk.length > 3 ? ", …" : ""})`

@@ -246,6 +246,8 @@ type Props = {
   /** From roadmap “Gantt · Quarter” or ?zoom=quarter. */
   initialZoom?: GanttZoom;
   initialOverallocation?: OverallocResult;
+  /** Flagged task id → why ("status pulse", "late delivery"); from getGanttAction. */
+  initialAtRiskReasons?: Record<string, string>;
   /** `popout` / `master-popout` = chart-only second-screen window. `master` = read-only multi-project. */
   variant?: GanttViewVariant;
   /** Member projects when `variant` is `master` or `master-popout`. */
@@ -402,6 +404,7 @@ export function GanttView({
   workCalendar = null,
   initialZoom,
   initialOverallocation,
+  initialAtRiskReasons,
   variant = "schedule",
   groups = [],
   initialInterfaceLinks = [],
@@ -435,6 +438,7 @@ export function GanttView({
         workCalendar={workCalendar}
         initialZoom={initialZoom}
         initialOverallocation={initialOverallocation}
+        initialAtRiskReasons={initialAtRiskReasons}
         variant={variant}
         groups={groups}
         initialInterfaceLinks={initialInterfaceLinks}
@@ -462,6 +466,7 @@ function GanttViewInner({
   workCalendar,
   initialZoom,
   initialOverallocation,
+  initialAtRiskReasons,
   variant,
   groups,
   initialInterfaceLinks,
@@ -484,6 +489,7 @@ function GanttViewInner({
   workCalendar: WorkCalendar | null;
   initialZoom?: GanttZoom;
   initialOverallocation?: OverallocResult;
+  initialAtRiskReasons?: Record<string, string>;
   variant: GanttViewVariant;
   groups: GanttMemberGroup[];
   initialInterfaceLinks: InterfaceLinkView[];
@@ -498,6 +504,9 @@ function GanttViewInner({
   const [baselines, setBaselines] = useState(initialBaselines);
   const [overallocation, setOverallocation] = useState(
     initialOverallocation ?? { cells: [], over: [] }
+  );
+  const [atRiskReasons, setAtRiskReasons] = useState<Record<string, string>>(
+    initialAtRiskReasons ?? {}
   );
   const [zoom, setZoom] = useState<GanttZoom>(initialZoom ?? "week");
   const [horizon, setHorizon] = useState<GanttHorizon>("full");
@@ -1082,6 +1091,7 @@ function GanttViewInner({
       setCpm(data.cpm);
       setBaselines(data.baselines);
       if (data.overallocation) setOverallocation(data.overallocation);
+      setAtRiskReasons(data.atRiskReasons);
     });
   }
 
@@ -1131,6 +1141,7 @@ function GanttViewInner({
         setCpm(data.cpm);
         setBaselines(data.baselines);
         if (data.overallocation) setOverallocation(data.overallocation);
+        setAtRiskReasons(data.atRiskReasons);
         setCollapsed(new Set(defaultCollapsedParentIds(data.tasks)));
       });
     }
@@ -1755,7 +1766,9 @@ function GanttViewInner({
               <>
                 <dt className="text-muted-foreground">Risk</dt>
                 <dd data-testid="gantt-hover-at-risk">
-                  At risk · late delivery (dates unchanged)
+                  At risk ·{" "}
+                  {atRiskReasons[t.id] ?? "late delivery or status pulse"}{" "}
+                  (dates unchanged)
                 </dd>
               </>
             ) : null}
@@ -2398,7 +2411,13 @@ function GanttViewInner({
             ) : (
               <span className="truncate">{STATUS_LABEL[t.status]}</span>
             )}
-            {isAtRisk(t) ? <AtRiskBadge compact className="px-1 text-[10px]" /> : null}
+            {isAtRisk(t) ? (
+              <AtRiskBadge
+                compact
+                reason={atRiskReasons[t.id]}
+                className="px-1 text-[10px]"
+              />
+            ) : null}
           </span>
         ),
         progress: (

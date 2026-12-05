@@ -44,8 +44,10 @@ import {
   deleteTask,
   getTask,
   getTaskIncludingDeleted,
+  getComment,
   listComments,
   listDateChanges,
+  listStatusUpdates,
   listTaskStatusEvents,
   listTasks,
   restoreTask,
@@ -62,6 +64,8 @@ import {
 } from "@/modules/schedule/import/store";
 import { processMentions } from "@/modules/mentions/service";
 import { notifyTaskUpdated } from "@/modules/notifications/engine";
+import { threadRootId } from "@/modules/tasks/activity";
+import { taskAuditChanges } from "@/modules/tasks/activity-server";
 
 async function reloadTasksFromSql() {
   await reloadSqlCollections(
@@ -94,6 +98,10 @@ export async function getTaskDrawerAction(taskId: string) {
     comments: listComments(taskId),
     dateChanges: listDateChanges(taskId),
     statusEvents: listTaskStatusEvents(taskId),
+    /** Status pulses, newest first (1.11.0). */
+    statusUpdates: listStatusUpdates(taskId),
+    /** Audited edits on the task, in words, for the activity timeline. */
+    changes: await taskAuditChanges(session.org_id, taskId),
     calendars: listCalendars(task.project_id),
     resources: listResources(task.project_id),
     assignments: listAssignments(task.project_id, task.id),
@@ -533,7 +541,12 @@ export async function shiftSuccessorsAction(input: {
   return { ok: true as const, moved, skipped };
 }
 
-/** Replace a task's predecessor links (types FS/SS/FF/SF + lag), refusing cycles. */
+/**
+ * Replace a task's predecessor links (types FS/SS/FF/SF + lag), refusing cycles.
+ * The drawer's Successors list edits a link from the other end: it saves the
+ * successor's list here and passes `shiftsFrom` (the predecessor) to get that
+ * task's successor-shift preview from the same write.
+ */
 export async function setTaskDependenciesAction(input: {
   taskId: string;
   version: number;
@@ -542,6 +555,8 @@ export async function setTaskDependenciesAction(input: {
     type: string;
     lag_days: number;
   }[];
+  /** Also preview the successor shifts after this task (a predecessor). */
+  shiftsFrom?: string;
 }) {
   const session = await requireSession();
   const parsed = setDependenciesSchema.safeParse(input);
@@ -622,10 +637,18 @@ export async function setTaskDependenciesAction(input: {
     after_data: { dependencies: links },
     changed_fields: ["dependencies"],
   });
+  await flushPersistence(null);
+  const from =
+    input.shiftsFrom && input.shiftsFrom !== taskId
+      ? byId.get(input.shiftsFrom)
+      : undefined;
   return {
     ok: true as const,
     task: result.task,
     successorShifts: shiftPreview(result.task),
+    ...(from
+      ? { shiftsFrom: { taskId: from.id, shifts: shiftPreview(from) } }
+      : {}),
   };
 }
 
@@ -1065,10 +1088,13 @@ export async function addCommentAction(formData: FormData) {
     .object({
       task_id: z.string().uuid(),
       body: z.string().min(1).max(4000),
+      /** Reply to this comment (1.11.0); empty = a new top-level comment. */
+      parent_id: z.string().uuid().nullable(),
     })
     .safeParse({
       task_id: String(formData.get("task_id") ?? ""),
       body: String(formData.get("body") ?? ""),
+      parent_id: String(formData.get("parent_id") ?? "") || null,
     });
   if (!parsed.success) {
     return { ok: false as const, error: "Invalid comment" };
@@ -1095,11 +1121,41 @@ export async function addCommentAction(formData: FormData) {
     };
   }
 
+  // Replies are one level deep: answering a reply joins the same thread.
+  let parentId: string | null = null;
+  if (parsed.data.parent_id) {
+    const parent = getComment(parsed.data.parent_id);
+    if (!parent || parent.task_id !== task.id) {
+      return {
+        ok: false as const,
+        error: "invalid",
+        message: "The comment you replied to is not on this task.",
+      };
+    }
+    parentId = threadRootId(listComments(task.id), parent.id);
+  }
+
   const comment = addComment({
     task_id: task.id,
     author_id: session.sub,
     author_name: session.full_name,
     body: parsed.data.body,
+    parent_id: parentId,
+  });
+
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: parentId ? "reply" : "create",
+    entity_type: "task_comment",
+    entity_id: comment.id,
+    entity_label: task.title,
+    project_id: task.project_id,
+    after_data: {
+      task_id: task.id,
+      parent_id: parentId,
+      mentions: comment.mentions,
+    },
   });
 
   await emitEvent({
@@ -1109,7 +1165,7 @@ export async function addCommentAction(formData: FormData) {
     entity_type: "task",
     entity_id: task.id,
     project_id: task.project_id,
-    payload: { mentions: comment.mentions },
+    payload: { mentions: comment.mentions, parent_id: parentId },
   });
   await processMentions({
     session,

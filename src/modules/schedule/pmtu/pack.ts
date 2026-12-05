@@ -33,6 +33,7 @@ export function packPmtuSchedule(project: Project): PmtuPackResult {
     "schedule/assignments.json": jsonBytes(snap.assignments),
     "schedule/baselines.json": jsonBytes(snap.baselines),
     "schedule/views.json": jsonBytes(snap.views),
+    "schedule/activity.json": jsonBytes(snap.activity),
     "files/index.json": jsonBytes(snap.files),
   };
 

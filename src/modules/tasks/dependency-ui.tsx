@@ -80,14 +80,19 @@ export function SuccessorShiftPrompt({
                 {s.title}
                 <span className="text-muted-foreground"> · after {s.via}</span>
               </td>
-              <td className="py-1 pr-2 whitespace-nowrap">
-                {s.from.start ?? "—"} → {s.from.end ?? "—"}
+              {/* Each date stays whole; a range may wrap after its arrow in a narrow drawer. */}
+              <td className="py-1 pr-2">
+                <span className="whitespace-nowrap">{s.from.start ?? "—"} →</span>{" "}
+                <span className="whitespace-nowrap">{s.from.end ?? "—"}</span>
               </td>
-              <td className="py-1 pr-2 whitespace-nowrap font-semibold">
+              <td className="py-1 pr-2 font-semibold">
                 {s.locked ? (
                   <span className="text-muted-foreground">Locked — not moved</span>
                 ) : (
-                  `${s.to.start} → ${s.to.end}`
+                  <>
+                    <span className="whitespace-nowrap">{s.to.start} →</span>{" "}
+                    <span className="whitespace-nowrap">{s.to.end}</span>
+                  </>
                 )}
               </td>
             </tr>
