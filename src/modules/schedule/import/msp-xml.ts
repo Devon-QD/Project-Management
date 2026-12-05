@@ -36,6 +36,7 @@ import {
 } from "@/modules/schedule/import/timephased-xml";
 import {
   CONSTRAINT_TO_MSP,
+  constraintFromMsp,
   constraintOf,
 } from "@/modules/schedule/constraints";
 import type { DependencyType, Task, TaskPriority } from "@/modules/tasks/store";
@@ -821,6 +822,26 @@ function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
  * `<LevelingDelay>` (tenths of a minute, in `<LevelingDelayFormat>`; Project
  * writes elapsed days by default) as working days; 0 = none.
  */
+/**
+ * An automatic task with nothing before it and no constraint starts at the
+ * project start (1.23). This project's start can differ from the file's, so
+ * such a task keeps the start the file gives it as "Start no earlier than",
+ * as switching a task to automatic does. Started tasks keep their actual
+ * start anyway. Returns how many tasks were held.
+ */
+export function holdUnlinkedAutoStarts(tasks: CanonicalTask[]): number {
+  let held = 0;
+  for (const t of tasks) {
+    if (t.manual !== false || t.summary || !t.start || t.actualStart) continue;
+    if (t.predecessors.length) continue;
+    if (constraintFromMsp(t.constraintType) !== "ASAP") continue;
+    t.constraintType = CONSTRAINT_TO_MSP.SNET;
+    t.constraintDate = t.start;
+    held += 1;
+  }
+  return held;
+}
+
 function levelingDelayDays(raw: string, format: string | null, minutesPerDay: number): number | null {
   const fmt = format == null || format === "" ? 8 : Number(format);
   const days = lagFromMspdi(num(raw, 0), Number.isFinite(fmt) ? fmt : 8, minutesPerDay).days;
@@ -1011,6 +1032,12 @@ export function parseMspProject(text: string): CanonicalSchedule {
     );
   }
   if (!tasks.length) warnings.push("No tasks found in the XML.");
+  const held = holdUnlinkedAutoStarts(tasks);
+  if (held) {
+    warnings.push(
+      `${held} automatic ${held === 1 ? "task has" : "tasks have"} nothing before ${held === 1 ? "it" : "them"}: ${held === 1 ? "it keeps its" : "they keep their"} start from the file as "Start no earlier than", so ${held === 1 ? "it does" : "they do"} not move to this project's start.`
+    );
+  }
   if (
     tasks.length &&
     tasks.every((t) => !t.baselineStart && !t.baselineFinish)

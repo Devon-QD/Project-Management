@@ -348,6 +348,44 @@ describe("export → re-import keeps what the Gantt shows", () => {
     expect(parsed.unsupported.filter((u) => /manual|level/i.test(u.field))).toEqual([]);
   });
 
+  it("keeps the file's start for automatic tasks with nothing before them", () => {
+    const xml = `<Project xmlns="http://schemas.microsoft.com/project">
+      <Name>Held starts</Name>
+      <MinutesPerDay>480</MinutesPerDay>
+      <Tasks>
+        <Task><UID>1</UID><ID>1</ID><Name>Mobilise</Name><Manual>0</Manual><OutlineLevel>1</OutlineLevel>
+          <Start>2026-04-20T08:00:00</Start><Finish>2026-04-24T17:00:00</Finish>
+        </Task>
+        <Task><UID>2</UID><ID>2</ID><Name>Excavate</Name><Manual>0</Manual><OutlineLevel>1</OutlineLevel>
+          <Start>2026-04-27T08:00:00</Start><Finish>2026-05-01T17:00:00</Finish>
+          <PredecessorLink><PredecessorUID>1</PredecessorUID><Type>1</Type></PredecessorLink>
+        </Task>
+        <Task><UID>3</UID><ID>3</ID><Name>Fence</Name><Manual>0</Manual><OutlineLevel>1</OutlineLevel>
+          <Start>2026-05-04T08:00:00</Start><Finish>2026-05-05T17:00:00</Finish>
+          <ConstraintType>2</ConstraintType><ConstraintDate>2026-05-04T08:00:00</ConstraintDate>
+        </Task>
+        <Task><UID>4</UID><ID>4</ID><Name>Site office</Name><Manual>1</Manual><OutlineLevel>1</OutlineLevel>
+          <Start>2026-05-11T08:00:00</Start><Finish>2026-05-12T17:00:00</Finish>
+        </Task>
+        <Task><UID>5</UID><ID>5</ID><Name>Survey</Name><Manual>0</Manual><OutlineLevel>1</OutlineLevel>
+          <Start>2026-04-13T08:00:00</Start><Finish>2026-04-14T17:00:00</Finish>
+          <ActualStart>2026-04-13T08:00:00</ActualStart>
+        </Task>
+      </Tasks>
+    </Project>`;
+    const parsed = parseMspProject(xml);
+    expect(parsed.tasks.map((t) => [t.name, t.constraintType, t.constraintDate])).toEqual([
+      // Automatic, nothing before it, no constraint: held as Start no earlier than.
+      ["Mobilise", 4, "2026-04-20"],
+      // Linked, constrained, manual or started: as the file says.
+      ["Excavate", null, null],
+      ["Fence", 2, "2026-05-04"],
+      ["Site office", null, null],
+      ["Survey", null, null],
+    ]);
+    expect(parsed.warnings.some((w) => /1 automatic task has nothing before it/.test(w))).toBe(true);
+  });
+
   it("reads a Project-written <Deadline> (any time of day) into the field", () => {
     const xml = `<Project xmlns="http://schemas.microsoft.com/project">
       <Name>Deadlines</Name>

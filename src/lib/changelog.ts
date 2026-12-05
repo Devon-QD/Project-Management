@@ -54,7 +54,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       "The task panel has a Scheduling field (Manual or Automatic). A manual task whose dates break a link shows a warning on its bar and in the panel; Respect links moves it to where its links allow, with the move in its history. A manual summary task keeps its own dates and shows its tasks' span as a thin bar under it, red when they run past it.",
       "Turn on the Mode column (Show → Columns on the Gantt) to see a pin for manual tasks and a calendar for automatic ones. Once a project has automatic tasks, manual bars have square ends.",
       "Choose whether new tasks in a project start manual or automatic in Project settings, or in the Switch to automatic dialog.",
-      "Resource levelling on automatic tasks saves a levelling delay instead of a fixed start, so they still follow their links. Microsoft Project XML: Manual and Leveling Delay come in and go out, and schedule backups (.pmtu) keep them.",
+      "Resource levelling on automatic tasks saves a levelling delay instead of a fixed start, so they still follow their links. Microsoft Project XML: Manual and Leveling Delay come in and go out, and schedule backups (.pmtu) keep them. An automatic task imported with nothing before it keeps the start the file gives it (as \"Start no earlier than\"), so it does not jump to this project's start.",
     ],
   },
   {
