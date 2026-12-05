@@ -11,7 +11,6 @@ import {
   reloadSqlCollections,
 } from "@/lib/persistence/sync";
 import { requirePermission } from "@/lib/permissions/check";
-import { canWriteProject } from "@/lib/permissions/project-acl";
 import { taskEditScopeNeeded } from "@/lib/permissions/scope";
 import { requireSession } from "@/modules/auth/actions";
 import { getCostCode, listCostCodes } from "@/modules/budget/store";
@@ -38,13 +37,11 @@ import {
 } from "@/modules/tasks/schemas";
 import {
   CLEAR_OVERDUE_FLAG,
-  addComment,
   changeTaskDates,
   createTask,
   deleteTask,
   getTask,
   getTaskIncludingDeleted,
-  getComment,
   listComments,
   listDateChanges,
   listStatusUpdates,
@@ -64,8 +61,9 @@ import {
 } from "@/modules/schedule/import/store";
 import { processMentions } from "@/modules/mentions/service";
 import { notifyTaskUpdated } from "@/modules/notifications/engine";
-import { threadRootId } from "@/modules/tasks/activity";
 import { taskAuditChanges } from "@/modules/tasks/activity-server";
+import { postTaskComment } from "@/modules/tasks/comment-server";
+import { listTaskInputRequests } from "@/modules/input-requests/store";
 
 async function reloadTasksFromSql() {
   await reloadSqlCollections(
@@ -100,6 +98,8 @@ export async function getTaskDrawerAction(taskId: string) {
     statusEvents: listTaskStatusEvents(taskId),
     /** Status pulses, newest first (1.11.0). */
     statusUpdates: listStatusUpdates(taskId),
+    /** Flag blocker / Request input, oldest first (1.12.0). */
+    inputRequests: listTaskInputRequests(taskId),
     /** Audited edits on the task, in words, for the activity timeline. */
     changes: await taskAuditChanges(session.org_id, taskId),
     calendars: listCalendars(task.project_id),
@@ -1111,72 +1111,14 @@ export async function addCommentAction(formData: FormData) {
   );
   const task = getTask(parsed.data.task_id);
   if (!task) return { ok: false as const, error: "not_found" };
-  // Commenting follows the project seat (Member/PM), not scoped tasks.edit.
-  // Site Staff own-scope still applies to field edits via requireTaskEdit.
-  if (!canWriteProject(session, task.project_id)) {
-    return {
-      ok: false as const,
-      error: "permission",
-      message: "Comments are read-only for viewers.",
-    };
-  }
-
-  // Replies are one level deep: answering a reply joins the same thread.
-  let parentId: string | null = null;
-  if (parsed.data.parent_id) {
-    const parent = getComment(parsed.data.parent_id);
-    if (!parent || parent.task_id !== task.id) {
-      return {
-        ok: false as const,
-        error: "invalid",
-        message: "The comment you replied to is not on this task.",
-      };
-    }
-    parentId = threadRootId(listComments(task.id), parent.id);
-  }
-
-  const comment = addComment({
-    task_id: task.id,
-    author_id: session.sub,
-    author_name: session.full_name,
-    body: parsed.data.body,
-    parent_id: parentId,
-  });
-
-  await logAudit({
+  const res = await postTaskComment(
     session,
-    org_id: session.org_id,
-    action: parentId ? "reply" : "create",
-    entity_type: "task_comment",
-    entity_id: comment.id,
-    entity_label: task.title,
-    project_id: task.project_id,
-    after_data: {
-      task_id: task.id,
-      parent_id: parentId,
-      mentions: comment.mentions,
-    },
-  });
-
-  await emitEvent({
-    session,
-    org_id: session.org_id,
-    event_key: "task.commented",
-    entity_type: "task",
-    entity_id: task.id,
-    project_id: task.project_id,
-    payload: { mentions: comment.mentions, parent_id: parentId },
-  });
-  await processMentions({
-    session,
-    source_type: "task_comment",
-    source_id: comment.id,
-    source_label: task.title,
-    text: comment.body,
-    project_id: task.project_id,
-    parent_type: "task",
-    parent_id: task.id,
-  });
+    task,
+    parsed.data.body,
+    parsed.data.parent_id
+  );
+  if (!res.ok) return res;
+  const comment = res.comment;
   await flushPersistence(null);
 
   return { ok: true as const, comment };

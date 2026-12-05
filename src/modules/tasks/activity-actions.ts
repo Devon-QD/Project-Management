@@ -4,7 +4,6 @@ import { z } from "zod";
 
 import { logAudit } from "@/lib/audit/log";
 import { emitEvent } from "@/lib/events/emit";
-import { CONFLICT_MESSAGE } from "@/lib/live/types";
 import { requirePermission } from "@/lib/permissions/check";
 import {
   flushPersistence,
@@ -12,23 +11,20 @@ import {
 } from "@/lib/persistence/sync";
 import { requireSession } from "@/modules/auth/actions";
 import {
-  PULSE_LABEL,
   PULSE_SUMMARY_MAX,
   TASK_PULSES,
-  pulseSetsAtRisk,
   type TaskActivity,
 } from "@/modules/tasks/activity";
 import {
   ACTIVITY_COLLECTIONS,
+  applyStatusPulse,
   loadTaskActivity,
   taskEditRefusal,
 } from "@/modules/tasks/activity-server";
 import {
-  addStatusUpdate,
   getComment,
   getTask,
   setCommentPinned,
-  updateTask,
 } from "@/modules/tasks/store";
 
 /** Comments, replies, pulses, date moves, status changes and audited edits. */
@@ -175,69 +171,8 @@ export async function postStatusPulseAction(input: {
   const refusal = await taskEditRefusal(session, before);
   if (refusal) return refusal;
 
-  const wantFlag = pulseSetsAtRisk(pulse);
-  // `before` is the live row: read what the audit needs before updateTask.
-  const prevFlag = before.at_risk ?? null;
-  const hadFlag = prevFlag === true;
-  let task = before;
-  if (hadFlag !== wantFlag) {
-    const result = updateTask(taskId, { at_risk: wantFlag }, version, {
-      actor: { id: session.sub, name: session.full_name },
-    });
-    if (!result.ok) {
-      return {
-        ok: false as const,
-        error: result.error === "conflict" ? ("conflict" as const) : ("not_found" as const),
-        message:
-          result.error === "conflict" ? CONFLICT_MESSAGE : "Task not found.",
-        task: result.task,
-      };
-    }
-    task = result.task;
-    await logAudit({
-      session,
-      org_id: session.org_id,
-      action: "status_pulse",
-      entity_type: "task",
-      entity_id: task.id,
-      entity_label: task.title,
-      project_id: task.project_id,
-      before_data: { at_risk: prevFlag },
-      after_data: { at_risk: wantFlag, pulse },
-      changed_fields: ["at_risk"],
-    });
-  }
-
-  const update = addStatusUpdate({
-    task,
-    pulse,
-    summary,
-    author: { id: session.sub, name: session.full_name },
-  });
-  await logAudit({
-    session,
-    org_id: session.org_id,
-    action: "create",
-    entity_type: "task_status_update",
-    entity_id: update.id,
-    entity_label: `${PULSE_LABEL[pulse]}: ${task.title}`,
-    project_id: task.project_id,
-    after_data: { task_id: task.id, pulse, summary },
-  });
-  await emitEvent({
-    session,
-    org_id: session.org_id,
-    event_key: "task.status_pulse",
-    entity_type: "task",
-    entity_id: task.id,
-    project_id: task.project_id,
-    payload: {
-      update_id: update.id,
-      pulse,
-      at_risk: wantFlag,
-      at_risk_changed: hadFlag !== wantFlag,
-    },
-  });
+  const res = await applyStatusPulse(session, before, version, pulse, summary);
+  if (!res.ok) return res;
   await flushPersistence(null);
-  return { ok: true as const, update, task };
+  return { ok: true as const, update: res.update, task: res.task };
 }

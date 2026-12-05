@@ -34,6 +34,7 @@ import {
 import { sha256Digest } from "@/modules/schedule/pmtu/checksum";
 import { encodeJsonForPack } from "@/modules/schedule/pmtu/unpack";
 import { DEMO_ORG_ID } from "@/lib/permissions";
+import { addInputRequest, listTaskInputRequests } from "@/modules/input-requests/store";
 import { REPLACE_CONFIRM_TEXT } from "@/modules/schedule/import/types";
 import { defaultViewSettings } from "@/modules/schedule/view-settings";
 import {
@@ -450,6 +451,79 @@ describe("pmtu pack/unpack", () => {
     ]);
   });
 
+  it("keeps input requests by name, answered or open, and notifies no one", () => {
+    const KEVIN = "00000000-0000-4000-8000-000000000102";
+    const SARA = "00000000-0000-4000-8000-000000000103";
+    const { project } = createProjectFromWizard({
+      org_id: DEMO_ORG_ID,
+      name: `PMTU requests ${Date.now()}`,
+      creator: { id: KEVIN, name: "Kevin Ramdial" },
+    });
+    const task = createTask({
+      org_id: project.org_id,
+      project_id: project.id,
+      title: "Pour slab",
+      start_date: "2026-05-04",
+      end_date: "2026-05-08",
+    });
+    addInputRequest({
+      task,
+      from: { id: KEVIN, name: "Kevin Ramdial" },
+      to: { id: SARA, name: "Sara Site" },
+      question: "Which mix?",
+      deadline: "2026-05-03",
+      blocking: true,
+      status: "answered",
+      answer: "32 MPa",
+      created_at: "2026-05-01T10:00:00.000Z",
+      answered_at: "2026-05-01T12:00:00.000Z",
+    });
+    addInputRequest({
+      task,
+      from: { id: SARA, name: "Sara Site" },
+      to: { id: "gone-user", name: "Former Staff" },
+      question: "Pump booked?",
+      deadline: null,
+      blocking: false,
+      created_at: "2026-05-02T10:00:00.000Z",
+    });
+
+    const packed = packPmtuSchedule(project);
+    const text = new TextDecoder().decode(unpackPmtu(packed.bytes).files.get("schedule/activity.json")!);
+    expect(text).not.toContain(KEVIN);
+    expect(text).not.toContain(SARA);
+    expect(text).not.toContain("gone-user");
+
+    const restored = restorePmtuPackage({
+      archive: packed.bytes,
+      org_id: DEMO_ORG_ID,
+      actor: { id: "restorer", name: "Rita" },
+      mode: "create",
+    });
+    expect(restored.inputRequests).toBe(2);
+    const [newTask] = listTasks(restored.project.id);
+    const rows = listTaskInputRequests(newTask!.id);
+    expect(rows.find((r) => r.question === "Which mix?")).toMatchObject({
+      project_id: restored.project.id,
+      from_user_id: KEVIN,
+      to_user_id: SARA,
+      to_name: "Sara Site",
+      deadline: "2026-05-03",
+      blocking: true,
+      status: "answered",
+      answer: "32 MPa",
+      answered_at: "2026-05-01T12:00:00.000Z",
+      pulse_id: null,
+      notification_id: null,
+    });
+    expect(rows.find((r) => r.question === "Pump booked?")).toMatchObject({
+      from_user_id: SARA,
+      to_user_id: "",
+      to_name: "Former Staff",
+      status: "open",
+    });
+  });
+
   it("restores packages from before comments and pulses (no activity.json)", () => {
     const project = seedProject(`A${Date.now()}`);
     const packed = packPmtuSchedule(project);
@@ -472,6 +546,7 @@ describe("pmtu pack/unpack", () => {
     });
     expect(restored.comments).toBe(0);
     expect(restored.statusUpdates).toBe(0);
+    expect(restored.inputRequests).toBe(0);
     expect(restored.created).toBe(2);
   });
 });

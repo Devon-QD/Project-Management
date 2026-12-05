@@ -1,8 +1,8 @@
 import {
-  Bell,
   Briefcase,
   ClipboardList,
   GanttChart,
+  Inbox,
   Map,
   Megaphone,
   Package,
@@ -22,6 +22,7 @@ export const LEFT_NAV_ICONS = [
   { href: "/roadmap", icon: Map },
   { href: "/masters", icon: GanttChart },
   { href: "/my-work", icon: ClipboardList },
+  { href: "/inbox", icon: Inbox },
   { href: "/procurement", icon: Package },
   { href: "/directory", icon: Users },
   { href: "/settings", icon: Settings },
@@ -32,7 +33,6 @@ export const LEFT_NAV_ICONS = [
  * Same header size/gap as left-nav pages.
  */
 const CHROME_NAV_ICONS = [
-  { href: "/inbox", icon: Bell },
   { href: "/announcements", icon: Megaphone },
   { href: "/account", icon: User },
   { href: "/changelog", icon: ScrollText },

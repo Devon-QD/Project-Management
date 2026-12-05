@@ -23,6 +23,8 @@ import { MentionTextarea } from "@/components/mentions/mention-textarea";
 import { Button } from "@/components/ui/button";
 import { formatDate, formatIsoDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { InputRequestRow } from "@/modules/input-requests/request-ui";
+import type { InputRequest } from "@/modules/input-requests/model";
 import { STATUS_LABEL } from "@/modules/schedule/gantt-model";
 import { addCommentAction } from "@/modules/tasks/actions";
 import {
@@ -337,6 +339,11 @@ type TimelineProps = {
   onComment: (comment: TaskComment) => void;
   onCommentChanged: (comment: TaskComment) => void;
   onFailed: (res: SaveFailure) => void;
+  /** Input requests (1.12.0): who is looking, today, and who may cancel any. */
+  viewerId?: string | null;
+  today?: string;
+  canCancelAnyRequest?: boolean;
+  onRequestChanged?: (request: InputRequest) => void;
 };
 
 export function ActivityTimeline({
@@ -349,6 +356,10 @@ export function ActivityTimeline({
   onComment,
   onCommentChanged,
   onFailed,
+  viewerId = null,
+  today = "",
+  canCancelAnyRequest = false,
+  onRequestChanged,
 }: TimelineProps) {
   const [body, setBody] = useState("");
   const [pending, run] = useTransition();
@@ -446,6 +457,10 @@ export function ActivityTimeline({
               onTogglePin={togglePin}
               onComment={onComment}
               onFailed={onFailed}
+              viewerId={viewerId}
+              today={today}
+              canCancelAnyRequest={canCancelAnyRequest}
+              onRequestChanged={onRequestChanged}
             />
           ))}
         </ol>
@@ -471,6 +486,10 @@ function TimelineRow({
   onTogglePin,
   onComment,
   onFailed,
+  viewerId,
+  today,
+  canCancelAnyRequest,
+  onRequestChanged,
 }: {
   item: TimelineItem;
   task: Task;
@@ -480,10 +499,25 @@ function TimelineRow({
   onTogglePin: (c: TaskComment) => void;
   onComment: (c: TaskComment) => void;
   onFailed: (res: SaveFailure) => void;
+  viewerId: string | null;
+  today: string;
+  canCancelAnyRequest: boolean;
+  onRequestChanged?: (request: InputRequest) => void;
 }) {
   const { byId } = useMentionDirectory();
   const rowCls = "pm-activity-enter flex gap-2 text-xs";
   switch (item.kind) {
+    case "request":
+      return (
+        <InputRequestRow
+          request={item.request}
+          viewerId={viewerId}
+          today={today}
+          canCancelAny={canCancelAnyRequest}
+          onChanged={(r) => onRequestChanged?.(r)}
+          onFailed={onFailed}
+        />
+      );
     case "thread":
       return (
         <li data-kind="comment" className="pm-activity-enter text-sm">

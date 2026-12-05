@@ -2,10 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import {
   Briefcase,
   ClipboardList,
   GanttChart,
+  Inbox,
   Map,
   Package,
   PanelLeft,
@@ -20,6 +22,8 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { EdgeLogo } from "@/components/brand/edge-logo";
+import { useInboxCounts } from "@/components/layout/inbox-counts";
+import { badgeLabel } from "@/modules/inbox/needs-input";
 import {
   APP_NAME,
   APP_TAGLINE,
@@ -37,6 +41,8 @@ const WORKSPACE_NAV = [
   { href: "/roadmap", label: "Roadmap", icon: Map },
   { href: "/masters", label: "Masters", icon: GanttChart },
   { href: "/my-work", label: "My work", icon: ClipboardList },
+  // Needs my input (1.12.0): live badge, opens that tab.
+  { href: "/inbox", label: "Inbox", icon: Inbox },
   { href: "/procurement", label: "Procurement", icon: Package },
   { href: "/directory", label: "Directory", icon: Users },
 ] as const;
@@ -73,13 +79,23 @@ function NavItem({
   icon: Icon,
   active,
   collapsed,
+  linkHref,
+  badge,
+  hint,
 }: {
   href: string;
   label: string;
   icon: React.ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
   active: boolean;
   collapsed: boolean;
+  /** Where the link goes when it differs from `href` (the active match). */
+  linkHref?: string;
+  /** Count bubble: beside the label, or on the icon when collapsed. */
+  badge?: React.ReactNode;
+  /** Extra words for the tooltip / accessible name ("3 need your input"). */
+  hint?: string | null;
 }) {
+  const named = hint ? `${label}, ${hint}` : label;
   return (
     <Tooltip disabled={!collapsed}>
       <TooltipTrigger
@@ -87,31 +103,62 @@ function NavItem({
           <span className="flex min-w-0">
             <Link
               prefetch
-              href={href}
-              title={collapsed ? undefined : label}
+              href={linkHref ?? href}
+              title={collapsed ? undefined : hint ? named : label}
               data-active={active ? "true" : undefined}
               className={cn(
                 /* No left accent rail — wash + text only (coord prefs). */
-                "pm-sidebar-link flex min-w-0 flex-1 items-center gap-3.5 overflow-hidden rounded-md py-3 pr-3.5 pl-[13px] text-sm font-medium whitespace-nowrap",
+                "pm-sidebar-link relative flex min-w-0 flex-1 items-center gap-3.5 overflow-hidden rounded-md py-3 pr-3.5 pl-[13px] text-sm font-medium whitespace-nowrap",
                 active
                   ? "bg-sidebar-accent text-sidebar-accent-foreground"
                   : "text-sidebar-foreground/90 hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground"
               )}
-              aria-label={collapsed ? label : undefined}
+              aria-label={collapsed || hint ? named : undefined}
             >
               <Icon className="pm-sidebar-link__icon size-5 shrink-0" aria-hidden />
               <span className="pm-sidebar-fade pm-sidebar-link__label">
                 {label}
               </span>
+              {badge}
             </Link>
           </span>
         }
       />
       <TooltipContent side="right" sideOffset={8}>
-        {label}
+        {named}
       </TooltipContent>
     </Tooltip>
   );
+}
+
+/** Live "needs my input" count on the Inbox link (1.12.0). */
+function useInboxBadge() {
+  const counts = useInboxCounts();
+  const n = counts?.needsInput ?? 0;
+  const label = badgeLabel(n);
+  const [bump, setBump] = useState(0);
+  const prev = useRef<number | null>(null);
+  useEffect(() => {
+    if (prev.current !== null && n > prev.current) setBump((b) => b + 1);
+    prev.current = n;
+  }, [n]);
+  const hint = n
+    ? `${n} need${n === 1 ? "s" : ""} your input${counts?.overdue ? `, ${counts.overdue} overdue` : ""}`
+    : null;
+  const badge = label ? (
+    <span
+      key={bump}
+      data-testid="sidebar-inbox-badge"
+      data-count={n}
+      data-overdue={counts?.overdue ? "" : undefined}
+      data-bump={bump ? "" : undefined}
+      aria-hidden
+      className="pm-inbox-badge"
+    >
+      {label}
+    </span>
+  ) : null;
+  return { badge, hint };
 }
 
 /* Collapse animates (sidebar.css): everything stays mounted, so icons hold
@@ -125,6 +172,7 @@ export function Sidebar({
 }: SidebarProps) {
   const title = brandName?.trim() || APP_NAME;
   const pathname = usePathname();
+  const inbox = useInboxBadge();
 
   return (
     <aside
@@ -194,6 +242,13 @@ export function Sidebar({
             {...item}
             active={isNavActive(pathname, item.href)}
             collapsed={collapsed}
+            {...(item.href === "/inbox"
+              ? {
+                  linkHref: "/inbox?tab=needs-input",
+                  badge: inbox.badge,
+                  hint: inbox.hint,
+                }
+              : {})}
           />
         ))}
 

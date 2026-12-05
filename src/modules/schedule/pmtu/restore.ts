@@ -48,6 +48,7 @@ import {
   viewNameTaken,
 } from "@/modules/schedule/views-store";
 import { readPmtuJson, unpackPmtu } from "@/modules/schedule/pmtu/unpack";
+import { addInputRequest } from "@/modules/input-requests/store";
 import {
   addComment,
   addStatusUpdate,
@@ -77,6 +78,8 @@ export type PmtuRestoreResult = {
   comments: number;
   /** Status pulses (1.11.0+ packages). */
   statusUpdates: number;
+  /** Input requests (1.12.0+ packages). */
+  inputRequests: number;
   replaced: number;
   warnings: string[];
   batchId: string;
@@ -185,7 +188,7 @@ export function restorePmtuPackage(input: {
   // Optional: packages from before 1.11.0 have no comments or pulses.
   const activityIn = unpacked.files.has("schedule/activity.json")
     ? readPmtuJson(unpacked, "schedule/activity.json", pmtuActivitySchema)
-    : { comments: [], statusUpdates: [] };
+    : { comments: [], statusUpdates: [], inputRequests: [] };
   readPmtuJson(unpacked, "files/index.json", pmtuFilesIndexSchema);
 
   const warnings: string[] = [];
@@ -517,6 +520,33 @@ export function restorePmtuPackage(input: {
     statusUpdates += 1;
   }
 
+  // Input requests keep who asked whom (by name), the question, deadline,
+  // state and answer. Restores notify no one; someone not in this
+  // organisation keeps their name with no user behind it.
+  let inputRequests = 0;
+  for (const r of activityIn.inputRequests) {
+    const taskId = idMap.get(r.task_id);
+    if (!taskId) continue;
+    const from = matchUser(org_id, r.from_name);
+    const to = matchUser(org_id, r.to_name);
+    addInputRequest({
+      task: { id: taskId, org_id, project_id },
+      from: { id: from?.id ?? "", name: from?.full_name ?? (r.from_name || "Unknown") },
+      to: { id: to?.id ?? "", name: to?.full_name ?? (r.to_name || "Unknown") },
+      question: r.question,
+      deadline: r.deadline ?? null,
+      blocking: r.blocking === true,
+      status: r.status,
+      answer: r.answer ?? null,
+      created_at: r.created_at,
+      answered_at: r.answered_at ?? null,
+      acknowledged_at: r.acknowledged_at ?? null,
+      cancelled_at: r.cancelled_at ?? null,
+      cancelled_by_name: r.cancelled_by_name ?? null,
+    });
+    inputRequests += 1;
+  }
+
   const span = scheduleDateSpan(listTasks(project_id));
   if (span.start || span.end) {
     setProjectDates(project_id, {
@@ -558,6 +588,7 @@ export function restorePmtuPackage(input: {
     views,
     comments,
     statusUpdates,
+    inputRequests,
     replaced,
     warnings,
     batchId,

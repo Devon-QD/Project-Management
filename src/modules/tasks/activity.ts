@@ -18,6 +18,10 @@
  * When something else moves the flag after the latest pulse (a late delivery
  * flags the task), the header pill follows the flag; see `currentPulse`.
  */
+import {
+  inputRequestLastActivity,
+  type InputRequest,
+} from "@/modules/input-requests/model";
 import { STATUS_LABEL } from "@/modules/schedule/gantt-model";
 import type {
   DependencyType,
@@ -189,6 +193,7 @@ export type TimelineItem =
   | { kind: "date"; id: string; at: string; change: TaskDateChange }
   | { kind: "status"; id: string; at: string; event: TaskStatusEvent }
   | { kind: "pulse"; id: string; at: string; update: TaskStatusUpdate }
+  | { kind: "request"; id: string; at: string; request: InputRequest }
   | { kind: "change"; id: string; at: string; change: TimelineChange };
 
 export type TimelineFilter = "all" | "comments" | "changes";
@@ -204,21 +209,26 @@ export type TaskActivity = {
   dateChanges: TaskDateChange[];
   statusEvents: TaskStatusEvent[];
   statusUpdates: TaskStatusUpdate[];
+  /** Flag blocker / Request input (1.12.0); absent before then. */
+  inputRequests?: InputRequest[];
   changes: TimelineChange[];
 };
 
 const KIND_ORDER: Record<TimelineItem["kind"], number> = {
-  pulse: 0,
-  thread: 1,
-  date: 2,
-  status: 3,
-  change: 4,
+  request: 0,
+  pulse: 1,
+  thread: 2,
+  date: 3,
+  status: 4,
+  change: 5,
 };
 
 /**
  * Newest first. A comment thread sits at its latest activity, so a new reply
- * brings its thread back to the top. Same-moment items keep a fixed order
- * (pulse, comment, dates, status, other edits).
+ * brings its thread back to the top; an input request likewise moves up when
+ * it is answered, acknowledged or cancelled. Same-moment items keep a fixed
+ * order (request, pulse, comment, dates, status, other edits): a blocking
+ * request and the Blocked pulse it posts read question first.
  */
 export function buildTimeline(a: TaskActivity): TimelineItem[] {
   const items: TimelineItem[] = [
@@ -254,6 +264,14 @@ export function buildTimeline(a: TaskActivity): TimelineItem[] {
         update,
       })
     ),
+    ...(a.inputRequests ?? []).map(
+      (request): TimelineItem => ({
+        kind: "request",
+        id: `request-${request.id}`,
+        at: inputRequestLastActivity(request),
+        request,
+      })
+    ),
     ...a.changes.map(
       (change): TimelineItem => ({
         kind: "change",
@@ -272,15 +290,16 @@ export function buildTimeline(a: TaskActivity): TimelineItem[] {
 }
 
 /**
- * Comments = what people wrote (threads and status pulses).
+ * Comments = what people wrote (threads, input requests and status pulses).
  * Changes = what changed (pulses, date moves, status changes, other edits).
- * A pulse is both: someone's words and a change of state.
+ * A pulse is both: someone's words and a change of state. An input request
+ * is a conversation, so it sits with the comments.
  */
 export function inTimelineFilter(item: TimelineItem, filter: TimelineFilter) {
   if (filter === "all") return true;
   if (item.kind === "pulse") return true;
-  if (filter === "comments") return item.kind === "thread";
-  return item.kind !== "thread";
+  if (filter === "comments") return item.kind === "thread" || item.kind === "request";
+  return item.kind !== "thread" && item.kind !== "request";
 }
 
 export function filterTimeline(items: TimelineItem[], filter: TimelineFilter) {

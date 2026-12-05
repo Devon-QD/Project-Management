@@ -2,6 +2,11 @@ import { z } from "zod";
 
 import { EFFORT_TYPES } from "@/lib/schedule/effort";
 import { PULSE_SUMMARY_MAX, TASK_PULSES } from "@/modules/tasks/activity";
+import {
+  ANSWER_MAX,
+  INPUT_REQUEST_STATUSES,
+  QUESTION_MAX,
+} from "@/modules/input-requests/model";
 
 const depSchema = z.object({
   depends_on_task_id: z.string().min(1),
@@ -182,9 +187,43 @@ export const pmtuStatusUpdateSchema = z.object({
   created_at: z.string().min(1).max(64),
 });
 
+/** Input requests (1.12.0+): who asked whom by name, the question and its state. */
+export const pmtuInputRequestSchema = z.object({
+  id: z.string().min(1),
+  task_id: z.string().min(1),
+  from_name: z.string().max(200),
+  to_name: z.string().max(200),
+  question: z
+    .string()
+    .min(1)
+    .max(4000)
+    .transform((v) => v.slice(0, QUESTION_MAX)),
+  deadline: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}/)
+    .transform((v) => v.slice(0, 10))
+    .nullable()
+    .optional(),
+  blocking: z.boolean().optional().default(false),
+  status: z.enum(INPUT_REQUEST_STATUSES),
+  answer: z
+    .string()
+    .max(8000)
+    .transform((v) => v.slice(0, ANSWER_MAX))
+    .nullable()
+    .optional(),
+  created_at: z.string().min(1).max(64),
+  answered_at: z.string().max(64).nullable().optional(),
+  acknowledged_at: z.string().max(64).nullable().optional(),
+  cancelled_at: z.string().max(64).nullable().optional(),
+  cancelled_by_name: z.string().max(200).nullable().optional(),
+});
+
 export const pmtuActivitySchema = z.object({
   comments: z.array(pmtuCommentSchema).max(20_000).default([]),
   statusUpdates: z.array(pmtuStatusUpdateSchema).max(20_000).default([]),
+  /** 1.12.0+; packages from 1.11.0 have none. */
+  inputRequests: z.array(pmtuInputRequestSchema).max(20_000).default([]),
 });
 
 export const pmtuFilesIndexSchema = z.object({

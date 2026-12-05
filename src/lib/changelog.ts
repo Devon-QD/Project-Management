@@ -15,6 +15,24 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.12.0",
+    date: "2026-12-05",
+    title: "Needs my input",
+    highlights: [
+      "Request input: in the task panel, ask someone on the project a short question with a deadline. They are told straight away: in the bell, with a pop-up, and by email if they get email for this.",
+      "Turn on \"This blocks the task\" to flag a blocker. If you can edit the task, a Blocked status pulse (\"Waiting on Sara: …\") is posted for you, so the at-risk flag, the Gantt and reports agree. The task's status (To do, In progress…) is not changed.",
+      "Requests show in the task's Activity list (under Comments) with who asked whom, the deadline, and the answer when it comes. While one is open, the top of the panel says \"Waiting on …\"; click it to jump to the request.",
+      "Inbox → Needs my input: one list of what is waiting on you. It shows unread @mentions, questions asked of you (blockers marked), purchase-order approvals your role can decide that are due within three days or overdue, and tasks where the ball is in your court. Overdue items come first, then the rest by deadline.",
+      "Quick reply from the list. Answering a question tells the person who asked. Replying to an @mention posts your reply under that comment on the task and tells its author. Replying on a ball-in-court task adds a comment and tells the assignee. Approvals are still decided on the Approvals page.",
+      "Acknowledge marks an item as seen without replying. A question shows as Acknowledged, so the person who asked knows you have seen it. An approval comes back if it falls overdue or escalates, and a ball-in-court task comes back when the task changes.",
+      "Answering a blocker does not post On track for anyone. The person who asked is reminded to post On track when the task can move again.",
+      "The person who asked, or someone who manages tasks, can cancel an open request. The person it was sent to is told.",
+      "New Inbox link in the sidebar with a live count of what needs your input. The count turns rose when something is overdue, and it shows on the collapsed sidebar too. The bell in the top bar works as before.",
+      "Schedule backups (.pmtu) now include input requests, with people kept by name.",
+      "With Animations off (Profile menu → Animations), the count and the list update without motion.",
+    ],
+  },
+  {
     version: "1.11.0",
     date: "2026-12-05",
     title: "Command drawer",

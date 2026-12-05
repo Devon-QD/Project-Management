@@ -25,6 +25,12 @@ const TOAST_EVENTS = new Set([
   "mention.created",
   "member.added",
   "member.removed",
+  // Needs my input (1.12.0)
+  "input_request.created",
+  "input_request.answered",
+  "input_request.cancelled",
+  "mention.replied",
+  "ball_in_court.replied",
 ]);
 
 /** Invisible hit target covering the toast; close X sits above it (z-index 1). */

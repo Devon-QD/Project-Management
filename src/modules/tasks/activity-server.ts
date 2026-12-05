@@ -3,23 +3,33 @@
  * the task actions' unit tests can load it; it reads the audit table and
  * the persistence layer, so a client import fails the build anyway).
  */
+import { logAudit } from "@/lib/audit/log";
 import { listEntityAudit } from "@/lib/audit/query";
 import type { SessionPayload } from "@/lib/auth/session";
+import { emitEvent } from "@/lib/events/emit";
+import { CONFLICT_MESSAGE } from "@/lib/live/types";
 import { requirePermission } from "@/lib/permissions/check";
 import { taskEditScopeNeeded } from "@/lib/permissions/scope";
 import { reloadSqlCollections } from "@/lib/persistence/sync";
+import { listTaskInputRequests } from "@/modules/input-requests/store";
 import {
+  PULSE_LABEL,
   describeTaskAudit,
+  pulseSetsAtRisk,
   type TaskActivity,
+  type TaskPulse,
   type TimelineChange,
 } from "@/modules/tasks/activity";
 import {
+  addStatusUpdate,
   getTaskTitle,
   listComments,
   listDateChanges,
   listStatusUpdates,
   listTaskStatusEvents,
+  updateTask,
   type Task,
+  type TaskStatusUpdate,
 } from "@/modules/tasks/store";
 
 /** Collections the activity timeline reads (SQL is the source of truth). */
@@ -29,6 +39,7 @@ export const ACTIVITY_COLLECTIONS = [
   "task_date_changes",
   "task_status_events",
   "task_status_updates",
+  "input_requests",
 ] as const;
 
 /** How many audit rows the timeline looks back over. */
@@ -67,8 +78,104 @@ export async function loadTaskActivity(
     dateChanges: listDateChanges(task.id),
     statusEvents: listTaskStatusEvents(task.id),
     statusUpdates: listStatusUpdates(task.id),
+    inputRequests: listTaskInputRequests(task.id),
     changes: await taskAuditChanges(orgId, task.id),
   };
+}
+
+/**
+ * Post a status pulse on `before` (the live task row, edit rights already
+ * checked): At risk / Blocked turn `tasks.at_risk` on and On track turns it
+ * off (see activity.ts), version checked; audited and announced. Shared by
+ * the pulse composer and blocking input requests (1.12.0). The caller
+ * flushes.
+ */
+export async function applyStatusPulse(
+  session: SessionPayload,
+  before: Task,
+  version: number,
+  pulse: TaskPulse,
+  summary: string,
+  opts: { inputRequestId?: string } = {}
+): Promise<
+  | { ok: true; update: TaskStatusUpdate; task: Task }
+  | {
+      ok: false;
+      error: "conflict" | "not_found";
+      message: string;
+      task?: Task;
+    }
+> {
+  const wantFlag = pulseSetsAtRisk(pulse);
+  // `before` is the live row: read what the audit needs before updateTask.
+  const prevFlag = before.at_risk ?? null;
+  const hadFlag = prevFlag === true;
+  let task = before;
+  if (hadFlag !== wantFlag) {
+    const result = updateTask(before.id, { at_risk: wantFlag }, version, {
+      actor: { id: session.sub, name: session.full_name },
+    });
+    if (!result.ok) {
+      return {
+        ok: false as const,
+        error: result.error === "conflict" ? ("conflict" as const) : ("not_found" as const),
+        message:
+          result.error === "conflict" ? CONFLICT_MESSAGE : "Task not found.",
+        task: result.task,
+      };
+    }
+    task = result.task;
+    await logAudit({
+      session,
+      org_id: session.org_id,
+      action: "status_pulse",
+      entity_type: "task",
+      entity_id: task.id,
+      entity_label: task.title,
+      project_id: task.project_id,
+      before_data: { at_risk: prevFlag },
+      after_data: { at_risk: wantFlag, pulse },
+      changed_fields: ["at_risk"],
+    });
+  }
+
+  const update = addStatusUpdate({
+    task,
+    pulse,
+    summary,
+    author: { id: session.sub, name: session.full_name },
+  });
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "create",
+    entity_type: "task_status_update",
+    entity_id: update.id,
+    entity_label: `${PULSE_LABEL[pulse]}: ${task.title}`,
+    project_id: task.project_id,
+    after_data: {
+      task_id: task.id,
+      pulse,
+      summary,
+      ...(opts.inputRequestId ? { input_request_id: opts.inputRequestId } : {}),
+    },
+  });
+  await emitEvent({
+    session,
+    org_id: session.org_id,
+    event_key: "task.status_pulse",
+    entity_type: "task",
+    entity_id: task.id,
+    project_id: task.project_id,
+    payload: {
+      update_id: update.id,
+      pulse,
+      at_risk: wantFlag,
+      at_risk_changed: hadFlag !== wantFlag,
+      ...(opts.inputRequestId ? { input_request_id: opts.inputRequestId } : {}),
+    },
+  });
+  return { ok: true as const, update, task };
 }
 
 export function isPermissionDenied(err: unknown): boolean {

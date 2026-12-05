@@ -308,6 +308,9 @@ export const DEFERRED_PROJECT_TABLES = [
   // Status pulses are the drawer's narrative. The signal itself is
   // tasks.at_risk (kept in step with the latest pulse), which reports read.
   "task_status_updates",
+  // Questions between people on a task (1.12.0). A blocker's signal is the
+  // Blocked pulse and tasks.at_risk, which reports already read.
+  "input_requests",
   "file_objects",
   "drawing_pins",
   "ai_summaries",

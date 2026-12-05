@@ -36,7 +36,12 @@ export async function exportPmtuPackageAction(projectId: string) {
   }
   try {
     await reloadSqlCollections(
-      new Set(["schedule_views", "task_comments", "task_status_updates"])
+      new Set([
+        "schedule_views",
+        "task_comments",
+        "task_status_updates",
+        "input_requests",
+      ])
     );
     const packed = packPmtuSchedule(project);
     await logAudit({
@@ -147,6 +152,7 @@ export async function restorePmtuPackageAction(input: {
         views: res.views,
         comments: res.comments,
         status_updates: res.statusUpdates,
+        input_requests: res.inputRequests,
         warnings: res.warnings.slice(0, 20),
       },
     });
@@ -175,6 +181,7 @@ export async function restorePmtuPackageAction(input: {
       views: res.views,
       comments: res.comments,
       statusUpdates: res.statusUpdates,
+      inputRequests: res.inputRequests,
       warnings: res.warnings,
     };
   } catch (err) {

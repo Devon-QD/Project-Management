@@ -31,6 +31,7 @@ const COLLECTION_TOPIC: Record<string, LiveTopic> = {
   task_date_changes: "schedule",
   task_status_events: "schedule",
   task_status_updates: "schedule",
+  input_requests: "schedule",
   procurement_packages: "procurement",
   purchase_requests: "procurement",
   purchase_request_items: "procurement",
@@ -53,6 +54,7 @@ const COLLECTION_TOPIC: Record<string, LiveTopic> = {
   drawing_pins: "field",
   notifications: "my-work",
   mentions: "my-work",
+  inbox_acks: "my-work",
   in_record_alerts: "my-work",
   user_sessions: "my-work",
   // Identity (name/roles) — LISTEN must refresh resident `users` on other workers.
@@ -68,6 +70,7 @@ export const TOPIC_COLLECTION_KEYS: Record<LiveTopic, readonly string[]> = {
     "task_date_changes",
     "task_status_events",
     "task_status_updates",
+    "input_requests",
     "projects",
   ],
   procurement: [
@@ -107,6 +110,8 @@ export const TOPIC_COLLECTION_KEYS: Record<LiveTopic, readonly string[]> = {
     "daily_logs",
     "notifications",
     "mentions",
+    "input_requests",
+    "inbox_acks",
     "projects",
     "user_sessions",
     "users",

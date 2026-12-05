@@ -31,7 +31,7 @@ export const PMTU_V1_PATHS = [
   "schedule/views.json",
   /**
    * Task comments with replies and pinned key decisions, and status pulses
-   * (1.11.0+); optional, older packages have none.
+   * (1.11.0+); input requests (1.12.0+); optional, older packages have none.
    */
   "schedule/activity.json",
   "files/index.json",

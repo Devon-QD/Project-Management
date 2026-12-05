@@ -79,6 +79,30 @@ export function listMentionsForUser(userId: string, limit = 50) {
     .reverse();
 }
 
+/** Every unread mention of this person (Inbox → Needs my input). */
+export function listUnreadMentionsFor(userId: string) {
+  return mentions.filter((m) => m.mentioned_user_id === userId && !m.read_at);
+}
+
+export function getMention(id: string) {
+  return mentions.find((m) => m.id === id) ?? null;
+}
+
+/** Mark one of this person's mentions read; null when it is not theirs. */
+export function markMentionRead(
+  id: string,
+  userId: string,
+  at: string = new Date().toISOString()
+) {
+  const row = mentions.find((m) => m.id === id && m.mentioned_user_id === userId);
+  if (!row) return null;
+  if (!row.read_at) {
+    row.read_at = at;
+    touch("mentions");
+  }
+  return row;
+}
+
 export function mentionsByNotificationIds(ids: string[]) {
   const set = new Set(ids);
   const out = new Map<string, Mention>();

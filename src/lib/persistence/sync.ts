@@ -322,6 +322,11 @@ const DATA_FIXUPS: { name: string; sql: string }[] = [
       WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = e.task_id)`,
   },
   {
+    name: "input_requests orphan task_id dropped",
+    sql: `DELETE FROM input_requests e
+      WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = e.task_id)`,
+  },
+  {
     name: "task_comments orphan task_id dropped",
     sql: `DELETE FROM task_comments c
       WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = c.task_id)`,
@@ -1789,6 +1794,8 @@ export const SQL_SOT_KEYS = new Set([
   "task_status_events",
   "task_date_changes",
   "task_status_updates",
+  // Flag blocker / Request input (1.12.0): a task child, like pulses.
+  "input_requests",
   "purchase_requests",
   "purchase_request_items",
   "purchase_orders",
@@ -1818,6 +1825,8 @@ export const SQL_SOT_KEYS = new Set([
   "drawing_pins",
   "notifications",
   "mentions",
+  // Needs my input → Acknowledge on approvals / ball in court (1.12.0).
+  "inbox_acks",
   "in_record_alerts",
   "user_notification_prefs",
   "notification_rules",
@@ -1833,6 +1842,7 @@ export const TASK_CHILD_KEYS = new Set([
   "task_status_events",
   "task_date_changes",
   "task_status_updates",
+  "input_requests",
   "task_comments",
   "task_checklist_items",
   "task_dependencies",

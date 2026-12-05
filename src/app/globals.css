@@ -514,6 +514,103 @@ html:not([data-motion="reduce"]) .pm-drawer[data-state="closing"] {
   color: color-mix(in srgb, var(--pulse) 64%, var(--text-primary));
 }
 
+/* Needs my input (1.12.0): input request pills, the "This blocks the task"
+ * switch and the inbox's due pills, on the same 1.9.0 status tokens as the
+ * pulse pills (tint and border from the token, text mixed with the page's
+ * text colour so it reads in light, dark and Amber). */
+.pm-request-pill {
+  --pill: var(--status-at-risk);
+  color: color-mix(in srgb, var(--pill) 64%, var(--text-primary));
+  background-color: color-mix(in srgb, var(--pill) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--pill) 45%, transparent);
+}
+.pm-request-pill[data-tone="blocked"],
+.pm-request-pill[data-tone="overdue"] {
+  --pill: var(--status-blocked);
+}
+.pm-request-pill[data-tone="answered"],
+.pm-request-pill[data-tone="later"] {
+  --pill: var(--status-on-track);
+}
+.pm-request-pill[data-tone="acknowledged"] {
+  --pill: var(--status-presence);
+}
+.pm-request-pill[data-tone="cancelled"],
+.pm-request-pill[data-tone="none"] {
+  --pill: var(--status-cancelled);
+}
+.pm-request-dot {
+  background-color: var(--pill);
+}
+
+.pm-block-switch__track {
+  position: relative;
+  display: inline-block;
+  width: 2rem;
+  height: 1.125rem;
+  border-radius: 999px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+.pm-block-switch__thumb {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 0.875rem;
+  height: 0.875rem;
+  border-radius: 999px;
+  background-color: var(--bg-elevated);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.2);
+}
+.pm-block-switch[aria-checked="true"] .pm-block-switch__track {
+  background-color: var(--status-blocked);
+  border-color: var(--status-blocked);
+}
+.pm-block-switch[aria-checked="true"] .pm-block-switch__thumb {
+  transform: translateX(0.875rem);
+}
+.pm-block-switch:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+html:not([data-motion="reduce"]) .pm-block-switch__track,
+html:not([data-motion="reduce"]) .pm-block-switch__thumb {
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* An open blocking request: a quiet rose edge in the timeline and inbox. */
+.pm-request-row[data-status="open"][data-blocking] {
+  box-shadow: inset 2px 0 0 var(--status-blocked);
+  padding-left: 0.375rem;
+}
+
+/* Inbox items leave with a short fade once answered or acknowledged. */
+@keyframes pm-needs-input-out {
+  to {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+}
+html:not([data-motion="reduce"]) .pm-needs-input-leaving {
+  animation: pm-needs-input-out 200ms ease-in forwards;
+}
+
+/* Sidebar Inbox badge: pops when the count changes. */
+@keyframes pm-badge-pop {
+  0% {
+    transform: scale(0.6);
+  }
+  60% {
+    transform: scale(1.15);
+  }
+}
+html:not([data-motion="reduce"]) .pm-inbox-badge[data-bump] {
+  animation: pm-badge-pop 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 /* New timeline items, replies, key decisions and a new pulse pill ease in
  * when they mount (a first load, a filter switch, a new post). Opacity and a
  * few pixels of travel only. Off under reduced motion. */

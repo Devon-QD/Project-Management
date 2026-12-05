@@ -30,6 +30,37 @@ const RULE_SEED: NotificationRule[] = [
     channels: ["in_app", "toast", "email"],
     priority: "high",
   },
+  // Needs my input (1.12.0): someone asks you, you answer them.
+  {
+    event_key: "input_request.created",
+    channels: ["in_app", "toast", "email"],
+    priority: "high",
+  },
+  {
+    event_key: "input_request.answered",
+    channels: ["in_app", "toast", "email"],
+    priority: "high",
+  },
+  {
+    event_key: "input_request.acknowledged",
+    channels: ["in_app"],
+    priority: "normal",
+  },
+  {
+    event_key: "input_request.cancelled",
+    channels: ["in_app", "toast"],
+    priority: "normal",
+  },
+  {
+    event_key: "mention.replied",
+    channels: ["in_app", "toast"],
+    priority: "high",
+  },
+  {
+    event_key: "ball_in_court.replied",
+    channels: ["in_app", "toast"],
+    priority: "normal",
+  },
   {
     event_key: "member.added",
     channels: ["in_app", "toast", "email"],

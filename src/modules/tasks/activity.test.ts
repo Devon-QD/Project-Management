@@ -16,6 +16,7 @@ import {
   timelineCounts,
   type TaskAuditRow,
 } from "@/modules/tasks/activity";
+import type { InputRequest } from "@/modules/input-requests/model";
 import type {
   TaskComment,
   TaskDateChange,
@@ -188,6 +189,54 @@ describe("timeline merge", () => {
     expect(filterTimeline(items, "changes").map((i) => i.kind)).toEqual(["pulse", "status", "change", "date"]);
     expect(filterTimeline(items, "all")).toHaveLength(6);
     expect(timelineCounts(items)).toEqual({ all: 6, comments: 3, changes: 4 });
+  });
+
+  it("places input requests at their latest change, with the people items", () => {
+    const req = (id: string, extra: Partial<InputRequest>): InputRequest => ({
+      id,
+      org_id: "org",
+      project_id: "p",
+      task_id: "task-1",
+      from_user_id: "u1",
+      from_name: "Ann",
+      to_user_id: "u2",
+      to_name: "Bo",
+      question: "Which mix?",
+      deadline: "2026-12-08",
+      blocking: true,
+      status: "open",
+      answer: null,
+      pulse_id: null,
+      notification_id: null,
+      created_at: T(5),
+      updated_at: T(5),
+      answered_at: null,
+      acknowledged_at: null,
+      cancelled_at: null,
+      cancelled_by_name: null,
+      ...extra,
+    });
+    const items = buildTimeline({
+      ...activity,
+      inputRequests: [
+        req("q1", {}),
+        req("q2", { status: "answered", answer: "32 MPa", answered_at: T(45) }),
+      ],
+    });
+    expect(items.map((i) => i.id).slice(0, 2)).toEqual(["request-q2", "comment-c1"]);
+    expect(items.at(-1)?.id).toBe("request-q1");
+    expect(filterTimeline(items, "comments").map((i) => i.kind)).toEqual(["request", "thread", "pulse", "thread", "request"]);
+    expect(filterTimeline(items, "changes").some((i) => i.kind === "request")).toBe(false);
+    // Same moment as a pulse: the request comes first.
+    const tie = buildTimeline({
+      comments: [],
+      dateChanges: [],
+      statusEvents: [],
+      statusUpdates: [pulse("p1", 5, "blocked")],
+      changes: [],
+      inputRequests: [req("q1", {})],
+    });
+    expect(tie.map((i) => i.kind)).toEqual(["request", "pulse"]);
   });
 
   it("is empty with nothing recorded", () => {

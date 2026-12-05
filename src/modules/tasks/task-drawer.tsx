@@ -9,6 +9,8 @@ import {
   useTransition,
 } from "react";
 
+import { MessageCircleQuestion } from "lucide-react";
+
 import { PresenceAvatars, usePresence } from "@/components/live/presence";
 import { LIVE_EVENT_NAME } from "@/components/live/use-live-refresh";
 import { motionAllowed } from "@/lib/layout/motion-pref";
@@ -81,6 +83,11 @@ import {
   PulsePill,
 } from "@/modules/tasks/task-activity";
 import { SuccessorsEditor } from "@/modules/tasks/successors-editor";
+import type { InputRequest } from "@/modules/input-requests/model";
+import {
+  OpenRequestsPill,
+  RequestInputForm,
+} from "@/modules/input-requests/request-ui";
 import {
   AssigneeSelect,
   BallInCourtSelect,
@@ -97,8 +104,12 @@ import { TaskResourcesEditor } from "@/modules/tasks/task-resources-editor";
 /** Timeline refresh after a live event or a task version bump (ms). */
 const ACTIVITY_REFRESH_MS = 350;
 
-/** Another session's comment / pulse: refresh this drawer's timeline. */
-const LIVE_ACTIVITY_TYPES = new Set(["task_comment", "task_status_update"]);
+/** Another session's comment / pulse / request: refresh this drawer's timeline. */
+const LIVE_ACTIVITY_TYPES = new Set([
+  "task_comment",
+  "task_status_update",
+  "input_request",
+]);
 
 /** Elevated right-hand panel; slides via `.pm-drawer` (globals.css). */
 const DRAWER_PANEL_CLASS =
@@ -139,6 +150,9 @@ export function TaskDrawer({
   const [dateChanges, setDateChanges] = useState<TaskDateChange[]>([]);
   const [statusEvents, setStatusEvents] = useState<TaskStatusEvent[]>([]);
   const [statusUpdates, setStatusUpdates] = useState<TaskStatusUpdate[]>([]);
+  const [inputRequests, setInputRequests] = useState<InputRequest[]>([]);
+  const [requesting, setRequesting] = useState(false);
+  const [requestNote, setRequestNote] = useState<string | null>(null);
   const [auditChanges, setAuditChanges] = useState<TimelineChange[]>([]);
   const [activityFilter, setActivityFilter] = useState<TimelineFilter>("all");
   const pulseInputRef = useRef<HTMLTextAreaElement>(null);
@@ -163,7 +177,7 @@ export function TaskDrawer({
   const viewers = usePresence(
     "task",
     taskId,
-    editingTitle || editingDescription || editingDates || flagging
+    editingTitle || editingDescription || editingDates || flagging || requesting
   );
 
   function noteSaveError(res: {
@@ -185,6 +199,7 @@ export function TaskDrawer({
         setDateChanges(data.dateChanges);
         setStatusEvents(data.statusEvents ?? []);
         setStatusUpdates(data.statusUpdates ?? []);
+        setInputRequests(data.inputRequests ?? []);
         setAuditChanges(data.changes ?? []);
         setCalendars(data.calendars ?? []);
         setResources(data.resources ?? []);
@@ -213,6 +228,7 @@ export function TaskDrawer({
     setDateChanges(a.dateChanges);
     setStatusEvents(a.statusEvents);
     setStatusUpdates(a.statusUpdates);
+    setInputRequests(a.inputRequests ?? []);
     setAuditChanges(a.changes);
   }, []);
 
@@ -236,7 +252,7 @@ export function TaskDrawer({
     return () => clearTimeout(timer);
   }, [version, refreshActivity]);
 
-  // Comments and pulses don't touch the task row: follow them live.
+  // Comments, pulses and requests don't touch the task row: follow them live.
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     function onLive(e: Event) {
@@ -259,9 +275,10 @@ export function TaskDrawer({
       dateChanges,
       statusEvents,
       statusUpdates,
+      inputRequests,
       changes: auditChanges,
     }),
-    [comments, dateChanges, statusEvents, statusUpdates, auditChanges]
+    [comments, dateChanges, statusEvents, statusUpdates, inputRequests, auditChanges]
   );
 
   const { canWrite } = useProjectAcl();
@@ -301,6 +318,30 @@ export function TaskDrawer({
     setActivityFilter("all");
     requestAnimationFrame(() => {
       const el = document.getElementById(`comment-${commentId}`);
+      if (!el) return;
+      el.scrollIntoView({
+        block: "center",
+        behavior: motionAllowed() ? "smooth" : "auto",
+      });
+      el.classList.remove("mention-highlight");
+      void el.offsetWidth;
+      el.classList.add("mention-highlight");
+      setTimeout(() => el.classList.remove("mention-highlight"), 6000);
+    });
+  }
+
+  function upsertRequest(r: InputRequest) {
+    setInputRequests((list) =>
+      list.some((x) => x.id === r.id)
+        ? list.map((x) => (x.id === r.id ? r : x))
+        : [...list, r]
+    );
+  }
+
+  function jumpToRequest(requestId: string) {
+    setActivityFilter("all");
+    requestAnimationFrame(() => {
+      const el = document.getElementById(`request-${requestId}`);
       if (!el) return;
       el.scrollIntoView({
         block: "center",
@@ -437,13 +478,14 @@ export function TaskDrawer({
                 onClick={canEdit ? focusPulse : undefined}
               />
             ) : null}
+            <OpenRequestsPill requests={inputRequests} onJump={jumpToRequest} />
             <p className="text-muted-foreground text-xs tabular-nums">
               v{task.version} · {task.status}
               {task.wbs_code ? ` · WBS ${task.wbs_code}` : ""}
             </p>
           </div>
         </div>
-        {/* Header actions: Close and undo; room for more task actions. */}
+        {/* Header actions: Close, Request input (1.12.0) and undo. */}
         <div
           data-slot="drawer-actions"
           className="flex max-w-[45%] flex-col items-end gap-2"
@@ -456,9 +498,53 @@ export function TaskDrawer({
           >
             Close
           </Button>
+          {canComment ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="rounded-md"
+              data-testid="request-input-open"
+              aria-expanded={requesting}
+              title="Flag blocker / Request input: ask a project member, with a deadline"
+              onClick={() => {
+                setRequestNote(null);
+                setRequesting((v) => !v);
+              }}
+            >
+              <MessageCircleQuestion aria-hidden className="size-4" />
+              Request input
+            </Button>
+          ) : null}
           <TaskUndoControls />
         </div>
       </div>
+
+      {requesting ? (
+        <RequestInputForm
+          key={task.id}
+          task={task}
+          today={today}
+          canEditTask={canEdit}
+          onCancel={() => setRequesting(false)}
+          onFailed={noteSaveError}
+          onCreated={(res) => {
+            setError(null);
+            setRequesting(false);
+            setRequestNote(res.pulseNote);
+            upsertRequest(res.request);
+            if (res.pulse) setStatusUpdates((list) => [res.pulse!, ...list]);
+            if (res.task.version !== task.version) setTask(res.task);
+            // A Blocked pulse may have flagged the task: let the host refresh.
+            if (res.pulse) onUpdated(res.task);
+            jumpToRequest(res.request.id);
+          }}
+        />
+      ) : requestNote ? (
+        <p role="status" className="text-muted-foreground border-b px-4 py-2 text-xs">
+          {requestNote}
+        </p>
+      ) : null}
 
       <KeyDecisions
         comments={comments}
@@ -1656,6 +1742,10 @@ export function TaskDrawer({
             }}
             onCommentChanged={upsertComment}
             onFailed={noteSaveError}
+            viewerId={actorId}
+            today={today}
+            canCancelAnyRequest={canWrite && roleHasPermission(role, "tasks.manage")}
+            onRequestChanged={upsertRequest}
           />
         </section>
       </div>

@@ -2092,6 +2092,79 @@ export const ENTITY_SPECS: EntitySpec[] = [
     projectField: "project_id",
     source: "src/modules/mentions/store.ts (mentions)",
   },
+  /**
+   * "Flag blocker / Request input" (1.12.0): one person asks another project
+   * member a short question about a task, with a deadline and an optional
+   * "this blocks the task". status: open | answered | acknowledged |
+   * cancelled. Listed after notifications (and mentions) so a flush writes
+   * the addressee's notification before the row that points at it.
+   */
+  {
+    key: "input_requests",
+    table: "input_requests",
+    module: "tasks",
+    entityType: "input_request",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      task_id: "text",
+      from_user_id: "text",
+      from_name: "text",
+      to_user_id: "text",
+      to_name: "text",
+      question: "text",
+      deadline: "date",
+      blocking: "bool",
+      status: "text",
+      answer: "text",
+      pulse_id: "text",
+      notification_id: "text",
+      created_at: "ts",
+      updated_at: "ts",
+      answered_at: "ts",
+      acknowledged_at: "ts",
+      cancelled_at: "ts",
+      cancelled_by_name: "text",
+    },
+    fks: [
+      { column: "task_id", ref: "tasks", onDelete: "cascade" },
+      { column: "project_id", ref: "projects", onDelete: "cascade" },
+      { column: "pulse_id", ref: "task_status_updates", onDelete: "set null" },
+      { column: "notification_id", ref: "notifications", onDelete: "set null" },
+    ],
+    label: (r) => s(r.question)?.slice(0, 60) ?? null,
+    projectField: "project_id",
+    source: "src/modules/input-requests/store.ts (input_requests)",
+  },
+  /**
+   * Needs my input → Acknowledge on items with no state of their own
+   * (1.12.0): an approval waiting on your role, or a task whose ball is in
+   * your court. `stamp` is what the item looked like then; a change brings
+   * the item back. item_type: approval | task (no FK: either table).
+   */
+  {
+    key: "inbox_acks",
+    table: "inbox_acks",
+    module: "notifications",
+    entityType: "inbox_ack",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      user_id: "text",
+      item_type: "text",
+      item_id: "text",
+      stamp: "text",
+      acknowledged_at: "ts",
+    },
+    uniques: [["user_id", "item_type", "item_id"]],
+    label: (r) => [s(r.item_type), s(r.item_id)].filter(Boolean).join(" ") || null,
+    source: "src/modules/inbox/ack-store.ts (inbox_acks)",
+  },
 
   // ---------------- reports ----------------
   {

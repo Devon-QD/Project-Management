@@ -24,6 +24,7 @@ import {
 } from "@/modules/auth/actions";
 import { renameProjectMemberDisplayNames } from "@/modules/projects/store";
 import { renameUserDisplayNamesInTasks } from "@/modules/tasks/store";
+import { renameUserInInputRequests } from "@/modules/input-requests/store";
 import {
   bulkInvite,
   createUser,
@@ -312,6 +313,7 @@ export async function updateUserNameAction(userId: string, full_name: string) {
   const name = result.user.full_name;
   renameProjectMemberDisplayNames(userId, name);
   renameUserDisplayNamesInTasks(userId, name);
+  renameUserInInputRequests(userId, name);
   // Same as role edits: write SQL SoT + NOTIFY before soft-nav / other workers
   // rehydrate resident `users` from a stale snapshot.
   await flushPersistence(null);

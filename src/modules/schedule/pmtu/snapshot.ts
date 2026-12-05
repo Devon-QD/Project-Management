@@ -16,6 +16,8 @@ import type { GanttViewSettings } from "@/modules/schedule/view-settings";
 import { listProjectViews } from "@/modules/schedule/views-store";
 import { mentionsToPlain } from "@/lib/mentions/tokens";
 import type { TaskPulse } from "@/modules/tasks/activity";
+import type { InputRequestStatus } from "@/modules/input-requests/model";
+import { listProjectInputRequests } from "@/modules/input-requests/store";
 import {
   listCommentsForTasks,
   listProjectStatusUpdates,
@@ -120,10 +122,32 @@ export type PmtuStatusUpdateRow = {
   created_at: string;
 };
 
-/** Comments, replies, key decisions and status pulses (1.11.0+). */
+/** An input request (1.12.0+); people by name, never by user id. */
+export type PmtuInputRequestRow = {
+  id: string;
+  task_id: string;
+  from_name: string;
+  to_name: string;
+  question: string;
+  deadline: string | null;
+  blocking: boolean;
+  status: InputRequestStatus;
+  answer: string | null;
+  created_at: string;
+  answered_at: string | null;
+  acknowledged_at: string | null;
+  cancelled_at: string | null;
+  cancelled_by_name: string | null;
+};
+
+/**
+ * Comments, replies, key decisions and status pulses (1.11.0+); input
+ * requests (1.12.0+).
+ */
 export type PmtuActivity = {
   comments: PmtuCommentRow[];
   statusUpdates: PmtuStatusUpdateRow[];
+  inputRequests: PmtuInputRequestRow[];
 };
 
 /** Attachment stub for later “export with attachments”. */
@@ -248,6 +272,24 @@ function activityRows(taskIds: Set<string>, projectId: string): PmtuActivity {
         summary: u.summary,
         author_name: names.get(u.author_id) ?? u.author_name,
         created_at: u.created_at,
+      })),
+    inputRequests: listProjectInputRequests(projectId)
+      .filter((r) => taskIds.has(r.task_id))
+      .map((r) => ({
+        id: r.id,
+        task_id: r.task_id,
+        from_name: names.get(r.from_user_id) ?? r.from_name,
+        to_name: names.get(r.to_user_id) ?? r.to_name,
+        question: r.question,
+        deadline: r.deadline ?? null,
+        blocking: r.blocking === true,
+        status: r.status,
+        answer: r.answer ?? null,
+        created_at: r.created_at,
+        answered_at: r.answered_at ?? null,
+        acknowledged_at: r.acknowledged_at ?? null,
+        cancelled_at: r.cancelled_at ?? null,
+        cancelled_by_name: r.cancelled_by_name ?? null,
       })),
   };
 }
