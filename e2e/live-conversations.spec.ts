@@ -18,8 +18,14 @@ import { expect, test, type Browser, type Locator, type Page } from "@playwright
 
 const PASSWORD = process.env.E2E_PASSWORD ?? "Password123!";
 const BASE_B = process.env.E2E_BASE_URL_B;
-/** "Within about a second", with room for a busy test machine. */
+/**
+ * "Within about a second", with room for a busy test machine. Counted from
+ * when the poster's own screen shows the save, so a slow dev server's save
+ * does not count against delivery to the other person.
+ */
 const LIVE_MS = Number(process.env.E2E_LIVE_MS ?? 2_500);
+/** The poster's own save (a dev server can take seconds). */
+const SAVED_MS = 20_000;
 
 async function signIn(
   browser: Browser,
@@ -148,6 +154,7 @@ test("comments, mentions, requests and answers reach the other person live", asy
   const plain = `${stamp} crane booked for Monday`;
   await kDrawer.getByRole("combobox", { name: "Comment" }).fill(plain);
   await kDrawer.getByTestId("task-comment-form").getByRole("button", { name: "Post" }).click();
+  await expect(posted(kDrawer, plain)).toBeVisible({ timeout: SAVED_MS });
   await expect(posted(aDrawer, plain)).toBeVisible({ timeout: LIVE_MS });
   await expectStill(posted(aDrawer, plain));
 
@@ -161,6 +168,7 @@ test("comments, mentions, requests and answers reach the other person live", asy
   await kevin.getByTestId("mention-option").filter({ hasText: "Anya Admin" }).first().click();
   await box.pressSequentially(" please");
   await kDrawer.getByTestId("task-comment-form").getByRole("button", { name: "Post" }).click();
+  await expect(posted(kDrawer, mention)).toBeVisible({ timeout: SAVED_MS });
 
   await expect(posted(aDrawer, mention)).toBeVisible({ timeout: LIVE_MS });
   await expect.poll(() => count(bell), { timeout: LIVE_MS }).toBeGreaterThan(bell0);
@@ -184,6 +192,8 @@ test("comments, mentions, requests and answers reach the other person live", asy
   await to.selectOption((await to.locator("option", { hasText: "Anya Admin" }).getAttribute("value"))!);
   await form.getByTestId("request-question").fill(question);
   await form.getByTestId("request-send").click();
+  const kRequest = kDrawer.getByTestId("input-request").filter({ hasText: question });
+  await expect(kRequest).toBeVisible({ timeout: SAVED_MS });
 
   const aRequest = aDrawer.getByTestId("input-request").filter({ hasText: question });
   await expect(aRequest).toBeVisible({ timeout: LIVE_MS });
@@ -199,7 +209,7 @@ test("comments, mentions, requests and answers reach the other person live", asy
   await aRequest.getByRole("button", { name: "Answer", exact: true }).click();
   await aRequest.getByRole("textbox", { name: "Answer" }).fill(answer);
   await aRequest.getByRole("button", { name: "Send answer" }).click();
-  const kRequest = kDrawer.getByTestId("input-request").filter({ hasText: question });
+  await expect(aRequest).toHaveAttribute("data-status", "answered", { timeout: SAVED_MS });
   await expect(kRequest).toHaveAttribute("data-status", "answered", { timeout: LIVE_MS });
   await expect(kRequest.getByTestId("request-answer")).toContainText(answer);
   await expect
@@ -213,6 +223,7 @@ test("comments, mentions, requests and answers reach the other person live", asy
   const replyForm = aDrawer.getByTestId("task-reply-form");
   await replyForm.getByRole("combobox", { name: "Reply" }).fill(reply);
   await replyForm.getByRole("button", { name: "Post reply" }).click();
+  await expect(posted(aDrawer, reply)).toBeVisible({ timeout: SAVED_MS });
   await expect(posted(kDrawer, reply)).toBeVisible({ timeout: LIVE_MS });
 
   // ---- 6. Anya drops offline; Kevin comments; she catches up when back.
@@ -223,7 +234,7 @@ test("comments, mentions, requests and answers reach the other person live", asy
   const missed = `${stamp} posted while you were offline`;
   await kDrawer.getByRole("combobox", { name: "Comment" }).fill(missed);
   await kDrawer.getByTestId("task-comment-form").getByRole("button", { name: "Post" }).click();
-  await expect(posted(kDrawer, missed)).toBeVisible({ timeout: 10_000 });
+  await expect(posted(kDrawer, missed)).toBeVisible({ timeout: SAVED_MS });
   await anya.waitForTimeout(500);
   await expect(posted(aDrawer, missed)).toHaveCount(0);
   await anya.context().setOffline(false);

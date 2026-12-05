@@ -15,6 +15,14 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.22.1",
+    date: "2026-12-05",
+    title: "Catching up after a dropped connection",
+    highlights: [
+      "If your connection dropped just as the page was updating, the page could be replaced by the browser's offline page. It now waits and catches up as soon as you are back online.",
+    ],
+  },
+  {
     version: "1.22.0",
     date: "2026-12-05",
     title: "Formula fields and indicators",

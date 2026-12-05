@@ -433,6 +433,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.22.1",
+    notReported: "Connection handling, not project data.",
+  },
+  {
     version: "1.22.0",
     blocks: ["schedule"],
     shows: "Custom fields: project field values with their indicator, and for each task field with a formula or indicators, how many tasks show each icon, how many show #ERROR, and the tasks showing the first rule's icon.",

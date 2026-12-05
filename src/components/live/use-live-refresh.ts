@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { usePathname, useRouter } from "next/navigation";
 
 import { liveLastSeq, subscribeLive } from "@/components/live/live-connection";
+import { installOfflineRefreshGuard } from "@/components/live/offline-refresh-guard";
 import { LIVE_CLIENT_REFRESH_DEBOUNCE_MS } from "@/lib/live/coalesce";
 import {
   LIVE_TOPICS,
@@ -120,7 +121,8 @@ export function useLiveRefresh(opts?: {
       if (document.documentElement.dataset.liveHold === "1") return;
       // Offline, the refresh fails and Next.js falls back to loading the
       // whole page, which leaves the browser's offline page in place of the
-      // app. The stream's resync refreshes once the network is back (1.20.0).
+      // app. The stream's resync refreshes once the network is back (1.20.0);
+      // installOfflineRefreshGuard covers one already queued (1.22.1).
       if (navigator.onLine === false) return;
       router.refresh();
     }, LIVE_CLIENT_REFRESH_DEBOUNCE_MS);
@@ -139,6 +141,9 @@ export function useLiveRefresh(opts?: {
     },
     [projectId, topicsKey, scheduleRefresh]
   );
+
+  // A refresh queued while online can still run after the network drops.
+  useEffect(() => installOfflineRefreshGuard(), []);
 
   useEffect(() => {
     if (!enabled) return;
