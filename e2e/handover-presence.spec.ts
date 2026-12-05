@@ -121,6 +121,19 @@ test("handover notes and live presence between two people", async ({
   const anya = await signIn(browser, "admin@pm-tu.local");
   await anya.goto(`/projects/${projectId}/tasks`);
   const aCard = anya.getByTestId("handover-card");
+  // Each fold or unfold is saved in the background; count the finished saves.
+  let foldSaves = 0;
+  anya.on("requestfinished", (r) => {
+    const body = r.postData() ?? "";
+    if (
+      r.method() === "POST" &&
+      r.headers()["next-action"] &&
+      body.includes('"projectId"') &&
+      /"collapsed":(true|false)/.test(body)
+    ) {
+      foldSaves += 1;
+    }
+  });
   await expect(aCard).toHaveAttribute("data-collapsed", "false", {
     timeout: 30_000,
   });
@@ -167,16 +180,23 @@ test("handover notes and live presence between two people", async ({
   await expect(aNote).toBeVisible();
 
   // Folded is remembered for her; after a reload nothing is new any more.
+  // The page sends its saves one at a time, so wait for all three folds and
+  // unfolds to be saved: a reload would drop one that has not been sent yet.
   await aCard.getByTestId("handover-toggle").click();
   await expect(aCard).toHaveAttribute("data-collapsed", "true");
-  await anya.waitForTimeout(500);
+  await expect.poll(() => foldSaves, { timeout: 30_000 }).toBe(3);
   await anya.reload();
   await expect(aCard).toHaveAttribute("data-collapsed", "true", {
     timeout: 30_000,
   });
   await expect(aCard.getByTestId("handover-new")).toHaveCount(0);
-  await aCard.getByTestId("handover-toggle").click();
-  await expect(aNote).toBeVisible();
+  // Just reloaded: the page may still be hydrating, so click until it opens.
+  await expect(async () => {
+    if ((await aCard.getAttribute("data-collapsed")) === "true") {
+      await aCard.getByTestId("handover-toggle").click();
+    }
+    await expect(aNote).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
   await expect(aNote.getByTestId("handover-note-new")).toHaveCount(0);
   // Kevin's card is still open: her choice is hers.
   await expect(kCard).toHaveAttribute("data-collapsed", "false");
@@ -187,7 +207,7 @@ test("handover notes and live presence between two people", async ({
   await kCard.getByTestId("handover-submit").click();
   await expect(
     kCard.getByTestId("handover-note").filter({ hasText: "Gate code" })
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 20_000 });
   await kNote.getByTestId("handover-done").click();
   await expect(kNote).toHaveAttribute("data-state", "done");
 

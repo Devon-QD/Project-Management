@@ -77,6 +77,10 @@ async function hoverBar(page: Page, target: Locator) {
  */
 async function hoverLink(page: Page, link: Locator) {
   const hit = link.locator("[data-gantt-link-hit]");
+  // The chart may be scrolled to another bar: bring the connector on screen
+  // (the Gantt drops hovers on scroll, so let it settle first).
+  await hit.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(250);
   const pt = await hit.evaluate((el) => {
     const p = el as SVGPathElement;
     const m = p.getScreenCTM()!;
@@ -91,6 +95,20 @@ async function hoverLink(page: Page, link: Locator) {
   });
   expect(pt, "a visible point on the connector").not.toBeNull();
   await page.mouse.move(pt!.x, pt!.y, { steps: 3 });
+}
+
+/**
+ * Choose an item in the Show menu. A click can land before the page has
+ * hydrated or while the menu is still opening (it ignores clicks then), so
+ * open and click again until the item reports it is checked.
+ */
+async function pickShowItem(page: Page, testId: string) {
+  const item = page.getByTestId(testId);
+  await expect(async () => {
+    if (!(await item.isVisible())) await page.getByTestId("gantt-show-menu").click();
+    await item.click();
+    await expect(item).toHaveAttribute("aria-checked", "true", { timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
 }
 
 test("links: chain on hover, SS +2d tooltip, All / Selected only", async ({ page }) => {
@@ -113,8 +131,13 @@ test("links: chain on hover, SS +2d tooltip, All / Selected only", async ({ page
   await expect(page.locator('[data-link-type="SF"]')).toHaveCount(1);
 
   // Hovering Pour footings lights the chain before and after it (transitive).
-  await hoverBar(page, bar(page, stamp, "Pour footings"));
-  await expect(lit).toHaveCount(4);
+  // The first hover can land before React has hydrated the page (the
+  // server-rendered Gantt is on screen first), and hydration then scrolls the
+  // chart to the plan start: hover again until the chain lights.
+  await expect(async () => {
+    await hoverBar(page, bar(page, stamp, "Pour footings"));
+    await expect(lit).toHaveCount(4, { timeout: 1_500 });
+  }).toPass({ timeout: 30_000 });
   await expect(page.locator('[data-link-type="SF"]')).not.toHaveAttribute("data-chain", "true");
   await expect(page.locator('[data-link-type="SS"]')).toHaveAttribute("data-chain", "true");
   await expect(page.locator('[data-link-type="FS"][data-link-lag="-1"]')).toHaveAttribute(
@@ -140,9 +163,7 @@ test("links: chain on hover, SS +2d tooltip, All / Selected only", async ({ page
   await expect(tip).toBeHidden();
 
   // Show → Selected only: nothing drawn until a task is picked.
-  await page.getByTestId("gantt-show-menu").click();
-  await page.getByTestId("gantt-links-selected").click();
-  await expect(page.getByTestId("gantt-links-selected")).toHaveAttribute("aria-checked", "true");
+  await pickShowItem(page, "gantt-links-selected");
   await page.keyboard.press("Escape");
   await page.getByTestId("gantt-table-head").hover();
   await expect(links).toHaveCount(0);
@@ -158,9 +179,15 @@ test("links: chain on hover, SS +2d tooltip, All / Selected only", async ({ page
 
   // The choice is remembered for this browser.
   await page.reload();
-  await page.getByTestId("gantt-show-menu").click();
-  await expect(page.getByTestId("gantt-links-selected")).toHaveAttribute("aria-checked", "true");
-  await page.getByTestId("gantt-links-all").click();
+  await expect(async () => {
+    if (!(await page.getByTestId("gantt-links-selected").isVisible())) {
+      await page.getByTestId("gantt-show-menu").click();
+    }
+    await expect(page.getByTestId("gantt-links-selected")).toHaveAttribute("aria-checked", "true", {
+      timeout: 1_000,
+    });
+  }).toPass({ timeout: 20_000 });
+  await pickShowItem(page, "gantt-links-all");
   await page.keyboard.press("Escape");
   await expect(links).toHaveCount(5);
 });
