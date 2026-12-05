@@ -11,6 +11,7 @@ import { formatRoleNames, sessionRoleNames } from "@/lib/permissions/session-rol
 import { getSession } from "@/modules/auth/actions";
 import { IdleTimeout } from "@/modules/auth/idle-timeout";
 import { OrgBranding } from "@/components/layout/org-branding";
+import { isSoftRail } from "@/lib/org/sidebar-brand";
 import { mentionDirectory } from "@/modules/mentions/directory";
 import { serializeLivePermissionMatrix } from "@/modules/users/roles-store";
 import { ensureDemoOrgSettings, getOrgSettings, orgDisplayName } from "@/lib/org/settings-store";
@@ -53,7 +54,12 @@ export default async function AppLayout({
     <MentionDirectoryProvider users={directory} viewerId={session?.sub ?? null}>
       <LivePermissionsHydrator entries={permissionMatrix} />
       {orgSettings ? <OrgBranding sidebarColor={orgSettings.sidebar_color} /> : null}
-      <AppShell user={user} brandName={brandName} actorId={session?.sub ?? null}>
+      <AppShell
+        user={user}
+        brandName={brandName}
+        actorId={session?.sub ?? null}
+        softRail={orgSettings ? isSoftRail(orgSettings.sidebar_color) : false}
+      >
         <IdleTimeout />
         <Suspense fallback={null}>
           <HighlightTarget />

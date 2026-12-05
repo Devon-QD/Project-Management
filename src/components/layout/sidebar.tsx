@@ -48,6 +48,8 @@ type SidebarProps = {
   brandName?: string;
   /** Desktop dock only — mobile sheet stays expanded. */
   onToggleCollapsed?: () => void;
+  /** Neutral rail with dark text in light mode (Amber theme). */
+  soft?: boolean;
 };
 
 function isNavActive(pathname: string, href: string) {
@@ -119,6 +121,7 @@ export function Sidebar({
   className,
   brandName,
   onToggleCollapsed,
+  soft = false,
 }: SidebarProps) {
   const title = brandName?.trim() || APP_NAME;
   const pathname = usePathname();
@@ -128,6 +131,7 @@ export function Sidebar({
       className={cn(
         "pm-sidebar text-sidebar-foreground border-sidebar-border flex h-full flex-col overflow-hidden rounded-xl border",
         collapsed ? "pm-sidebar--collapsed w-[72px]" : "w-72",
+        soft && "pm-sidebar--soft",
         className
       )}
     >

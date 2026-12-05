@@ -158,19 +158,31 @@ function ThemeCard({
       />
       <span
         aria-hidden
-        className="flex h-20 overflow-hidden rounded-md border border-black/5 bg-[#f3f4f6]"
+        className="flex h-20 overflow-hidden rounded-md border border-black/5 bg-[#f6f7f9]"
       >
-        <span
-          className="flex w-[34%] flex-col gap-1.5 p-2"
-          style={{
-            background: `linear-gradient(180deg, ${theme.sidebar}, color-mix(in srgb, ${theme.sidebar} 78%, #000))`,
-          }}
-        >
-          <EdgeLogo className="size-3.5 text-[#b9a9ff]" />
-          <span className="h-1.5 w-4/5 rounded-sm bg-white/90" />
-          <span className="h-1.5 w-3/5 rounded-sm bg-white/35" />
-          <span className="h-1.5 w-2/3 rounded-sm bg-white/35" />
-        </span>
+        {theme.rail === "soft" ? (
+          <span
+            className="flex w-[34%] flex-col gap-1.5 border-r border-black/5 p-2"
+            style={{ background: theme.sidebar }}
+          >
+            <EdgeLogo className="size-3.5 text-[#5b3cf0]" />
+            <span className="h-1.5 w-4/5 rounded-sm bg-white shadow-[0_1px_2px_rgba(15,23,42,0.12)]" />
+            <span className="h-1.5 w-3/5 rounded-sm bg-[#111827]/20" />
+            <span className="h-1.5 w-2/3 rounded-sm bg-[#111827]/20" />
+          </span>
+        ) : (
+          <span
+            className="flex w-[34%] flex-col gap-1.5 p-2"
+            style={{
+              background: `linear-gradient(180deg, ${theme.sidebar}, color-mix(in srgb, ${theme.sidebar} 78%, #000))`,
+            }}
+          >
+            <EdgeLogo className="size-3.5 text-[#b9a9ff]" />
+            <span className="h-1.5 w-4/5 rounded-sm bg-white/90" />
+            <span className="h-1.5 w-3/5 rounded-sm bg-white/35" />
+            <span className="h-1.5 w-2/3 rounded-sm bg-white/35" />
+          </span>
+        )}
         <span className="flex flex-1 flex-col gap-1.5 p-2">
           <span className="h-2 w-1/2 rounded-sm bg-[#1b2635]/70" />
           <span className="flex gap-1">
@@ -179,7 +191,10 @@ function ThemeCard({
           </span>
           <span className="mt-auto flex items-center gap-1.5">
             <span className="h-1.5 flex-1 rounded-full bg-black/10">
-              <span className="block h-full w-2/5 rounded-full" style={{ background: theme.primary }} />
+              <span
+                className="block h-full w-2/5 rounded-full"
+                style={{ background: theme.accent ?? theme.primary }}
+              />
             </span>
             <span className="h-4 w-9 rounded-sm" style={{ background: theme.primary }} />
           </span>

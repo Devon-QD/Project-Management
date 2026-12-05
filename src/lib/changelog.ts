@@ -15,6 +15,20 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.9.0",
+    date: "2026-12-05",
+    title: "Soft themes",
+    highlights: [
+      "A softer look in light and dark mode: a pale grey page, white panels with a light shadow, quieter dividers and slightly rounder corners. Every organisation theme gets it.",
+      "Status, health, due and at-risk labels are now rounded pills. On track is sky blue, at risk amber and delayed rose, and the words stay easy to read in both modes.",
+      "New organisation theme, Amber (Settings → Organization): a light neutral sidebar with dark text and warm amber buttons and highlights. The six existing themes are unchanged.",
+      "Profile menu → Theme now offers Light, Dark or System. System follows your device. If you already picked Light or Dark, that choice is kept.",
+      "The task panel slides in from the right when you open a task and slides out when you close it. The Gantt stays visible behind it.",
+      "The breathing glow on in-progress Gantt bars is tuned to read well on both the light and the dark page. With Animations off (Profile menu → Animations) the panel and the glow stay still, as before.",
+      "Importing: the summary no longer says costs and work are skipped; Microsoft Project costs, rates and work have been kept since 1.7.0.",
+    ],
+  },
+  {
     version: "1.8.1",
     date: "2026-12-05",
     title: "Truer date check when importing a schedule",

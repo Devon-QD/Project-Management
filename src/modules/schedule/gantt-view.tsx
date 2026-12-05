@@ -2041,7 +2041,8 @@ function GanttViewInner({
             left,
             width,
             touchAction: "none",
-            ["--gantt-pulse" as string]: `var(--${tone === "overdue" ? "health-at-risk" : "primary"})`,
+            // Glow colour per canvas: --gantt-glow / --gantt-glow-risk (globals.css).
+            ["--gantt-pulse" as string]: `var(--${tone === "overdue" ? "gantt-glow-risk" : "gantt-glow"})`,
           }}
           {...handlers}
         >
@@ -2443,7 +2444,7 @@ function GanttViewInner({
             "border-border bg-muted absolute top-[9px] z-10 h-4 overflow-hidden border",
             live && styles.barPulse
           )}
-          style={{ left, width }}
+          style={{ left, width, ["--gantt-pulse" as string]: "var(--gantt-glow)" }}
           onMouseMove={(e) =>
             hoverAt(e, {
               kind: "phase",

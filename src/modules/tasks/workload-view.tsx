@@ -71,9 +71,10 @@ const GRAINS: { key: WorkloadGrain; label: string; count: number }[] = [
 
 const BAND_CLASS: Record<WorkloadBand, string> = {
   empty: "bg-muted/40 text-muted-foreground",
-  under: "bg-health-on-track/20 text-health-on-track border-health-on-track/30",
-  ok: "bg-health-at-risk/25 text-health-at-risk border-health-at-risk/40",
-  over: "bg-health-delayed/25 text-health-delayed border-health-delayed/40",
+  // Tints stay at 15% or less so the label keeps AA contrast (1.9.0).
+  under: "bg-health-on-track/15 text-health-on-track border-health-on-track/30",
+  ok: "bg-health-at-risk/15 text-health-at-risk border-health-at-risk/40",
+  over: "bg-health-delayed/15 text-health-delayed border-health-delayed/40",
   uncapped: "bg-muted/60 text-foreground border-border",
 };
 

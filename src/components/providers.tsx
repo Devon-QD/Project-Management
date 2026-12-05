@@ -11,8 +11,10 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <ThemeProvider
       attribute="class"
-      defaultTheme="light"
-      enableSystem={false}
+      // A stored Light / Dark choice (pm-tu-theme) is kept; people who never
+      // picked one follow the device. Profile → Theme → System opts back in.
+      defaultTheme="system"
+      enableSystem
       storageKey="pm-tu-theme"
       disableTransitionOnChange
     >

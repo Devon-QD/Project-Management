@@ -291,12 +291,12 @@ html:not(.dark) .pm-sidebar-footer {
     linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0) 18%),
     linear-gradient(
       180deg,
-      color-mix(in srgb, #27272a 60%, transparent) 0%,
-      color-mix(in srgb, #18181b 70%, transparent) 100%
+      color-mix(in srgb, var(--bg-surface, #27272a) 60%, transparent) 0%,
+      color-mix(in srgb, var(--bg-elevated, #18181b) 70%, transparent) 100%
     );
   backdrop-filter: blur(28px) saturate(1.2);
   -webkit-backdrop-filter: blur(28px) saturate(1.2);
-  border-color: #3f3f46;
+  border-color: var(--sidebar-border, #3f3f46);
   box-shadow:
     inset 1px 1px 0 rgba(255, 255, 255, 0.08),
     8px 0 24px -4px rgba(0, 0, 0, 0.38),
@@ -305,7 +305,7 @@ html:not(.dark) .pm-sidebar-footer {
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .dark .pm-sidebar {
-    background: #18181b;
+    background: var(--bg-elevated, #18181b);
   }
 }
 
@@ -385,4 +385,71 @@ html[data-motion="reduce"] .pm-sidebar-link[data-active="true"] .pm-sidebar-link
 .pm-sidebar-mark {
   color: #a996ff;
   filter: drop-shadow(0 1px 1px rgba(4, 47, 46, 0.35));
+}
+
+/* ---- Soft rail (Amber theme, 1.9.0) ------------------------------------
+ * A neutral rail in the canvas colour instead of tinted glass. Light mode
+ * has dark text, so the white text-shadows and white chrome above are
+ * swapped for ink; the active item is a white elevated pill. Colours come
+ * from softRailCssVars (src/lib/org/sidebar-brand.ts). */
+
+html:not(.dark) .pm-sidebar.pm-sidebar--soft {
+  background: var(--sidebar);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-color: var(--sidebar-border);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    var(--shadow-elevated);
+}
+
+html:not(.dark) .pm-sidebar--soft .pm-sidebar-link:not([data-active="true"]),
+html:not(.dark) .pm-sidebar--soft .pm-sidebar-section-label,
+html:not(.dark) .pm-sidebar--soft .pm-sidebar-footer,
+html:not(.dark) .pm-sidebar--soft [data-testid="sidebar-brand"] {
+  text-shadow: none;
+}
+
+html:not(.dark) .pm-sidebar--soft .pm-sidebar-link[data-active="true"] {
+  background: var(--bg-elevated);
+  color: var(--org-sidebar-active-fg, #111827);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.06),
+    var(--shadow-elevated);
+}
+
+html:not(.dark) .pm-sidebar--soft .pm-sidebar-logo {
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
+}
+
+html:not(.dark) .pm-sidebar--soft .pm-sidebar-footer,
+html:not(.dark) .pm-sidebar--soft .pm-sidebar-version {
+  color: var(--text-secondary);
+}
+
+html:not(.dark) .pm-sidebar--soft .pm-sidebar-collapse:hover {
+  background: rgba(15, 23, 42, 0.06);
+}
+
+/* The active item's icon carries the accent. */
+.pm-sidebar--soft .pm-sidebar-link[data-active="true"] .pm-sidebar-link__icon {
+  color: var(--brand);
+}
+
+/* Brand violet itself reads on the light rail; the pale tint is for glass. */
+html:not(.dark) .pm-sidebar--soft .pm-sidebar-mark {
+  color: #5b3cf0;
+  filter: none;
+}
+
+.dark .pm-sidebar.pm-sidebar--soft {
+  background: var(--sidebar);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-color: var(--sidebar-border);
+  box-shadow: var(--shadow-elevated);
+}
+
+.dark .pm-sidebar--soft .pm-sidebar-link[data-active="true"] {
+  box-shadow: none;
 }

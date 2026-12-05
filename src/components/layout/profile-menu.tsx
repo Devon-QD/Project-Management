@@ -2,7 +2,15 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { KeyRound, LogOut, Moon, ScrollText, Sparkles, Sun } from "lucide-react";
+import {
+  KeyRound,
+  LogOut,
+  Monitor,
+  Moon,
+  ScrollText,
+  Sparkles,
+  Sun,
+} from "lucide-react";
 
 import { RoleAvatar, RoleDot } from "@/components/role-avatar";
 import { Button } from "@/components/ui/button";
@@ -21,7 +29,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useMotionPreference } from "@/hooks/use-motion-preference";
-import { useThemeToggle } from "@/hooks/use-theme-toggle";
+import { useThemeToggle, type ThemePreference } from "@/hooks/use-theme-toggle";
 import { useUnseenRelease } from "@/hooks/use-unseen-release";
 import type { MotionPreference } from "@/lib/layout/motion-pref";
 import { cn } from "@/lib/utils";
@@ -40,10 +48,18 @@ type ProfileMenuProps = {
 };
 
 export function ProfileMenu({ user, controlClass }: ProfileMenuProps) {
-  const { mounted, theme, toggle } = useThemeToggle();
+  const themeChoice = useThemeToggle();
   const [menuOpen, setMenuOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
-  const isDark = mounted && theme === "dark";
+  const { mounted } = themeChoice;
+  const isDark = mounted && themeChoice.theme === "dark";
+  const themeLabel = !mounted
+    ? ""
+    : themeChoice.preference === "system"
+      ? `System (${themeChoice.systemTheme === "dark" ? "dark" : "light"})`
+      : themeChoice.preference === "dark"
+        ? "Dark"
+        : "Light";
   const router = useRouter();
   const unseenRelease = useUnseenRelease();
   const motion = useMotionPreference();
@@ -108,21 +124,47 @@ export function ProfileMenu({ user, controlClass }: ProfileMenuProps) {
             </DropdownMenuLabel>
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
-          <DropdownMenuItem
-            onClick={() => {
-              toggle();
-            }}
-          >
-            {isDark ? (
-              <Sun className="size-4" aria-hidden />
-            ) : (
-              <Moon className="size-4" aria-hidden />
-            )}
-            Theme
-            <span className="text-muted-foreground ml-auto text-xs">
-              {isDark ? "Dark" : "Light"}
-            </span>
-          </DropdownMenuItem>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger data-testid="theme-menu">
+              {isDark ? (
+                <Moon className="size-4" aria-hidden />
+              ) : (
+                <Sun className="size-4" aria-hidden />
+              )}
+              Theme
+              <span className="text-muted-foreground ml-auto text-xs">
+                {themeLabel}
+              </span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="min-w-48">
+              <DropdownMenuRadioGroup
+                value={themeChoice.preference}
+                onValueChange={(value) =>
+                  themeChoice.setTheme(value as ThemePreference)
+                }
+              >
+                <DropdownMenuRadioItem value="light" closeOnClick={false}>
+                  <Sun className="size-4" aria-hidden />
+                  Light
+                </DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="dark" closeOnClick={false}>
+                  <Moon className="size-4" aria-hidden />
+                  Dark
+                </DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="system" closeOnClick={false}>
+                  <Monitor className="size-4" aria-hidden />
+                  System
+                  <span className="text-muted-foreground ml-auto text-xs">
+                    {mounted
+                      ? themeChoice.systemTheme === "dark"
+                        ? "Dark"
+                        : "Light"
+                      : ""}
+                  </span>
+                </DropdownMenuRadioItem>
+              </DropdownMenuRadioGroup>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
           <DropdownMenuSub>
             <DropdownMenuSubTrigger data-testid="motion-menu">
               <Sparkles className="size-4" aria-hidden />

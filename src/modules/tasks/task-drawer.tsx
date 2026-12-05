@@ -3,6 +3,7 @@
 import { useEffect, useState, useTransition } from "react";
 
 import { PresenceAvatars, usePresence } from "@/components/live/presence";
+import { useSlideDrawer } from "@/hooks/use-slide-drawer";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ConflictDialog } from "@/components/live/conflict-dialog";
@@ -12,6 +13,7 @@ import { MentionText } from "@/components/mentions/mention-text";
 import { MentionTextarea } from "@/components/mentions/mention-textarea";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 import {
   addCommentAction,
   clearOverdueFlagAction,
@@ -61,6 +63,10 @@ import { DueBadge, VarianceText } from "@/modules/tasks/due-badge";
 import { dueInfo, varianceDays } from "@/modules/tasks/overdue";
 import { TaskDateEditor } from "@/modules/tasks/task-date-editor";
 import { TaskResourcesEditor } from "@/modules/tasks/task-resources-editor";
+
+/** Elevated right-hand panel; slides via `.pm-drawer` (globals.css). */
+const DRAWER_PANEL_CLASS =
+  "pm-drawer bg-elevated text-foreground fixed inset-y-0 right-0 z-40 w-full max-w-md rounded-l-lg border-l shadow-[var(--elevation-float-hover)]";
 
 type Props = {
   taskId: string;
@@ -113,6 +119,7 @@ export function TaskDrawer({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [conflictOpen, setConflictOpen] = useState(false);
   const recordUndo = useRecordTaskUndo();
+  const drawer = useSlideDrawer(onClose);
   const viewers = usePresence(
     "task",
     taskId,
@@ -162,7 +169,10 @@ export function TaskDrawer({
 
   if (!task) {
     return (
-      <div className="bg-background fixed inset-y-0 right-0 z-40 w-full max-w-md border-l p-6 shadow-lg">
+      <div
+        {...drawer.panelProps}
+        className={cn(DRAWER_PANEL_CLASS, "p-6")}
+      >
         Loading…
       </div>
     );
@@ -223,9 +233,10 @@ export function TaskDrawer({
 
   return (
     <div
+      {...drawer.panelProps}
       role="dialog"
       aria-label={task.title}
-      className="bg-background fixed inset-y-0 right-0 z-40 flex w-full max-w-md flex-col border-l shadow-lg"
+      className={cn(DRAWER_PANEL_CLASS, "flex flex-col")}
     >
       <div className="flex items-start justify-between border-b p-4">
         <div className="min-w-0 flex-1">
@@ -280,13 +291,18 @@ export function TaskDrawer({
               {task.title}
             </button>
           )}
-          <p className="text-muted-foreground text-xs">
+          <p className="text-muted-foreground text-xs tabular-nums">
             v{task.version} · {task.status}
             {task.wbs_code ? ` · WBS ${task.wbs_code}` : ""}
           </p>
         </div>
         <div className="flex flex-col items-end gap-2">
-          <Button type="button" variant="ghost" size="sm" onClick={onClose}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={drawer.requestClose}
+          >
             Close
           </Button>
           <TaskUndoControls />

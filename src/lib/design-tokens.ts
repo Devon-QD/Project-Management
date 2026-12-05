@@ -54,17 +54,20 @@ export const HEALTH = {
   on_track: {
     key: "on_track",
     label: "On track",
-    color: "#166534",
+    // Light-mode --health-on-track: --status-on-track (#0284C7) toward ink.
+    color: "#076194",
   },
   at_risk: {
     key: "at_risk",
     label: "At risk",
-    color: "#9A3412",
+    // Light-mode --health-at-risk: --status-at-risk (#D97706) toward ink.
+    color: "#854F14",
   },
   delayed: {
     key: "delayed",
     label: "Delayed",
-    color: "#B91C1C",
+    // Light-mode --health-delayed: --status-blocked (#E11D48) toward ink.
+    color: "#AF1C40",
   },
   no_data: {
     key: "no_data",

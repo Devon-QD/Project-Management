@@ -23,6 +23,8 @@ type AppShellProps = {
   /** Sidebar header label from org settings. */
   brandName?: string;
   actorId?: string | null;
+  /** Neutral sidebar rail (the Amber theme) instead of tinted glass. */
+  softRail?: boolean;
   className?: string;
 };
 
@@ -38,6 +40,7 @@ export function AppShell({
   user,
   brandName,
   actorId,
+  softRail = false,
   className,
 }: AppShellProps) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -65,6 +68,7 @@ export function AppShell({
         <div className="pm-sidebar-dock hidden md:block">
           <Sidebar
             brandName={brandName}
+            soft={softRail}
             collapsed={collapsed}
             onToggleCollapsed={toggle}
           />
@@ -78,7 +82,7 @@ export function AppShell({
             <SheetHeader className="sr-only">
               <SheetTitle>Navigation</SheetTitle>
             </SheetHeader>
-            <Sidebar className="w-full" brandName={brandName} />
+            <Sidebar className="w-full" brandName={brandName} soft={softRail} />
           </SheetContent>
         </Sheet>
 

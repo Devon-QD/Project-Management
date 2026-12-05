@@ -13,7 +13,7 @@ export function AtRiskBadge({
       data-testid="at-risk-badge"
       title="At risk — late delivery; dates unchanged"
       className={cn(
-        "inline-flex items-center gap-1 rounded-md border border-health-at-risk bg-health-at-risk/10 px-1.5 py-0.5 text-[11px] leading-none font-bold whitespace-nowrap text-health-at-risk",
+        "inline-flex items-center gap-1 rounded-full border border-health-at-risk bg-health-at-risk/10 px-2 py-0.5 text-[11px] leading-none font-bold whitespace-nowrap text-health-at-risk",
         className
       )}
     >

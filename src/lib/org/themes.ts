@@ -1,13 +1,19 @@
 import { normalizeHex } from "@/lib/color/hsv";
 
 /**
- * The six organisation themes offered in Settings → Organization.
+ * The organisation themes offered in Settings → Organization.
  *
  * `sidebar` tints the frosted sidebar glass (and is the value stored in
  * `org_settings.sidebar_color`); `primary` drives buttons, links, focus
- * rings, the active tab and progress bars. Every `primary` keeps white
- * button text above 4.5:1. Older orgs may hold another hex from the
- * retired colour picker: that still works as a custom sidebar colour.
+ * rings, the active tab and progress bars. Every `primary` keeps its
+ * button text (white unless `primaryForeground` says otherwise) at 4.5:1
+ * or more, and reads at 4.5:1 or more as link text on the light canvas,
+ * panels and cards (src/lib/org/themes.test.ts). Older orgs may hold
+ * another hex from the retired colour picker: that still works as a
+ * custom sidebar colour.
+ *
+ * The neutral surfaces (canvas, panels, cards, text) come from globals.css
+ * and are the same under every theme.
  */
 export type OrgTheme = {
   id: string;
@@ -17,6 +23,24 @@ export type OrgTheme = {
   primary: string;
   /** Primary in dark mode, a touch lighter so it reads on near-black. */
   primaryDark: string;
+  /** Button text on `primary`; white when unset. */
+  primaryForeground?: string;
+  /** Button text on `primaryDark`; white when unset. */
+  primaryForegroundDark?: string;
+  /**
+   * The theme's accent when `primary` had to be deepened for contrast:
+   * the brand mark, chart colour and Gantt glow. Defaults to `primary`.
+   */
+  accent?: string;
+  accentDark?: string;
+  /**
+   * "glass" (default): the tinted frosted rail with white text.
+   * "soft": a neutral rail in the canvas colour with dark text in light
+   * mode (`sidebar` light, `sidebarDark` dark).
+   */
+  rail?: "glass" | "soft";
+  /** Soft rail colour in dark mode. */
+  sidebarDark?: string;
   /** Other stored values that mean this theme (old defaults, swatch ids). */
   aliases?: string[];
 };
@@ -70,6 +94,23 @@ export const ORG_THEMES: readonly OrgTheme[] = [
     sidebar: "#4a2e1b",
     primary: "#9a3412",
     primaryDark: "#b4441b",
+  },
+  {
+    id: "amber",
+    name: "Amber",
+    description: "Soft Workstation: a light neutral rail with warm amber.",
+    sidebar: "#f6f7f9",
+    sidebarDark: "#12141a",
+    rail: "soft",
+    // White text on #d97706 is only 3.2:1. Buttons and links use a deep
+    // amber (amber-700, a touch darker) so white text and link text stay
+    // AA; #d97706 stays the accent for the brand mark, charts and glow.
+    primary: "#b15109",
+    accent: "#d97706",
+    // Dark mode keeps #f59e0b and puts near-black text on its buttons.
+    primaryDark: "#f59e0b",
+    primaryForegroundDark: "#111827",
+    accentDark: "#f59e0b",
   },
 ];
 
