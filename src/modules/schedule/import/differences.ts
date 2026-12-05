@@ -6,8 +6,10 @@
  *
  * - visible: dates, links, rows or progress on the Gantt differ from the source
  * - kept:    stored for reference but not shown on the Gantt
- * - ignored: source data EdgeProjects does not use (cost/work/flags…); no effect on
- *            dates or links, so it never needs an acknowledgement
+ * - ignored: source data EdgeProjects does not use (file settings, IDs, display
+ *            flags, figures it works out itself); no effect on dates or links, so
+ *            it never needs an acknowledgement. Microsoft Project costs, rates
+ *            and assignment work are imported (1.5–1.7), so they are not here.
  */
 import type { CanonicalSchedule, UnsupportedField } from "@/modules/schedule/import/types";
 
@@ -57,7 +59,7 @@ const RULES: Rule[] = [
 const IGNORED: Omit<Rule, "test"> = {
   impact: "ignored",
   title: "Data EdgeProjects does not use",
-  detail: "Cost, work, overtime, earned-value and display flags from the source. They do not change dates, links or progress.",
+  detail: "File settings, IDs, display flags and figures EdgeProjects works out itself, such as remaining work, variances and earned-value settings. They do not change dates, links or progress. (Microsoft Project files keep their costs, rates and resource work.)",
 };
 
 function classify(field: string, sample?: string | null): Omit<Rule, "test"> {

@@ -1270,7 +1270,11 @@ export function ScheduleImportBar({
                         .join("; ")} (details on Preview).`
                     : "Dates, links, outline and progress import as they are in the file."}{" "}
                   {preview.unsupported.length
-                    ? "Source data EdgeProjects does not use (cost, work, flags) is skipped."
+                    ? `${preview.unsupported.length} file ${
+                        preview.unsupported.length === 1 ? "field" : "fields"
+                      } EdgeProjects doesn't use (mostly file settings, IDs and display flags) ${
+                        preview.unsupported.length === 1 ? "is" : "are"
+                      } skipped; Preview lists them under Unsupported fields.`
                     : ""}{" "}
                   Cap is 500 tasks.
                 </p>
