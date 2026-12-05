@@ -55,6 +55,8 @@ export const pmtuTaskSchema = z.object({
   effort_driven: z.boolean().nullable().optional(),
   work_hours: z.number().min(0).nullable().optional(),
   production_rate: z.number().min(0).nullable().optional(),
+  /** Kept on restore only when that cost code exists in the target org. */
+  cost_code_id: z.string().nullable().optional(),
   custom_fields: z.record(z.string(), z.string()).default({}),
   dependencies: z.array(depSchema).default([]),
 });
@@ -95,6 +97,20 @@ export const pmtuResourceSchema = z.object({
   cost_per_use: z.number().min(0).nullable().optional(),
   /** Kept on restore only when that cost code exists in the target org. */
   cost_code_id: z.string().nullable().optional(),
+  /** Rate table (1.7.0+); older packages have none and keep standard_rate only. */
+  rates: z
+    .array(
+      z.object({
+        effective_from: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/)
+          .nullable(),
+        standard_rate: z.number().min(0),
+        overtime_rate: z.number().min(0).nullable().optional(),
+      })
+    )
+    .max(200)
+    .optional(),
 });
 
 export const pmtuAssignmentSchema = z.object({

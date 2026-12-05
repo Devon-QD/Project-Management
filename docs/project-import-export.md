@@ -169,12 +169,14 @@ Cross-project predecessors (`PredecessorUID` not in file) → unsupported `exter
 
 New tables (project-scoped, not directory users):
 
-- `schedule_resources` — name, type (`work` \| `material` \| `cost`), `max_units`, `standard_rate`
+- `schedule_resources` — name, type (`work` \| `material` \| `cost`), `max_units`, `standard_rate` (the rate in force today), `cost_per_use`, `cost_code_id`
+- `schedule_resource_rates` (1.7.0) — the resource's rate table: `effective_from` (null = from the start), `standard_rate`, `overtime_rate`
 - `task_resource_assignments` — `resource_id`, `units` (1.0 = 100%), `work_hours`
 
 | MSP                                                             | PM-TU                                                                 |
 | --------------------------------------------------------------- | --------------------------------------------------------------------- |
 | `Resource/Name`, `Type`, `MaxUnits`, `StandardRate`             | `schedule_resources`                                                  |
+| `OvertimeRate`, `CostPerUse`, `Rates/Rate` (rate table A)       | `schedule_resource_rates`, `cost_per_use` (tables B–E unsupported)    |
 | `Assignment` TaskUID + ResourceUID + Units                      | `task_resource_assignments`                                           |
 | Resource calendar                                               | unsupported unless it matches a project calendar UID we imported      |
 | Timephased work, overtime, actual work, remaining work, contour | unsupported                                                           |
@@ -189,10 +191,14 @@ New tables (project-scoped, not directory users):
 | ------------------------- | ----------------------------------------------------------------------------------------------- |
 | `Cost` / `FixedCost`      | `tasks.cost_amount` (schedule figure, TTD assumed unless Project CurrencySymbol says otherwise) |
 | Currency ≠ TTD            | Store the number; warning `cost_currency` with the symbol. No FX conversion.                    |
-| Resource rate × units     | Not auto-computed into budget                                                                   |
+| Resource rate × units     | Cost loading (1.7.0): shown beside the budget, never written into it                            |
 | Budget / cost codes / POs | **Never created from import**                                                                   |
 
-Budget lines stay owned by the Budget page (original + forecast). Import must not write `budget_lines` or `cost_entries`. Export writes `Cost` from `cost_amount` only.
+MSPDI keeps money (`Cost`, `FixedCost`, `CostPerUse`) in hundredths of the currency unit; rates (`StandardRate`, `OvertimeRate`, `Rates/Rate`) are plain amounts per hour (`StandardRateFormat` 2) or per unit for materials (8). Before 1.7.0 the parser read `Cost` as plain currency, so tasks imported from Microsoft Project XML/MPP before then may hold a `cost_amount` 100× too large.
+
+**Cost loading (1.7.0, `src/lib/schedule/cost-loading.ts`).** Work resources: assignment hours (stored `work_hours`, else duration × hours/day × units) spread evenly over the task's working days, each day × the standard rate in force that day. Materials and cost resources: units × rate, spread the same way. Cost per use once, on the first working day. A task's own `cost_amount` ("Fixed cost" in the drawer) counts only when no resource on it carries cost. Each amount rolls up to the resource's cost code, else the task's `cost_code_id`. Overtime rates are kept for MSP but not costed (the schedule plans no overtime hours).
+
+Budget lines stay owned by the Budget page (original + forecast). Import must not write `budget_lines` or `cost_entries`. Export writes task `Cost` as the cost-loaded total (summaries roll up; tasks with no resource cost keep `cost_amount`), `FixedCost` from `cost_amount` on those tasks, assignment `Cost`, and each resource's rate in force today, overtime rate, cost per use and rate table A.
 
 ### 4.6 Calendars
 

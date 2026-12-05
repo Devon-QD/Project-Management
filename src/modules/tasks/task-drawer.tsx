@@ -107,6 +107,7 @@ export function TaskDrawer({
   const [calendars, setCalendars] = useState<ScheduleCalendar[]>([]);
   const [resources, setResources] = useState<ScheduleResource[]>([]);
   const [assignments, setAssignments] = useState<ScheduleAssignment[]>([]);
+  const [costCodes, setCostCodes] = useState<{ id: string; code: string; name: string }[]>([]);
   const { byId } = useMentionDirectory();
   const [pending, start] = useTransition();
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -138,6 +139,7 @@ export function TaskDrawer({
         setCalendars(data.calendars ?? []);
         setResources(data.resources ?? []);
         setAssignments(data.assignments ?? []);
+        setCostCodes(data.costCodes ?? []);
       }
     });
   }, [taskId]);
@@ -734,15 +736,18 @@ export function TaskDrawer({
                 }}
               />
             </label>
-            <label className="grid gap-1 text-xs">
+            <label
+              className="grid gap-1 text-xs"
+              title="The task's own cost (TT$). It counts in schedule cost only when the task's resources carry no cost."
+            >
               <span className="text-muted-foreground font-semibold uppercase">
-                Schedule cost
+                Fixed cost
               </span>
               <Input
                 type="number"
                 min={0}
                 step="0.01"
-                aria-label="Schedule cost"
+                aria-label="Fixed cost"
                 className="h-8 rounded-md"
                 key={`${task.id}-cost-${task.version}`}
                 defaultValue={task.cost_amount ?? ""}
@@ -764,6 +769,40 @@ export function TaskDrawer({
                   });
                 }}
               />
+            </label>
+            <label className="grid gap-1 text-xs">
+              <span className="text-muted-foreground font-semibold uppercase">
+                Cost code
+              </span>
+              <select
+                aria-label="Task cost code"
+                title="Schedule cost on this task goes to this budget line when its resources have no cost code"
+                className="border-input bg-background h-8 rounded-md border px-2 text-xs"
+                value={task.cost_code_id ?? ""}
+                disabled={!canEdit || pending}
+                onChange={(e) => {
+                  const cost_code_id = e.target.value || null;
+                  if (cost_code_id === (task.cost_code_id ?? null)) return;
+                  start(async () => {
+                    const res = await updateTaskAction({
+                      taskId: task.id,
+                      version: task.version,
+                      cost_code_id,
+                    });
+                    if (res.ok) {
+                      setTask(res.task);
+                      onUpdated(res.task);
+                    } else noteSaveError(res);
+                  });
+                }}
+              >
+                <option value="">None</option>
+                {costCodes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.code} · {c.name}
+                  </option>
+                ))}
+              </select>
             </label>
           </div>
           {task.custom_fields && Object.keys(task.custom_fields).length ? (

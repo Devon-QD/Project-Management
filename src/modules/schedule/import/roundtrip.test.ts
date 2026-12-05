@@ -30,7 +30,15 @@ function toExport(parsed: CanonicalSchedule): Parameters<typeof exportMspXml>[0]
     projectName: parsed.name || "Round trip",
     minutesPerDay: parsed.minutesPerDay,
     calendars: parsed.calendars,
-    resources: parsed.resources.map((r) => ({ uid: r.uid, name: r.name, type: r.type })),
+    resources: parsed.resources.map((r) => ({
+      uid: r.uid,
+      name: r.name,
+      type: r.type,
+      standardRate: r.standardRate,
+      overtimeRate: r.overtimeRate ?? null,
+      costPerUse: r.costPerUse ?? null,
+      rates: r.rates,
+    })),
     assignments: parsed.assignments,
     tasks: parsed.tasks.map((t) => ({
       id: String(t.uid),
@@ -150,6 +158,99 @@ describe("export → re-import keeps what the Gantt shows", () => {
     ]);
     // A task with no work hours writes no <Work> and reads back as none.
     expect(again.tasks.find((t) => t.uid === input.tasks[3]!.uid)?.workHours ?? null).toBeNull();
+  });
+
+  it("keeps costs, rates, cost per use and rate tables", () => {
+    const base = load("mpxj/task-links-project2019-mspdi.xml");
+    const input = toExport(base);
+    const [a, b] = input.tasks;
+    Object.assign(a!, { cost_amount: 12_345.67, fixed_cost: 500 });
+    Object.assign(b!, { cost_amount: 0, fixed_cost: null });
+    input.resources = [
+      {
+        uid: 41,
+        name: "Concrete gang",
+        type: "work",
+        standardRate: 95,
+        overtimeRate: 140,
+        costPerUse: 250,
+        rates: [
+          { effectiveFrom: null, standardRate: 85, overtimeRate: 120 },
+          { effectiveFrom: "2026-03-15", standardRate: 95, overtimeRate: 140 },
+          { effectiveFrom: "2027-01-01", standardRate: 105, overtimeRate: null },
+        ],
+      },
+      {
+        uid: 42,
+        name: "Concrete C30",
+        type: "material",
+        standardRate: 300,
+        costPerUse: null,
+        rates: [{ effectiveFrom: null, standardRate: 300, overtimeRate: null }],
+      },
+      { uid: 43, name: "Permit", type: "cost", costPerUse: 1500 },
+    ];
+    input.assignments = [
+      { taskUid: a!.uid, resourceUid: 41, units: 1, workHours: 40, cost: 3_650.5 },
+      { taskUid: a!.uid, resourceUid: 42, units: 25, cost: 7_500 },
+      { taskUid: b!.uid, resourceUid: 43, units: 1, cost: 1_500 },
+    ];
+    const xml = exportMspXml(input);
+    // Microsoft Project keeps money in hundredths and rates as plain amounts.
+    expect(xml).toContain("<Cost>1234567</Cost>");
+    expect(xml).toContain("<FixedCost>50000</FixedCost>");
+    expect(xml).toContain("<CostPerUse>25000</CostPerUse>");
+    expect(xml).toContain("<Cost>365050</Cost>");
+    expect(xml).toContain("<StandardRate>95</StandardRate>");
+    expect(xml).toContain("<StandardRateFormat>8</StandardRateFormat>");
+    expect(xml).toContain("<RatesFrom>1984-01-01T00:00:00</RatesFrom>");
+    expect(xml).toContain("<RatesTo>2026-03-14T23:59:00</RatesTo>");
+    expect(xml).toContain("<RatesFrom>2026-03-15T00:00:00</RatesFrom>");
+    expect(xml).toContain("<RatesTo>2049-12-31T23:59:00</RatesTo>");
+
+    const again = parseMspProject(xml);
+    const byUid = new Map(again.tasks.map((t) => [t.uid, t]));
+    expect(byUid.get(a!.uid)?.cost).toBe(12_345.67);
+    expect(byUid.get(b!.uid)?.cost).toBe(0);
+    const res = new Map(again.resources.map((r) => [r.uid, r]));
+    expect(res.get(41)).toMatchObject({
+      type: "work",
+      standardRate: 95,
+      overtimeRate: 140,
+      costPerUse: 250,
+      rates: [
+        { effectiveFrom: null, standardRate: 85, overtimeRate: 120 },
+        { effectiveFrom: "2026-03-15", standardRate: 95, overtimeRate: 140 },
+        { effectiveFrom: "2027-01-01", standardRate: 105, overtimeRate: null },
+      ],
+    });
+    expect(res.get(42)).toMatchObject({
+      type: "material",
+      standardRate: 300,
+      costPerUse: null,
+      rates: [{ effectiveFrom: null, standardRate: 300, overtimeRate: null }],
+    });
+    expect(res.get(43)).toMatchObject({ type: "cost", standardRate: null, costPerUse: 1500 });
+    expect(res.get(43)?.rates).toBeUndefined();
+    // Resource and assignment costs are recalculated by cost loading, not "unsupported".
+    expect(again.unsupported.some((u) => u.field === "Cost" || u.field.startsWith("Rate"))).toBe(false);
+    // And a second trip changes nothing.
+    expect(parseMspProject(exportMspXml(toExport(again))).resources).toEqual(again.resources);
+  });
+
+  it("reads Microsoft Project money in hundredths (MPX via MPXJ) and writes it back", () => {
+    const first = load("sample.mpx");
+    const res = new Map(first.resources.map((r) => [r.name, r]));
+    // sample.mpx: £10/h, £20/h overtime, £30 per use; £5/h, £10/h, £15.
+    expect(res.get("First Resource")).toMatchObject({ standardRate: 10, overtimeRate: 20, costPerUse: 30 });
+    expect(res.get("Second Resource")).toMatchObject({ standardRate: 5, overtimeRate: 10, costPerUse: 15 });
+    expect(first.tasks.find((t) => t.name === "First Task")?.cost).toBe(3526.25);
+    const again = parseMspProject(exportMspXml(toExport(first)));
+    const pick = (p: CanonicalSchedule) => ({
+      costs: p.tasks.map((t) => [t.name, t.cost]),
+      resources: p.resources.map((r) => [r.name, r.standardRate, r.overtimeRate ?? null, r.costPerUse ?? null]),
+    });
+    expect(pick(again)).toEqual(pick(first));
   });
 
   it("MS Project XML → Primavera XER (MPXJ) → back keeps tasks and links", () => {

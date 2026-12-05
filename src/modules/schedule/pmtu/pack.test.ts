@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import { createProjectFromWizard } from "@/modules/projects/store";
+import { createCostCode, getCostCode } from "@/modules/budget/store";
 import {
   addAssignment,
   addCalendar,
   addResource,
   listAssignments,
+  listResourceRates,
   listResources,
+  setResourceRates,
 } from "@/modules/schedule/import/store";
 import { createBaseline } from "@/modules/schedule/baselines";
 import { packPmtuSchedule } from "@/modules/schedule/pmtu/pack";
@@ -64,6 +67,27 @@ function seedProject(stamp: string) {
     // A cost code from another org is dropped on restore.
     cost_code_id: "not-in-target-org",
   });
+  setResourceRates(
+    { id: resId, org_id: project.org_id, project_id: project.id },
+    [
+      { effective_from: null, standard_rate: 85, overtime_rate: null },
+      { effective_from: "2026-03-15", standard_rate: 95, overtime_rate: 140 },
+    ],
+    "2026-03-01"
+  );
+  // Saved before rate tables: a standard rate and no rows.
+  addResource({
+    id: crypto.randomUUID(),
+    org_id: project.org_id,
+    project_id: project.id,
+    msp_uid: 2,
+    name: "Pump",
+    type: "work",
+    user_id: null,
+    calendar_id: null,
+    standard_rate: 40,
+  });
+  const piles = createCostCode({ org_id: project.org_id, code: "03-310", name: "Piling" });
   const t1 = createTask({
     org_id: project.org_id,
     project_id: project.id,
@@ -89,6 +113,7 @@ function seedProject(stamp: string) {
     effort_driven: true,
     work_hours: 88,
     production_rate: 12.5,
+    cost_code_id: piles.id,
   });
   addAssignment({
     id: crypto.randomUUID(),
@@ -132,7 +157,7 @@ describe("pmtu pack/unpack", () => {
     });
     expect(restored.created).toBe(2);
     expect(restored.calendars).toBe(1);
-    expect(restored.resources).toBe(1);
+    expect(restored.resources).toBe(2);
     expect(restored.assignments).toBe(1);
     expect(restored.baselines).toBeGreaterThanOrEqual(1);
     expect(listTasks(restored.project.id).map((t) => t.title).sort()).toEqual([
@@ -147,12 +172,23 @@ describe("pmtu pack/unpack", () => {
       work: piling.work_hours,
       rate: piling.production_rate,
     }).toEqual({ type: "fixed_work", driven: true, work: 88, rate: 12.5 });
-    const crew = listResources(restored.project.id)[0]!;
+    const crew = listResources(restored.project.id).find((r) => r.name === "Crew A")!;
     expect({ rate: crew.standard_rate, perUse: crew.cost_per_use, code: crew.cost_code_id }).toEqual({
       rate: 85,
       perUse: 250,
       code: null,
     });
+    // The rate table comes back whole; a resource with none gets its rate as the first row.
+    const rows = (id: string) =>
+      listResourceRates(id).map((r) => [r.effective_from, r.standard_rate, r.overtime_rate ?? null]);
+    expect(rows(crew.id)).toEqual([
+      [null, 85, null],
+      ["2026-03-15", 95, 140],
+    ]);
+    const pump = listResources(restored.project.id).find((r) => r.name === "Pump")!;
+    expect(rows(pump.id)).toEqual([[null, 40, null]]);
+    // The task's cost code is in the target org, so it is kept.
+    expect(getCostCode(piling.cost_code_id ?? "")?.code).toBe("03-310");
     expect(listAssignments(restored.project.id)[0]?.work_hours).toBe(88);
   });
 

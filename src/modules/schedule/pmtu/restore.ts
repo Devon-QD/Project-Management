@@ -22,6 +22,7 @@ import {
   listCalendars,
   listResources,
   removeAssignments,
+  seedResourceRates,
   removeCalendars,
   removeResources,
   type ScheduleCalendar,
@@ -281,6 +282,8 @@ export function restorePmtuPackage(input: {
           : null,
     };
     addResource(row);
+    // Packages from before 1.7.0 have no table: the standard rate is the first row.
+    seedResourceRates(row, r.rates);
     resources += 1;
   }
 
@@ -323,6 +326,10 @@ export function restorePmtuPackage(input: {
       effort_driven: t.effort_driven ?? undefined,
       work_hours: t.work_hours ?? null,
       production_rate: t.production_rate ?? null,
+      cost_code_id:
+        t.cost_code_id && getCostCode(t.cost_code_id)?.org_id === org_id
+          ? t.cost_code_id
+          : null,
       dependencies: deps,
     });
     idMap.set(t.id, row.id);

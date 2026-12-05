@@ -140,6 +140,15 @@ export async function startPersistence() {
           `[persistence] backfilled ${statusBackfill.inserted} task_status_event(s)`
         );
       }
+      const { backfillFirstResourceRates } = await import(
+        "@/modules/schedule/import/store"
+      );
+      const rateBackfill = backfillFirstResourceRates();
+      if (rateBackfill.inserted) {
+        console.log(
+          `[persistence] gave ${rateBackfill.inserted} resource(s) a first rate row from their standard rate`
+        );
+      }
       const { fillEmptyProjectDatesFromSchedule } = await import(
         "@/modules/projects/schedule-dates"
       );

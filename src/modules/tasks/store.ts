@@ -109,8 +109,13 @@ export type Task = {
   /** MSP ConstraintType (ASAP default). */
   constraint_type?: string | null;
   constraint_date?: string | null;
-  /** Schedule cost figure (not a budget line). */
+  /**
+   * The task's own cost figure (not a budget line). Cost loading counts it
+   * only when the task's resources give it no cost.
+   */
   cost_amount?: number | null;
+  /** Budget cost code for this task's schedule cost when its resources have none. */
+  cost_code_id?: string | null;
   /** Optional MSP ActualStart / ActualFinish (date-only). Not cost actuals. */
   actual_start?: string | null;
   actual_finish?: string | null;
@@ -339,6 +344,7 @@ export function createTask(input: {
   constraint_type?: string | null;
   constraint_date?: string | null;
   cost_amount?: number | null;
+  cost_code_id?: string | null;
   custom_fields?: Record<string, string>;
   actual_start?: string | null;
   actual_finish?: string | null;
@@ -407,6 +413,7 @@ export function createTask(input: {
     constraint_type: input.constraint_type ?? "ASAP",
     constraint_date: input.constraint_date ?? null,
     cost_amount: input.cost_amount ?? null,
+    ...(input.cost_code_id ? { cost_code_id: input.cost_code_id } : {}),
     custom_fields: input.custom_fields ?? {},
     actual_start: input.actual_start ?? null,
     actual_finish: input.actual_finish ?? null,

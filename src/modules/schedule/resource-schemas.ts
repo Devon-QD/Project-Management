@@ -14,6 +14,29 @@ export const RESOURCE_TYPE_LABEL = {
   cost: "Cost",
 } as const;
 
+/** Most rate changes a resource can carry (Microsoft Project allows 25 per table). */
+export const MAX_RATE_ROWS = 50;
+
+/** One row of a resource's rate table; null date = from the start. */
+export const rateRowSchema = z.object({
+  effective_from: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Give each rate change a date.")
+    .nullable(),
+  standard_rate: money,
+  overtime_rate: money.nullable().optional(),
+});
+
+export type RateRowInput = z.infer<typeof rateRowSchema>;
+
+export const rateRowsSchema = z
+  .array(rateRowSchema)
+  .max(MAX_RATE_ROWS)
+  .refine(
+    (rows) => new Set(rows.map((r) => r.effective_from ?? "")).size === rows.length,
+    "Two rates start on the same date."
+  );
+
 /** Fields a person sets on a schedule resource (create and edit). */
 export const resourceFieldsSchema = z.object({
   name: z.string().trim().min(1, "Give the resource a name.").max(120),
@@ -27,6 +50,11 @@ export const resourceFieldsSchema = z.object({
   unit_label: z.string().trim().max(32).nullable().optional(),
   cost_per_use: money.nullable().optional(),
   cost_code_id: idOrNull,
+  /**
+   * The whole rate table. When given, it replaces the saved one and
+   * `standard_rate` becomes the rate in force today.
+   */
+  rates: rateRowsSchema.optional(),
 });
 
 export type ResourceFields = z.infer<typeof resourceFieldsSchema>;

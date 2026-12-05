@@ -212,13 +212,26 @@ export type CanonicalCalendar = {
   exceptions: { date: string; name: string; working: boolean }[];
 };
 
+export type CanonicalRate = {
+  /** YYYY-MM-DD; null = from the start. */
+  effectiveFrom: string | null;
+  standardRate: number;
+  overtimeRate: number | null;
+};
+
 export type CanonicalResource = {
   uid: number;
   name: string;
   type: "work" | "material" | "cost";
   calendarUid: number | null;
   maxUnits: number | null;
+  /** Per hour (work) or per unit (material). */
   standardRate: number | null;
+  overtimeRate?: number | null;
+  /** Currency units (Microsoft Project stores hundredths; parsed already). */
+  costPerUse?: number | null;
+  /** Rate table A, oldest first; the first row applies from the start. */
+  rates?: CanonicalRate[];
 };
 
 export type CanonicalAssignment = {

@@ -74,6 +74,7 @@ export const updateTaskSchema = z.object({
     .optional(),
   constraint_date: isoDate.nullable().optional(),
   cost_amount: z.number().min(0).nullable().optional(),
+  cost_code_id: z.string().trim().min(1).max(64).nullable().optional(),
   actual_start: isoDate.nullable().optional(),
   actual_finish: isoDate.nullable().optional(),
   /** Hours only — no story points. */
@@ -180,6 +181,7 @@ export type TaskPatch = Pick<
   | "constraint_type"
   | "constraint_date"
   | "cost_amount"
+  | "cost_code_id"
   | "actual_start"
   | "actual_finish"
   | "estimate_hours"

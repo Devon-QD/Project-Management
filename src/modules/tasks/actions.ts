@@ -14,6 +14,7 @@ import { requirePermission } from "@/lib/permissions/check";
 import { canWriteProject } from "@/lib/permissions/project-acl";
 import { taskEditScopeNeeded } from "@/lib/permissions/scope";
 import { requireSession } from "@/modules/auth/actions";
+import { getCostCode, listCostCodes } from "@/modules/budget/store";
 import { dismissLinkedNotices } from "@/modules/notifications/dismiss";
 import { autoWbsNumberingEnabled, getProject } from "@/modules/projects/store";
 import { listLocalUsers } from "@/lib/auth/local-users";
@@ -96,6 +97,11 @@ export async function getTaskDrawerAction(taskId: string) {
     calendars: listCalendars(task.project_id),
     resources: listResources(task.project_id),
     assignments: listAssignments(task.project_id, task.id),
+    /** This org's budget cost codes, for the task's cost code picker. */
+    costCodes: listCostCodes()
+      .filter((c) => c.org_id === session.org_id)
+      .map((c) => ({ id: c.id, code: c.code, name: c.name }))
+      .sort((a, b) => a.code.localeCompare(b.code)),
   };
 }
 
@@ -116,6 +122,8 @@ export async function updateTaskAction(input: {
   constraint_type?: string | null;
   constraint_date?: string | null;
   cost_amount?: number | null;
+  /** Budget cost code for the task's schedule cost (this org's codes only). */
+  cost_code_id?: string | null;
   actual_start?: string | null;
   actual_finish?: string | null;
   estimate_hours?: number | null;
@@ -142,6 +150,13 @@ export async function updateTaskAction(input: {
   const before = getTask(taskId);
   if (!before) return { ok: false as const, error: "not_found" };
   await requireTaskEdit(session, before);
+  if (rest.cost_code_id && getCostCode(rest.cost_code_id)?.org_id !== session.org_id) {
+    return {
+      ok: false as const,
+      error: "invalid",
+      message: "That cost code does not exist.",
+    };
+  }
 
   const patch: TaskPatch = rest;
   const changed: string[] = changedTaskFields(before, patch);

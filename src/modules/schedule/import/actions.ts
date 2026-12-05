@@ -70,8 +70,15 @@ import {
 } from "@/modules/schedule/import/msp-xml";
 import {
   addResource,
+  currentStandardRate,
+  effectiveRateRows,
   getCalendar,
   getResource,
+  listResourceRates,
+  normalizeRateRows,
+  sameRateRows,
+  setRateInForce,
+  setResourceRates,
   lastImportBatch,
   listImportBatches,
   listAssignments,
@@ -81,6 +88,7 @@ import {
   setTaskAssignments,
   updateCalendar,
   updateResource,
+  type RateInput,
   type ScheduleResource,
   type ScheduleResourcePatch,
 } from "@/modules/schedule/import/store";
@@ -91,6 +99,9 @@ import {
   type TaskEffortFields,
 } from "@/modules/schedule/resource-schemas";
 import { getCostCode, listCostCodes } from "@/modules/budget/store";
+import { projectScheduleCost } from "@/modules/budget/schedule-cost";
+import { rateInForce, rollUpTaskCosts, type RateRow } from "@/lib/schedule/cost-loading";
+import { tzDateIso } from "@/lib/schedule/progress";
 import { listLocalUsers } from "@/lib/auth/local-users";
 import {
   listTasks,
@@ -677,23 +688,62 @@ export async function exportScheduleXmlAction(projectId: string) {
         },
       ];
   const calUidById = calUidByRow;
+  const today = tzDateIso();
+  // Costs as the app loads them: resources × rates, else the task's own figure.
+  const cost = projectScheduleCost(projectId, { today, tasks });
+  const rolled = rollUpTaskCosts(tasks, cost.byTask);
+  const costByAssignment = new Map(
+    cost.byAssignment.map((a) => [`${a.task_id}:${a.resource_id}`, a.cost])
+  );
+  const resourceCostTasks = new Set(
+    cost.byAssignment.filter((a) => a.cost > 0).map((a) => a.task_id)
+  );
   const resourceRows = listResources(projectId);
   const resUidById = assignExportMspUids(resourceRows);
-  const resources = resourceRows.map((r) => ({
-    uid: resUidById.get(r.id) ?? 1,
-    name: r.name,
-    type: r.type,
-  }));
+  const resources = resourceRows.map((r) => {
+    const rates = effectiveRateRows(r);
+    return {
+      uid: resUidById.get(r.id) ?? 1,
+      name: r.name,
+      type: r.type,
+      standardRate: rates.length ? currentStandardRate(rates, today) : (r.standard_rate ?? null),
+      overtimeRate: rates.length ? (rateInForce(rates as RateRow[], today)?.overtime_rate ?? null) : null,
+      costPerUse: r.cost_per_use ?? null,
+      rates: rates.map((x) => ({
+        effectiveFrom: x.effective_from,
+        standardRate: x.standard_rate,
+        overtimeRate: x.overtime_rate ?? null,
+      })),
+    };
+  });
   const assignments = listAssignments(projectId).flatMap((a) => {
     const taskUid = idToUid.get(a.task_id);
     const resourceUid = resUidById.get(a.resource_id);
     if (!taskUid || !resourceUid) return [];
-    return [{ taskUid, resourceUid, units: a.units, workHours: a.work_hours ?? null }];
+    return [
+      {
+        taskUid,
+        resourceUid,
+        units: a.units,
+        workHours: a.work_hours ?? null,
+        cost: costByAssignment.get(`${a.task_id}:${a.resource_id}`) ?? null,
+      },
+    ];
   });
   const taskById = new Map(tasks.map((x) => [x.id, x]));
   const exportTasks = tasksToExportShape(tasks, idToUid).map((t) => {
     const calendarId = taskById.get(t.id)?.calendar_id;
-    return { ...t, calendarUid: calendarId ? calUidById.get(calendarId) : undefined };
+    const own = taskById.get(t.id)?.cost_amount ?? null;
+    // Summaries carry their subtasks' total; tasks the schedule does not
+    // cost (cancelled, N/A) keep their own figure.
+    const total = rolled[t.id] ?? (t.summary ? null : own);
+    const fixed = !t.summary && !resourceCostTasks.has(t.id) && own != null && own > 0 ? own : null;
+    return {
+      ...t,
+      calendarUid: calendarId ? calUidById.get(calendarId) : undefined,
+      cost_amount: total,
+      fixed_cost: fixed,
+    };
   });
   const xml = exportMspXml({
     projectName: project.code
@@ -850,6 +900,36 @@ export async function scheduleResourceOptionsAction(projectId: string) {
   };
 }
 
+function rateAuditRow(r: RateInput) {
+  return {
+    effective_from: r.effective_from,
+    standard_rate: r.standard_rate,
+    overtime_rate: r.overtime_rate ?? null,
+  };
+}
+
+/**
+ * A resource's rate table for the editor. A resource with a rate and no
+ * table yet shows that rate as its one row ("from the start").
+ */
+export async function resourceRatesAction(resourceId: string) {
+  const session = await requireSession();
+  const row = getResource(resourceId);
+  if (!row || (row.org_id && row.org_id !== session.org_id)) {
+    return { ok: false as const, error: "Resource not found." };
+  }
+  const project = getProject(row.project_id);
+  if (!project || project.org_id !== session.org_id) {
+    return { ok: false as const, error: "Resource not found." };
+  }
+  await requirePermission(session, "schedule.view", { projectId: row.project_id });
+  return {
+    ok: true as const,
+    rates: effectiveRateRows(row).map(rateAuditRow),
+    today: tzDateIso(),
+  };
+}
+
 /** Add a person, crew, material or cost resource to a project's schedule. */
 export async function createScheduleResourceAction(
   input: z.input<typeof createResourceSchema>
@@ -862,7 +942,7 @@ export async function createScheduleResourceAction(
       error: parsed.error.issues[0]?.message ?? "Invalid resource.",
     };
   }
-  const { projectId, ...fields } = parsed.data;
+  const { projectId, rates: rateRows, ...fields } = parsed.data;
   const project = getProject(projectId);
   if (!project || project.org_id !== session.org_id) {
     return { ok: false as const, error: "Project not found." };
@@ -871,6 +951,18 @@ export async function createScheduleResourceAction(
     projectId,
     entityType: "schedule_resource",
   });
+  const today = tzDateIso();
+  // Cost resources carry no rate. Otherwise the table, else the single rate.
+  const rates: RateInput[] =
+    fields.type === "cost"
+      ? []
+      : rateRows
+        ? normalizeRateRows(rateRows)
+        : fields.standard_rate != null
+          ? [{ effective_from: null, standard_rate: fields.standard_rate, overtime_rate: null }]
+          : [];
+  if (rateRows) fields.standard_rate = currentStandardRate(rates, today);
+  if (fields.type === "cost") fields.standard_rate = null;
   const patch = normalizeResourcePatch(fields, fields.type);
   const linkError = resourceLinkError(session, projectId, patch);
   if (linkError) return { ok: false as const, error: linkError };
@@ -889,6 +981,7 @@ export async function createScheduleResourceAction(
     cost_per_use: patch.cost_per_use ?? null,
     cost_code_id: patch.cost_code_id ?? null,
   });
+  const saved = rates.length ? setResourceRates(row, rates, today).after : [];
   await logAudit({
     session,
     org_id: session.org_id,
@@ -897,8 +990,11 @@ export async function createScheduleResourceAction(
     entity_id: row.id,
     entity_label: row.name,
     project_id: projectId,
-    after_data: row,
-    changed_fields: RESOURCE_FIELDS.filter((k) => row[k] != null),
+    after_data: { ...row, rates: saved.map(rateAuditRow) },
+    changed_fields: [
+      ...RESOURCE_FIELDS.filter((k) => row[k] != null),
+      ...(saved.length ? ["rates"] : []),
+    ],
   });
   await flushPersistence(null);
   revalidatePath(`/projects/${projectId}/schedule`);
@@ -917,7 +1013,7 @@ export async function updateScheduleResourceAction(
       error: parsed.error.issues[0]?.message ?? "Invalid resource.",
     };
   }
-  const { resourceId, ...fields } = parsed.data;
+  const { resourceId, rates: rateRows, ...fields } = parsed.data;
   const current = getResource(resourceId);
   if (!current || (current.org_id && current.org_id !== session.org_id)) {
     return { ok: false as const, error: "Resource not found." };
@@ -931,16 +1027,39 @@ export async function updateScheduleResourceAction(
     entityType: "schedule_resource",
     entityId: current.id,
   });
-  const patch = normalizeResourcePatch(fields, fields.type ?? current.type);
+  const type = fields.type ?? current.type;
+  const today = tzDateIso();
+  const beforeRates = effectiveRateRows(current);
+  // What the rate table should become: cleared for cost resources, the table
+  // given, or (a lone "Rate" edit) the row in force today changed.
+  let nextRates: RateInput[] | null = null;
+  if (type === "cost") {
+    if (beforeRates.length || listResourceRates(current.id).length) nextRates = [];
+    fields.standard_rate = null;
+  } else if (rateRows) {
+    nextRates = normalizeRateRows(rateRows);
+    fields.standard_rate = currentStandardRate(nextRates, today);
+  }
+  const ratesChange =
+    nextRates != null && !sameRateRows(nextRates, beforeRates);
+  const patch = normalizeResourcePatch(fields, type);
   const linkError = resourceLinkError(session, current.project_id, patch);
   if (linkError) return { ok: false as const, error: linkError };
   const before = { ...current };
-  const changed = RESOURCE_FIELDS.filter(
+  const changed: string[] = RESOURCE_FIELDS.filter(
     (k) => patch[k] !== undefined && (patch[k] ?? null) !== (before[k] ?? null)
   );
+  const rateOnly =
+    nextRates == null && changed.includes("standard_rate") && type !== "cost";
+  if (ratesChange || rateOnly) changed.push("rates");
   if (!changed.length) return { ok: true as const, resource: before };
   const row = updateResource(resourceId, patch);
   if (!row) return { ok: false as const, error: "Resource not found." };
+  const rates = ratesChange
+    ? setResourceRates(row, nextRates!, today)
+    : rateOnly
+      ? setRateInForce({ ...before }, row.standard_rate ?? null, today)
+      : null;
   await logAudit({
     session,
     org_id: session.org_id,
@@ -949,9 +1068,9 @@ export async function updateScheduleResourceAction(
     entity_id: row.id,
     entity_label: row.name,
     project_id: row.project_id,
-    before_data: before,
-    after_data: row,
-    changed_fields: [...changed],
+    before_data: rates ? { ...before, rates: beforeRates.map(rateAuditRow) } : before,
+    after_data: rates ? { ...row, rates: rates.after.map(rateAuditRow) } : row,
+    changed_fields: changed,
   });
   await flushPersistence(null);
   revalidatePath(`/projects/${row.project_id}/schedule`);

@@ -243,6 +243,8 @@ export type ProjectReportData = {
       planned: number;
       committed: number;
       actual: number;
+      /** Cost-loaded schedule (1.7.0+). */
+      scheduled?: number;
     }[];
     evm: {
       bac: number;

@@ -545,6 +545,8 @@ export const ENTITY_SPECS: EntitySpec[] = [
       work_hours: "float",
       /** Quantity per working day at 100% crew (drives duration from qty_planned). */
       production_rate: "float",
+      /** Budget cost code for this task's schedule cost when its resources have none. */
+      cost_code_id: "text",
       /** Roadmap view (milestones/summaries): now | next | later | null. */
       roadmap_horizon: "text",
       target_quarter: "text",
@@ -600,6 +602,7 @@ export const ENTITY_SPECS: EntitySpec[] = [
       },
       { column: "assignee_id", ref: "users", onDelete: "set null" },
       { column: "ball_in_court_id", ref: "users", onDelete: "set null" },
+      { column: "cost_code_id", ref: "cost_codes", onDelete: "set null" },
     ],
     label: (r) => s(r.title),
     projectField: "project_id",
@@ -822,6 +825,38 @@ export const ENTITY_SPECS: EntitySpec[] = [
     label: (r) => s(r.name),
     projectField: "project_id",
     source: "src/modules/schedule/import/store.ts (resources)",
+  },
+  {
+    /**
+     * Rate table: a resource's rate can change over time. Each row applies
+     * from `effective_from` (null = from the start) until the next row.
+     * Cost loading (lib/schedule/cost-loading.ts) uses the rate in force on
+     * each working day. `schedule_resources.standard_rate` mirrors the rate
+     * in force today.
+     */
+    key: "schedule_resource_rates",
+    table: "schedule_resource_rates",
+    module: "schedule",
+    entityType: "schedule_resource_rate",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      resource_id: "text",
+      effective_from: "date",
+      /** TT$ per hour (work) or per unit (material). */
+      standard_rate: "float",
+      /** Kept for Microsoft Project; schedule cost uses the standard rate. */
+      overtime_rate: "float",
+    },
+    fks: [
+      { column: "project_id", ref: "projects", onDelete: "cascade" },
+      { column: "resource_id", ref: "schedule_resources", onDelete: "cascade" },
+    ],
+    projectField: "project_id",
+    source: "src/modules/schedule/import/store.ts (resource rates)",
   },
   {
     key: "schedule_assignments",

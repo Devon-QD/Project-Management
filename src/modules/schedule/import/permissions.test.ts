@@ -71,6 +71,7 @@ vi.mock("@/modules/schedule/import/store", () => ({
   listCalendars: () => [],
   listResources: () => [],
   listAssignments: () => [],
+  listProjectResourceRates: () => [],
   lastImportBatch: () => null,
   projectWorkCalendar: () => null,
   updateCalendar: () => null,

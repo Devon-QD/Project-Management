@@ -3,7 +3,9 @@ import { listBaselines } from "@/modules/schedule/baselines";
 import {
   listAssignments,
   listCalendars,
+  listResourceRates,
   listResources,
+  type RateInput,
   type ScheduleAssignment,
   type ScheduleCalendar,
   type ScheduleResource,
@@ -61,6 +63,7 @@ export type PmtuTaskRow = {
   effort_driven: boolean | null;
   work_hours: number | null;
   production_rate: number | null;
+  cost_code_id: string | null;
   custom_fields: Record<string, string>;
   dependencies: TaskDependency[];
 };
@@ -69,6 +72,8 @@ export type PmtuCalendarRow = Omit<ScheduleCalendar, "org_id">;
 export type PmtuResourceRow = Omit<ScheduleResource, "org_id" | "user_id"> & {
   /** Always null in packages — never export user linkage. */
   user_id: null;
+  /** The resource's rate table, oldest first (from 1.7.0). */
+  rates: RateInput[];
 };
 export type PmtuAssignmentRow = Omit<ScheduleAssignment, "org_id">;
 export type PmtuBaselineRow = {
@@ -146,6 +151,7 @@ function taskRow(t: Task): PmtuTaskRow {
     effort_driven: t.effort_driven ?? null,
     work_hours: t.work_hours ?? null,
     production_rate: t.production_rate ?? null,
+    cost_code_id: t.cost_code_id ?? null,
     custom_fields: { ...(t.custom_fields ?? {}) },
     dependencies: (t.dependencies ?? []).map((d) => ({
       depends_on_task_id: d.depends_on_task_id,
@@ -183,6 +189,11 @@ export function collectScheduleSnapshot(project: Project): PmtuScheduleSnapshot 
       unit_label: r.unit_label ?? null,
       cost_per_use: r.cost_per_use ?? null,
       cost_code_id: r.cost_code_id ?? null,
+      rates: listResourceRates(r.id).map((x) => ({
+        effective_from: x.effective_from,
+        standard_rate: x.standard_rate,
+        overtime_rate: x.overtime_rate ?? null,
+      })),
     })),
     assignments: listAssignments(projectId).map((a) => ({
       id: a.id,

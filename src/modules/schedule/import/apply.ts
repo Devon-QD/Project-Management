@@ -22,6 +22,7 @@ import {
   addCalendar,
   addImportBatch,
   addResource,
+  seedResourceRates,
   lastImportBatch,
   listAssignments,
   listCalendars,
@@ -306,8 +307,17 @@ export function applyCanonical(input: {
         r.calendarUid != null ? (calIdByUid.get(r.calendarUid) ?? null) : null,
       max_units: r.maxUnits,
       standard_rate: r.standardRate,
+      cost_per_use: r.costPerUse ?? null,
     };
     addResource(row);
+    seedResourceRates(
+      { ...row, org_id },
+      r.rates?.map((x) => ({
+        effective_from: x.effectiveFrom,
+        standard_rate: x.standardRate,
+        overtime_rate: x.overtimeRate,
+      }))
+    );
     resIdByUid.set(r.uid, id);
     resourceIds.push(id);
     resourceRows.push(row);

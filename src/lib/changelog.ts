@@ -15,6 +15,21 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.7.0",
+    date: "2026-12-05",
+    title: "Schedule cost, rates and earned value",
+    highlights: [
+      "Schedule → Resources: give a person or crew a rate table. Add a rate change with the date it starts, and work after that date is costed at the new rate.",
+      "The schedule now works out what it costs: hours each day × the rate in force that day, plus any cost per use, plus materials (quantity × unit cost).",
+      "Budget: a new Schedule cost column shows, for each cost code, what the schedule will spend and whether that is over or under the budget line.",
+      "Open a task to give it a cost code. A resource's own cost code comes first; the task's is used when the resource has none.",
+      "A task's own cost is now called Fixed cost. It counts only when no resource on the task carries a cost.",
+      "Cash flow shows the scheduled cost curve next to the budget plan, commitments and actual cost.",
+      "Earned value: when your latest baseline carries resource cost, planned value follows that cost through time instead of task durations.",
+      "Microsoft Project XML files keep costs, standard and overtime rates, cost per use and rate tables when you import and export. Costs from Microsoft Project are now read at the right scale.",
+    ],
+  },
+  {
     version: "1.6.0",
     date: "2026-12-05",
     title: "Level resources, with a preview",

@@ -13,6 +13,8 @@ import {
   MAX_IMPORT_TASKS,
   MSP_FIELD_MAP,
   type CanonicalCalendar,
+  type CanonicalRate,
+  type CanonicalResource,
   type CanonicalSchedule,
   type CanonicalTask,
   type RecomputedField,
@@ -93,7 +95,18 @@ const MAPPED_RESOURCE = new Set([
   "CalendarUID",
   "MaxUnits",
   "StandardRate",
+  "StandardRateFormat",
+  "OvertimeRate",
+  "OvertimeRateFormat",
+  "CostPerUse",
+  "Rates",
+  "Rate",
+  "RatesFrom",
+  "RatesTo",
+  "RateTable",
   "Initials",
+  // Recalculated by cost loading.
+  "Cost",
 ]);
 
 const MAPPED_ASSIGNMENT = new Set([
@@ -104,6 +117,8 @@ const MAPPED_ASSIGNMENT = new Set([
   "Work",
   "Start",
   "Finish",
+  // Recalculated by cost loading (resources × rates).
+  "Cost",
 ]);
 
 const MAPPED_CALENDAR = new Set([
@@ -322,6 +337,63 @@ function ownTags(block: string) {
     /<(PredecessorLink|Baseline|ExtendedAttribute|TimephasedData)(?:\s[^>]*)?>[\s\S]*?<\/\1>/g,
     ""
   );
+}
+
+/**
+ * Microsoft Project XML stores money (Cost, FixedCost, CostPerUse) in
+ * hundredths of the currency unit: TT$3,526.25 is written 352625. Rates
+ * (StandardRate, OvertimeRate) are plain amounts per hour, or per unit for
+ * materials. Checked against MPXJ's MPX → MSPDI conversion.
+ */
+export function mspMoney(raw: string | null | undefined): number | null {
+  if (raw == null || raw.trim() === "") return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.round(n) / 100 : null;
+}
+
+/** Currency units → MSPDI hundredths. */
+export function mspMoneyTag(amount: number): string {
+  return String(Math.round(amount * 100));
+}
+
+function addIsoDays(iso: string, days: number) {
+  const d = new Date(`${iso.slice(0, 10)}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Rate table dates at or before this are Microsoft Project's "from the start". */
+const MSP_RATES_START = "1984-01-01";
+const MSP_RATES_END = "2049-12-31T23:59:00";
+
+/** Resource tags without its rate table, availability or baselines. */
+function resourceOwnTags(block: string) {
+  return block.replace(
+    /<(Rates|AvailabilityPeriods|Baseline|ExtendedAttribute|TimephasedData)(?:\s[^>]*)?>[\s\S]*?<\/\1>/g,
+    ""
+  );
+}
+
+/** Rate table A (RateTable 0), oldest first; the first row applies from the start. */
+function parseRateTable(block: string): CanonicalResource["rates"] {
+  const rows = blocks(block, "Rate")
+    .filter((r) => num(tag(r, "RateTable"), 0) === 0)
+    .flatMap((r) => {
+      const std = tag(r, "StandardRate");
+      if (std == null || std === "" || !Number.isFinite(Number(std))) return [];
+      const from = toIsoDate(tag(r, "RatesFrom"));
+      const ot = tag(r, "OvertimeRate");
+      return [
+        {
+          effectiveFrom: from && from > MSP_RATES_START ? from : null,
+          standardRate: Number(std),
+          overtimeRate: ot != null && ot !== "" && Number.isFinite(Number(ot)) ? Number(ot) : null,
+        },
+      ];
+    })
+    .sort((a, b) => (a.effectiveFrom ?? "").localeCompare(b.effectiveFrom ?? ""));
+  if (rows[0]) rows[0] = { ...rows[0], effectiveFrom: null };
+  return rows;
 }
 
 /**
@@ -577,7 +649,8 @@ function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
     };
   });
   const baselineBlock = blocks(block, "Baseline")[0];
-  const costRaw = tag(block, "Cost") ?? tag(block, "FixedCost");
+  // Task-level only (`own`): <Baseline> blocks carry their own <Cost>.
+  const costRaw = tag(own, "Cost") ?? tag(own, "FixedCost");
   const customFields: Record<string, string> = {};
   for (const ea of blocks(block, "ExtendedAttribute")) {
     const fieldId = tag(ea, "FieldID") ?? tag(ea, "FieldID");
@@ -619,7 +692,7 @@ function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
         ? num(tag(block, "ConstraintType"))
         : null,
     constraintDate: toIsoDate(tag(block, "ConstraintDate")),
-    cost: costRaw != null && costRaw !== "" ? num(costRaw) : null,
+    cost: mspMoney(costRaw),
     customFields,
     actualStart: toIsoDate(tag(block, "ActualStart")),
     actualFinish: toIsoDate(tag(block, "ActualFinish")),
@@ -755,15 +828,18 @@ export function parseMspProject(text: string): CanonicalSchedule {
     if (isMspUnassignedResourceUid(uid)) {
       return [makeUnassignedResource()];
     }
-    const typeRaw = tag(b, "Type");
+    const own = resourceOwnTags(b);
+    const typeRaw = tag(own, "Type");
     const typeNum = num(typeRaw, 1);
     const rName = mspResourceDisplayName(
-      tag(b, "Name"),
-      tag(b, "Initials"),
+      tag(own, "Name"),
+      tag(own, "Initials"),
       typeRaw,
       typeNum,
       uid
     );
+    const rates = parseRateTable(b) ?? [];
+    const overtime = tag(own, "OvertimeRate");
     return [
       {
         uid,
@@ -773,11 +849,14 @@ export function parseMspProject(text: string): CanonicalSchedule {
           : typeNum === 2
             ? "cost"
             : "work") as CanonicalSchedule["resources"][number]["type"],
-        calendarUid: tag(b, "CalendarUID") ? num(tag(b, "CalendarUID")) : null,
+        calendarUid: tag(own, "CalendarUID") ? num(tag(own, "CalendarUID")) : null,
         maxUnits:
-          tag(b, "MaxUnits") != null ? num(tag(b, "MaxUnits"), 1) : null,
+          tag(own, "MaxUnits") != null ? num(tag(own, "MaxUnits"), 1) : null,
         standardRate:
-          tag(b, "StandardRate") != null ? num(tag(b, "StandardRate")) : null,
+          tag(own, "StandardRate") != null ? num(tag(own, "StandardRate")) : null,
+        overtimeRate: overtime != null && overtime !== "" ? num(overtime) : null,
+        costPerUse: mspMoney(tag(own, "CostPerUse")),
+        ...(rates.length ? { rates } : {}),
       },
     ];
   });
@@ -908,7 +987,10 @@ export type ExportInput = {
     baseline_due: string | null;
     constraint_type?: string | null;
     constraint_date?: string | null;
+    /** Total cost (currency units): resources × rates, else the task's own figure. */
     cost_amount?: number | null;
+    /** The part of the cost that is the task's own figure (Microsoft Project FixedCost). */
+    fixed_cost?: number | null;
     actual_start?: string | null;
     actual_finish?: string | null;
     /** Null = fixed_duration (the app default). */
@@ -922,12 +1004,20 @@ export type ExportInput = {
     uid: number;
     name: string;
     type: "work" | "material" | "cost";
+    /** The rate in force today (per hour, or per unit for materials). */
+    standardRate?: number | null;
+    overtimeRate?: number | null;
+    costPerUse?: number | null;
+    /** Rate table A, oldest first; the first row applies from the start. */
+    rates?: CanonicalRate[];
   }[];
   assignments: {
     taskUid: number;
     resourceUid: number;
     units: number;
     workHours?: number | null;
+    /** Cost-loaded cost of this assignment (currency units). */
+    cost?: number | null;
   }[];
 };
 
@@ -996,9 +1086,12 @@ ${days}
           : ""
       }`;
       const cost =
-        t.cost_amount != null && Number.isFinite(t.cost_amount)
-          ? `\n        <Cost>${t.cost_amount}</Cost>`
-          : "";
+        (t.cost_amount != null && Number.isFinite(t.cost_amount)
+          ? `\n        <Cost>${mspMoneyTag(t.cost_amount)}</Cost>`
+          : "") +
+        (t.fixed_cost != null && Number.isFinite(t.fixed_cost) && t.fixed_cost > 0
+          ? `\n        <FixedCost>${mspMoneyTag(t.fixed_cost)}</FixedCost>`
+          : "");
       const actual =
         (t.actual_start
           ? `\n        <ActualStart>${isoDateTime(t.actual_start)}</ActualStart>`
@@ -1052,11 +1145,44 @@ ${preds}${base}
   const resXml = input.resources
     .map((r) => {
       const type = r.type === "material" ? 0 : r.type === "cost" ? 2 : 1;
+      // 2 = per hour; 8 = material rate (per unit).
+      const format = r.type === "material" ? 8 : 2;
+      const money = (n: number | null | undefined) => n != null && Number.isFinite(n);
+      const perUse = money(r.costPerUse) ? mspMoneyTag(r.costPerUse!) : null;
+      const rates = r.type === "cost" ? [] : (r.rates ?? []);
+      const rateXml = rates
+        .map((x, i) => {
+          const next = rates[i + 1]?.effectiveFrom;
+          const to = next ? `${addIsoDays(next, -1)}T23:59:00` : MSP_RATES_END;
+          return `          <Rate>
+            <RatesFrom>${i === 0 || !x.effectiveFrom ? `${MSP_RATES_START}T00:00:00` : `${x.effectiveFrom}T00:00:00`}</RatesFrom>
+            <RatesTo>${to}</RatesTo>
+            <RateTable>0</RateTable>
+            <StandardRate>${x.standardRate}</StandardRate>
+            <StandardRateFormat>${format}</StandardRateFormat>${
+              x.overtimeRate != null
+                ? `\n            <OvertimeRate>${x.overtimeRate}</OvertimeRate>
+            <OvertimeRateFormat>2</OvertimeRateFormat>`
+                : ""
+            }${perUse != null ? `\n            <CostPerUse>${perUse}</CostPerUse>` : ""}
+          </Rate>`;
+        })
+        .join("\n");
+      const fields = [
+        r.type !== "cost" && money(r.standardRate)
+          ? `        <StandardRate>${r.standardRate}</StandardRate>\n        <StandardRateFormat>${format}</StandardRateFormat>`
+          : "",
+        r.type === "work" && money(r.overtimeRate)
+          ? `        <OvertimeRate>${r.overtimeRate}</OvertimeRate>\n        <OvertimeRateFormat>2</OvertimeRateFormat>`
+          : "",
+        perUse != null ? `        <CostPerUse>${perUse}</CostPerUse>` : "",
+        rateXml ? `        <Rates>\n${rateXml}\n        </Rates>` : "",
+      ].filter(Boolean);
       return `      <Resource>
         <UID>${r.uid}</UID>
         <ID>${r.uid}</ID>
         <Name>${esc(r.name)}</Name>
-        <Type>${type}</Type>
+        <Type>${type}</Type>${fields.length ? `\n${fields.join("\n")}` : ""}
       </Resource>`;
     })
     .join("\n");
@@ -1070,6 +1196,10 @@ ${preds}${base}
         <Units>${a.units}</Units>${
           a.workHours != null && Number.isFinite(a.workHours)
             ? `\n        <Work>${mspWorkTag(a.workHours)}</Work>`
+            : ""
+        }${
+          a.cost != null && Number.isFinite(a.cost)
+            ? `\n        <Cost>${mspMoneyTag(a.cost)}</Cost>`
             : ""
         }
       </Assignment>`
@@ -1167,7 +1297,7 @@ export function sampleMspXml(stamp = "QA") {
       <Summary>0</Summary>
       <Milestone>0</Milestone>
       <Work>PT40H0M0S</Work>
-      <Cost>12000</Cost>
+      <Cost>1200000</Cost>
       <ActualStart>2026-02-02T08:00:00</ActualStart>
       <ActualFinish>2026-02-06T17:00:00</ActualFinish>
       <BaselineStart>2026-02-02T08:00:00</BaselineStart>
@@ -1214,7 +1344,7 @@ export function sampleMspXml(stamp = "QA") {
   </Resources>
   <Assignments>
     <Assignment><UID>1</UID><TaskUID>2</TaskUID><ResourceUID>1</ResourceUID><Units>1</Units></Assignment>
-    <Assignment><UID>2</UID><TaskUID>3</TaskUID><ResourceUID>1</ResourceUID><Units>1</Units><Cost>8000</Cost></Assignment>
+    <Assignment><UID>2</UID><TaskUID>3</TaskUID><ResourceUID>1</ResourceUID><Units>1</Units><Cost>800000</Cost></Assignment>
   </Assignments>
 </Project>`;
 }
