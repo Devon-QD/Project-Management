@@ -5,6 +5,7 @@ import { useEffect, useState, useTransition } from "react";
 import { ConflictDialog, isConflictResult } from "@/components/live/conflict-dialog";
 import { acquireLiveHold } from "@/components/live/live-hold";
 import { Button } from "@/components/ui/button";
+import { hasTimes } from "@/lib/schedule/part-day";
 import { cn } from "@/lib/utils";
 import { changeTaskDatesAction, type SuccessorShiftPreview } from "@/modules/tasks/actions";
 import { SuccessorShiftPrompt } from "@/modules/tasks/dependency-ui";
@@ -25,6 +26,8 @@ type Props = {
   onSuccessorsMoved?: (tasks: Task[]) => void;
   /** Tighter layout for table cells / board cards. */
   compact?: boolean;
+  /** Project setting Part-day scheduling (1.25): times and hour durations. */
+  partDay?: boolean;
 };
 
 /**
@@ -39,10 +42,16 @@ export function TaskDateEditor({
   onDone,
   onSuccessorsMoved,
   compact,
+  partDay,
 }: Props) {
   const [offer, setOffer] = useState<{ shifts: SuccessorShiftPreview[]; reason: string } | null>(null);
   const [start, setStart] = useState(task.start_date ?? "");
   const [due, setDue] = useState(task.end_date ?? "");
+  // Part-day dates (1.25): shown when the project allows them or the task has times.
+  const showTimes = Boolean(partDay) || hasTimes(task);
+  const [startTime, setStartTime] = useState(task.start_time ?? "");
+  const [endTime, setEndTime] = useState(task.end_time ?? "");
+  const [duration, setDuration] = useState("");
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [conflictOpen, setConflictOpen] = useState(false);
@@ -54,7 +63,12 @@ export function TaskDateEditor({
   useEffect(() => acquireLiveHold(), []);
 
   const locked = Boolean(task.date_locked);
-  const changed = (start || null) !== task.start_date || (due || null) !== task.end_date;
+  const timesChanged =
+    showTimes &&
+    ((startTime || null) !== (task.start_time ?? null) ||
+      (endTime || null) !== (task.end_time ?? null) ||
+      Boolean(duration.trim()));
+  const changed = (start || null) !== task.start_date || (due || null) !== task.end_date || timesChanged;
   const hadDates = Boolean(task.start_date || task.end_date);
   const needsReason = changed && hadDates;
 
@@ -69,6 +83,13 @@ export function TaskDateEditor({
         version: expectedVersion,
         start_date: start || null,
         end_date: due || null,
+        ...(showTimes
+          ? {
+              start_time: startTime || null,
+              end_time: endTime || null,
+              ...(duration.trim() ? { duration: duration.trim() } : {}),
+            }
+          : {}),
         reason,
         source,
       });
@@ -92,9 +113,13 @@ export function TaskDateEditor({
             taskId: task.id,
             start_date: task.start_date,
             end_date: task.end_date,
+            ...(showTimes ? { start_time: task.start_time ?? null, end_time: task.end_time ?? null } : {}),
           },
         ],
       });
+      setDuration("");
+      setStartTime(res.task.start_time ?? "");
+      setEndTime(res.task.end_time ?? "");
       onSaved(res.task);
       // Automatic tasks that followed (each move is audited on the server).
       const followed = (res.rescheduled ?? []).filter((t) => t.id !== res.task.id);
@@ -179,6 +204,48 @@ export function TaskDateEditor({
           disabled={pending}
         />
       </label>
+      {showTimes ? (
+        <>
+          <label className="flex flex-col gap-1 text-xs">
+            <span className="text-muted-foreground font-medium">Start time</span>
+            <input
+              type="time"
+              aria-label="Start time"
+              value={startTime}
+              onChange={(e) => setStartTime(e.target.value)}
+              className={fieldClass}
+              disabled={pending}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs">
+            <span className="text-muted-foreground font-medium">Finish time</span>
+            <input
+              type="time"
+              aria-label="Finish time"
+              value={endTime}
+              onChange={(e) => setEndTime(e.target.value)}
+              className={fieldClass}
+              disabled={pending || Boolean(duration.trim())}
+            />
+          </label>
+          <label className={cn("flex flex-col gap-1 text-xs", !compact && "sm:col-span-2")}>
+            <span className="text-muted-foreground font-medium">Duration (sets the finish)</span>
+            <input
+              type="text"
+              aria-label="Duration"
+              value={duration}
+              maxLength={20}
+              onChange={(e) => setDuration(e.target.value)}
+              placeholder="e.g. 4h or 1.5d"
+              className={fieldClass}
+              disabled={pending}
+            />
+            <span className="text-muted-foreground">
+              Leave times empty for whole working days.
+            </span>
+          </label>
+        </>
+      ) : null}
       {needsReason ? (
         <label className={cn("flex flex-col gap-1 text-xs", !compact && "sm:col-span-2")}>
           <span className="text-muted-foreground font-medium">
@@ -233,6 +300,9 @@ export function TaskDateEditor({
         const latest = conflictTask ?? task;
         setStart(latest.start_date ?? "");
         setDue(latest.end_date ?? "");
+        setStartTime(latest.start_time ?? "");
+        setEndTime(latest.end_time ?? "");
+        setDuration("");
         setReason("");
         setError(null);
         onSaved(latest);

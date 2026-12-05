@@ -7,10 +7,14 @@ import { logAudit } from "@/lib/audit/log";
 import { CONTOURS, CONTOUR_LABEL, contourOf, type Contour } from "@/lib/schedule/contours";
 import {
   DEFAULT_HOURS_PER_DAY,
+  effortClock,
+  effortTypeOf,
   finishFromDuration,
   overtimeDuration,
+  regularDaysNeeded,
   workingDurationDays,
 } from "@/lib/schedule/effort";
+import { toTimedWorkCalendar } from "@/lib/schedule/working-time";
 import { workingDayTest, workingHoursTest } from "@/lib/schedule/overallocation";
 import { tzDateIso } from "@/lib/schedule/progress";
 import { extendSegmentsTo } from "@/lib/schedule/segments";
@@ -268,10 +272,16 @@ export async function setAssignmentDaysAction(input: SetAssignmentDaysInput): Pr
       overtime_hours: x.overtime_hours,
     }));
     const calRow = taskCalendarRow(task.project_id, task.calendar_id);
-    const need = contourDuration({ type: task.effort_type, hoursPerDay: calRow?.hours_per_day, assignments: others });
-    if (need == null) continue;
     const taskCal = calRow ? toWorkCalendar(calRow) : null;
     const segs = pieces.get(task.id) ?? null;
+    // Days the contour needs, each counting its own hours when the calendar has working times.
+    const clock = effortClock(start, calRow ? toTimedWorkCalendar(calRow) : null, segs);
+    const need = clock
+      ? effortTypeOf(task.effort_type) === "fixed_duration"
+        ? null
+        : regularDaysNeeded(others, calRow?.hours_per_day ?? DEFAULT_HOURS_PER_DAY, clock) || null
+      : contourDuration({ type: task.effort_type, hoursPerDay: calRow?.hours_per_day, assignments: others });
+    if (need == null) continue;
     if (need <= workingDurationDays(start, finish, taskCal, segs)) continue;
     const to = finishFromDuration(start, need, taskCal, segs);
     if (to > (newFinish.get(task.id) ?? finish)) {
@@ -555,6 +565,8 @@ export async function setAssignmentOvertimeAction(
       hoursPerDay: calRow?.hours_per_day ?? DEFAULT_HOURS_PER_DAY,
       before: crew.map((x) => row(x, x.overtime_hours)),
       after: crew.map((x) => row(x, x.id === a.id ? hours : x.overtime_hours)),
+      // Each day counts its own hours when the calendar has working times.
+      clock: effortClock(start, calRow ? toTimedWorkCalendar(calRow) : null, segs),
     });
     if (need !== days) {
       reason = `Overtime ${fmt(before)} h → ${fmt(hours)} h for ${res.name} (regular hours decide the duration): ${plural(days, "working day")} → ${plural(need, "working day")}`;

@@ -7,6 +7,9 @@ export type OverallocTask = {
   id: string;
   start_date: string | null;
   end_date: string | null;
+  /** Part-day dates (release I): a 4 h job loads half its day. Null = whole days. */
+  start_time?: string | null;
+  end_time?: string | null;
   /** Task's own calendar; null = its project calendar. */
   calendar_id?: string | null;
   project_id?: string;
@@ -227,11 +230,19 @@ function tally(
         start: task.start_date,
         finish: task.end_date ?? task.start_date,
         segments: input.calendars?.segments?.(task) ?? null,
+        start_time: task.start_time ?? null,
+        end_time: task.end_date ? (task.end_time ?? null) : null,
       },
       { hoursPerDay: input.calendars?.hoursPerDay?.(task) ?? null },
       {
         works: workingDayTest(task, calRes, input.calendars),
         hoursOn: workingHoursTest(task, calRes, input.calendars),
+        timesCalendar:
+          task.start_time || task.end_time
+            ? ((task.calendar_id ? input.calendars?.byId(task.calendar_id) : null) ??
+              input.calendars?.projectDefault(task) ??
+              null)
+            : null,
       }
     );
     for (const day of spread.days) {

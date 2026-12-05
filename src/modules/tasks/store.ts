@@ -40,7 +40,12 @@ export type TaskDependency = {
   depends_on_task_id: string;
   /** NULL on rows written before link types existed = FS. */
   type: DependencyType | null;
+  /** Working days. With `lag_unit` "h" the nearest whole days; `lag_hours` is exact. */
   lag_days: number | null;
+  /** "h" = the lag was given in working hours (part-day dates, 1.25). Null / "d" = days. */
+  lag_unit?: "d" | "h" | null;
+  /** The lag in working hours when `lag_unit` is "h". */
+  lag_hours?: number | null;
 };
 
 export type TaskDependencyRow = TaskDependency & {
@@ -165,6 +170,15 @@ export type Task = {
   schedule_mode?: TaskScheduleMode | null;
   /** Working days an automatic task waits after its early start (levelling). */
   leveling_delay?: number | null;
+  /**
+   * Part-day dates (1.25, lib/schedule/part-day.ts): "HH:MM" on the start
+   * and finish dates. Null = the start (or end) of the calendar's working
+   * day, so a task without times is whole days.
+   */
+  start_time?: string | null;
+  end_time?: string | null;
+  actual_start_time?: string | null;
+  actual_finish_time?: string | null;
   custom_fields?: Record<string, string>;
   /** Read-model cache; write via task_dependencies. */
   dependencies: TaskDependency[];
@@ -225,6 +239,11 @@ export type TaskDateChange = {
   old_due: string | null;
   new_start: string | null;
   new_due: string | null;
+  /** Part-day dates (1.25): the times with the dates, when set. */
+  old_start_time?: string | null;
+  old_due_time?: string | null;
+  new_start_time?: string | null;
+  new_due_time?: string | null;
   reason: string;
   source: TaskDateChangeSource;
   changed_by: string;
@@ -294,6 +313,8 @@ function depView(d: TaskDependencyRow): TaskDependency {
     depends_on_task_id: d.depends_on_task_id,
     type: d.type ?? null,
     lag_days: d.lag_days ?? null,
+    lag_unit: d.lag_unit ?? null,
+    lag_hours: d.lag_hours ?? null,
   };
 }
 
@@ -323,6 +344,8 @@ export function setTaskDependencies(taskId: string, deps: TaskDependency[]) {
       depends_on_task_id: d.depends_on_task_id,
       type: d.type,
       lag_days: d.lag_days,
+      lag_unit: d.lag_unit === "h" ? "h" : null,
+      lag_hours: d.lag_unit === "h" && Number.isFinite(d.lag_hours) ? d.lag_hours! : null,
     }))
   );
   const task = mem.tasks.find((t) => t.id === taskId);
@@ -412,6 +435,11 @@ export function createTask(input: {
   /** Set only when given, so tasks stay manual (null) by default. */
   schedule_mode?: TaskScheduleMode | null;
   leveling_delay?: number | null;
+  /** Part-day times (1.25), "HH:MM"; set only when given. */
+  start_time?: string | null;
+  end_time?: string | null;
+  actual_start_time?: string | null;
+  actual_finish_time?: string | null;
   /** Who created the task (status event actor). */
   actor?: TaskStatusActor | null;
 }) {
@@ -489,6 +517,10 @@ export function createTask(input: {
     target_quarter: null,
     ...(input.schedule_mode ? { schedule_mode: input.schedule_mode } : {}),
     ...(input.leveling_delay ? { leveling_delay: input.leveling_delay } : {}),
+    ...(input.start_time ? { start_time: input.start_time } : {}),
+    ...(input.end_time ? { end_time: input.end_time } : {}),
+    ...(input.actual_start_time ? { actual_start_time: input.actual_start_time } : {}),
+    ...(input.actual_finish_time ? { actual_finish_time: input.actual_finish_time } : {}),
     dependencies: [],
     checklist: [],
     version: 1,
@@ -916,6 +948,12 @@ export function changeTaskDates(input: {
   taskId: string;
   start_date: string | null;
   end_date: string | null;
+  /**
+   * Part-day times (1.25, "HH:MM"; null = the day's start / end). Absent =
+   * keep the task's times, so a whole-day move of a part-day task keeps them.
+   */
+  start_time?: string | null;
+  end_time?: string | null;
   reason?: string | null;
   source: TaskDateChangeSource;
   actor: { id: string; name: string };
@@ -931,10 +969,20 @@ export function changeTaskDates(input: {
   if (task.date_locked) return { ok: false, error: "date_locked", task };
   const start = input.start_date || null;
   const end = input.end_date || null;
+  const startTime = start ? (input.start_time === undefined ? (task.start_time ?? null) : input.start_time || null) : null;
+  const endTime = end ? (input.end_time === undefined ? (task.end_time ?? null) : input.end_time || null) : null;
   if (start && end && end < start) {
     return { ok: false, error: "invalid_range", task };
   }
-  if (start === task.start_date && end === task.end_date) {
+  if (start && end && start === end && startTime && endTime && endTime <= startTime) {
+    return { ok: false, error: "invalid_range", task };
+  }
+  if (
+    start === task.start_date &&
+    end === task.end_date &&
+    startTime === (task.start_time ?? null) &&
+    endTime === (task.end_time ?? null)
+  ) {
     return { ok: false, error: "unchanged", task };
   }
   const reason = (input.reason ?? "").trim();
@@ -948,6 +996,9 @@ export function changeTaskDates(input: {
     end_date: end,
     ...CLEAR_OVERDUE_FLAG,
   };
+  // Times only when the task has or gets them, so whole-day rows stay as they were.
+  if (startTime || task.start_time) patch.start_time = startTime;
+  if (endTime || task.end_time) patch.end_time = endTime;
   if (task.baseline_start == null && task.baseline_due == null) {
     patch.baseline_start = start;
     patch.baseline_due = end;
@@ -965,6 +1016,14 @@ export function changeTaskDates(input: {
     old_due: before.end_date,
     new_start: start,
     new_due: end,
+    ...(before.start_time || before.end_time || startTime || endTime
+      ? {
+          old_start_time: before.start_time ?? null,
+          old_due_time: before.end_time ?? null,
+          new_start_time: startTime,
+          new_due_time: endTime,
+        }
+      : {}),
     reason: reason || "Dates first set",
     source: input.source,
     changed_by: input.actor.id,

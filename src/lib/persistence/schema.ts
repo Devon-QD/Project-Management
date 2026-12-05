@@ -464,6 +464,12 @@ export const ENTITY_SPECS: EntitySpec[] = [
        * manual | auto; null reads as manual.
        */
       default_schedule_mode: "text",
+      /**
+       * Part-day scheduling (1.25): task times and hour durations and lags
+       * are offered in the task panel. Off by default; an import that
+       * carries times turns it on.
+       */
+      part_day_scheduling: "bool",
       created_by: "text",
       version: "int",
       deleted_at: "ts",
@@ -599,6 +605,15 @@ export const ENTITY_SPECS: EntitySpec[] = [
       schedule_mode: "text",
       /** Working days an automatic task waits after its early start (levelling). */
       leveling_delay: "float",
+      /**
+       * Part-day dates (1.25, lib/schedule/part-day.ts): the clock time
+       * ("HH:MM") a task starts and finishes. Null = the start (or end) of
+       * its calendar's working day, so every task from before is whole days.
+       */
+      start_time: "text",
+      end_time: "text",
+      actual_start_time: "text",
+      actual_finish_time: "text",
       version: "int",
       deleted_at: "ts",
       updated_at: "ts",
@@ -614,6 +629,13 @@ export const ENTITY_SPECS: EntitySpec[] = [
           depends_on_task_id: "text",
           type: "text",
           lag_days: "int",
+          /**
+           * Hour lags (1.25): lag_unit "h" means the lag was given in
+           * working hours, kept exactly in lag_hours; lag_days then holds
+           * the nearest whole days for older readers. Null / "d" = days.
+           */
+          lag_unit: "text",
+          lag_hours: "float",
         },
         fks: [
           {
@@ -783,6 +805,11 @@ export const ENTITY_SPECS: EntitySpec[] = [
       old_due: "date",
       new_start: "date",
       new_due: "date",
+      /** Part-day dates (1.25): the times that went with them, when set. */
+      old_start_time: "text",
+      old_due_time: "text",
+      new_start_time: "text",
+      new_due_time: "text",
       reason: "text",
       source: "text",
       changed_by: "text",

@@ -51,6 +51,8 @@ export function scheduleCostInput(
       cost_amount: t.cost_amount ?? null,
       // Baselines keep no pieces: a baseline is costed on its dates.
       segments: useBaseline ? null : (pieces.get(t.id) ?? null),
+      // Part-day dates (1.25): only the hours worked on the first and last days.
+      ...(useBaseline ? {} : { start_time: t.start_time ?? null, end_time: t.end_time ?? null }),
     };
   });
   const calendarOf = new Map(live.map((t) => [t.id, t.calendar_id ?? null]));

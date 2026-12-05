@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
-import { cpmLinks } from "@/lib/schedule/cpm";
+import { cpmDayLinks } from "@/lib/schedule/cpm";
 import { tzDateIso } from "@/lib/schedule/progress";
 import {
   planRecovery,
@@ -84,7 +84,8 @@ function recoverTask(
     calendar: calFor(t.calendar_id),
     ownCalendar: Boolean(t.calendar_id && getCalendar(t.calendar_id)),
     hoursPerDay: taskCalendarRow(t.project_id, t.calendar_id)?.hours_per_day ?? null,
-    links: cpmLinks(t.dependencies),
+    // Recover the finish moves whole working days: an hour lag counts as its whole days.
+    links: cpmDayLinks(t.dependencies),
     constraint_type: t.constraint_type ?? null,
     constraint_date: dayOf(t.constraint_date),
     status: t.status,
@@ -94,6 +95,8 @@ function recoverTask(
     date_locked: t.date_locked ?? null,
     quantityDriven: Boolean((t.qty_planned ?? 0) > 0 && (t.production_rate ?? 0) > 0),
     segments: pieces.get(t.id) ?? null,
+    start_time: t.start_time ?? null,
+    end_time: t.end_time ?? null,
   };
 }
 

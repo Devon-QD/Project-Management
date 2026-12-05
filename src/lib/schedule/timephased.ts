@@ -41,10 +41,23 @@
  *   days × units, and load is that day's hours ÷ the day's own hours. Each
  *   day's weight is its hours ÷ hours per day, so a calendar without working
  *   times (every weight exactly 1) gives exactly what it gave before.
+ * - **Part days** (release I): a task with a start or finish time
+ *   (`start_time`, `end_time`) works only part of its first and last days:
+ *   from its start time to the end of the day, and from the day's start to
+ *   its finish time, on the task's calendar. Those days weigh that share of
+ *   their hours, empty work counts only those hours, and load on them is
+ *   hours ÷ the whole day's hours, so two 4 h jobs on one day load 100 %.
+ *   A task without times has no partial days.
  */
 import { contourDays, contourOf, contourWeights, type Contour } from "@/lib/schedule/contours";
 import { DEFAULT_HOURS_PER_DAY, effortTypeOf, type EffortType } from "@/lib/schedule/effort";
-import { bothCalendarsHoursOn, calendarHoursOn } from "@/lib/schedule/working-time";
+import { normalizeTime } from "@/lib/schedule/part-day";
+import {
+  bothCalendarsHoursOn,
+  calendarHoursOn,
+  workMinutesBetween,
+  workMinutesOnDay,
+} from "@/lib/schedule/working-time";
 import { isWorkingDay, type WorkCalendar } from "@/lib/working-days";
 
 export type DayHours = {
@@ -74,6 +87,9 @@ export type SpreadTaskInput = {
   finish: string | null;
   /** Working pieces of a split task (release C). No hours fall between them. */
   segments?: readonly SpreadSegment[] | null;
+  /** Part-day dates (release I): the start and finish times ("HH:MM"); null = whole days. */
+  start_time?: string | null;
+  end_time?: string | null;
 };
 
 export type SpreadCalendar = {
@@ -96,6 +112,11 @@ export type SpreadOptions = {
    * day is a standard day of hours per day.
    */
   hoursOn?: ((date: string) => number) | null;
+  /**
+   * The calendar a part-day task's times are read on (release I). Absent =
+   * the task calendar in `calendar`.
+   */
+  timesCalendar?: WorkCalendar | null;
 };
 
 export type SpreadDay = {
@@ -229,6 +250,38 @@ export function assignmentDays(
   return { span, working: span.length ? span : [task.start.slice(0, 10)], offCalendar: true };
 }
 
+/**
+ * The share (0–1) of its day's working minutes a part-day task works on its
+ * first and last days, on the task's calendar. Null for a task without
+ * times: every day is whole.
+ */
+export function partDayShares(
+  task: SpreadTaskInput,
+  calendar?: WorkCalendar | null,
+  hoursPerDay?: number | null
+): Map<string, number> | null {
+  const st = normalizeTime(task.start_time);
+  const et = task.finish ? normalizeTime(task.end_time) : null;
+  if (!task.start || (!st && !et)) return null;
+  const cal = calendar ?? null;
+  const hpd = positive(hoursPerDay) || DEFAULT_HOURS_PER_DAY;
+  const first = task.start.slice(0, 10);
+  const last = (task.finish ?? task.start).slice(0, 10);
+  const out = new Map<string, number>();
+  const share = (date: string, from: string | null, to: string | null) => {
+    const total = workMinutesOnDay(cal, date, hpd);
+    if (total <= 0) return;
+    const m = workMinutesBetween(cal, from ? `${date}T${from}` : date, to ? `${date}T${to}` : addDaysIso(date, 1), hpd);
+    out.set(date, Math.max(0, Math.min(1, m / total)));
+  };
+  if (first === last) share(first, st, et);
+  else {
+    if (st) share(first, st, null);
+    if (et && last > first) share(last, null, et);
+  }
+  return out.size ? out : null;
+}
+
 /** Typed days by date (the last one given for a date wins), hours made safe. */
 function typedByDate(days: readonly DayHours[] | null | undefined): Map<string, { hours: number; overtime: number }> {
   const out = new Map<string, { hours: number; overtime: number }>();
@@ -251,7 +304,21 @@ export function spreadAssignment(
   const works = opts?.works ?? assignmentDayTest(calendar);
   const { span, working, offCalendar } = assignmentDays(task, works);
   // Working times: each day's hours ÷ hours per day. Null = all standard days.
-  const dayW = offCalendar ? null : dayWeights(working, opts?.hoursOn ?? assignmentHoursTest(calendar), hoursPerDay);
+  let dayW = offCalendar ? null : dayWeights(working, opts?.hoursOn ?? assignmentHoursTest(calendar), hoursPerDay);
+  // Part days: the first and last days weigh only the share worked; load
+  // on them stays hours ÷ the whole day (`capW`).
+  let capW: number[] | null = null;
+  const shares = offCalendar
+    ? null
+    : partDayShares(task, opts?.timesCalendar !== undefined ? opts.timesCalendar : (calendar?.task ?? null), hoursPerDay);
+  if (shares && working.some((d) => shares.has(d))) {
+    const base = dayW ?? working.map(() => 1);
+    const part = working.map((d, i) => base[i]! * (shares.get(d) ?? 1));
+    if (part.reduce((n, w) => n + w, 0) > EPS) {
+      capW = base;
+      dayW = part;
+    }
+  }
   const sumW = dayW ? dayW.reduce((n, w) => n + w, 0) : 0;
   const hasWork = assignment.work_hours != null && Number.isFinite(assignment.work_hours);
   const work = hasWork
@@ -289,7 +356,13 @@ export function spreadAssignment(
       days: working.map((date, i) =>
         offCalendar
           ? { date, hours: share, overtime: 0, units: 0, edited: false, offCalendar }
-          : { date, hours: dayW ? (work * dayW[i]!) / sumW : share, overtime: 0, units: loadUnits, edited: false }
+          : {
+              date,
+              hours: dayW ? (work * dayW[i]!) / sumW : share,
+              overtime: 0,
+              units: capW ? (loadUnits * dayW![i]!) / capW[i]! : loadUnits,
+              edited: false,
+            }
       ),
       hours: work,
       overtime: 0,
@@ -303,7 +376,7 @@ export function spreadAssignment(
   const shape = contourWeights(contour, working.length);
   const weights = dayW ? shape.map((w, i) => w * dayW[i]!) : shape;
   /** Hours that make a full day of load on working day `i`. */
-  const fullDay = (i: number) => (dayW ? hoursPerDay * dayW[i]! : hoursPerDay);
+  const fullDay = (i: number) => (capW ? hoursPerDay * capW[i]! : dayW ? hoursPerDay * dayW[i]! : hoursPerDay);
   const indexOf = new Map(working.map((d, i) => [d, i]));
   let typedHours = 0;
   let typedOvertime = 0;

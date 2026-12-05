@@ -78,6 +78,12 @@ import {
   rescheduleProject,
   taskWorkingDays,
 } from "@/modules/schedule/auto-reschedule";
+import {
+  partDayOn,
+  projectHoursPerDay,
+  resolveTaskDates,
+  taskHoursPerDay,
+} from "@/modules/schedule/part-day-server";
 
 async function reloadTasksFromSql() {
   await reloadSqlCollections(
@@ -127,6 +133,10 @@ export async function getTaskDrawerAction(taskId: string) {
     workCalendar: taskWorkCalendar(task.project_id, task.calendar_id),
     /** Links its dates break (manual tasks), with the dates Respect links gives. */
     linkWarning: projectLinkWarnings(task.project_id, listTasks(task.project_id))[task.id] ?? null,
+    /** Part-day scheduling (1.25): times and hour durations in the date editor. */
+    partDay: partDayOn(task.project_id),
+    /** Hours in the task's working day (lags and durations typed in hours). */
+    hoursPerDay: taskHoursPerDay(task.project_id, task.calendar_id),
     resources: listResources(task.project_id),
     assignments: listAssignments(task.project_id, task.id),
     /** This org's budget cost codes, for the task's cost code picker. */
@@ -454,6 +464,11 @@ export async function changeTaskDatesAction(input: {
   version: number;
   start_date: string | null;
   end_date: string | null;
+  /** Part-day times (1.25): "HH:MM", null to clear, absent to keep. */
+  start_time?: string | null;
+  end_time?: string | null;
+  /** "4h", "1.5d" or "3": the finish follows the start on the task's calendar. */
+  duration?: string;
   reason?: string;
   source?: TaskDateChangeSource;
 }) {
@@ -477,11 +492,27 @@ export async function changeTaskDatesAction(input: {
     };
   }
   await requireTaskEdit(session, beforeDates);
+  // Part-day dates: times stored only off the day's boundaries; a duration sets the finish.
+  const timed = d.start_time !== undefined || d.end_time !== undefined || Boolean(d.duration);
+  let dates: { start_date: string | null; end_date: string | null; start_time?: string | null; end_time?: string | null } = {
+    start_date: d.start_date,
+    end_date: d.end_date,
+  };
+  if (timed) {
+    const r = resolveTaskDates(beforeDates, {
+      start_date: d.start_date,
+      end_date: d.end_date,
+      start_time: d.start_time === undefined ? (beforeDates.start_time ?? null) : d.start_time,
+      end_time: d.end_time === undefined ? (beforeDates.end_time ?? null) : d.end_time,
+      duration: d.duration,
+    });
+    if (!r.ok) return { ok: false as const, error: "invalid", message: r.message };
+    dates = r;
+  }
   // A split task's pieces move with it (date-change-server.ts).
   const res = changeTaskDatesWithSegments({
     task: beforeDates,
-    start_date: d.start_date,
-    end_date: d.end_date,
+    ...dates,
     reason: d.reason,
     source: d.source,
     actor: { id: session.sub, name: session.full_name },
@@ -645,6 +676,9 @@ export async function setTaskDependenciesAction(input: {
     depends_on_task_id: string;
     type: string;
     lag_days: number;
+    /** "h": the lag is `lag_hours` working hours (part-day dates, 1.25). */
+    lag_unit?: "d" | "h" | null;
+    lag_hours?: number | null;
   }[];
   /** Also preview the successor shifts after this task (a predecessor). */
   shiftsFrom?: string;
@@ -683,10 +717,12 @@ export async function setTaskDependenciesAction(input: {
     }
     if (seen.has(pred.id)) continue;
     seen.add(pred.id);
+    const hourLag = d.lag_unit === "h" && typeof d.lag_hours === "number" && Number.isFinite(d.lag_hours);
     links.push({
       depends_on_task_id: pred.id,
       type: d.type,
-      lag_days: d.lag_days,
+      lag_days: hourLag ? Math.round(d.lag_hours! / projectHoursPerDay(before.project_id)) : d.lag_days,
+      ...(hourLag ? { lag_unit: "h" as const, lag_hours: Math.round(d.lag_hours! * 100) / 100 } : {}),
     });
   }
   const graph = projectTasks.map((t) =>

@@ -12,6 +12,9 @@ import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
 import { requirePermission } from "@/lib/permissions/check";
 import { isUpload } from "@/lib/files/store";
 import type { WorkCalendar } from "@/lib/working-days";
+import { dayEndTime, dayStartTime, hasTimes, spanWorkMinutes, workClock } from "@/lib/schedule/part-day";
+import { hasWorkingTimes } from "@/lib/schedule/working-time";
+import { taskHoursPerDay } from "@/modules/schedule/part-day-server";
 import { deadlineDate } from "@/lib/schedule/deadline";
 import { contractDeadlineDates } from "@/modules/schedule/deadlines";
 import { workingDayTest, workingHoursTest } from "@/lib/schedule/overallocation";
@@ -92,6 +95,7 @@ import {
   overallocCalendars,
   projectWorkCalendar,
   setTaskAssignments,
+  taskWorkCalendar,
   updateCalendar,
   updateResource,
   type RateInput,
@@ -804,6 +808,51 @@ export async function exportScheduleXmlAction(projectId: string) {
       overtimeByTask.set(a.task_id, Math.round(((overtimeByTask.get(a.task_id) ?? 0) + a.overtime_hours) * 100) / 100);
     }
   }
+  /**
+   * Whole days start and end at the day's working hours, so a re-import
+   * reads them as whole days. Day-based 8-hour calendars keep the 08:00 /
+   * 17:00 they always had (the file is unchanged).
+   */
+  const dayEdges = (
+    t: {
+      start_date: string | null;
+      end_date: string | null;
+      start_time?: string | null;
+      end_time?: string | null;
+      actual_start?: string | null;
+      actual_finish?: string | null;
+      actual_start_time?: string | null;
+      actual_finish_time?: string | null;
+    },
+    calendarId: string | null
+  ) => {
+    const cal = taskWorkCalendar(projectId, calendarId);
+    const hpd = taskHoursPerDay(projectId, calendarId);
+    if (!hasWorkingTimes(cal) && hpd === 8) return {};
+    const out: Record<string, string> = {};
+    const start = t.start_date?.slice(0, 10);
+    const end = t.end_date?.slice(0, 10);
+    const set = (key: string, v: string | null | undefined) => {
+      if (v) out[key] = v;
+    };
+    if (start && !t.start_time) set("start_time", dayStartTime(cal, start, hpd));
+    if (end && !t.end_time) set("end_time", dayEndTime(cal, end, hpd));
+    if (t.actual_start && !t.actual_start_time) set("actual_start_time", dayStartTime(cal, t.actual_start.slice(0, 10), hpd));
+    if (t.actual_finish && !t.actual_finish_time) set("actual_finish_time", dayEndTime(cal, t.actual_finish.slice(0, 10), hpd));
+    return out;
+  };
+  const partDayHours = (
+    t: { start_date: string | null; end_date: string | null; start_time?: string | null; end_time?: string | null },
+    calendarId: string | null
+  ) => {
+    const clock = workClock(t.start_date!, taskWorkCalendar(projectId, calendarId), taskHoursPerDay(projectId, calendarId));
+    return (
+      spanWorkMinutes(
+        { start: t.start_date, finish: t.end_date, start_time: t.start_time, end_time: t.end_time },
+        clock
+      ) / 60
+    );
+  };
   // Contract-generated tasks export their contract deadline, as the Gantt shows it.
   const contractDeadlines = contractDeadlineDates(tasks);
   const exportTasks = tasksToExportShape(tasks, idToUid).map((t) => {
@@ -821,6 +870,9 @@ export async function exportScheduleXmlAction(projectId: string) {
       deadline: deadlineDate(taskById.get(t.id) ?? t, contractDeadlines),
       segments: t.summary ? null : (pieces.get(t.id) ?? null),
       overtime_hours: t.summary ? null : (overtimeByTask.get(t.id) ?? null),
+      // Part-day dates (1.25): a task with times exports its working hours.
+      duration_hours: !t.summary && t.start_date && hasTimes(t) ? partDayHours(t, calendarId ?? null) : null,
+      ...dayEdges(t, calendarId ?? null),
     };
   });
   // Custom task fields (1.22): definitions, and each task's values (formulas worked out now).
@@ -909,6 +961,12 @@ export async function updateScheduleCalendarAction(input: {
 }) {
   const session = await requireSession();
   await requirePermission(session, "schedule.manage");
+  // Automatic tasks keep their working days across a change of working days (1.25).
+  const calBefore = getCalendar(input.calendarId);
+  const kept =
+    calBefore?.project_id && (input.weekdays || input.exceptions)
+      ? (await import("@/modules/schedule/auto-reschedule")).durationsOnCalendar(calBefore.project_id, calBefore.id)
+      : null;
   const row = updateCalendar(input.calendarId, {
     name: input.name,
     is_project_calendar: input.is_project_calendar,
@@ -920,7 +978,10 @@ export async function updateScheduleCalendarAction(input: {
   if (row.project_id && (input.weekdays || input.exceptions || input.is_project_calendar)) {
     // Loaded here: it writes dates (server-only), and the import tests load this file.
     const { rescheduleProject } = await import("@/modules/schedule/auto-reschedule");
-    const auto = await rescheduleProject(row.project_id, `the calendar '${row.name}' changed`, { session });
+    const auto = await rescheduleProject(row.project_id, `the calendar '${row.name}' changed`, {
+      session,
+      ...(kept ?? {}),
+    });
     if (auto.moved.length) await flushPersistence(null);
   }
   return { ok: true as const, calendar: row };

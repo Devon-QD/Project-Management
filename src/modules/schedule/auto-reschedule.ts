@@ -26,16 +26,18 @@ import {
   type LinkFix,
 } from "@/lib/schedule/auto-schedule";
 import { cpmLinks } from "@/lib/schedule/cpm";
+import { hasTimes, spanWorkMinutes, workClock } from "@/lib/schedule/part-day";
 import { deadlineDate } from "@/lib/schedule/deadline";
-import { tzDateIso } from "@/lib/schedule/progress";
 import { countWorkingDays } from "@/lib/working-days";
 import { getProject } from "@/modules/projects/store";
 import { contractDeadlineDates } from "@/modules/schedule/deadlines";
 import {
   memoTaskWorkCalendar,
   projectWorkCalendar,
+  taskCalendarRow,
   taskWorkCalendar,
 } from "@/modules/schedule/import/store";
+import { projectHoursPerDay, statusMomentFor, taskHoursPerDay } from "@/modules/schedule/part-day-server";
 import {
   auditDateChange,
   changeTaskDatesWithSegments,
@@ -66,6 +68,14 @@ export function isAutoLeaf(task: Task, tasks: readonly Task[]): boolean {
 export function autoTasksOf(projectId: string, tasks: readonly Task[]): AutoTask[] {
   const calFor = memoTaskWorkCalendar(projectId);
   const contract = contractDeadlineDates([...tasks]);
+  const lagHpd = projectHoursPerDay(projectId);
+  const hpdBy = new Map<string, number>();
+  const hpdOf = (calendarId: string | null | undefined) => {
+    const key = calendarId ?? "";
+    let h = hpdBy.get(key);
+    if (h == null) hpdBy.set(key, (h = taskHoursPerDay(projectId, calendarId)));
+    return h;
+  };
   return tasks
     .filter((t) => !t.deleted_at)
     .map((t) => ({
@@ -74,9 +84,13 @@ export function autoTasksOf(projectId: string, tasks: readonly Task[]): AutoTask
       parent_id: t.parent_id,
       start: t.start_date,
       finish: t.end_date,
+      start_time: t.start_time ?? null,
+      end_time: t.end_time ?? null,
+      actual_start_time: t.actual_start_time ?? null,
+      hoursPerDay: hpdOf(t.calendar_id),
       schedule_mode: t.schedule_mode ?? null,
       calendar: calFor(t.calendar_id),
-      links: cpmLinks(t.dependencies),
+      links: cpmLinks(t.dependencies, lagHpd),
       constraint_type: t.constraint_type ?? null,
       constraint_date: t.constraint_date ?? null,
       deadline: deadlineDate(t, contract),
@@ -99,7 +113,7 @@ export function autoInputFor(
     tasks: autoTasksOf(projectId, tasks),
     projectStart: getProject(projectId)?.start_date ?? null,
     projectCalendar: projectWorkCalendar(projectId),
-    statusDate: tzDateIso(),
+    statusDate: statusMomentFor(projectId),
     ...extra,
   };
 }
@@ -154,13 +168,17 @@ export async function rescheduleProject(
     reasons?: Readonly<Record<string, string>>;
     /** Working days to keep for tasks whose calendar just changed. */
     durations?: Readonly<Record<string, number>>;
+    /** Working minutes to keep for part-day tasks whose calendar just changed (1.25). */
+    workMinutes?: Readonly<Record<string, number>>;
   }
 ): Promise<RescheduleOutcome> {
   let tasks = listTasks(projectId);
   if (!tasks.some((t) => t.schedule_mode === "auto")) return EMPTY;
   await reloadSqlCollections(new Set(["schedule_calendars", "task_segments"]));
   tasks = listTasks(projectId);
-  const result = autoSchedule(autoInputFor(projectId, tasks, { durations: opts.durations ?? null }));
+  const result = autoSchedule(
+    autoInputFor(projectId, tasks, { durations: opts.durations ?? null, workMinutes: opts.workMinutes ?? null })
+  );
   if (!result.moves.length) return { ...EMPTY, loops: result.loops };
   const { session } = opts;
   const byId = new Map(tasks.map((t) => [t.id, t]));
@@ -174,6 +192,9 @@ export async function rescheduleProject(
       task,
       start_date: m.to.start,
       end_date: m.to.finish,
+      // The engine places part-day tasks to the minute; whole days carry no times.
+      start_time: m.to.start_time ?? null,
+      end_time: m.to.end_time ?? null,
       reason: clip(`${own || m.reason} (after ${cause})`),
       source: "auto",
       actor: { id: session.sub, name: session.full_name },
@@ -245,6 +266,36 @@ export function taskWorkingDays(task: Task, calendarId: string | null | undefine
   if (!task.start_date || !task.end_date) return null;
   const cal = taskWorkCalendar(task.project_id, calendarId);
   return Math.max(1, countWorkingDays(task.start_date.slice(0, 10), task.end_date.slice(0, 10), cal));
+}
+
+/**
+ * Before a calendar's working days or hours change: the working days (and,
+ * for part-day tasks, working minutes) of each automatic task that works on
+ * it, so `rescheduleProject` keeps them as Project does (1.25).
+ */
+export function durationsOnCalendar(
+  projectId: string,
+  calendarId: string
+): { durations: Record<string, number>; workMinutes: Record<string, number> } {
+  const tasks = listTasks(projectId).filter((t) => !t.deleted_at);
+  const durations: Record<string, number> = {};
+  const workMinutes: Record<string, number> = {};
+  for (const t of tasks) {
+    if (!isAutoLeaf(t, tasks) || !t.start_date || !t.end_date) continue;
+    if (taskCalendarRow(projectId, t.calendar_id)?.id !== calendarId) continue;
+    if (hasTimes(t)) {
+      const clock = workClock(t.start_date, taskWorkCalendar(projectId, t.calendar_id), taskHoursPerDay(projectId, t.calendar_id));
+      const m = spanWorkMinutes(
+        { start: t.start_date, finish: t.end_date, start_time: t.start_time, end_time: t.end_time },
+        clock
+      );
+      if (m > 0) workMinutes[t.id] = m;
+    } else {
+      const d = taskWorkingDays(t, t.calendar_id);
+      if (d != null) durations[t.id] = d;
+    }
+  }
+  return { durations, workMinutes };
 }
 
 /** "the dates of 'Pour slab L2' changed" style causes. */

@@ -81,7 +81,8 @@ export const MM_PER_PX = 25.4 / 96;
 
 /** The on-screen zoom's own scale, in mm per day, at this paper's scale. */
 export function naturalMmPerDay(zoom: GanttZoom, paper: Paper) {
-  const px: Record<GanttZoom, number> = { day: 34, week: 14, month: 4.5, quarter: 1.6 };
+  // Hours zoom (1.25) prints at the Day scale.
+  const px: Record<GanttZoom, number> = { hours: 34, day: 34, week: 14, month: 4.5, quarter: 1.6 };
   return px[zoom] * MM_PER_PX * paper.scale;
 }
 

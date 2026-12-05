@@ -234,3 +234,63 @@ describe("working times and automatic tasks (1.23 + 1.24)", () => {
     expect(getTask(b.id)!.end_date).toBe("2027-03-06");
   });
 });
+
+describe("a calendar change keeps automatic tasks' durations (1.25)", () => {
+  it("keeps working days when a day in the task stops being a working day", async () => {
+    const p = project();
+    const row = dayBased(p.id);
+    // Mon 1 – Fri 5 Mar 2027: five working days.
+    const t = createTask({
+      org_id: "org-1",
+      project_id: p.id,
+      title: "Blockwork",
+      start_date: "2027-03-01",
+      end_date: "2027-03-05",
+      constraint_type: "SNET",
+      constraint_date: "2027-03-01",
+    });
+    Object.assign(getTask(t.id)!, { schedule_mode: "auto" });
+    const res = await saveCalendarWorkingTimesAction({
+      calendarId: row.id,
+      working_times: [[], LUNCH, LUNCH, LUNCH, LUNCH, LUNCH, []],
+      exceptions: [
+        { date: "2027-03-17", name: "Holiday", working: false },
+        { date: "2027-03-03", name: "Site closed", working: false },
+      ],
+    });
+    expect(res.ok).toBe(true);
+    // Still five working days, so it now finishes on Monday.
+    expect(getTask(t.id)!.start_date).toBe("2027-03-01");
+    expect(getTask(t.id)!.end_date).toBe("2027-03-08");
+  });
+
+  it("keeps a part-day task's working hours when the hours change", async () => {
+    const p = project();
+    const row = dayBased(p.id);
+    updateCalendar(row.id, { working_times: [[], LUNCH, LUNCH, LUNCH, LUNCH, LUNCH, []] });
+    // Mon 1 Mar 08:00–12:00: four working hours.
+    const t = createTask({
+      org_id: "org-1",
+      project_id: p.id,
+      title: "Inspect",
+      start_date: "2027-03-01",
+      end_date: "2027-03-01",
+      end_time: "12:00",
+      constraint_type: "SNET",
+      constraint_date: "2027-03-01",
+    });
+    Object.assign(getTask(t.id)!, { schedule_mode: "auto" });
+    // Mondays become 08:00–10:00 only.
+    const res = await saveCalendarWorkingTimesAction({
+      calendarId: row.id,
+      working_times: [[], [{ from: "08:00", to: "10:00" }], LUNCH, LUNCH, LUNCH, LUNCH, []],
+    });
+    expect(res.ok).toBe(true);
+    const after = getTask(t.id)!;
+    // Still four hours: two on Monday, two on Tuesday morning.
+    expect(after.start_date).toBe("2027-03-01");
+    expect(after.start_time ?? null).toBeNull();
+    expect(after.end_date).toBe("2027-03-02");
+    expect(after.end_time).toBe("10:00");
+  });
+});

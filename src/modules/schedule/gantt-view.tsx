@@ -45,7 +45,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import type { CpmResult } from "@/lib/schedule/cpm";
+import { cpmTaskDuration, type CpmResult } from "@/lib/schedule/cpm";
+import { barFractions, formatDuration, hasTimes } from "@/lib/schedule/part-day";
 import {
   deadlineOf,
   deadlineStatus,
@@ -124,6 +125,7 @@ import {
   isoToDay,
   masterProjectGroupId,
   nonWorkingDays,
+  offShiftBands,
   parentIds,
   spanStats,
   timelineRange,
@@ -230,6 +232,7 @@ import {
   dependencyList,
   formatLink,
   linkLag,
+  linkLagHours,
   linkType,
 } from "@/modules/tasks/dependencies";
 import { DueBadge } from "@/modules/tasks/due-badge";
@@ -337,6 +340,8 @@ type Props = {
   initialLinkWarnings?: Record<string, LinkFix>;
   /** The project's "new tasks are" setting (getGanttAction). */
   initialDefaultScheduleMode?: "manual" | "auto" | null;
+  /** Part-day scheduling on the project (1.25): offers the Hours zoom. */
+  partDay?: boolean;
 };
 
 type Line =
@@ -418,6 +423,7 @@ const PHASE_FILL: Record<GanttPhase["status"], string> = {
 };
 
 const ZOOMS: { key: GanttZoom; label: string }[] = [
+  { key: "hours", label: "Hours" },
   { key: "day", label: "Day" },
   { key: "week", label: "Week" },
   { key: "month", label: "Month" },
@@ -501,6 +507,7 @@ export function GanttView({
   initialFields = null,
   initialLinkWarnings = EMPTY_LINK_WARNINGS,
   initialDefaultScheduleMode = null,
+  partDay = false,
 }: Props) {
   const [tasks, setTasks] = useState(initialTasks);
   const [undoEpoch, setUndoEpoch] = useState(0);
@@ -540,6 +547,7 @@ export function GanttView({
         initialFields={initialFields}
         initialLinkWarnings={initialLinkWarnings}
         initialDefaultScheduleMode={initialDefaultScheduleMode}
+        partDay={partDay}
       />
     </TaskUndoProvider>
   );
@@ -573,6 +581,7 @@ function GanttViewInner({
   initialFields,
   initialLinkWarnings,
   initialDefaultScheduleMode,
+  partDay,
 }: {
   projectId: string;
   tasks: Task[];
@@ -601,6 +610,7 @@ function GanttViewInner({
   initialFields: GanttFields | null;
   initialLinkWarnings: Record<string, LinkFix>;
   initialDefaultScheduleMode: "manual" | "auto" | null;
+  partDay: boolean;
 }) {
   const chartOnly = variant === "popout" || variant === "master-popout";
   const isMaster = variant === "master" || variant === "master-popout";
@@ -624,6 +634,11 @@ function GanttViewInner({
   /** "Does the project work on this day", for pause labels. */
   const segDayTest = useMemo(() => segmentDayTest(workCalendar), [workCalendar]);
   const [zoom, setZoom] = useState<GanttZoom>(initialZoom ?? "week");
+  /** The Hours zoom (1.25): offered with part-day scheduling or tasks with times. */
+  const showHoursZoom = useMemo(
+    () => partDay || zoom === "hours" || tasks.some((t) => hasTimes(t)),
+    [partDay, zoom, tasks]
+  );
   const [horizon, setHorizon] = useState<GanttHorizon>("full");
   const savedZoomRef = useRef<GanttZoom>("week");
   const savedCollapsedRef = useRef<Set<string> | null>(null);
@@ -1238,6 +1253,32 @@ function GanttViewInner({
     [range.start, px]
   );
   const todayX = x(today) + px / 2;
+  /** Hours in the project's working day (part-day durations). */
+  const calendarHpd = (workCalendar as { hoursPerDay?: number | null } | null)?.hoursPerDay ?? 8;
+  /** Hours zoom (1.25): off-shift parts of working days, shaded. */
+  const offShifts = useMemo(
+    () => (zoom === "hours" ? offShiftBands(range, workCalendar) : []),
+    [range, zoom, workCalendar]
+  );
+  /**
+   * Part-day bars (1.25): where a task's first and last days start and end,
+   * as fractions of the day. Day zoom places tasks with times by working
+   * time; Hours zoom places every task by the clock (whole days run from
+   * the day's start to its end). Summaries, split tasks, milestones and the
+   * coarser zooms stay whole days (null).
+   */
+  const barFrac = useCallback(
+    (t: Task, summary: boolean, split: boolean): { start: number; end: number } | null => {
+      if (summary || split || t.milestone || (zoom !== "hours" && zoom !== "day")) return null;
+      if (zoom === "day" && !hasTimes(t)) return null;
+      return barFractions(
+        { start: t.start_date, finish: t.end_date, start_time: t.start_time, end_time: t.end_time },
+        zoom === "hours" ? "clock" : "work",
+        workCalendar
+      );
+    },
+    [zoom, workCalendar]
+  );
 
   const stats = useMemo(
     () => scheduleStats(baseAllRows, isCritical, today),
@@ -2185,7 +2226,7 @@ function GanttViewInner({
    * collapsed or filtered tasks.
    */
   const linkEdges = useMemo(() => {
-    const out: (LinkEdge & { type: DependencyType; lag: number; iface: boolean })[] = [];
+    const out: (LinkEdge & { type: DependencyType; lag: number; lagHours?: number | null; iface: boolean })[] = [];
     for (const t of tasks) {
       for (const link of dependencyList(t)) {
         out.push({
@@ -2194,6 +2235,7 @@ function GanttViewInner({
           succ: t.id,
           type: linkType(link),
           lag: linkLag(link),
+          lagHours: linkLagHours(link),
           iface: false,
         });
       }
@@ -2229,6 +2271,11 @@ function GanttViewInner({
         const cx = x(span.start) + px / 2;
         return { left: cx - 8, right: cx + 8, y };
       }
+      const fr = barFrac(row.task, row.hasChildren, (segments[row.task.id]?.length ?? 0) >= 2);
+      if (fr) {
+        const l = x(span.start + fr.start);
+        return { left: l, right: l + Math.max(4, (span.end + fr.end - span.start - fr.start) * px), y };
+      }
       const left = x(span.start);
       return { left, right: left + Math.max(px, (span.end - span.start + 1) * px), y };
     };
@@ -2257,7 +2304,7 @@ function GanttViewInner({
       });
     }
     return out;
-  }, [showDeps, linkEdges, lineIndex, rowById, x, px, cpmMap]);
+  }, [showDeps, linkEdges, lineIndex, rowById, x, px, cpmMap, barFrac, segments]);
 
   // The lit chain: a hovered connector, else a hovered bar that has links,
   // else the selected task.
@@ -2399,7 +2446,7 @@ function GanttViewInner({
             <dt className="text-muted-foreground">Dates</dt>
             <dd>
               {row.span
-                ? `${formatDay(row.span.start)} → ${formatDay(row.span.end)}`
+                ? `${formatDay(row.span.start)}${!row.hasChildren && t.start_time ? ` ${t.start_time}` : ""} → ${formatDay(row.span.end)}${!row.hasChildren && t.end_time ? ` ${t.end_time}` : ""}`
                 : "Not scheduled"}
             </dd>
             <dt className="text-muted-foreground">Duration</dt>
@@ -2723,8 +2770,12 @@ function GanttViewInner({
       barStart = pieces[0]!.s;
       barEnd = pieces[last]!.e;
     }
-    const left = x(barStart);
-    const width = Math.max(px, (barEnd - barStart + 1) * px);
+    // Part-day bars (1.25): partial first and last days.
+    const fr = barFrac(t, row.hasChildren, Boolean(pieces));
+    const left = x(barStart + (fr?.start ?? 0));
+    const width = fr
+      ? Math.max(4, (barEnd + fr.end - barStart - fr.start) * px)
+      : Math.max(px, (barEnd - barStart + 1) * px);
     const pauseWords = storedPieces && pieces ? pauseLabels(t.id) : [];
     // Deadline: a down-arrow at the end of its day, red once the bar
     // (as dragged) finishes after it.
@@ -2795,7 +2846,7 @@ function GanttViewInner({
     const pctLabel = t.status === "na" ? "N/A" : `${row.progress}%`;
     const aria = `${t.title}: ${STATUS_LABEL[t.status]}, ${
       t.status === "na" ? "not applicable" : `${row.progress}% complete`
-    }, ${formatDay(row.span.start)} to ${formatDay(row.span.end)}${
+    }, ${formatDay(row.span.start)}${!row.hasChildren && t.start_time ? ` ${t.start_time}` : ""} to ${formatDay(row.span.end)}${!row.hasChildren && t.end_time ? ` ${t.end_time}` : ""}${
       pieces ? `, split in ${pieces.length} pieces (${pauseWords.join("; ")})` : ""
     }${isAtRisk(t) ? ", at risk" : ""}`;
     const base = showBaseline ? baselineById.get(t.id) : undefined;
@@ -3386,8 +3437,8 @@ function GanttViewInner({
             {initials(t.assignee_name) || "–"}
           </span>
         ),
-        start: <DateCell day={row.span?.start} />,
-        finish: <DateCell day={row.span?.end} />,
+        start: <DateCell day={row.span?.start} time={row.hasChildren ? null : t.start_time} />,
+        finish: <DateCell day={row.span?.end} time={row.hasChildren ? null : t.end_time} />,
         deadline: (
           <DeadlineCell
             taskId={t.id}
@@ -3407,7 +3458,11 @@ function GanttViewInner({
                 : undefined
             }
           >
-            {row.span ? `${st.calendarDays}d` : "—"}
+            {row.span
+              ? !row.hasChildren && hasTimes(t)
+                ? formatDuration(cpmTaskDuration(t, workCalendar, calendarHpd), calendarHpd)
+                : `${st.calendarDays}d`
+              : "—"}
           </span>
         ),
       },
@@ -3873,7 +3928,7 @@ function GanttViewInner({
                   </div>
                 )}
                 <div role="group" aria-label="Zoom" className="flex border">
-                  {ZOOMS.map((z) => (
+                  {ZOOMS.filter((z) => z.key !== "hours" || showHoursZoom).map((z) => (
                     <button
                       key={z.key}
                       type="button"
@@ -4767,6 +4822,14 @@ function GanttViewInner({
                       style={{ left: x(d), width: px }}
                     />
                   ))}
+                  {offShifts.map((b) => (
+                    <span
+                      key={`off-${b.start}`}
+                      className="bg-muted/45 absolute inset-y-0"
+                      style={{ left: x(b.start), width: b.days * px }}
+                      data-off-shift
+                    />
+                  ))}
                   {zoom === "day"
                     ? scale.bottom
                         .filter((c) => c.shortHours != null)
@@ -4938,15 +5001,19 @@ function GanttViewInner({
                   : "border-primary/40 bg-primary/10 text-primary"
               )}
             >
-              {linkLabel(tipLink.type, tipLink.lag)}
+              {linkLabel(tipLink.type, tipLink.lag, tipLink.lagHours)}
             </span>
             <span className="text-muted-foreground text-[11px] whitespace-nowrap">
               {DEPENDENCY_LABEL[tipLink.type]}
-              {tipLink.lag > 0
-                ? ` · ${tipLink.lag}d lag`
-                : tipLink.lag < 0
-                  ? ` · ${-tipLink.lag}d lead`
-                  : ""}
+              {tipLink.lagHours
+                ? ` · ${+Math.abs(tipLink.lagHours).toFixed(2)}h ${tipLink.lagHours > 0 ? "lag" : "lead"}`
+                : tipLink.lagHours === 0
+                  ? ""
+                  : tipLink.lag > 0
+                    ? ` · ${tipLink.lag}d lag`
+                    : tipLink.lag < 0
+                      ? ` · ${-tipLink.lag}d lead`
+                      : ""}
             </span>
           </div>
           <p className="text-xs leading-snug" data-testid="gantt-link-tip-names">
@@ -5062,15 +5129,20 @@ function DeadlineCell({
   );
 }
 
-function DateCell({ day }: { day?: number | null }) {
+function DateCell({ day, time }: { day?: number | null; time?: string | null }) {
   if (day === undefined || day === null) {
     return <span className="text-muted-foreground">—</span>;
   }
   const label = formatDay(day);
+  // Part-day dates (1.25): the time only when set.
   return (
-    <span className="tabular-nums" title={label}>
+    <span className="tabular-nums" title={time ? `${label} ${time}` : label}>
       {label.slice(0, 6)}
-      <span className="text-muted-foreground"> ’{label.slice(-2)}</span>
+      {time ? (
+        <span> {time}</span>
+      ) : (
+        <span className="text-muted-foreground"> ’{label.slice(-2)}</span>
+      )}
     </span>
   );
 }

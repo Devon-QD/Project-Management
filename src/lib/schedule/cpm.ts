@@ -1,3 +1,4 @@
+import { hasTimes, isHourLag, linkLagDays, spanWorkDays, workClock, type LagLike } from "@/lib/schedule/part-day";
 import {
   countWorkingDays,
   workingDaysBetween,
@@ -7,7 +8,10 @@ import {
 export type CpmLink = {
   id: string;
   type?: "FS" | "SS" | "FF" | "SF" | null;
+  /** Working days; fractional for a lag given in hours. */
   lag?: number | null;
+  /** The lag in working hours when it was given in hours (1.25): `lag` is then exact, not whole days. */
+  hours?: number | null;
 };
 
 export type CpmConstraintType =
@@ -106,7 +110,10 @@ export function computeCpm(tasks: CpmTask[]): CpmResult[] {
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const dur = (id: string) => {
     const t = byId.get(id)!;
-    return t.milestone ? 0 : Math.max(1, t.duration_days);
+    if (t.milestone) return 0;
+    // A part-day task (1.25) takes less than a day; anything else at least one.
+    const d = t.duration_days;
+    return d > 0 && d < 1 ? d : Math.max(1, d);
   };
   const links = new Map(
     tasks.map((t) => [
@@ -246,22 +253,27 @@ export function computeCpm(tasks: CpmTask[]): CpmResult[] {
   });
 }
 
-/** CPM input for a task row. */
+/**
+ * CPM input for a task row. A lag given in hours (1.25) becomes working days
+ * at `hoursPerDay` (8 when unset).
+ */
 export function cpmLinks(
   deps:
-    | {
+    | ({
         depends_on_task_id: string;
         type: CpmLink["type"];
         lag_days: number | null;
-      }[]
+      } & LagLike)[]
     | undefined
-    | null
+    | null,
+  hoursPerDay?: number | null
 ): CpmLink[] {
   const list = Array.isArray(deps) ? deps : [];
   return list.map((d) => ({
     id: d.depends_on_task_id,
     type: d.type,
-    lag: d.lag_days,
+    lag: linkLagDays(d, hoursPerDay),
+    ...(isHourLag(d) ? { hours: d.lag_hours } : {}),
   }));
 }
 
@@ -285,6 +297,41 @@ export function cpmDurationDays(
   if (!calendar) return durationDays(start, end);
   if (!start || !end) return 1;
   return Math.max(1, countWorkingDays(start, end, calendar));
+}
+
+/**
+ * Links for the whole-day engines (levelling, Recover the finish): an hour
+ * lag counts as its nearest whole days (`lag_days`), as those engines move
+ * tasks by whole working days.
+ */
+export function cpmDayLinks(
+  deps: { depends_on_task_id: string; type: CpmLink["type"]; lag_days: number | null }[] | undefined | null
+): CpmLink[] {
+  const list = Array.isArray(deps) ? deps : [];
+  return list.map((d) => ({ id: d.depends_on_task_id, type: d.type, lag: d.lag_days }));
+}
+
+/**
+ * CPM duration for a task row: `cpmDurationDays` for whole days, and
+ * fractional working days on its calendar for a part-day task (1.25).
+ */
+export function cpmTaskDuration(
+  t: {
+    start_date: string | null;
+    end_date: string | null;
+    start_time?: string | null;
+    end_time?: string | null;
+  },
+  calendar?: WorkCalendar | null,
+  hoursPerDay?: number | null
+): number {
+  if (!hasTimes(t) || !t.start_date) return cpmDurationDays(t.start_date, t.end_date, calendar);
+  const clock = workClock(t.start_date, calendar ?? null, hoursPerDay);
+  const d = spanWorkDays(
+    { start: t.start_date, finish: t.end_date, start_time: t.start_time, end_time: t.end_time },
+    clock
+  );
+  return d > 0 ? d : 1;
 }
 
 const FINISH_CONSTRAINTS = new Set(["FNET", "FNLT", "MFO"]);

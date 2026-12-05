@@ -172,6 +172,11 @@ export type CanonicalPredecessor = {
   lagPercent?: number;
   /** Lag was converted (elapsed / hours / weeks / percent) — not exact. */
   lagApprox?: boolean;
+  /**
+   * Part-day dates (1.25): a lag in working hours or minutes, or a part
+   * day, kept exactly in hours (`lagDays` is then the nearest whole days).
+   */
+  lagHours?: number;
 };
 
 export type CanonicalTask = {
@@ -202,6 +207,15 @@ export type CanonicalTask = {
   customFields: Record<string, string>;
   actualStart?: string | null;
   actualFinish?: string | null;
+  /**
+   * Part-day dates (1.25): the times of day the file gives ("HH:MM"),
+   * stored only when they are not the calendar day's start or end. Absent
+   * = the format has no times.
+   */
+  startTime?: string | null;
+  finishTime?: string | null;
+  actualStartTime?: string | null;
+  actualFinishTime?: string | null;
   /** MS Project task type (`<Type>`), null when the file has none. */
   effortType?: EffortType | null;
   /** `<EffortDriven>`; null when the file has none. */

@@ -15,7 +15,7 @@ import {
 } from "@/modules/projects/actions";
 import { ProjectSiteFields } from "@/modules/projects/project-site-fields";
 import { SCHEDULE_MODE_HINT, SCHEDULE_MODE_LABEL } from "@/lib/schedule/auto-schedule";
-import { setDefaultScheduleModeAction } from "@/modules/schedule/auto-actions";
+import { setDefaultScheduleModeAction, setPartDaySchedulingAction } from "@/modules/schedule/auto-actions";
 
 type Props = {
   projectId: string;
@@ -28,6 +28,8 @@ type Props = {
   defaultScheduleMode?: "manual" | "auto";
   /** schedule.manage: may change the scheduling default. */
   canManageSchedule?: boolean;
+  /** Task times and hour durations (1.25). */
+  partDayScheduling?: boolean;
   siteAddress: string | null;
   siteLat: number | null;
   siteLng: number | null;
@@ -42,6 +44,7 @@ export function ProjectSettingsForm({
   autoWbsNumbering: initialAutoWbs,
   defaultScheduleMode: initialMode = "manual",
   canManageSchedule = false,
+  partDayScheduling: initialPartDay = false,
   siteAddress,
   siteLat,
   siteLng,
@@ -53,6 +56,7 @@ export function ProjectSettingsForm({
   const [scheduleOn, setScheduleOn] = useState(initialSchedule);
   const [autoWbs, setAutoWbs] = useState(initialAutoWbs);
   const [newMode, setNewMode] = useState<"manual" | "auto">(initialMode);
+  const [partDay, setPartDay] = useState(initialPartDay);
   const [error, setError] = useState<string | null>(null);
   const [siteError, setSiteError] = useState<string | null>(null);
   const [siteSaved, setSiteSaved] = useState(false);
@@ -184,6 +188,40 @@ export function ProjectSettingsForm({
             </label>
           ))}
         </div>
+      </section>
+
+      <section className="space-y-3" data-testid="part-day-scheduling">
+        <h3 className="text-sm font-semibold">Part-day scheduling</h3>
+        <p className="text-muted-foreground text-xs">
+          When on, tasks can start and finish at a time of day, and durations
+          can be typed in hours (4h) or part days (1.5d). The Gantt gets an
+          Hours zoom. Tasks without times stay whole working days. Importing
+          a Project file with times turns this on.
+        </p>
+        <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+          <input
+            type="checkbox"
+            className="accent-primary size-4"
+            checked={partDay}
+            disabled={!canManageSchedule || pending}
+            data-testid="part-day-scheduling-toggle"
+            onChange={(e) => {
+              const enabled = e.target.checked;
+              setPartDay(enabled);
+              setError(null);
+              start(async () => {
+                const res = await setPartDaySchedulingAction({ projectId, enabled });
+                if (!res.ok) {
+                  setPartDay(!enabled);
+                  setError(res.error);
+                  return;
+                }
+                refresh();
+              });
+            }}
+          />
+          Task times and hour durations
+        </label>
       </section>
 
       <section className="space-y-3">

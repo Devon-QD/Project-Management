@@ -5,11 +5,13 @@ import {
   isoDay,
   plannedPctAt,
   tzDateIso,
+  tzMomentIso,
   weightedPctExact,
 } from "@/lib/schedule/progress";
 import { projectLedger } from "@/modules/budget/ledger";
 import { projectBaselineCost } from "@/modules/budget/schedule-cost";
 import { listBaselines } from "@/modules/schedule/baselines";
+import { partDayOn } from "@/modules/schedule/part-day-server";
 import { listTasks, type Task } from "@/modules/tasks/store";
 
 /** Latest saved schedule baseline as a task-id → dates map (null if none). */
@@ -87,7 +89,9 @@ export function projectEvm(projectId: string, asOf = tzDateIso()): ProjectEvm {
     baselineName = loaded.name;
   } else {
     const baseline = latestBaseline(projectId);
-    plannedPct = tasks.length ? plannedPctAt(tasks, isoDay(asOf), baseline?.dates) : 0;
+    // Part-day scheduling (1.25): today's status point is the time now.
+    const now = partDayOn(projectId) && day === tzDateIso() ? tzMomentIso().slice(11, 16) : null;
+    plannedPct = tasks.length ? plannedPctAt(tasks, isoDay(asOf), baseline?.dates, now) : 0;
     earnedPct = weightedPctExact(tasks);
     baselineName = baseline?.name ?? null;
   }

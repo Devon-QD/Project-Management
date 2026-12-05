@@ -52,7 +52,7 @@ const EPS = 1e-9;
 const day10 = (v: string | null | undefined) => (v ? v.slice(0, 10) : null);
 
 export function usageGrain(zoom: GanttZoom): UsageGrain {
-  return zoom === "day" ? "day" : zoom === "week" ? "week" : "month";
+  return zoom === "day" || zoom === "hours" ? "day" : zoom === "week" ? "week" : "month";
 }
 
 /** The column a date falls in at this grain. */
@@ -187,6 +187,9 @@ const taskRef = (t: UsageTask, finish?: string | null): OverallocTask => ({
   end_date: finish ?? day10(t.end_date) ?? day10(t.start_date),
   calendar_id: t.calendar_id ?? null,
   project_id: t.project_id,
+  // Part-day dates (1.25); a finish moved by typed hours ends with its day.
+  ...(t.start_time ? { start_time: t.start_time } : {}),
+  ...(t.end_time && (!finish || finish === day10(t.end_date)) ? { end_time: t.end_time } : {}),
 });
 
 const norm = (s: string) => s.trim().toLowerCase();
@@ -245,11 +248,21 @@ export function computeUsage(input: {
       overtime_hours: a.overtime_hours ?? null,
     };
     const pieces = data.segments?.[t.id] ?? null;
+    const timesCalendar =
+      t.start_time || t.end_time
+        ? ((t.calendar_id ? calendars.byId(t.calendar_id) : null) ?? calendars.projectDefault(ref))
+        : null;
     const base = spreadAssignment(
       stored,
-      { start: ref.start_date, finish: savedFinish, segments: pieces },
+      {
+        start: ref.start_date,
+        finish: savedFinish,
+        segments: pieces,
+        start_time: t.start_time ?? null,
+        end_time: t.end_time ?? null,
+      },
       { hoursPerDay },
-      { works, hoursOn }
+      { works, hoursOn, timesCalendar }
     );
     const edits = new Map<string, number>(pending.get(a.id) ?? []);
     if (finish && savedFinish && finish > savedFinish) {
@@ -276,9 +289,15 @@ export function computeUsage(input: {
       }
       spread = spreadAssignment(
         { ...stored, work_hours: totalAfterEdits(base, regular), days: [...typed.values()] },
-        { start: ref.start_date, finish, segments: extendSegmentsTo(pieces, finish) },
+        {
+          start: ref.start_date,
+          finish,
+          segments: extendSegmentsTo(pieces, finish),
+          start_time: t.start_time ?? null,
+          end_time: ref.end_time ?? null,
+        },
         { hoursPerDay },
-        { works, hoursOn }
+        { works, hoursOn, timesCalendar }
       );
     }
     const rows = ratesByRes.get(a.resource_id) ?? [];

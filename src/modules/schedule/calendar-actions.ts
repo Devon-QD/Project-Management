@@ -119,6 +119,9 @@ export async function saveCalendarWorkingTimesAction(input: SaveWorkingTimesInpu
     week: weekSummary(before.working_times),
     exceptions: before.exceptions.length,
   };
+  // Automatic tasks keep their working days (and part-day hours) across the change (1.25).
+  const { durationsOnCalendar } = await import("@/modules/schedule/auto-reschedule");
+  const kept = durationsOnCalendar(before.project_id, before.id);
   const row = updateCalendar(data.calendarId, {
     name: data.name,
     working_times: data.working_times
@@ -152,7 +155,10 @@ export async function saveCalendarWorkingTimesAction(input: SaveWorkingTimesInpu
   // Automatic tasks on it follow its new working days (1.23).
   // Loaded here: it writes dates (server-only), as in updateScheduleCalendarAction.
   const { rescheduleProject } = await import("@/modules/schedule/auto-reschedule");
-  await rescheduleProject(row.project_id, `the working times of the calendar '${row.name}' changed`, { session: ctx.session });
+  await rescheduleProject(row.project_id, `the working times of the calendar '${row.name}' changed`, {
+    session: ctx.session,
+    ...kept,
+  });
   revalidatePath(`/projects/${row.project_id}/schedule`);
   await flushPersistence(null);
   return { ok: true, calendar: row };

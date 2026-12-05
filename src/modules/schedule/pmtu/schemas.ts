@@ -14,6 +14,9 @@ const depSchema = z.object({
   depends_on_task_id: z.string().min(1),
   type: z.enum(["FS", "SS", "FF", "SF"]).nullable(),
   lag_days: z.number().int().nullable().optional(),
+  /** Hour lags (1.25.0+): exact hours; lag_days holds the nearest whole days. */
+  lag_unit: z.enum(["d", "h"]).nullable().optional(),
+  lag_hours: z.number().min(-8760).max(8760).nullable().optional(),
 });
 
 export const pmtuProjectSchema = z.object({
@@ -32,6 +35,8 @@ export const pmtuProjectSchema = z.object({
   auto_wbs_numbering: z.boolean().default(true),
   /** New tasks are manual or automatic (1.23.0+); absent = manual. */
   default_schedule_mode: z.enum(["manual", "auto"]).nullable().optional(),
+  /** Task times and hour durations (1.25.0+); absent = off. */
+  part_day_scheduling: z.boolean().nullable().optional(),
   custom_fields: z.record(z.string(), z.string()).default({}),
   site_address: z.string().nullable().optional(),
   site_lat: z.number().nullable().optional(),
@@ -81,6 +86,11 @@ export const pmtuTaskSchema = z.object({
   schedule_mode: z.enum(["manual", "auto"]).nullable().optional(),
   /** Levelling delay in working days (1.23.0+). */
   leveling_delay: z.number().min(0).max(3650).nullable().optional(),
+  /** Part-day times (1.25.0+), "HH:MM". */
+  start_time: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
+  end_time: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
+  actual_start_time: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
+  actual_finish_time: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
   cost_amount: z.number().nullable().optional(),
   actual_start: z.string().nullable().optional(),
   actual_finish: z.string().nullable().optional(),

@@ -1,4 +1,4 @@
-import { shortDays } from "@/lib/schedule/working-time";
+import { dayRanges, parseHm, shortDays, type TimedWorkCalendar } from "@/lib/schedule/working-time";
 import {
   countWorkingDays,
   isWorkingDay,
@@ -6,10 +6,12 @@ import {
 } from "@/lib/working-days";
 import type { Task, TaskPriority, TaskStatus } from "@/modules/tasks/store";
 
-export type GanttZoom = "day" | "week" | "month" | "quarter";
+export type GanttZoom = "hours" | "day" | "week" | "month" | "quarter";
 
 /** Pixels per calendar day at each zoom level. */
 export const ZOOM_DAY_PX: Record<GanttZoom, number> = {
+  /** Part-day scheduling (1.25): 16 px an hour, shifts shaded. */
+  hours: 384,
   day: 34,
   week: 14,
   month: 4.5,
@@ -230,7 +232,10 @@ export function buildGanttRows(
           (!hasChildren &&
             !!t.start_date &&
             !!t.end_date &&
-            t.start_date === t.end_date),
+            t.start_date === t.end_date &&
+            // A one-day task with times (1.25) is work: it gets a bar.
+            !t.start_time &&
+            !t.end_time),
         wbs,
       });
       if (!isCollapsed) walk(t.id, depth + 1, computed);
@@ -333,7 +338,7 @@ export function timelineRange(
   start = Math.min(start, today);
   end = Math.max(end, today);
   const pad =
-    zoom === "day" ? 3 : zoom === "week" ? 7 : zoom === "month" ? 14 : 30;
+    zoom === "hours" ? 1 : zoom === "day" ? 3 : zoom === "week" ? 7 : zoom === "month" ? 14 : 30;
   start -= pad;
   end += pad;
   if (zoom === "week") {
@@ -362,7 +367,7 @@ export function timelineRange(
     end = Math.floor(next / DAY_MS) - 1;
   }
   const minDays =
-    zoom === "day" ? 28 : zoom === "week" ? 70 : zoom === "month" ? 180 : 370;
+    zoom === "hours" ? 7 : zoom === "day" ? 28 : zoom === "week" ? 70 : zoom === "month" ? 180 : 370;
   if (end - start + 1 < minDays) end = start + minDays - 1;
   return { start, end };
 }
@@ -425,6 +430,7 @@ export function buildScale(
   calendar?: WorkCalendar | null
 ) {
   const monthKey = (d: Date) => `${d.getUTCFullYear()}-${d.getUTCMonth()}`;
+  if (zoom === "hours") return hourScale(range, today, calendar);
   if (zoom === "day") {
     const top = groupBy(
       range,
@@ -493,6 +499,70 @@ export function buildScale(
     (c) => ({ ...c, today: today >= c.start && today < c.start + c.days })
   );
   return { top, bottom };
+}
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const HOUR = 1 / 24;
+
+/** Worked minutes of each day as [from, to) pieces (standard day when the calendar has no times). */
+function workPieces(calendar: WorkCalendar | null | undefined, iso: string): { from: number; to: number }[] {
+  return dayRanges(calendar as TimedWorkCalendar | null | undefined, iso)
+    .map((r) => ({ from: parseHm(r.from) ?? 0, to: parseHm(r.to) ?? 0 }))
+    .filter((p) => p.to > p.from)
+    .sort((a, b) => a.from - b.from);
+}
+
+/**
+ * Hours zoom (1.25): days on top ("Mon 1 Mar"), hours below ("08"). An
+ * hour with no working time in it is shaded like a weekend.
+ */
+function hourScale(range: Span, today: number, calendar?: WorkCalendar | null) {
+  const top: ScaleCell[] = [];
+  const bottom: ScaleCell[] = [];
+  for (let day = range.start; day <= range.end; day++) {
+    const d = dayToDate(day);
+    const iso = dayToIso(day);
+    top.push({
+      key: String(day),
+      label: `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`,
+      start: day,
+      days: 1,
+      weekend: !isWorkingDay(iso, calendar),
+      today: day === today,
+    });
+    const pieces = workPieces(calendar, iso);
+    for (let h = 0; h < 24; h++) {
+      const worked = pieces.some((p) => p.from < (h + 1) * 60 && p.to > h * 60);
+      bottom.push({
+        key: `${day}:${h}`,
+        label: String(h).padStart(2, "0"),
+        start: day + h * HOUR,
+        days: HOUR,
+        weekend: !worked,
+      });
+    }
+  }
+  return { top, bottom };
+}
+
+/**
+ * Hours zoom (1.25): the off-shift parts of working days (before the day
+ * starts, breaks, after it ends) as [start, start + days) in day units.
+ * Whole days off are left to `nonWorkingDays`.
+ */
+export function offShiftBands(range: Span, calendar?: WorkCalendar | null): { start: number; days: number }[] {
+  const out: { start: number; days: number }[] = [];
+  for (let day = range.start; day <= range.end; day++) {
+    const pieces = workPieces(calendar, dayToIso(day));
+    if (!pieces.length) continue;
+    let at = 0;
+    for (const p of pieces) {
+      if (p.from > at) out.push({ start: day + at / 1440, days: (p.from - at) / 1440 });
+      at = Math.max(at, p.to);
+    }
+    if (at < 1440) out.push({ start: day + at / 1440, days: (1440 - at) / 1440 });
+  }
+  return out;
 }
 
 /**

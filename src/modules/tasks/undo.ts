@@ -14,6 +14,9 @@ export type DateUndoItem = {
   taskId: string;
   start_date: string | null;
   end_date: string | null;
+  /** Part-day times (1.25); absent = leave the task's times. */
+  start_time?: string | null;
+  end_time?: string | null;
 };
 
 export type TaskUndoEntry =
@@ -76,6 +79,8 @@ export async function invertUndo(
         version,
         start_date: item.start_date,
         end_date: item.end_date,
+        ...(item.start_time !== undefined ? { start_time: item.start_time } : {}),
+        ...(item.end_time !== undefined ? { end_time: item.end_time } : {}),
         reason: "Undo",
         source: entry.source,
       });

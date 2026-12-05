@@ -22,6 +22,7 @@ import {
   inputRequestLastActivity,
   type InputRequest,
 } from "@/modules/input-requests/model";
+import { formatLag } from "@/lib/schedule/part-day";
 import { STATUS_LABEL } from "@/modules/schedule/gantt-model";
 import type {
   DependencyType,
@@ -428,6 +429,8 @@ type DepLike = {
   depends_on_task_id: string;
   type?: DependencyType | string | null;
   lag_days?: number | null;
+  lag_unit?: string | null;
+  lag_hours?: number | null;
 };
 
 function asDeps(v: unknown): DepLike[] | null {
@@ -438,9 +441,10 @@ function asDeps(v: unknown): DepLike[] | null {
   );
 }
 
-/** "FS", "SS+2d", "FF−3d" (a negative lag is a lead). */
-export function linkLabel(type: string | null | undefined, lag: number | null | undefined) {
+/** "FS", "SS+2d", "FF−3d", "FS+4h" (a negative lag is a lead). */
+export function linkLabel(type: string | null | undefined, lag: number | null | undefined, hours?: number | null) {
   const t = type || "FS";
+  if (hours != null && Number.isFinite(hours)) return hours ? `${t}${formatLag({ lag_unit: "h", lag_hours: hours })}` : t;
   const n = Number.isFinite(lag) ? Math.trunc(lag as number) : 0;
   return n > 0 ? `${t}+${n}d` : n < 0 ? `${t}−${-n}d` : t;
 }
@@ -460,10 +464,10 @@ export function describeDependencyDiff(
   const out: string[] = [];
   for (const [id, d] of next) {
     const old = prev.get(id);
-    const now = linkLabel(d.type, d.lag_days);
+    const now = linkLabel(d.type, d.lag_days, d.lag_unit === "h" ? d.lag_hours : null);
     if (!old) out.push(`Added ${name(id)} (${now})`);
     else {
-      const was = linkLabel(old.type, old.lag_days);
+      const was = linkLabel(old.type, old.lag_days, old.lag_unit === "h" ? old.lag_hours : null);
       if (was !== now) out.push(`${name(id)}: ${was} → ${now}`);
     }
   }

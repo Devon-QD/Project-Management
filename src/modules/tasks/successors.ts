@@ -7,6 +7,7 @@
 import {
   dependencyList,
   linkLag,
+  linkLagHours,
   linkType,
 } from "@/modules/tasks/dependencies";
 import type { DependencyType, Task, TaskDependency } from "@/modules/tasks/store";
@@ -16,6 +17,9 @@ export type SuccessorLink = {
   type: DependencyType;
   /** Days; negative = lead. */
   lag_days: number;
+  /** A lag given in hours (1.25): "h" and the exact hours. */
+  lag_unit?: "h" | null;
+  lag_hours?: number | null;
 };
 
 /** Tasks that depend on `taskId`, in schedule order (start date, then title). */
@@ -24,7 +28,15 @@ export function successorLinks(tasks: Task[], taskId: string): SuccessorLink[] {
   for (const t of tasks) {
     if (t.id === taskId) continue;
     const d = dependencyList(t).find((x) => x.depends_on_task_id === taskId);
-    if (d) out.push({ task: t, type: linkType(d), lag_days: linkLag(d) });
+    if (d) {
+      const hours = linkLagHours(d);
+      out.push({
+        task: t,
+        type: linkType(d),
+        lag_days: linkLag(d),
+        ...(hours != null ? { lag_unit: "h" as const, lag_hours: hours } : {}),
+      });
+    }
   }
   return out.sort(
     (a, b) =>
@@ -77,26 +89,43 @@ export function successorOptions(
 export function withSuccessorLink(
   successor: Pick<Task, "dependencies">,
   predecessorId: string,
-  link: { type: DependencyType; lag_days: number } | null
-): { depends_on_task_id: string; type: DependencyType; lag_days: number }[] {
+  link: { type: DependencyType; lag_days: number; lag_unit?: "h" | null; lag_hours?: number | null } | null
+): {
+  depends_on_task_id: string;
+  type: DependencyType;
+  lag_days: number;
+  lag_unit?: "h" | null;
+  lag_hours?: number | null;
+}[] {
+  // Hour lags (1.25) keep their hours, on this link and the others.
+  const hoursOf = (d: { lag_unit?: string | null; lag_hours?: number | null }) => {
+    const h = linkLagHours(d);
+    return h != null ? { lag_unit: "h" as const, lag_hours: h } : {};
+  };
   const rows = dependencyList(successor as Pick<Task, "dependencies">)
     .filter((d) => d.depends_on_task_id !== predecessorId)
     .map((d: TaskDependency) => ({
       depends_on_task_id: d.depends_on_task_id,
       type: linkType(d),
       lag_days: linkLag(d),
+      ...hoursOf(d),
     }));
   if (link) {
     rows.push({
       depends_on_task_id: predecessorId,
       type: link.type,
       lag_days: Math.max(-365, Math.min(365, Math.trunc(link.lag_days) || 0)),
+      ...hoursOf(link),
     });
   }
   return rows;
 }
 
-/** "lag 2d", "lead 3d", or "" for none. */
-export function lagWords(lag: number) {
+/** "lag 2d", "lead 3d", "lag 4h", or "" for none. */
+export function lagWords(lag: number, hours?: number | null) {
+  if (hours != null) {
+    const h = +Math.abs(hours).toFixed(2);
+    return hours > 0 ? `lag ${h}h` : hours < 0 ? `lead ${h}h` : "";
+  }
   return lag > 0 ? `lag ${lag}d` : lag < 0 ? `lead ${-lag}d` : "";
 }

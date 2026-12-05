@@ -41,6 +41,7 @@ import { costLoad, type CostRate } from "@/lib/schedule/cost-loading";
 import { computeCpm, cpmConstraintOffset, cpmDurationDays, type CpmResult } from "@/lib/schedule/cpm";
 import {
   DEFAULT_HOURS_PER_DAY,
+  effortClock,
   finishFromDuration,
   overtimeDuration,
   overtimeToFit,
@@ -89,6 +90,12 @@ export type RecoverTask = {
   quantityDriven?: boolean | null;
   /** A split task's pieces. */
   segments?: readonly TaskSegment[] | null;
+  /**
+   * Part-day dates (release I): start and finish times. A task that moves
+   * or shortens keeps them (moves are whole working days).
+   */
+  start_time?: string | null;
+  end_time?: string | null;
 };
 
 export type RecoverResource = {
@@ -227,6 +234,8 @@ type Node = {
   /** Effort duration (working days of work). */
   work0: number;
   segs: TaskSegment[] | null;
+  /** The task's day hours when its calendar holds working times (release H): short days count their own hours. */
+  clock: ReturnType<typeof effortClock>;
   assigns: Assign[];
   /** Null = may take overtime; else why not. */
   barred: string | null;
@@ -279,6 +288,7 @@ export function planRecovery(input: {
       span0: t.milestone ? 0 : cpmDurationDays(start, finish, cal ?? undefined),
       work0: workingDurationDays(start, finish, cal, segs.length ? segs : null),
       segs: segs.length ? segs : null,
+      clock: effortClock(start, cal, segs.length ? segs : null),
       assigns: [],
       barred: null,
       shorter: 0,
@@ -343,7 +353,13 @@ export function planRecovery(input: {
   const spreadOf = (n: Node, x: Assign, ot: number, d: Dates) =>
     spreadAssignment(
       { units: x.a.units, work_hours: x.a.work_hours, contour: x.a.contour, days: x.a.days, overtime_hours: ot },
-      { start: d.start, finish: d.finish, segments: d.segments },
+      {
+        start: d.start,
+        finish: d.finish,
+        segments: d.segments,
+        start_time: n.t.start_time ?? null,
+        end_time: n.t.end_time ?? null,
+      },
       { task: n.t.calendar ?? null, taskOwn: Boolean(n.t.ownCalendar), resource: x.res.calendar ?? null, hoursPerDay: n.hpd },
       { works: assignmentDayTest({ task: n.t.calendar ?? null, taskOwn: Boolean(n.t.ownCalendar), resource: x.res.calendar ?? null }) }
     );
@@ -399,17 +415,17 @@ export function planRecovery(input: {
     const days = n.work0 - n.shorter;
     if (days <= 1) return { blocked: "it is down to one working day" };
     const current = n.assigns.map((x) => ({ ...x.a, overtime_hours: x.ot }));
-    const need = regularDaysNeeded(current, n.hpd);
+    const need = regularDaysNeeded(current, n.hpd, n.clock);
     if (need <= 1) return { blocked: "its hours already fit in one working day" };
     const ots = new Map<string, number>();
     for (const x of n.assigns) {
-      const fit = overtimeToFit(x.a, need - 1, n.hpd);
+      const fit = overtimeToFit(x.a, need - 1, n.hpd, n.clock);
       const ot = Math.max(x.ot, fit > EPS ? ceil2(fit) : 0);
       if (ot >= positive(x.a.work_hours) - EPS) return { blocked: `${x.res.name} has no regular hours left to move` };
       ots.set(x.a.id, ot);
     }
     const after = n.assigns.map((x) => ({ ...x.a, overtime_hours: ots.get(x.a.id)! }));
-    if (overtimeDuration({ durationDays: days, hoursPerDay: n.hpd, before: current, after }) !== days - 1) {
+    if (overtimeDuration({ durationDays: days, hoursPerDay: n.hpd, before: current, after, clock: n.clock }) !== days - 1) {
       return { blocked: "overtime would not shorten it" };
     }
     const d = datesOf(n, n.shorter + 1);

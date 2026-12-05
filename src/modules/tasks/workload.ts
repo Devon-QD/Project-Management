@@ -5,15 +5,20 @@
  * Load policy (hours only — no story points):
  * 1. Prefer `task.estimate_hours` when set and > 0.
  * 2. Else fallback: working days in [start, end] × calendar `hours_per_day`
- *    (default 8). Undated tasks contribute 0.
- * Hours are spread evenly across the task’s working days, then summed into
- * each period column that overlaps those days.
+ *    (default 8). Undated tasks contribute 0. A calendar with working times
+ *    (release H) counts each day's own hours, and a part-day task (1.25)
+ *    only the hours after its start time and before its finish time.
+ * Hours are spread evenly across the task’s working days (by each day's
+ * hours when those differ), then summed into each period column that
+ * overlaps those days.
  *
  * Capacity: `users.weekly_capacity_hours` (default 40). Period capacity =
  * (weekly / 5) × working days in the period (Mon–Fri baseline).
  */
 
 import { addDaysIso } from "@/lib/schedule/cpm";
+import { partDayShares } from "@/lib/schedule/timephased";
+import { calendarHoursOn } from "@/lib/schedule/working-time";
 import { isWorkingDay, type WorkCalendar } from "@/lib/working-days";
 
 export const DEFAULT_WEEKLY_CAPACITY_HOURS = 40;
@@ -45,6 +50,9 @@ export type WorkloadTaskInput = {
   start_date: string | null;
   end_date: string | null;
   estimate_hours?: number | null;
+  /** Part-day dates (1.25): start and finish times; null = whole days. */
+  start_time?: string | null;
+  end_time?: string | null;
   status?: string | null;
   calendar_id?: string | null;
   wbs_code?: string | null;
@@ -129,13 +137,37 @@ export function listTaskWorkingDays(
 }
 
 /**
+ * Hours the task works on each of its working days, or null when every day
+ * is a standard day of hours per day (no working times, no part days).
+ */
+function taskDayHours(
+  task: Pick<WorkloadTaskInput, "start_date" | "end_date" | "start_time" | "end_time">,
+  days: readonly string[],
+  hoursPerDay: number,
+  calendar?: WorkCalendar | null
+): number[] | null {
+  const hoursOn = calendarHoursOn(calendar);
+  const shares = task.start_date
+    ? partDayShares(
+        { start: task.start_date, finish: task.end_date, start_time: task.start_time, end_time: task.end_time },
+        calendar ?? null,
+        hoursPerDay
+      )
+    : null;
+  if (!hoursOn && !shares) return null;
+  const hpd = resolveHoursPerDay(hoursPerDay);
+  return days.map((d) => (hoursOn ? hoursOn(d) : hpd) * (shares?.get(d) ?? 1));
+}
+
+/**
  * Total effort hours for a task.
- * Uses estimate_hours when present; else duration working days × hours_per_day.
+ * Uses estimate_hours when present; else duration working days × hours_per_day
+ * (each day's own hours with working times or part days).
  */
 export function taskEffortHours(
   task: Pick<
     WorkloadTaskInput,
-    "estimate_hours" | "start_date" | "end_date"
+    "estimate_hours" | "start_date" | "end_date" | "start_time" | "end_time"
   >,
   hoursPerDay: number,
   calendar?: WorkCalendar | null
@@ -146,8 +178,9 @@ export function taskEffortHours(
   if (est != null && Number.isFinite(est) && est > 0) {
     return { hours: est, source: "estimate" };
   }
+  const own = taskDayHours(task, days, hoursPerDay, calendar);
   return {
-    hours: days.length * resolveHoursPerDay(hoursPerDay),
+    hours: own ? own.reduce((n, h) => n + h, 0) : days.length * resolveHoursPerDay(hoursPerDay),
     source: "duration_fallback",
   };
 }
@@ -163,6 +196,9 @@ export function taskDailyLoad(
   if (days.length === 0) return [];
   const { hours } = taskEffortHours(task, hoursPerDay, calendar);
   if (hours <= 0) return [];
+  const own = taskDayHours(task, days, hoursPerDay, calendar);
+  const sum = own ? own.reduce((n, h) => n + h, 0) : 0;
+  if (own && sum > 0) return days.map((date, i) => ({ date, hours: (hours * own[i]!) / sum }));
   const per = hours / days.length;
   return days.map((date) => ({ date, hours: per }));
 }

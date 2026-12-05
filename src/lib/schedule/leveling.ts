@@ -74,6 +74,16 @@
  *   start never moves); the same latest dates as delaying (deadlines in
  *   "Only within float", "no later than" dates, protected successors).
  *   Every pause says why: "Paused 12–14 Jan: Crane crew on 'Pour slab L2'".
+ *
+ * ## Part days (release I)
+ *
+ * - Load is counted in daily buckets with fractional use: a task with times
+ *   loads only its share of its first and last days (a 4 h job at 100 % is
+ *   0.5 of an 8 h day), so two 4 h jobs on one day fit a resource at 100 %.
+ * - Moves stay whole working days and a moved task keeps its times.
+ * - Limit: a clash inside a single day (two 4 h jobs both 08:00–12:00 on a
+ *   one-person crew) is not seen, because the day's total fits. Levelling
+ *   does not resolve clashes within a day; place those by hand.
  */
 import type { Contour } from "@/lib/schedule/contours";
 import {
@@ -134,6 +144,13 @@ export type LevelTask = {
   deadline?: string | null;
   /** A split task's pieces (`task_segments`); it moves whole and keeps its pauses. */
   segments?: readonly LevelSegment[] | null;
+  /**
+   * Part-day dates (release I): a task with times loads only its share of
+   * its first and last days, and keeps its times when it moves (moves are
+   * whole working days).
+   */
+  start_time?: string | null;
+  end_time?: string | null;
 };
 
 export type LevelSegment = {
@@ -756,15 +773,25 @@ export function levelResources(input: LevelInput): LevelResult {
         days: a.days,
         overtime_hours: a.overtime_hours,
       },
-      { start: isoOf(n.sDay), finish: isoOf(n.fDay), segments: n.storedSegments },
+      {
+        start: isoOf(n.sDay),
+        finish: isoOf(n.fDay),
+        segments: n.storedSegments,
+        start_time: n.t.start_time ?? null,
+        end_time: n.t.end_time ?? null,
+      },
       { hoursPerDay: n.t.hoursPerDay ?? null },
       {
         works: (iso) => works(dayNum(iso)),
         hoursOn: assignmentHoursTest({ resource: resCal, task: taskCal, taskOwn: own, hoursPerDay: n.t.hoursPerDay ?? null }),
+        timesCalendar: taskCal,
       }
     );
     let profile: number[] | null = null;
-    if (!spread.flat) {
+    // A part-day task loads only its share of its first and last days:
+    // daily buckets with fractional use (clashes inside one day are left).
+    const partDay = Boolean(n.t.start_time || n.t.end_time);
+    if (!spread.flat || partDay) {
       profile = spread.days
         .filter((d) => !d.offCalendar && works(dayNum(d.date)))
         .map((d) => d.units);

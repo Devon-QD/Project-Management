@@ -77,6 +77,12 @@ export type Project = {
    * links and calendar; "manual" (or null) keeps dates where they are put.
    */
   default_schedule_mode?: "manual" | "auto" | null;
+  /**
+   * Part-day scheduling (1.25): the task panel offers start and finish
+   * times, and durations and lags in hours. Off by default; an import with
+   * times turns it on.
+   */
+  part_day_scheduling?: boolean | null;
   /** User id of the creator — own-scope delete. */
   created_by: string;
   version: number;
@@ -424,6 +430,16 @@ export function setAutoWbsNumbering(projectId: string, enabled: boolean) {
   const project = getProject(projectId);
   if (!project) return null;
   project.auto_wbs_numbering = enabled;
+  project.version += 1;
+  kickProjects();
+  return project;
+}
+
+/** Part-day scheduling (1.25): task times and hour durations; off by default. */
+export function setPartDayScheduling(projectId: string, enabled: boolean) {
+  const project = getProject(projectId);
+  if (!project) return null;
+  project.part_day_scheduling = enabled;
   project.version += 1;
   kickProjects();
   return project;

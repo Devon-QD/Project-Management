@@ -80,6 +80,7 @@ export default async function ProjectGanttPopoutPage({ params }: Props) {
       initialFields={data.fields}
       initialLinkWarnings={data.linkWarnings}
       initialDefaultScheduleMode={data.defaultScheduleMode}
+      partDay={data.partDay}
     />
     </ProjectAclProvider>
   );

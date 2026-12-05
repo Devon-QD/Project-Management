@@ -44,6 +44,9 @@ export function changeTaskDatesWithSegments(input: {
   task: Task;
   start_date: string | null;
   end_date: string | null;
+  /** Part-day times (1.25); absent = keep the task's. */
+  start_time?: string | null;
+  end_time?: string | null;
   reason?: string | null;
   source: TaskDateChangeSource;
   actor: { id: string; name: string };
@@ -78,6 +81,8 @@ export function changeTaskDatesWithSegments(input: {
     taskId: input.task.id,
     start_date: start,
     end_date: end,
+    ...(input.start_time !== undefined ? { start_time: input.start_time } : {}),
+    ...(input.end_time !== undefined ? { end_time: input.end_time } : {}),
     reason: input.reason,
     source: input.source,
     actor: input.actor,
@@ -110,6 +115,9 @@ export async function auditDateChange(
     before_data: {
       start_date: before.start_date,
       end_date: before.end_date,
+      ...(before.start_time || before.end_time || task.start_time || task.end_time
+        ? { start_time: before.start_time ?? null, end_time: before.end_time ?? null }
+        : {}),
       baseline_start: before.baseline_start ?? null,
       baseline_due: before.baseline_due ?? null,
       ...(res.segments ? { segments: pieces(res.segments.before) } : {}),
@@ -117,6 +125,9 @@ export async function auditDateChange(
     after_data: {
       start_date: task.start_date,
       end_date: task.end_date,
+      ...(before.start_time || before.end_time || task.start_time || task.end_time
+        ? { start_time: task.start_time ?? null, end_time: task.end_time ?? null }
+        : {}),
       baseline_start: task.baseline_start ?? null,
       baseline_due: task.baseline_due ?? null,
       reason: change.reason,
@@ -127,6 +138,7 @@ export async function auditDateChange(
       ...["start_date", "end_date"].filter(
         (k) => before[k as "start_date"] !== task[k as "start_date"]
       ),
+      ...(["start_time", "end_time"] as const).filter((k) => (before[k] ?? null) !== (task[k] ?? null)),
       ...(res.segments ? ["segments"] : []),
     ],
   });

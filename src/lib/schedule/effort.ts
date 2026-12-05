@@ -69,7 +69,7 @@
  * working days, and the hours follow. While it is set it decides the
  * duration, whatever the task type.
  */
-import { contourCapacity, contourDays, contourOf } from "@/lib/schedule/contours";
+import { contourCapacity, contourDays, contourOf, contourWeights } from "@/lib/schedule/contours";
 import {
   finishForWorkDays,
   normalizeSegments,
@@ -223,7 +223,12 @@ function daysForCapacity(clock: EffortClock | null | undefined, hoursPerDay: num
   return Math.max(1, k);
 }
 
-/** contourDays, with a clock's day hours for the flat contour. */
+/**
+ * contourDays, with a clock's day hours (release H; contours since 1.25).
+ * Flat: the fewest days that hold the hours. A contour: the fewest days
+ * whose peak day is at most the units, where each day's share is its
+ * contour weight × its own hours, as timephased.ts spreads it.
+ */
 function contourDaysOn(
   clock: EffortClock | null | undefined,
   hours: number,
@@ -231,10 +236,28 @@ function contourDaysOn(
   hoursPerDay: number,
   contour: string | null | undefined
 ): number | null {
-  if (!clock || contourOf(contour) !== "flat") return contourDays(hours, units, hoursPerDay, contour);
+  if (!clock) return contourDays(hours, units, hoursPerDay, contour);
   if (!(units > 0) || !(hoursPerDay > 0) || !Number.isFinite(units) || !Number.isFinite(hoursPerDay)) return null;
   const work = Number.isFinite(hours) && hours > 0 ? hours : 0;
-  return daysForCapacity(clock, hoursPerDay, work / (units * hoursPerDay));
+  const c = contourOf(contour);
+  if (c === "flat" || work === 0) return daysForCapacity(clock, hoursPerDay, work / (units * hoursPerDay));
+  // Day weights (hours ÷ hours per day) of the task's working days, as far as needed.
+  const plain = contourDays(work, units, hoursPerDay, c) ?? 1;
+  const limit = Math.min(3660, plain * 3 + 10);
+  const dayW: number[] = [];
+  walkClock(clock, hoursPerDay, (w) => {
+    dayW.push(w);
+    return dayW.length >= limit;
+  });
+  // load_i = work × shape_i ÷ (hpd × Σ shape_j × dayW_j): the peak is at the largest shape.
+  for (let n = 1; n <= dayW.length; n++) {
+    const shape = contourWeights(c, n);
+    let sum = 0;
+    for (let i = 0; i < n; i++) sum += shape[i]! * dayW[i]!;
+    const peak = Math.max(...shape);
+    if (sum > 0 && (work * peak) / (sum * hoursPerDay) <= units * (1 + 1e-6)) return n;
+  }
+  return Math.max(plain, dayW.length);
 }
 
 export type EffortState = {
@@ -348,9 +371,15 @@ export function overtimeDuration(input: {
 export function overtimeToFit(
   a: { units: number; work_hours?: number | null; contour?: string | null },
   days: number,
-  hoursPerDay: number
+  hoursPerDay: number,
+  /** The task's day hours (working times): a flat assignment's days hold their own hours. */
+  clock?: EffortClock | null
 ): number {
-  const fits = contourCapacity(days, positive(a.units), positive(hoursPerDay) || DEFAULT_HOURS_PER_DAY, a.contour);
+  const hpd = positive(hoursPerDay) || DEFAULT_HOURS_PER_DAY;
+  const fits =
+    clock && contourOf(a.contour) === "flat"
+      ? capacityDays(clock, hpd, days) * positive(a.units) * hpd
+      : contourCapacity(days, positive(a.units), hpd, a.contour);
   return Math.max(0, positive(a.work_hours) - fits);
 }
 

@@ -313,6 +313,8 @@ function makeOccurrence(input: {
   finish: string;
   resourceIds: readonly string[];
   autoWbs: boolean;
+  /** Part-day times (1.25) the series' occurrences already use. */
+  times?: { start_time: string | null; end_time: string | null } | null;
 }): Task {
   const resources = workResources(input.rec.project_id, input.resourceIds);
   const first = resources[0] ?? null;
@@ -326,6 +328,16 @@ function makeOccurrence(input: {
     auto_wbs: input.autoWbs,
     recurrence_id: input.rec.id,
     occurrence_index: input.index,
+    // The series' times, unless they no longer fit a one-day occurrence.
+    ...(input.times &&
+    !(
+      input.start === input.finish &&
+      input.times.start_time &&
+      input.times.end_time &&
+      input.times.end_time <= input.times.start_time
+    )
+      ? { start_time: input.times.start_time, end_time: input.times.end_time }
+      : {}),
     assignee_id: first?.user_id ?? null,
     assignee_name: first?.name ?? null,
     actor: { id: input.session.sub, name: input.session.full_name },
@@ -620,8 +632,11 @@ export async function updateRecurrenceAction(input: z.input<typeof updateSchema>
       );
     }
   }
+  // Part-day times (1.25): new occurrences copy the times the series already uses.
+  const timed = seriesTasks(rec.id, projectId).find((t) => t.start_time || t.end_time);
+  const times = timed ? { start_time: timed.start_time ?? null, end_time: timed.end_time ?? null } : null;
   for (const a of plan.add) {
-    makeOccurrence({ session, rec, title: a.title, index: a.index, start: a.start, finish: a.finish, resourceIds, autoWbs });
+    makeOccurrence({ session, rec, title: a.title, index: a.index, start: a.start, finish: a.finish, resourceIds, autoWbs, times });
   }
   updateRecurrence(rec.id, { pattern, resource_ids: resourceIds, actor });
   fitSummary(session, summary.id, projectId, rec.id, reason);

@@ -433,6 +433,11 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.25.0",
+    blocks: ["schedule", "cost"],
+    shows: "Part-day dates: a task with times counts only its own hours in hours this period, schedule cost and over-allocation (two 4 h jobs on one day are one full day), and on a report as of today planned % complete counts the hours worked so far. The dates automatic tasks move to with hour lags show in the schedule block like any other dates; report dates stay whole days.",
+  },
+  {
     version: "1.24.1",
     notReported: "Housekeeping: an admin check of the audit log's hash chain, Microsoft Project XML element order, and seed rows written to the audit log once. None of it is project status.",
   },

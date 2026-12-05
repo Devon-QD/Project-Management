@@ -54,6 +54,7 @@ export default async function ProjectSettingsPage({ params }: Props) {
           canWriteProject(session, id) &&
           roleHasPermission(session.role_name, "schedule.manage", { scopeNeeded: "project" })
         }
+        partDayScheduling={data.project.part_day_scheduling === true}
         siteAddress={data.project.site_address ?? null}
         siteLat={data.project.site_lat ?? null}
         siteLng={data.project.site_lng ?? null}

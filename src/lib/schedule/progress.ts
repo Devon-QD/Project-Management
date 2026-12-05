@@ -1,8 +1,8 @@
 import {
   computeCpm,
   cpmDeadlineOffset,
-  cpmDurationDays,
   cpmLinks,
+  cpmTaskDuration,
 } from "@/lib/schedule/cpm";
 import { deadlineDate } from "@/lib/schedule/deadline";
 import type { WorkCalendar } from "@/lib/working-days";
@@ -36,6 +36,23 @@ export function tzDateIso(at: Date | string = new Date()): string {
     month: "2-digit",
     day: "2-digit",
   }).format(d);
+}
+
+/**
+ * Date and time (YYYY-MM-DDTHH:MM) of an instant in America/Port_of_Spain:
+ * the status moment for part-day scheduling (1.25).
+ */
+export function tzMomentIso(at: Date | string = new Date()): string {
+  const d = typeof at === "string" ? new Date(at) : at;
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Port_of_Spain",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(d);
+  const hh = parts.find((p) => p.type === "hour")?.value ?? "00";
+  const mm = parts.find((p) => p.type === "minute")?.value ?? "00";
+  return `${tzDateIso(d)}T${hh.padStart(2, "0")}:${mm.padStart(2, "0")}`;
 }
 
 /** Cancelled and N/A tasks do not carry schedule weight or count as incomplete. */
@@ -138,17 +155,29 @@ export function projectRowDates(
   };
 }
 
+/** Share of a clock day before "HH:MM" (part-day dates, 1.25). */
+function clockShare(time: string | null | undefined): number | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(time ?? "");
+  return m ? Math.min(1, (Number(m[1]) * 60 + Number(m[2])) / 1440) : null;
+}
+
 /**
  * Planned % complete at the end of `day`, from baseline dates (falling back
  * to current dates), each task earning its weight linearly across its span.
+ * With part-day scheduling (1.25) the status moment may carry a time
+ * (`at`, "HH:MM"), and tasks on their current dates with times start and
+ * finish at those times; without either the result is as before.
  */
 export function plannedPctAt(
   tasks: Task[],
   day: number,
-  baseline?: BaselineDates
+  baseline?: BaselineDates,
+  at?: string | null
 ): number {
   const leaves = scheduleLeaves(tasks);
   const bounds = timelineBounds(leaves, baseline);
+  const atShare = clockShare(at);
+  const point = atShare == null ? day + 1 : day + atShare;
   let w = 0;
   let acc = 0;
   for (const t of leaves) {
@@ -156,9 +185,10 @@ export function plannedPctAt(
     const wt = taskWeight(span);
     w += wt;
     if (span.start && span.end) {
-      const s = isoDay(span.start);
-      const e = isoDay(span.end);
-      acc += wt * clamp01((day - s + 1) / (e - s + 1));
+      const own = span.start === t.start_date && span.end === t.end_date;
+      const s = isoDay(span.start) + ((own ? clockShare(t.start_time) : null) ?? 0);
+      const e = isoDay(span.end) + ((own ? clockShare(t.end_time) : null) ?? 1);
+      acc += wt * clamp01(e > s ? (point - s) / (e - s) : point >= e ? 1 : 0);
     } else if (bounds && day >= bounds.hi) {
       acc += wt;
     }
@@ -302,11 +332,7 @@ export function criticalTaskIds(
   const cpm = computeCpm(
     live.map((t) => ({
       id: t.id,
-      duration_days: cpmDurationDays(
-        t.start_date,
-        t.end_date,
-        calendarFor?.(t) ?? null
-      ),
+      duration_days: cpmTaskDuration(t, calendarFor?.(t) ?? null),
       links: cpmLinks(t.dependencies),
       deadline: origin
         ? cpmDeadlineOffset(

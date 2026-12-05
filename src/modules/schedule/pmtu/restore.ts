@@ -250,6 +250,7 @@ export function restorePmtuPackage(input: {
     project.procurement_on_schedule = meta.procurement_on_schedule;
     project.auto_wbs_numbering = meta.auto_wbs_numbering;
     if (meta.default_schedule_mode === "auto") project.default_schedule_mode = "auto";
+    if (meta.part_day_scheduling) project.part_day_scheduling = true;
     project.health = meta.health;
   } else {
     if (!input.projectId) {
@@ -391,6 +392,10 @@ export function restorePmtuPackage(input: {
       deadline: t.deadline ?? null,
       schedule_mode: t.schedule_mode ?? null,
       leveling_delay: t.leveling_delay ?? null,
+      start_time: t.start_time ?? null,
+      end_time: t.end_time ?? null,
+      actual_start_time: t.actual_start_time ?? null,
+      actual_finish_time: t.actual_finish_time ?? null,
       cost_amount: t.cost_amount ?? null,
       custom_fields: t.custom_fields ?? {},
       actual_start: t.actual_start ?? null,
@@ -429,6 +434,7 @@ export function restorePmtuPackage(input: {
         depends_on_task_id: pred,
         type: d.type ?? "FS",
         lag_days: d.lag_days ?? 0,
+        ...(d.lag_unit === "h" ? { lag_unit: "h" as const, lag_hours: d.lag_hours ?? null } : {}),
       });
     }
     if (deps.length) {

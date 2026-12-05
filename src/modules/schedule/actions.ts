@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { logAudit } from "@/lib/audit/log";
-import { addDaysIso, cpmLinks, durationDays } from "@/lib/schedule/cpm";
+import { addDaysIso, cpmDayLinks, durationDays } from "@/lib/schedule/cpm";
 import { deadlineDate } from "@/lib/schedule/deadline";
 import { tzDateIso } from "@/lib/schedule/progress";
 import {
@@ -110,6 +110,8 @@ export async function getGanttAction(projectId: string, opts?: { fields?: boolea
     linkWarnings: projectLinkWarnings(projectId, tasks),
     /** The project's "new tasks are" setting (1.23). */
     defaultScheduleMode: getProject(projectId)?.default_schedule_mode ?? null,
+    /** Part-day scheduling (1.25): the Hours zoom and part-day bars. */
+    partDay: getProject(projectId)?.part_day_scheduling === true,
   };
 }
 
@@ -234,7 +236,8 @@ function levelTask(
     calendar: calFor(t.calendar_id),
     ownCalendar: Boolean(t.calendar_id && getCalendar(t.calendar_id)),
     hoursPerDay: taskCalendarRow(t.project_id, t.calendar_id)?.hours_per_day ?? null,
-    links: cpmLinks(t.dependencies),
+    // Levelling moves whole working days: an hour lag counts as its whole days.
+    links: cpmDayLinks(t.dependencies),
     constraint_type: t.constraint_type ?? null,
     constraint_date: dayOf(t.constraint_date),
     priority: t.priority,
@@ -247,6 +250,8 @@ function levelTask(
     is_time_bar: t.is_time_bar ?? null,
     deadline: deadlineDate(t, contractDeadlines),
     segments: pieces.get(t.id) ?? null,
+    start_time: t.start_time ?? null,
+    end_time: t.end_time ?? null,
   };
 }
 
@@ -290,11 +295,24 @@ function otherProjectBookings(
     const project = projectById.get(t.project_id);
     const visible = project && canViewProject(session, project.id);
     const taskRef = { id: t.id, start_date: start, end_date: end, calendar_id: t.calendar_id, project_id: t.project_id };
+    const timed = Boolean(t.start_time || t.end_time);
     const spread = spreadAssignment(
       { units: a.units, work_hours: a.work_hours, contour: a.contour, days: a.days, overtime_hours: a.overtime_hours },
-      { start, finish: end, segments: calendars.segments?.(taskRef) ?? null },
+      {
+        start,
+        finish: end,
+        segments: calendars.segments?.(taskRef) ?? null,
+        start_time: t.start_time ?? null,
+        end_time: t.end_time ?? null,
+      },
       { hoursPerDay: calendars.hoursPerDay?.(taskRef) ?? null },
-      { works: workingDayTest(taskRef, res, calendars), hoursOn: workingHoursTest(taskRef, res, calendars) }
+      {
+        works: workingDayTest(taskRef, res, calendars),
+        hoursOn: workingHoursTest(taskRef, res, calendars),
+        timesCalendar: timed
+          ? ((t.calendar_id ? calendars.byId(t.calendar_id) : null) ?? calendars.projectDefault(taskRef))
+          : null,
+      }
     );
     for (const day of spread.days) {
       if (day.offCalendar) continue;

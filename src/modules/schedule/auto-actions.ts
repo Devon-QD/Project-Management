@@ -21,7 +21,7 @@ import {
   type LinkFix,
 } from "@/lib/schedule/auto-schedule";
 import { requireSession } from "@/modules/auth/actions";
-import { getProject, setDefaultScheduleMode } from "@/modules/projects/store";
+import { getProject, setDefaultScheduleMode, setPartDayScheduling } from "@/modules/projects/store";
 import {
   autoInputFor,
   hasPredecessors,
@@ -269,6 +269,42 @@ export async function scheduleModeStateAction(projectId: string): Promise<{
 }
 
 /** The project's "new tasks are" setting: Manual (default) or Automatic. */
+/**
+ * Project setting Part-day scheduling (1.25): tasks may carry start and
+ * finish times and durations in hours ("4h"). Off by default; an import
+ * with times turns it on. Turning it off keeps times already set.
+ */
+export async function setPartDaySchedulingAction(input: { projectId: string; enabled: boolean }) {
+  const session = await requireSession();
+  const enabled = input.enabled === true;
+  try {
+    await requirePermission(session, "schedule.manage", { projectId: input.projectId });
+  } catch {
+    return { ok: false as const, error: "Only people who manage the schedule can change this." };
+  }
+  const project = getProject(input.projectId);
+  if (!project || project.org_id !== session.org_id) return { ok: false as const, error: "Project not found." };
+  const before = project.part_day_scheduling === true;
+  if (before === enabled) return { ok: true as const, enabled };
+  setPartDayScheduling(project.id, enabled);
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "update",
+    entity_type: "project",
+    entity_id: project.id,
+    entity_label: [project.code, project.name].filter(Boolean).join(" · "),
+    project_id: project.id,
+    before_data: { part_day_scheduling: before },
+    after_data: { part_day_scheduling: enabled },
+    changed_fields: ["part_day_scheduling"],
+  });
+  await flushPersistence(null);
+  revalidatePath(`/projects/${project.id}/schedule`);
+  revalidatePath(`/projects/${project.id}/settings`);
+  return { ok: true as const, enabled };
+}
+
 export async function setDefaultScheduleModeAction(input: { projectId: string; mode: "manual" | "auto" }) {
   const session = await requireSession();
   const mode: "manual" | "auto" = input.mode === "auto" ? "auto" : "manual";

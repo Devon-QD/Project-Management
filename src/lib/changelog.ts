@@ -15,6 +15,22 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.25.0",
+    date: "2026-12-05",
+    title: "Part-day dates",
+    highlights: [
+      "Tasks can now start and finish at a time of day, not just on a day. Turn it on in Project settings → Part-day scheduling. It is off until you turn it on, and importing a Microsoft Project XML file that has task times or lags in hours turns it on for that project.",
+      "In the task panel, Edit dates has Start time and Finish time boxes and a Duration box: type 4h for four working hours or 1.5d for a day and a half, and the finish is worked out from the calendar's working times. Leave the times empty and the task takes whole working days, as before. The panel shows the times and the duration under Current dates.",
+      "Links can wait in hours: set a lag's unit to h on the task's predecessors or successors, for example 4 hours for concrete to set. Link labels show it as FS +4h. Automatic tasks count working hours: a task that finishes at 12:00 followed by a 4 h lag starts the next working morning when the afternoon has only 4 working hours.",
+      "The Gantt has an Hours zoom, 16 px an hour, with the hours outside the calendar's shifts shaded (before the day, lunch and after the day). On the Day zoom, bars of tasks with times start and end part-way through their days. A one-day task with times is drawn as a bar, not a milestone. The Start and Finish columns show the times, and the Duration column shows hours, for example 4h.",
+      "Hours, costs and over-allocation count only the hours a task works on its first and last day: two 4-hour jobs on the same day are one full day for the crew, not two. Planned % complete counts the hours worked so far today. Resource levelling still works a day at a time, so it does not pull apart two jobs that overlap inside one day when together they fit in the day's hours.",
+      "Recurring tasks copy their times to new occurrences, and Recover the finish keeps tasks' times. Baselines stay in whole days, and dragging a bar on the Gantt moves it by whole days and keeps its times.",
+      "When you change a calendar's working days or working times, automatic tasks keep their length in working days (or in working hours for tasks with times) and move to match.",
+      "Microsoft Project XML: the time of day of starts, finishes and actual dates, and lags in hours, come in with the import; times that are just the start or end of the working day are not stored. Exports write the real times, durations in hours and lags in hours. Schedule backups (.pmtu) keep the times, hour lags and the setting.",
+      "Projects without times work exactly as before: the same dates, hours and costs.",
+    ],
+  },
+  {
     version: "1.24.1",
     date: "2026-12-05",
     title: "Housekeeping",

@@ -80,7 +80,7 @@ const TASK_MIN_PX = 200;
 /** Room the task column keeps above its floor (all columns = the old 740px). */
 const TABLE_SLACK_PX = 90;
 
-const ZOOM_KEYS = ["day", "week", "month", "quarter"] as const;
+const ZOOM_KEYS = ["hours", "day", "week", "month", "quarter"] as const;
 const CHIP_FILTERS = [
   "overdue",
   "active",

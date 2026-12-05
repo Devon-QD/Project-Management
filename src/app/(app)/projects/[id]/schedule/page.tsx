@@ -36,7 +36,7 @@ type Props = {
 };
 
 function parseZoom(raw: string | undefined): GanttZoom | undefined {
-  if (raw === "day" || raw === "week" || raw === "month" || raw === "quarter") {
+  if (raw === "hours" || raw === "day" || raw === "week" || raw === "month" || raw === "quarter") {
     return raw;
   }
   return undefined;
@@ -134,6 +134,7 @@ export default async function ProjectSchedulePage({
         initialFields={data.fields}
         initialLinkWarnings={data.linkWarnings}
         initialDefaultScheduleMode={data.defaultScheduleMode}
+        partDay={data.partDay}
       />
     </PageShell>
   );

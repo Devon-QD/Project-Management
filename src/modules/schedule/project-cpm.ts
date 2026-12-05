@@ -7,12 +7,13 @@ import {
   computeCpm,
   cpmConstraintOffset,
   cpmDeadlineOffset,
-  cpmDurationDays,
   cpmLinks,
+  cpmTaskDuration,
   type CpmResult,
 } from "@/lib/schedule/cpm";
 import { deadlineDate } from "@/lib/schedule/deadline";
 import { memoTaskWorkCalendar } from "@/modules/schedule/import/store";
+import { projectHoursPerDay, taskHoursPerDay } from "@/modules/schedule/part-day-server";
 import type { Task } from "@/modules/tasks/store";
 
 export function projectCpm(
@@ -25,11 +26,17 @@ export function projectCpm(
     .filter((d): d is string => Boolean(d))
     .sort()[0];
   const calFor = memoTaskWorkCalendar(projectId);
+  const lagHpd = projectHoursPerDay(projectId);
   return computeCpm(
     tasks.map((t) => ({
       id: t.id,
-      duration_days: cpmDurationDays(t.start_date, t.end_date, calFor(t.calendar_id)),
-      links: cpmLinks(t.dependencies),
+      // Part-day tasks (1.25) take fractional working days; whole days as before.
+      duration_days: cpmTaskDuration(
+        t,
+        calFor(t.calendar_id),
+        t.start_time || t.end_time ? taskHoursPerDay(projectId, t.calendar_id) : null
+      ),
+      links: cpmLinks(t.dependencies, lagHpd),
       constraint: {
         type: t.constraint_type,
         offset: origin

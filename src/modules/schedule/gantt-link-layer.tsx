@@ -15,6 +15,8 @@ export type GanttLinkShape = {
   succ: string;
   type: DependencyType;
   lag: number;
+  /** Exact hours when the lag was given in hours (1.25). */
+  lagHours?: number | null;
   /** Cross-project (master interface) link. */
   iface: boolean;
   /** Both ends on the critical path. */
@@ -74,7 +76,8 @@ export const GanttLinkLayer = memo(function GanttLinkLayer({
 
   function draw(l: GanttLinkShape, on: boolean) {
     const crit = showCritical && l.critical;
-    const label = on && (l.type !== "FS" || l.lag !== 0) ? linkLabel(l.type, l.lag) : null;
+    const label =
+      on && (l.type !== "FS" || l.lag !== 0 || Boolean(l.lagHours)) ? linkLabel(l.type, l.lag, l.lagHours) : null;
     const dash = dashFor(l);
     return (
       <g

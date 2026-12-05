@@ -119,12 +119,25 @@ export const DATE_SOURCES = [
   "auto",
 ] as const;
 
+/** "HH:MM" (part-day dates, 1.25); empty = none. Absent = keep the task's. */
+const optionalTime = z
+  .string()
+  .trim()
+  .regex(/^(\d{1,2}:\d{2})?$/, "Times are written as HH:MM, for example 13:00")
+  .nullable()
+  .optional()
+  .transform((v) => (v === undefined ? undefined : v || null));
+
 export const changeTaskDatesSchema = z
   .object({
     taskId: z.string().min(1),
     version: z.number().int().min(1),
     start_date: optionalIsoDate,
     end_date: optionalIsoDate,
+    start_time: optionalTime,
+    end_time: optionalTime,
+    /** "4h", "1.5d" or "3": sets the finish from the start (part-day dates). */
+    duration: z.string().trim().max(20).optional(),
     reason: z
       .string()
       .trim()
@@ -151,6 +164,14 @@ export const setDependenciesSchema = z.object({
           .min(-365, "Lag must be within ±365 days")
           .max(365, "Lag must be within ±365 days")
           .default(0),
+        /** "h": a lag given in hours, kept exactly in lag_hours (1.25). */
+        lag_unit: z.enum(["d", "h"]).nullable().optional(),
+        lag_hours: z
+          .number()
+          .min(-8760, "Lag must be within ±8760 hours")
+          .max(8760, "Lag must be within ±8760 hours")
+          .nullable()
+          .optional(),
       })
     )
     .max(50),

@@ -379,6 +379,30 @@ function toIsoDate(raw: string | null | undefined): string | null {
   return Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : null;
 }
 
+/** The time of day of an MSPDI date-time ("2027-03-01T13:00:00" → "13:00"), else null. */
+function toTime(raw: string | null | undefined): string | null {
+  const m = /T(\d{2}):(\d{2})/.exec((raw ?? "").trim());
+  return m ? `${m[1]}:${m[2]}` : null;
+}
+
+/**
+ * Part-day lags (1.25): a lag entered in working minutes or hours (formats
+ * 3, 5 and their estimated twins), or a working-day lag that is not whole,
+ * in exact hours. Elapsed and percent lags keep the day conversion.
+ */
+function lagHoursOf(linkLag: string | null, lagFormat: string | null, minutesPerDay: number): number | null {
+  const raw = lagFormat == null || lagFormat === "" ? null : Number(lagFormat);
+  const fmt = raw != null && Number.isFinite(raw) && raw >= 35 ? raw - 32 : raw;
+  if (fmt == null || ![3, 5, 7, 9, 11].includes(fmt)) return null;
+  const minutes = num(linkLag, 0) / 10;
+  if (!minutes) return null;
+  const perDay = Math.max(1, minutesPerDay);
+  if ((fmt === 7 || fmt === 9 || fmt === 11) && Math.abs(minutes / perDay - Math.round(minutes / perDay)) < 1e-9) {
+    return null;
+  }
+  return Math.round((minutes / 60) * 100) / 100;
+}
+
 function num(raw: string | null, fallback = 0) {
   if (raw == null || raw === "") return fallback;
   const n = Number(raw);
@@ -744,12 +768,18 @@ function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
   );
   const predecessors = blocks(block, "PredecessorLink").map((p) => {
     const lag = lagOf(tag(p, "LinkLag"), tag(p, "LagFormat"), minutesPerDay);
+    const lagHours = lagHoursOf(tag(p, "LinkLag"), tag(p, "LagFormat"), minutesPerDay);
     return {
       uid: num(tag(p, "PredecessorUID")),
       type: PRED_FROM_MSP[tag(p, "Type") ?? "1"] ?? "FS",
       lagDays: lag.days,
       ...(lag.percent != null ? { lagPercent: lag.percent } : {}),
-      ...(lag.approx && lag.days !== 0 || lag.percent != null ? { lagApprox: true } : {}),
+      // An hour lag (1.25) is kept exactly, so it is not approximate.
+      ...(lagHours != null
+        ? { lagHours }
+        : (lag.approx && lag.days !== 0) || lag.percent != null
+          ? { lagApprox: true }
+          : {}),
     };
   });
   const baselineBlock = blocks(block, "Baseline")[0];
@@ -801,6 +831,11 @@ function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
     customFields,
     actualStart: toIsoDate(tag(block, "ActualStart")),
     actualFinish: toIsoDate(tag(block, "ActualFinish")),
+    // Part-day dates (1.25): the times as written; apply keeps only those off the day's edges.
+    startTime: toTime(tag(block, "Start")),
+    finishTime: toTime(tag(block, "Finish")),
+    actualStartTime: toTime(tag(block, "ActualStart")),
+    actualFinishTime: toTime(tag(block, "ActualFinish")),
     effortType:
       typeRaw != null && typeRaw !== "" ? effortTypeFromMsp(Number(typeRaw)) : null,
     effortDriven:
@@ -1317,6 +1352,17 @@ function isoDateTime(iso: string | null, hours = "08:00:00") {
   return `${iso}T${hours}`;
 }
 
+/** "13:00" → "13:00:00"; none → the fallback (the day's 08:00 / 17:00). */
+function timeTag(time: string | null | undefined, fallback: string): string {
+  return time && /^\d{2}:\d{2}$/.test(time) ? `${time}:00` : fallback;
+}
+
+/** A part-day task's `<Duration>` from its working hours (1.25): "PT4H30M0S". */
+function hoursDurationTag(hours: number): string {
+  const total = Math.max(0, Math.round(hours * 60));
+  return `PT${Math.floor(total / 60)}H${total % 60}M0S`;
+}
+
 /** A split task's duration: its pieces' days, without the pauses. */
 function splitDurationTag(pieces: readonly { start: string; finish: string }[], hoursPerDay: number) {
   let days = 0;
@@ -1361,7 +1407,16 @@ export type ExportInput = {
       predUid: number;
       type: DependencyType | null;
       lag_days: number | null;
+      /** A lag given in hours (1.25): written as `<LagFormat>` 5 (hours). */
+      lag_hours?: number | null;
     }[];
+    /** Part-day times (1.25), "HH:MM"; absent = the day's 08:00 / 17:00. */
+    start_time?: string | null;
+    end_time?: string | null;
+    actual_start_time?: string | null;
+    actual_finish_time?: string | null;
+    /** Working hours from start to finish of a task with times (its `<Duration>`). */
+    duration_hours?: number | null;
     baseline_start: string | null;
     baseline_due: string | null;
     constraint_type?: string | null;
@@ -1488,12 +1543,16 @@ ${days}
     .map((t, rowIndex) => {
       const preds = t.dependencies
         .map((d) => {
-          const lag = Math.round((d.lag_days ?? 0) * minutes * 10);
+          // Hour lags (1.25) go out in hours (format 5), others in days.
+          const hourLag = d.lag_hours != null && Number.isFinite(d.lag_hours);
+          const lag = hourLag
+            ? Math.round(d.lag_hours! * 600)
+            : Math.round((d.lag_days ?? 0) * minutes * 10);
           return `        <PredecessorLink>
           <PredecessorUID>${d.predUid}</PredecessorUID>
           <Type>${PRED_TO_MSP[d.type ?? "FS"]}</Type>
           <LinkLag>${lag}</LinkLag>
-          <LagFormat>7</LagFormat>
+          <LagFormat>${hourLag ? 5 : 7}</LagFormat>
         </PredecessorLink>`;
         })
         .join("\n");
@@ -1524,10 +1583,10 @@ ${days}
           : "";
       const actual =
         (t.actual_start
-          ? `\n        <ActualStart>${isoDateTime(t.actual_start)}</ActualStart>`
+          ? `\n        <ActualStart>${isoDateTime(t.actual_start, timeTag(t.actual_start_time, "08:00:00"))}</ActualStart>`
           : "") +
         (t.actual_finish
-          ? `\n        <ActualFinish>${isoDateTime(t.actual_finish, "17:00:00")}</ActualFinish>`
+          ? `\n        <ActualFinish>${isoDateTime(t.actual_finish, timeTag(t.actual_finish_time, "17:00:00"))}</ActualFinish>`
           : "");
       const base =
         t.baseline_start || t.baseline_due
@@ -1565,12 +1624,14 @@ ${days}
         <WBS>${esc(t.wbs ?? String(t.outlineLevel))}</WBS>
         <OutlineLevel>${t.outlineLevel}</OutlineLevel>
         <Priority>${priorityToMsp(t.priority)}</Priority>
-        <Start>${isoDateTime(t.start_date)}</Start>
-        <Finish>${isoDateTime(t.end_date, "17:00:00")}</Finish>
+        <Start>${isoDateTime(t.start_date, timeTag(t.start_time, "08:00:00"))}</Start>
+        <Finish>${isoDateTime(t.end_date, timeTag(t.end_time, "17:00:00"))}</Finish>
         <Duration>${
           t.segments && t.segments.length >= 2
             ? splitDurationTag(t.segments, hours)
-            : durationTag(t.start_date, t.end_date, hours)
+            : t.duration_hours != null && Number.isFinite(t.duration_hours)
+              ? hoursDurationTag(t.duration_hours)
+              : durationTag(t.start_date, t.end_date, hours)
         }</Duration>${work}
         <EffortDriven>${t.effort_driven || effortType === "fixed_work" ? 1 : 0}</EffortDriven>${
           t.recurring && t.summary ? "\n        <Recurring>1</Recurring>" : ""
@@ -1845,13 +1906,20 @@ export function tasksToExportShape(
     wbs: t.wbs_code ?? "",
     outlineLevel: depth(t),
     milestone:
-      Boolean(t.milestone) || (!!t.start_date && t.start_date === t.end_date),
+      Boolean(t.milestone) ||
+      // A one-day task with times (1.25) is work, not a milestone.
+      (!!t.start_date && t.start_date === t.end_date && !t.start_time && !t.end_time),
     summary: children.has(t.id),
     dependencies: (t.dependencies ?? []).map((d) => ({
       predUid: idToUid.get(d.depends_on_task_id) ?? 0,
       type: d.type,
       lag_days: d.lag_days,
+      ...(d.lag_unit === "h" && typeof d.lag_hours === "number" ? { lag_hours: d.lag_hours } : {}),
     })),
+    ...(t.start_time ? { start_time: t.start_time } : {}),
+    ...(t.end_time ? { end_time: t.end_time } : {}),
+    ...(t.actual_start_time ? { actual_start_time: t.actual_start_time } : {}),
+    ...(t.actual_finish_time ? { actual_finish_time: t.actual_finish_time } : {}),
     baseline_start: t.baseline_start ?? null,
     baseline_due: t.baseline_due ?? null,
     constraint_type: t.constraint_type ?? null,

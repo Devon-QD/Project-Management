@@ -48,6 +48,8 @@ export type PmtuProjectMeta = {
   auto_wbs_numbering: boolean;
   /** 1.23.0+: absent in older files (manual). */
   default_schedule_mode?: "manual" | "auto" | null;
+  /** 1.25.0+: task times and hour durations; absent = off. */
+  part_day_scheduling?: boolean | null;
   custom_fields: Record<string, string>;
   site_address: string | null;
   site_lat: number | null;
@@ -78,6 +80,11 @@ export type PmtuTaskRow = {
   /** Optional: files from before 1.23 have none (manual). */
   schedule_mode?: "manual" | "auto" | null;
   leveling_delay?: number | null;
+  /** Part-day times (1.25.0+), "HH:MM"; absent = whole days. */
+  start_time?: string | null;
+  end_time?: string | null;
+  actual_start_time?: string | null;
+  actual_finish_time?: string | null;
   cost_amount: number | null;
   actual_start: string | null;
   actual_finish: string | null;
@@ -243,6 +250,7 @@ function projectMeta(project: Project): PmtuProjectMeta {
     procurement_on_schedule: project.procurement_on_schedule !== false,
     auto_wbs_numbering: project.auto_wbs_numbering !== false,
     ...(project.default_schedule_mode === "auto" ? { default_schedule_mode: "auto" as const } : {}),
+    ...(project.part_day_scheduling ? { part_day_scheduling: true } : {}),
     custom_fields: { ...(project.custom_fields ?? {}) },
     site_address: project.site_address ?? null,
     site_lat: project.site_lat ?? null,
@@ -285,6 +293,10 @@ function taskRow(t: Task, series: Map<string, TaskRecurrence> = new Map()): Pmtu
     deadline: t.deadline ?? null,
     ...(t.schedule_mode ? { schedule_mode: t.schedule_mode } : {}),
     ...(t.leveling_delay ? { leveling_delay: t.leveling_delay } : {}),
+    ...(t.start_time ? { start_time: t.start_time } : {}),
+    ...(t.end_time ? { end_time: t.end_time } : {}),
+    ...(t.actual_start_time ? { actual_start_time: t.actual_start_time } : {}),
+    ...(t.actual_finish_time ? { actual_finish_time: t.actual_finish_time } : {}),
     cost_amount: t.cost_amount ?? null,
     actual_start: t.actual_start ?? null,
     actual_finish: t.actual_finish ?? null,
@@ -299,6 +311,7 @@ function taskRow(t: Task, series: Map<string, TaskRecurrence> = new Map()): Pmtu
       depends_on_task_id: d.depends_on_task_id,
       type: d.type,
       lag_days: d.lag_days ?? 0,
+      ...(d.lag_unit === "h" ? { lag_unit: "h" as const, lag_hours: d.lag_hours ?? null } : {}),
     })),
     ...recurrenceFields(t, series),
     ...(pieces.length >= 2

@@ -71,6 +71,9 @@ export type CostTask = {
   cost_amount?: number | null;
   /** A split task's pieces (`task_segments`): nothing is spent in its pauses. */
   segments?: readonly SpreadSegment[] | null;
+  /** Part-day dates (release I): start and finish times; null = whole days. */
+  start_time?: string | null;
+  end_time?: string | null;
 };
 
 export type CostAssignment = {
@@ -213,6 +216,17 @@ export function costThrough(result: Pick<CostLoadingResult, "byDay">, asOf: stri
 }
 
 /** Load the schedule's cost. */
+/** The spreader's view of a task's dates (times only when set, so whole days read as before). */
+function spanOf(task: CostTask) {
+  return {
+    start: task.start_date,
+    finish: task.end_date,
+    segments: task.segments ?? null,
+    ...(task.start_time ? { start_time: task.start_time } : {}),
+    ...(task.end_time ? { end_time: task.end_time } : {}),
+  };
+}
+
 export function costLoad(input: CostLoadingInput): CostLoadingResult {
   const resById = new Map(input.resources.map((r) => [r.id, r]));
   const taskById = new Map(input.tasks.map((t) => [t.id, t]));
@@ -251,7 +265,7 @@ export function costLoad(input: CostLoadingInput): CostLoadingResult {
     if (!unit) {
       unit = spreadAssignment(
         { units: 1, work_hours: 1 },
-        { start: task.start_date, finish: task.end_date, segments: task.segments ?? null },
+        spanOf(task),
         calOf(task)
       );
       evenCache.set(key, unit);
@@ -306,7 +320,7 @@ export function costLoad(input: CostLoadingInput): CostLoadingResult {
           days: a.days,
           overtime_hours: a.overtime_hours,
         },
-        { start: task.start_date, finish: task.end_date, segments: task.segments ?? null },
+        spanOf(task),
         { ...calOf(task), resource: input.resourceCalendar?.(res) ?? null }
       );
       hours = spread.work;

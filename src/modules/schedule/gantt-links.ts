@@ -23,7 +23,9 @@ export function linkEnds(type: DependencyType): { from: LinkEnd; to: LinkEnd } {
 }
 
 /** `FS`, `SS +2d`, `FS -1d`: the relationship as people say it. */
-export function linkLabel(type: DependencyType, lag: number): string {
+export function linkLabel(type: DependencyType, lag: number, hours?: number | null): string {
+  // Lags given in hours (1.25) show as hours: "FS +4h".
+  if (hours != null) return hours ? `${type} ${hours > 0 ? "+" : "-"}${+Math.abs(hours).toFixed(2)}h` : type;
   if (!lag) return type;
   return `${type} ${lag > 0 ? "+" : "-"}${Math.abs(lag)}d`;
 }

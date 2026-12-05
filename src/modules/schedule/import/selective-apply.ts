@@ -51,6 +51,7 @@ import {
   type Task,
   type TaskDependency,
 } from "@/modules/tasks/store";
+import { importedTimes, turnOnPartDayForImport } from "@/modules/schedule/part-day-server";
 import { linkImportedSeries } from "@/modules/schedule/recurrence-store";
 import { adoptImportedFields, fieldsAddedNote } from "@/modules/custom-fields/import";
 
@@ -114,6 +115,10 @@ function snapshotTask(t: Task): Record<string, unknown> {
     baseline_due: t.baseline_due ?? null,
     actual_start: t.actual_start ?? null,
     actual_finish: t.actual_finish ?? null,
+    start_time: t.start_time ?? null,
+    end_time: t.end_time ?? null,
+    actual_start_time: t.actual_start_time ?? null,
+    actual_finish_time: t.actual_finish_time ?? null,
     effort_type: t.effort_type ?? null,
     effort_driven: t.effort_driven ?? null,
     work_hours: t.work_hours ?? null,
@@ -377,6 +382,8 @@ export function applyScheduleDiffSelection(input: {
   );
 
   const importTasks = seedTasks;
+  /** The file has task times or hour lags (1.25): Part-day scheduling goes on. */
+  let partDayFound = false;
   for (const t of importTasks) {
     while (stack.length && stack[stack.length - 1]!.level >= t.outlineLevel)
       stack.pop();
@@ -385,6 +392,9 @@ export function applyScheduleDiffSelection(input: {
     const finish = t.milestone && start && !t.finish ? start : t.finish;
     const calendar_id =
       t.calendarUid != null ? (calIdByUid.get(t.calendarUid) ?? null) : null;
+    // Part-day dates (1.25): the file's times, off the day's edges only.
+    const times = importedTimes(input.project_id, calendar_id, { ...t, start, finish }, t.milestone);
+    if (times && Object.values(times).some(Boolean)) partDayFound = true;
 
     const existingId = idByUid.get(t.uid);
     if (existingId && selectedModIds.has(existingId)) {
@@ -416,6 +426,8 @@ export function applyScheduleDiffSelection(input: {
         custom_fields: { ...(match.custom_fields ?? {}), ...t.customFields },
         actual_start: t.actualStart ?? match.actual_start ?? null,
         actual_finish: t.actualFinish ?? match.actual_finish ?? null,
+        // Formats without times keep the task's own.
+        ...(times ?? {}),
         // Only what the file states; a CSV without task types keeps ours.
         effort_type: t.effortType ?? undefined,
         effort_driven: t.effortDriven ?? undefined,
@@ -469,6 +481,7 @@ export function applyScheduleDiffSelection(input: {
       custom_fields: t.customFields,
       actual_start: t.actualStart ?? null,
       actual_finish: t.actualFinish ?? null,
+      ...(times ?? {}),
       effort_type: t.effortType ?? undefined,
       effort_driven: t.effortDriven ?? undefined,
       work_hours: t.workHours ?? null,
@@ -523,7 +536,10 @@ export function applyScheduleDiffSelection(input: {
         depends_on_task_id: predId,
         type: p.type,
         lag_days: p.lagDays,
+        // Hour lags (1.25) keep their hours.
+        ...(p.lagHours != null ? { lag_unit: "h" as const, lag_hours: p.lagHours } : {}),
       });
+      if (p.lagHours != null) partDayFound = true;
     }
     updateTask(id, { dependencies: deps });
   }
@@ -673,6 +689,9 @@ export function applyScheduleDiffSelection(input: {
       start_date: project.start_date ?? span.start,
       end_date: project.end_date ?? span.end,
     });
+  }
+  if (turnOnPartDayForImport(input.project_id, partDayFound)) {
+    warnings.push("Part-day scheduling is now on for this project: the file has task times or hour lags.");
   }
   persistGlobal().kick?.();
 

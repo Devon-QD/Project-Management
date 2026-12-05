@@ -1,3 +1,4 @@
+import { formatLag, isHourLag, type LagLike } from "@/lib/schedule/part-day";
 import type { DependencyType, Task, TaskDependency } from "@/modules/tasks/store";
 
 export const DEPENDENCY_TYPES: DependencyType[] = ["FS", "SS", "FF", "SF"];
@@ -30,9 +31,19 @@ export function linkLag(d: Pick<TaskDependency, "lag_days">): number {
   return Number.isFinite(d.lag_days) ? Math.trunc(d.lag_days as number) : 0;
 }
 
+/** The exact hours of a lag given in hours (1.25), else null. */
+export function linkLagHours(d: LagLike): number | null {
+  return isHourLag(d) ? d.lag_hours! : null;
+}
+
+/** "+4h" for an hour lag, "+2d" / "-1d" for days, "" for none. */
+export function lagSuffix(lag: number, hours?: number | null): string {
+  if (hours != null) return formatLag({ lag_unit: "h", lag_hours: hours }).replace("−", "-");
+  return lag > 0 ? `+${lag}d` : lag < 0 ? `${lag}d` : "";
+}
+
 export function formatLink(d: TaskDependency) {
-  const lag = linkLag(d);
-  return `${linkType(d)}${lag > 0 ? `+${lag}d` : lag < 0 ? `${lag}d` : ""}`;
+  return `${linkType(d)}${lagSuffix(linkLag(d), linkLagHours(d))}`;
 }
 
 export function isFinished(t: Pick<Task, "status" | "progress">) {

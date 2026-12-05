@@ -50,8 +50,36 @@
  *   (or the project start) places it, and at the end of it when a finish
  *   places it (an FS link from a task finishing that day). A milestone that
  *   is not automatic is read as the end of its day.
+ *
+ * ## Part days (1.25)
+ *
+ * - A task with times (`start_time`, `end_time`) sits at fractional
+ *   working-day offsets (lib/schedule/part-day.ts) and keeps its working
+ *   minutes when it moves, so a 4 h job stays 4 h. Lags given in hours
+ *   (`CpmLink.hours`) are exact; other lags stay whole days.
+ * - A task without times whose links put it mid-day (after a part-day
+ *   predecessor or an hour lag) gets times, as in Project. Projects with no
+ *   times and no hour lags never take that path, so their answers are the
+ *   whole-day answers they always were.
+ * - The status date may carry a time ("2027-03-01T13:00"): work left on a
+ *   task under way resumes from that moment.
  */
 import { cpmDurationDays, type CpmLink } from "@/lib/schedule/cpm";
+import {
+  clockMinutesBetween,
+  finishAfter,
+  hoursWords,
+  momentOf,
+  normalizeTime,
+  placeOffsets,
+  spanWorkDays,
+  spanWorkMinutes,
+  splitMoment,
+  startBefore,
+  toWorkOffset,
+  workClock,
+  type WorkClock,
+} from "@/lib/schedule/part-day";
 import {
   countWorkingDays,
   workingDayAxis,
@@ -114,6 +142,12 @@ export type AutoTask = {
   actual_finish?: string | null;
   date_locked?: boolean | null;
   leveling_delay?: number | null;
+  /** Part-day dates (1.25): "HH:MM" on the start and finish; null = whole days. */
+  start_time?: string | null;
+  end_time?: string | null;
+  actual_start_time?: string | null;
+  /** Hours per day on the task's calendar (8 when unset): its standard day. */
+  hoursPerDay?: number | null;
 };
 
 export type AutoScheduleInput = {
@@ -122,7 +156,10 @@ export type AutoScheduleInput = {
   projectStart?: string | null;
   /** The project calendar: the finish change is counted on it. */
   projectCalendar?: WorkCalendar | null;
-  /** Today: a task under way schedules its remaining work from here. */
+  /**
+   * Today: a task under way schedules its remaining work from here. May
+   * carry a time ("2027-03-01T13:00", part-day scheduling).
+   */
   statusDate?: string | null;
   /** Schedule these tasks as automatic (the Switch to automatic preview). */
   asAuto?: ReadonlySet<string> | null;
@@ -131,6 +168,11 @@ export type AutoScheduleInput = {
    * the task's duration, as in Project).
    */
   durations?: Readonly<Record<string, number>> | null;
+  /**
+   * Working minutes to use instead of the stored span for part-day tasks
+   * (1.25), when their calendar changed.
+   */
+  workMinutes?: Readonly<Record<string, number>> | null;
   /**
    * Hold automatic tasks at these starts (what-if Apply, levelling Apply).
    * The result says what keeps each there: a Start No Earlier Than date
@@ -147,7 +189,9 @@ export type AutoDriver =
       title: string;
       type: LinkType;
       lag: number;
-      /** The predecessor's date that binds (its start or finish). */
+      /** A lag given in hours (1.25). */
+      lagHours?: number;
+      /** The predecessor's date that binds (its start or finish), with a time when it has one. */
       date: string;
       /** The predecessor moved in this run ("now finishes"). */
       moved: boolean;
@@ -163,14 +207,20 @@ export type AutoDriver =
   | { kind: "duration"; days: number }
   | { kind: "hold"; date: string };
 
+/** Times go with the dates only when set (part-day dates, 1.25). */
+export type AutoTimes = { start_time?: string; end_time?: string };
+
 export type AutoMove = {
   taskId: string;
   title: string;
-  from: { start: string | null; finish: string | null };
-  to: { start: string; finish: string };
-  /** Working days the start moved on the task's calendar (+ later, − earlier). */
+  from: { start: string | null; finish: string | null } & AutoTimes;
+  to: { start: string; finish: string } & AutoTimes;
+  /** Working days the start moved on the task's calendar (+ later, − earlier); fractional for part days. */
   startDays: number;
   finishDays: number;
+  /** Working hours the start and finish moved, when part of a day is involved. */
+  startHours?: number;
+  finishHours?: number;
   driver: AutoDriver;
   /** Levelling delay in the new start (working days). */
   delay: number;
@@ -189,7 +239,7 @@ export type AutoHold = {
 
 export type AutoScheduleResult = {
   /** Where every dated leaf task sits after scheduling (fixed ones where they are). */
-  dates: Record<string, { start: string; finish: string }>;
+  dates: Record<string, { start: string; finish: string } & AutoTimes>;
   moves: AutoMove[];
   loops: AutoLoop[];
   /** Automatic tasks left where they are, and why. */
@@ -219,11 +269,15 @@ function nextDay(d: string, step = 1): string {
   return new Date(t).toISOString().slice(0, 10);
 }
 
-/** "Thu 10 Dec 2026" (no locale or time zone involved). */
+/**
+ * "Thu 10 Dec 2026" (no locale or time zone involved); a moment with a
+ * time ("2026-12-10T13:00") reads "Thu 10 Dec 2026 13:00".
+ */
 export function autoDayLabel(d: string): string {
   const [y, m, day] = d.slice(0, 10).split("-").map(Number);
   const wd = new Date(`${d.slice(0, 10)}T12:00:00Z`).getUTCDay();
-  return `${WEEKDAYS[wd]} ${day} ${MONTHS[(m ?? 1) - 1]} ${y}`;
+  const time = d.length > 10 ? normalizeTime(d.slice(11, 16)) : null;
+  return `${WEEKDAYS[wd]} ${day} ${MONTHS[(m ?? 1) - 1]} ${y}${time ? ` ${time}` : ""}`;
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -234,8 +288,12 @@ function linkTypeOf(raw: string | null | undefined): LinkType {
   return t === "SS" || t === "FF" || t === "SF" ? t : "FS";
 }
 
-function lagOf(raw: number | null | undefined): number {
-  return typeof raw === "number" && Number.isFinite(raw) ? Math.trunc(raw) : 0;
+/** A link's lag: whole days, or exact for a lag given in hours (`CpmLink.hours`). */
+function lagOf(l: CpmLink): number {
+  const raw = l.lag;
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return 0;
+  if (typeof l.hours === "number" && Number.isFinite(l.hours)) return Math.round(raw * 1e9) / 1e9;
+  return Math.trunc(raw);
 }
 
 function finished(t: AutoTask) {
@@ -261,19 +319,30 @@ const CONSTRAINT_WORDS: Record<string, string> = {
   MFO: "must finish on",
 };
 
-/** "+2 days lag" / "3 days lead" after a link, or "". */
-function lagWords(lag: number) {
+/** "+2 days lag" / "3 days lead" / "+4 hours lag" after a link, or "". */
+function lagWords(lag: number, hours?: number | null) {
+  if (typeof hours === "number" && hours) {
+    return hours > 0 ? ` (+${hoursWords(hours)} lag)` : ` (${hoursWords(-hours)} lead)`;
+  }
   if (!lag) return "";
   return lag > 0 ? ` (+${plural(lag, "day")} lag)` : ` (${plural(-lag, "day")} lead)`;
+}
+
+/** "2 working days", "1.5 working days" or, under a day, "4 hours". */
+function workSpan(days: number, hours: number | null | undefined) {
+  const n = Math.abs(days);
+  if (Math.abs(n - Math.round(n)) <= 1e-6) return plural(Math.round(n), "working day");
+  if (n < 1 && hours != null) return hoursWords(Math.abs(hours));
+  return `${Math.round(n * 100) / 100} working days`;
 }
 
 function driverWords(d: AutoDriver): string {
   switch (d.kind) {
     case "link": {
       const now = d.moved ? "now " : "";
-      if (d.milestone) return `${quote(d.title)} is ${now}on ${autoDayLabel(d.date)}${lagWords(d.lag)}`;
+      if (d.milestone) return `${quote(d.title)} is ${now}on ${autoDayLabel(d.date)}${lagWords(d.lag, d.lagHours)}`;
       const verb = d.type === "FS" || d.type === "FF" ? "finishes" : "starts";
-      return `${quote(d.title)} ${now}${verb} ${autoDayLabel(d.date)}${lagWords(d.lag)}`;
+      return `${quote(d.title)} ${now}${verb} ${autoDayLabel(d.date)}${lagWords(d.lag, d.lagHours)}`;
     }
     case "constraint": {
       const w = CONSTRAINT_WORDS[d.type] ?? "constraint";
@@ -284,7 +353,9 @@ function driverWords(d: AutoDriver): string {
     case "actual_start":
       return `it started on ${autoDayLabel(d.date)} (actual start)`;
     case "remaining":
-      return `${plural(d.days, "working day")} of work left from the status date, ${autoDayLabel(d.date)}`;
+      return Number.isInteger(d.days)
+        ? `${plural(d.days, "working day")} of work left from the status date, ${autoDayLabel(d.date)}`
+        : `${Math.round(d.days * 100) / 100} working days of work left from the status date, ${autoDayLabel(d.date)}`;
     case "alap":
       return d.title
         ? `as late as possible: ${quote(d.title)} starts ${autoDayLabel(d.date)}`
@@ -292,18 +363,20 @@ function driverWords(d: AutoDriver): string {
     case "deadline":
       return `as late as possible, by its deadline ${autoDayLabel(d.date)}`;
     case "duration":
-      return `it takes ${plural(d.days, "working day")} on its calendar`;
+      return Number.isInteger(d.days)
+        ? `it takes ${plural(d.days, "working day")} on its calendar`
+        : `it takes ${Math.round(d.days * 100) / 100} working days on its calendar`;
     case "hold":
       return `held at ${autoDayLabel(d.date)}`;
   }
 }
 
 function moveReason(m: Omit<AutoMove, "reason">): string {
-  const dir = (n: number) => `${plural(Math.abs(n), "working day")} ${n > 0 ? "later" : "earlier"}`;
+  const dir = (n: number, hours?: number) => `${workSpan(n, hours)} ${n > 0 ? "later" : "earlier"}`;
   const delay = m.delay > 0 ? `; levelling delay ${plural(m.delay, "working day")}` : "";
   const why = `${driverWords(m.driver)}${delay}`;
-  if (m.startDays !== 0) return `Moved ${dir(m.startDays)}: ${why}`;
-  if (m.finishDays !== 0) return `Finish moved ${dir(m.finishDays)}: ${why}`;
+  if (m.startDays !== 0) return `Moved ${dir(m.startDays, m.startHours)}: ${why}`;
+  if (m.finishDays !== 0) return `Finish moved ${dir(m.finishDays, m.finishHours)}: ${why}`;
   // Same working days, different dates (a stored date on a day off).
   return `Moved to working days: ${why}`;
 }
@@ -313,7 +386,13 @@ function moveReason(m: Omit<AutoMove, "reason">): string {
 type Pos = {
   start: string;
   finish: string;
-  /** Boundaries as "the start of this date": a task's start, the day after its finish. */
+  /** Part-day times (null = the day's start / end). */
+  startTime: string | null;
+  finishTime: string | null;
+  /**
+   * Boundaries as moments: a task's start, the day after its finish (or the
+   * finish moment of a part-day task).
+   */
   sBound: string;
   fBound: string;
 };
@@ -323,13 +402,25 @@ type Node = {
   index: number;
   cal: WorkCalendar | null;
   axis: WorkingDayAxis;
-  /** Working days (0 for a milestone). */
+  clock: WorkClock;
+  /** Working days (0 for a milestone); fractional for a part-day task. */
   d: number;
+  /** A part-day task (it has times): it keeps `minutes` working minutes when it moves. */
+  timed: boolean;
+  minutes: number;
   milestone: boolean;
   auto: boolean;
   fixed: "manual" | "locked" | "finished" | "inactive" | "loop" | null;
   started: boolean;
-  refs: { preds: Node[]; type: LinkType; lag: number; ownerId: string; ownerTitle: string; summary: boolean }[];
+  refs: {
+    preds: Node[];
+    type: LinkType;
+    lag: number;
+    lagHours: number | null;
+    ownerId: string;
+    ownerTitle: string;
+    summary: boolean;
+  }[];
   succs: Node[];
   pos: Pos | null;
   driver: AutoDriver | null;
@@ -340,28 +431,92 @@ type Node = {
 function stored(n: Node): Pos {
   const start = iso(n.t.start!);
   const finish = validIso(n.t.finish) && n.t.finish! >= start ? iso(n.t.finish!) : start;
+  const st = normalizeTime(n.t.start_time);
+  const ft = validIso(n.t.finish) ? normalizeTime(n.t.end_time) : null;
   if (n.milestone) {
-    // A fixed milestone sits at the end of its day.
+    // A fixed milestone sits at the end of its day, or at its time.
+    const time = ft ?? st;
+    if (time) {
+      const b = momentOf(finish, time);
+      return { start: finish, finish, startTime: time, finishTime: time, sBound: b, fBound: b };
+    }
     const b = nextDay(finish);
-    return { start: finish, finish, sBound: b, fBound: b };
+    return { start: finish, finish, startTime: null, finishTime: null, sBound: b, fBound: b };
   }
-  return { start, finish, sBound: start, fBound: nextDay(finish) };
+  return {
+    start,
+    finish,
+    startTime: st,
+    finishTime: ft,
+    sBound: momentOf(start, st),
+    fBound: ft ? momentOf(finish, ft) : nextDay(finish),
+  };
+}
+
+const isWhole = (x: number) => Math.abs(x - Math.round(x)) < 1e-9;
+
+/** A moment (a date, or a date and time) as an offset on n's clock. */
+function at(n: Node, moment: string): number {
+  if (moment.length <= 10) return n.axis.index(moment);
+  const m = splitMoment(moment);
+  return m.time ? toWorkOffset(m.date, m.time, n.clock) : n.axis.index(m.date);
+}
+
+/** Where n finishes when it starts at offset s. */
+function finishFor(n: Node, s: number): number {
+  return n.timed ? finishAfter(n.clock, s, n.minutes) : s + n.d;
+}
+
+/** Where n starts when it finishes at offset f. */
+function startFor(n: Node, f: number): number {
+  return n.timed ? startBefore(n.clock, f, n.minutes) : f - n.d;
+}
+
+function timedPos(n: Node, s: number, f: number): Pos {
+  const p = placeOffsets(n.clock, s, f);
+  return {
+    start: p.start,
+    finish: p.finish,
+    startTime: p.start_time,
+    finishTime: p.end_time,
+    sBound: momentOf(p.start, p.start_time),
+    fBound: p.end_time ? momentOf(p.finish, p.end_time) : nextDay(p.finish),
+  };
 }
 
 function placeAt(n: Node, s: number, finishSide: boolean): Pos {
   if (n.milestone) {
-    if (finishSide) {
-      const day = n.axis.at(s - 1);
-      const b = nextDay(day);
-      return { start: day, finish: day, sBound: b, fBound: b };
+    if (!isWhole(s)) {
+      const p = placeOffsets(n.clock, s, s);
+      const time = finishSide ? (p.end_time ?? p.start_time) : p.start_time;
+      const b = momentOf(p.start, time);
+      return { start: p.start, finish: p.start, startTime: time, finishTime: time, sBound: b, fBound: b };
     }
-    const day = n.axis.at(s);
-    return { start: day, finish: day, sBound: day, fBound: day };
+    const k = Math.round(s);
+    if (finishSide) {
+      const day = n.axis.at(k - 1);
+      const b = nextDay(day);
+      return { start: day, finish: day, startTime: null, finishTime: null, sBound: b, fBound: b };
+    }
+    const day = n.axis.at(k);
+    return { start: day, finish: day, startTime: null, finishTime: null, sBound: day, fBound: day };
   }
-  const start = n.axis.at(s);
-  const finish = n.axis.at(s + n.d - 1);
-  return { start, finish, sBound: start, fBound: nextDay(finish) };
+  if (!n.timed && isWhole(s) && isWhole(n.d)) {
+    const k = Math.round(s);
+    const start = n.axis.at(k);
+    const finish = n.axis.at(k + Math.round(n.d) - 1);
+    return { start, finish, startTime: null, finishTime: null, sBound: start, fBound: nextDay(finish) };
+  }
+  return timedPos(n, s, finishFor(n, s));
 }
+
+const samePos = (a: Pos, b: Pos) =>
+  a.start === b.start && a.finish === b.finish && a.startTime === b.startTime && a.finishTime === b.finishTime;
+
+const timesOf = (p: { startTime: string | null; finishTime: string | null }): AutoTimes => ({
+  ...(p.startTime ? { start_time: p.startTime } : {}),
+  ...(p.finishTime ? { end_time: p.finishTime } : {}),
+});
 
 type Run = {
   list: Node[];
@@ -380,25 +535,43 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
   const moves: AutoMove[] = [];
   for (const n of list) {
     if (!n.pos) continue;
-    dates[n.t.id] = { start: n.pos.start, finish: n.pos.finish };
+    dates[n.t.id] = { start: n.pos.start, finish: n.pos.finish, ...timesOf(n.pos) };
     if (n.fixed) continue;
     const was = stored(n);
-    if (n.pos.start === was.start && n.pos.finish === was.finish) continue;
-    const startDays = workingDaysBetween(was.start, n.pos.start, n.cal);
-    const finishDays = workingDaysBetween(was.finish, n.pos.finish, n.cal);
+    if (samePos(n.pos, was)) continue;
+    const partDay = Boolean(was.startTime || was.finishTime || n.pos.startTime || n.pos.finishTime);
+    let startDays = workingDaysBetween(was.start, n.pos.start, n.cal);
+    let finishDays = workingDaysBetween(was.finish, n.pos.finish, n.cal);
+    let hours: { startHours?: number; finishHours?: number } = {};
+    if (partDay) {
+      startDays = round6(at(n, n.pos.sBound) - at(n, was.sBound));
+      finishDays = round6(at(n, n.pos.fBound) - at(n, was.fBound));
+      const mins = (a: string, b: string) => {
+        const lo = a <= b ? a : b;
+        const hi = a <= b ? b : a;
+        const m = clockMinutes(n, lo, hi);
+        return (a <= b ? m : -m) / 60;
+      };
+      hours = { startHours: mins(was.sBound, n.pos.sBound), finishHours: mins(was.fBound, n.pos.fBound) };
+    }
     const base = {
       taskId: n.t.id,
       title: n.t.title,
-      from: { start: validIso(n.t.start) ? iso(n.t.start!) : null, finish: validIso(n.t.finish) ? iso(n.t.finish!) : null },
-      to: { start: n.pos.start, finish: n.pos.finish },
+      from: {
+        start: validIso(n.t.start) ? iso(n.t.start!) : null,
+        finish: validIso(n.t.finish) ? iso(n.t.finish!) : null,
+        ...timesOf({ startTime: was.startTime, finishTime: n.milestone ? null : was.finishTime }),
+      },
+      to: { start: n.pos.start, finish: n.pos.finish, ...timesOf(n.pos) },
       startDays,
       finishDays,
+      ...hours,
       // Same start, new finish: only the working days explain it.
       driver:
-        !n.started && n.pos.start === was.start
-          ? { kind: "duration" as const, days: n.d }
-          : (n.driver ?? { kind: "duration" as const, days: n.d }),
-      delay: n.pos.start === was.start ? 0 : n.delay,
+        !n.started && n.pos.sBound === was.sBound
+          ? { kind: "duration" as const, days: round6(n.d) }
+          : (n.driver ?? { kind: "duration" as const, days: round6(n.d) }),
+      delay: n.pos.sBound === was.sBound ? 0 : n.delay,
     };
     moves.push({ ...base, reason: moveReason(base) });
   }
@@ -412,6 +585,13 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
   const days =
     before && after ? workingDaysBetween(before, after, input.projectCalendar ?? null) : 0;
   return { dates, moves, loops, skipped, holds, finish: { before, after, days } };
+}
+
+const round6 = (x: number) => Math.round(x * 1e6) / 1e6;
+
+/** Working minutes between two moments on n's calendar. */
+function clockMinutes(n: Node, from: string, to: string): number {
+  return Math.round(clockMinutesBetween(n.clock, from, to));
 }
 
 function run(input: AutoScheduleInput): Run {
@@ -441,6 +621,15 @@ function run(input: AutoScheduleInput): Run {
     if (!a) axes.set(cal, (a = workingDayAxis(origin, cal)));
     return a;
   };
+  const clocks = new Map<WorkCalendar | null, Map<number, WorkClock>>();
+  const clockOf = (cal: WorkCalendar | null, hpd: number | null | undefined) => {
+    const h = typeof hpd === "number" && hpd > 0 ? hpd : 0;
+    let byH = clocks.get(cal);
+    if (!byH) clocks.set(cal, (byH = new Map()));
+    let c = byH.get(h);
+    if (!c) byH.set(h, (c = workClock(origin, cal, h || null, axisOf(cal))));
+    return c;
+  };
 
   const skipped: AutoScheduleResult["skipped"] = [];
   const nodes = new Map<string, Node>();
@@ -457,19 +646,31 @@ function run(input: AutoScheduleInput): Run {
     const finish = validIso(t.finish) && iso(t.finish!) >= start ? iso(t.finish!) : start;
     const milestone = Boolean(t.milestone) && start === finish;
     const override = input.durations?.[t.id];
+    const clock = clockOf(cal, t.hoursPerDay);
+    const timed = !milestone && Boolean(normalizeTime(t.start_time) || normalizeTime(t.end_time));
+    const span = { start, finish, start_time: t.start_time, end_time: t.end_time };
     const d = milestone
       ? 0
-      : override != null && Number.isFinite(override) && override >= 1
-        ? Math.round(override)
-        : cal
-          ? cpmDurationDays(start, finish, cal)
-          : Math.max(1, countWorkingDays(start, finish, null));
+      : timed
+        ? Math.max(1e-6, spanWorkDays(span, clock))
+        : override != null && Number.isFinite(override) && override >= 1
+          ? Math.round(override)
+          : cal
+            ? cpmDurationDays(start, finish, cal)
+            : Math.max(1, countWorkingDays(start, finish, null));
     const n: Node = {
       t,
       index,
       cal,
       axis: axisOf(cal),
+      clock,
       d,
+      timed,
+      minutes: timed
+        ? input.workMinutes?.[t.id] != null && input.workMinutes[t.id]! > 0
+          ? input.workMinutes[t.id]!
+          : spanWorkMinutes(span, clock)
+        : 0,
       milestone,
       auto,
       fixed: !auto
@@ -526,7 +727,8 @@ function run(input: AutoScheduleInput): Run {
         const pred = byId.get(l.id)!;
         if (inactive(pred)) continue;
         const type = linkTypeOf(l.type);
-        const lag = lagOf(l.lag);
+        const lag = lagOf(l);
+        const lagHours = typeof l.hours === "number" && Number.isFinite(l.hours) ? l.hours : null;
         const key = `${l.id}|${type}|${lag}`;
         if (seen.has(key)) continue;
         seen.add(key);
@@ -536,6 +738,7 @@ function run(input: AutoScheduleInput): Run {
           preds,
           type,
           lag,
+          lagHours,
           ownerId: pred.id,
           ownerTitle: pred.title || "Untitled task",
           summary: isSummary(pred.id),
@@ -617,7 +820,69 @@ function run(input: AutoScheduleInput): Run {
   const movedIds = new Set<string>();
   const projectStart = validIso(input.projectStart) ? iso(input.projectStart!) : null;
   const statusDate = validIso(input.statusDate) ? iso(input.statusDate!) : null;
+  const statusTime = validIso(input.statusDate) ? splitMoment(input.statusDate!).time : null;
+  const statusMoment = statusDate ? momentOf(statusDate, statusTime) : null;
   const holds: Record<string, AutoHold> = {};
+
+  /**
+   * A part-day task under way (1.25): its start is history; the work left
+   * (its share of the working minutes) resumes at the status moment, which
+   * may carry a time, so its finish can move later, never earlier.
+   */
+  const startedPartDay = (n: Node) => {
+    const t = n.t;
+    const actual = validIso(t.actual_start);
+    const sDate = actual ? iso(t.actual_start!) : iso(t.start!);
+    const sTime = normalizeTime(actual ? t.actual_start_time : t.start_time);
+    const sOff = toWorkOffset(sDate, sTime, n.clock);
+    const startMoment = momentOf(sDate, sTime);
+    let fx = finishFor(n, sOff);
+    let driver: AutoDriver =
+      actual && startMoment !== momentOf(iso(t.start!), normalizeTime(t.start_time))
+        ? { kind: "actual_start", date: startMoment }
+        : { kind: "duration", days: round6(n.d) };
+    const done = Math.min(99, Math.max(0, t.progress ?? 0)) / 100;
+    if (statusMoment) {
+      const leftMin = Math.max(1, Math.round(n.minutes * (1 - done)));
+      const resume = Math.max(at(n, statusMoment), startBefore(n.clock, fx, leftMin));
+      const end = finishAfter(n.clock, resume, leftMin);
+      if (end > fx + 1e-9) {
+        fx = end;
+        driver = { kind: "remaining", date: statusMoment, days: round6(n.d * (1 - done)) };
+      }
+    }
+    // Finish-side links still bind what is left.
+    for (const r of n.refs) {
+      if (r.type !== "FF" && r.type !== "SF") continue;
+      let bound = -Infinity;
+      let date = "";
+      for (const p of r.preds) {
+        const pos = p.pos!;
+        const b = at(n, r.type === "FF" ? pos.fBound : pos.sBound);
+        if (b > bound) {
+          bound = b;
+          date = r.type === "FF" ? momentOf(pos.finish, pos.finishTime) : momentOf(pos.start, pos.startTime);
+        }
+      }
+      if (bound + r.lag > fx + 1e-9) {
+        fx = bound + r.lag;
+        driver = {
+          kind: "link",
+          taskId: r.ownerId,
+          title: r.ownerTitle,
+          type: r.type,
+          lag: r.lag,
+          ...(r.lagHours != null ? { lagHours: r.lagHours } : {}),
+          date,
+          moved: r.preds.some((p) => movedIds.has(p.t.id)),
+          milestone: false,
+        };
+      }
+    }
+    n.pos = timedPos(n, sOff, fx);
+    n.driver = driver;
+    if (!samePos(n.pos, stored(n))) movedIds.add(t.id);
+  };
 
   /** The earliest start the links allow, on n's axis, and which link binds. */
   const linkStart = (n: Node) => {
@@ -632,15 +897,15 @@ function run(input: AutoScheduleInput): Run {
       let moved = false;
       for (const p of r.preds) {
         const pos = p.pos!;
-        const ps = n.axis.index(pos.sBound);
-        const pf = n.axis.index(pos.fBound);
+        const ps = at(n, pos.sBound);
+        const pf = at(n, pos.fBound);
         if (ps < pS) {
           pS = ps;
-          sDate = pos.start;
+          sDate = momentOf(pos.start, pos.startTime);
         }
         if (pf > pF) {
           pF = pf;
-          fDate = pos.finish;
+          fDate = momentOf(pos.finish, pos.finishTime);
         }
         if (movedIds.has(p.t.id)) moved = true;
       }
@@ -651,8 +916,8 @@ function run(input: AutoScheduleInput): Run {
           : r.type === "SS"
             ? pS + r.lag
             : r.type === "FF"
-              ? pF + r.lag - n.d
-              : pS + r.lag - n.d;
+              ? startFor(n, pF + r.lag)
+              : startFor(n, pS + r.lag);
       if (best == null || req > best) {
         best = req;
         finishSide = fromFinish;
@@ -663,6 +928,7 @@ function run(input: AutoScheduleInput): Run {
           title: r.ownerTitle,
           type: r.type,
           lag: r.lag,
+          ...(r.lagHours != null ? { lagHours: r.lagHours } : {}),
           date: fromFinish ? fDate : sDate,
           moved,
           milestone,
@@ -681,6 +947,10 @@ function run(input: AutoScheduleInput): Run {
     const t = n.t;
     if (n.fixed) {
       n.pos = stored(n);
+      continue;
+    }
+    if (n.started && n.timed) {
+      startedPartDay(n);
       continue;
     }
     if (n.started) {
@@ -726,7 +996,7 @@ function run(input: AutoScheduleInput): Run {
         }
       }
       const finish = n.axis.at(Math.max(sIdx, fx - 1));
-      n.pos = { start: startDay, finish, sBound: startDay, fBound: nextDay(finish) };
+      n.pos = { start: startDay, finish, startTime: null, finishTime: null, sBound: startDay, fBound: nextDay(finish) };
       n.driver = driver;
       if (n.pos.start !== iso(t.start!) || n.pos.finish !== stored(n).finish) movedIds.add(t.id);
       continue;
@@ -756,10 +1026,10 @@ function run(input: AutoScheduleInput): Run {
       const before = s;
       if (ctype === "SNET") s = Math.max(s, off);
       else if (ctype === "MSO") s = off;
-      else if (ctype === "FNET") s = Math.max(s, off - n.d);
-      else if (ctype === "MFO") s = off - n.d;
+      else if (ctype === "FNET") s = Math.max(s, startFor(n, off));
+      else if (ctype === "MFO") s = startFor(n, off);
       else if (ctype === "SNLT") s = Math.min(s, off);
-      else if (ctype === "FNLT") s = Math.min(s, off - n.d);
+      else if (ctype === "FNLT") s = Math.min(s, startFor(n, off));
       if (s !== before || ctype === "MSO" || ctype === "MFO") {
         driver = { kind: "constraint", type: ctype, date: cdate };
         finishSide = FINISH_CONSTRAINTS.has(ctype);
@@ -791,7 +1061,7 @@ function run(input: AutoScheduleInput): Run {
     n.pos = placeAt(n, s, finishSide);
     n.driver = driver;
     const was = stored(n);
-    if (n.pos.start !== was.start || n.pos.finish !== was.finish) movedIds.add(t.id);
+    if (!samePos(n.pos, was)) movedIds.add(t.id);
   }
 
   // --- As Late As Possible, latest first -----------------------------------
@@ -814,16 +1084,16 @@ function run(input: AutoScheduleInput): Run {
       if (!q.pos) continue;
       for (const r of q.refs) {
         if (!r.preds.includes(n)) continue;
-        const qs = n.axis.index(q.pos.sBound);
-        const qf = n.axis.index(q.pos.fBound);
+        const qs = at(n, q.pos.sBound);
+        const qf = at(n, q.pos.fBound);
         const cap =
           r.type === "FS"
             ? qs - r.lag
             : r.type === "SS"
-              ? qs - r.lag + n.d
+              ? finishFor(n, qs - r.lag)
               : r.type === "FF"
                 ? qf - r.lag
-                : qf - r.lag + n.d;
+                : finishFor(n, qf - r.lag);
         if (cap < lf) {
           lf = cap;
           driver = { kind: "alap", taskId: q.t.id, title: q.t.title, date: q.pos.start };
@@ -838,15 +1108,13 @@ function run(input: AutoScheduleInput): Run {
       }
     }
     if (!Number.isFinite(lf)) continue;
-    const early = n.milestone
-      ? n.axis.index(n.pos.sBound)
-      : n.axis.index(n.pos.start);
-    const late = lf - n.d;
-    if (late <= early) continue;
+    const early = at(n, n.pos.sBound);
+    const late = n.milestone ? lf : startFor(n, lf);
+    if (late <= early + 1e-9) continue;
     n.pos = placeAt(n, late, n.milestone);
     n.driver = driver;
     const was = stored(n);
-    if (n.pos.start !== was.start || n.pos.finish !== was.finish) movedIds.add(t.id);
+    if (!samePos(n.pos, was)) movedIds.add(t.id);
   }
 
   return { list, loops, skipped, holds };
@@ -910,7 +1178,7 @@ export type LinkWarning = {
   predTitle: string;
   type: LinkType;
   lag: number;
-  /** Working days the task is too early by (on its calendar). */
+  /** Working days the task is too early by (on its calendar); fractional for part days. */
   days: number;
   /** "Starts 2 days before 'Pour slab L2' finishes". */
   text: string;
@@ -920,6 +1188,9 @@ export type LinkFix = {
   /** Earliest dates every link allows (the task keeps its working days). */
   start: string;
   finish: string;
+  /** Part-day times for those dates, when they are not the day's start or end. */
+  start_time?: string;
+  end_time?: string;
   warnings: LinkWarning[];
   /** A manual task: Respect links can move it (an automatic one is held by its constraint). */
   fixable: boolean;
@@ -942,15 +1213,15 @@ export function linkWarnings(
     if (!n.pos || finished(t) || inactive(t) || t.date_locked || underWay(t)) continue;
     // Automatic tasks follow their links unless a constraint holds them.
     if (!n.fixed && n.driver?.kind !== "constraint") continue;
-    const s = n.milestone ? n.axis.index(n.pos.sBound) : n.axis.index(n.pos.start);
+    const s = at(n, n.pos.sBound);
     let need = -Infinity;
     const warnings: LinkWarning[] = [];
     for (const r of n.refs) {
       let pS = Infinity;
       let pF = -Infinity;
       for (const p of r.preds) {
-        pS = Math.min(pS, n.axis.index(p.pos!.sBound));
-        pF = Math.max(pF, n.axis.index(p.pos!.fBound));
+        pS = Math.min(pS, at(n, p.pos!.sBound));
+        pF = Math.max(pF, at(n, p.pos!.fBound));
       }
       const req =
         r.type === "FS"
@@ -958,13 +1229,15 @@ export function linkWarnings(
           : r.type === "SS"
             ? pS + r.lag
             : r.type === "FF"
-              ? pF + r.lag - n.d
-              : pS + r.lag - n.d;
+              ? startFor(n, pF + r.lag)
+              : startFor(n, pS + r.lag);
       need = Math.max(need, req);
-      const short = req - s;
-      if (short <= 0) continue;
+      const short = round6(req - s);
+      if (short <= 1e-6) continue;
       const name = quote(r.ownerTitle);
-      const k = plural(short, "day");
+      const k = isWhole(short)
+        ? plural(Math.round(short), "day")
+        : hoursWords(clockMinutesBetween(n.clock, n.pos.sBound, placeAt(n, req, false).sBound) / 60);
       const natural =
         r.type === "FS"
           ? `Starts ${k} before ${name} finishes`
@@ -980,7 +1253,7 @@ export function linkWarnings(
         type: r.type,
         lag: r.lag,
         days: short,
-        text: `${natural}${lagWords(r.lag)}`,
+        text: `${natural}${lagWords(r.lag, r.lagHours)}`,
       });
     }
     if (!warnings.length || !Number.isFinite(need)) continue;
@@ -988,6 +1261,7 @@ export function linkWarnings(
     out[t.id] = {
       start: fix.start,
       finish: fix.finish,
+      ...timesOf(fix),
       warnings,
       fixable: n.fixed === "manual",
     };

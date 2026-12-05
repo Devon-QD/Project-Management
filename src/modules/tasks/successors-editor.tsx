@@ -9,7 +9,7 @@ import {
   type SuccessorShiftPreview,
 } from "@/modules/tasks/actions";
 import { DEPENDENCY_LABEL, DEPENDENCY_TYPES } from "@/modules/tasks/dependencies";
-import { SuccessorShiftPrompt } from "@/modules/tasks/dependency-ui";
+import { LagInput, SuccessorShiftPrompt, type LagValue } from "@/modules/tasks/dependency-ui";
 import type { DependencyType, Task } from "@/modules/tasks/store";
 import {
   lagWords,
@@ -22,7 +22,10 @@ import { linkLabel } from "@/modules/tasks/activity";
 
 const fieldClass = "border-input bg-background h-7 rounded-md border px-2 text-xs";
 
-type Draft = { type: DependencyType; lag_days: number };
+type Draft = { type: DependencyType } & LagValue;
+
+const sameLag = (a: LagValue, b: LagValue) =>
+  a.lag_days === b.lag_days && (a.lag_unit ?? null) === (b.lag_unit ?? null) && (a.lag_hours ?? null) === (b.lag_hours ?? null);
 
 /**
  * Tasks that follow this one. Each change saves the successor's own link
@@ -34,19 +37,24 @@ export function SuccessorsEditor({
   tasks,
   canEditTask,
   onSaved,
+  partDay,
+  hoursPerDay,
 }: {
   task: Task;
   tasks: Task[];
   /** Whether this person may change that task (a successor's links live on it). */
   canEditTask: (t: Task) => boolean;
   onSaved: (t: Task) => void;
+  /** Part-day scheduling (1.25): lags may be in hours. */
+  partDay?: boolean;
+  hoursPerDay?: number;
 }) {
   const links = useMemo(() => successorLinks(tasks, task.id), [tasks, task.id]);
   const options = useMemo(() => successorOptions(tasks, task.id), [tasks, task.id]);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [adding, setAdding] = useState("");
   const [addType, setAddType] = useState<DependencyType>("FS");
-  const [addLag, setAddLag] = useState(0);
+  const [addLag, setAddLag] = useState<LagValue>({ lag_days: 0 });
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [shifts, setShifts] = useState<SuccessorShiftPreview[] | null>(null);
@@ -83,15 +91,22 @@ export function SuccessorsEditor({
   function row(l: SuccessorLink) {
     const editable = canEditTask(l.task);
     const draft = drafts[l.task.id];
-    const cur: Draft = draft ?? { type: l.type, lag_days: l.lag_days };
-    const dirty = Boolean(draft) && (draft!.type !== l.type || draft!.lag_days !== l.lag_days);
+    const saved: Draft = {
+      type: l.type,
+      lag_days: l.lag_days,
+      ...(l.lag_unit === "h" ? { lag_unit: "h" as const, lag_hours: l.lag_hours ?? 0 } : {}),
+    };
+    const cur: Draft = draft ?? saved;
+    const dirty = Boolean(draft) && (draft!.type !== l.type || !sameLag(draft!, saved));
     if (!editable) {
       return (
         <li key={l.task.id} data-successor-row className="flex flex-wrap items-center gap-1.5 text-xs">
           <span className="min-w-0 flex-1 truncate font-medium">{l.task.title}</span>
           <span className="text-muted-foreground tabular-nums" title={DEPENDENCY_LABEL[l.type]}>
-            {linkLabel(l.type, l.lag_days)}
-            {l.lag_days ? ` · ${lagWords(l.lag_days)}` : ""}
+            {linkLabel(l.type, l.lag_days, l.lag_unit === "h" ? l.lag_hours : null)}
+            {lagWords(l.lag_days, l.lag_unit === "h" ? l.lag_hours : null)
+              ? ` · ${lagWords(l.lag_days, l.lag_unit === "h" ? l.lag_hours : null)}`
+              : ""}
           </span>
         </li>
       );
@@ -120,23 +135,15 @@ export function SuccessorsEditor({
         </select>
         <label className="flex items-center gap-1" title="Positive = lag (wait), negative = lead (overlap)">
           <span className="text-muted-foreground">Lag</span>
-          <input
-            type="number"
-            aria-label={`Successor lag days for ${l.task.title}`}
-            min={-365}
-            max={365}
-            step={1}
-            value={cur.lag_days}
+          <LagInput
+            value={cur}
+            label={(unit) => `Successor lag ${unit} for ${l.task.title}`}
+            partDay={partDay}
+            hoursPerDay={hoursPerDay}
             disabled={pending}
-            onChange={(e) =>
-              setDrafts((d) => ({
-                ...d,
-                [l.task.id]: { ...cur, lag_days: Math.trunc(Number(e.target.value) || 0) },
-              }))
-            }
+            onChange={(v) => setDrafts((d) => ({ ...d, [l.task.id]: { type: cur.type, ...v } }))}
             className={cn(fieldClass, "w-16")}
           />
-          <span className="text-muted-foreground">d</span>
         </label>
         {dirty ? (
           <Button
@@ -210,16 +217,13 @@ export function SuccessorsEditor({
               </option>
             ))}
           </select>
-          <input
-            type="number"
-            aria-label="New successor lag days"
-            title="Positive = lag (wait), negative = lead (overlap)"
-            min={-365}
-            max={365}
-            step={1}
+          <LagInput
             value={addLag}
+            label={(unit) => `New successor lag ${unit}`}
+            partDay={partDay}
+            hoursPerDay={hoursPerDay}
             disabled={pending}
-            onChange={(e) => setAddLag(Math.trunc(Number(e.target.value) || 0))}
+            onChange={setAddLag}
             className={cn(fieldClass, "h-8 w-16")}
           />
           <Button
@@ -230,9 +234,9 @@ export function SuccessorsEditor({
             disabled={!picked || pending}
             onClick={() => {
               if (!picked) return;
-              save(picked, { type: addType, lag_days: addLag }, `“${picked.title}” now follows this task.`);
+              save(picked, { type: addType, ...addLag }, `“${picked.title}” now follows this task.`);
               setAdding("");
-              setAddLag(0);
+              setAddLag({ lag_days: 0 });
               setAddType("FS");
             }}
           >

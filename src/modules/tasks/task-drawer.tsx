@@ -39,6 +39,8 @@ import {
 import { deadlineStatus } from "@/lib/schedule/deadline";
 import { respectLinksAction, scheduleModeStateAction } from "@/modules/schedule/auto-actions";
 import { RecurrenceSection } from "@/modules/schedule/recurrence-editor";
+import { cpmTaskDuration } from "@/lib/schedule/cpm";
+import { formatDuration, hasTimes, withTime } from "@/lib/schedule/part-day";
 import type { TaskSegment } from "@/lib/schedule/segments";
 import type { WorkCalendar } from "@/lib/working-days";
 import {
@@ -204,6 +206,9 @@ export function TaskDrawer({
   const [segments, setSegments] = useState<TaskSegment[]>([]);
   /** Links this task's dates break, with Respect links' dates (1.23). */
   const [linkWarning, setLinkWarning] = useState<LinkFix | null>(null);
+  /** Part-day scheduling on the project (1.25). */
+  const [partDay, setPartDay] = useState(false);
+  const [hoursPerDay, setHoursPerDay] = useState(8);
   /** Switching a contract-tied task to automatic: asked first. */
   const [contractAsk, setContractAsk] = useState<string | null>(null);
   const [scheduleNote, setScheduleNote] = useState<string | null>(null);
@@ -254,6 +259,8 @@ export function TaskDrawer({
         setContractDeadline(data.contractDeadline ?? null);
         setWorkCalendar(data.workCalendar ?? null);
         setLinkWarning(data.linkWarning ?? null);
+        setPartDay(Boolean(data.partDay));
+        setHoursPerDay(data.hoursPerDay ?? 8);
       }
     });
     setContractAsk(null);
@@ -776,8 +783,13 @@ export function TaskDrawer({
           </div>
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
             <dt className="text-muted-foreground">Current</dt>
-            <dd>
-              {task.start_date ?? "—"} → {task.end_date ?? "—"}
+            <dd data-testid="task-current-dates">
+              {withTime(task.start_date, task.start_time)} → {withTime(task.end_date, task.end_time)}
+              {task.start_date && task.end_date && (partDay || hasTimes(task)) ? (
+                <span className="text-muted-foreground ml-2 text-xs" data-testid="task-duration">
+                  {formatDuration(cpmTaskDuration(task, workCalendar, hoursPerDay), hoursPerDay)}
+                </span>
+              ) : null}
             </dd>
             <dt className="text-muted-foreground">Baseline</dt>
             <dd>
@@ -789,7 +801,8 @@ export function TaskDrawer({
             </dd>
             <dt className="text-muted-foreground">Actual</dt>
             <dd>
-              {task.actual_start ?? "—"} → {task.actual_finish ?? "—"}
+              {withTime(task.actual_start, task.actual_start_time)} →{" "}
+              {withTime(task.actual_finish, task.actual_finish_time)}
             </dd>
           </dl>
           <SchedulingField
@@ -917,6 +930,7 @@ export function TaskDrawer({
             editingDates ? (
               <TaskDateEditor
                 task={task}
+                partDay={partDay}
                 source="drawer"
                 onSaved={(t) => {
                   setTask(t);
@@ -1564,6 +1578,8 @@ export function TaskDrawer({
             task={task}
             tasks={projectTasks.map((t) => (t.id === task.id ? task : t))}
             canEdit={canEdit}
+            partDay={partDay}
+            hoursPerDay={hoursPerDay}
             onSaved={(t) => {
               setTask(t);
               onUpdated(t);
@@ -1577,6 +1593,8 @@ export function TaskDrawer({
             task={task}
             tasks={projectTasks.map((t) => (t.id === task.id ? task : t))}
             canEditTask={canEditOther}
+            partDay={partDay}
+            hoursPerDay={hoursPerDay}
             onSaved={(t) => {
               if (t.id === task.id) setTask(t);
               onUpdated(t);

@@ -129,6 +129,7 @@ export function DependencyGraphView({
       to: string;
       type: DependencyType;
       lag: number;
+      lagHours?: number | null;
       critical: boolean;
     }[] = [];
     const byId = new Set(liveTasks.map((t) => t.id));
@@ -142,6 +143,7 @@ export function DependencyGraphView({
           to: t.id,
           type: (d.type ?? "FS") as DependencyType,
           lag: d.lag_days ?? 0,
+          lagHours: d.lag_unit === "h" ? (d.lag_hours ?? null) : null,
           critical: Boolean(pred?.critical && succ?.critical),
         });
       }
@@ -280,6 +282,8 @@ export function DependencyGraphView({
         depends_on_task_id: d.depends_on_task_id,
         type: (d.type ?? "FS") as string,
         lag_days: d.lag_days ?? 0,
+        // Hour lags (1.25) keep their hours.
+        ...(d.lag_unit === "h" ? { lag_unit: "h" as const, lag_hours: d.lag_hours ?? null } : {}),
       })),
       { depends_on_task_id: predecessorId, type: "FS", lag_days: 0 },
     ];
@@ -313,6 +317,8 @@ export function DependencyGraphView({
         depends_on_task_id: d.depends_on_task_id,
         type: (d.type ?? "FS") as string,
         lag_days: d.lag_days ?? 0,
+        // Hour lags (1.25) keep their hours.
+        ...(d.lag_unit === "h" ? { lag_unit: "h" as const, lag_hours: d.lag_hours ?? null } : {}),
       }));
     start(async () => {
       const res = await setTaskDependenciesAction({
@@ -572,6 +578,7 @@ export function DependencyGraphView({
               depends_on_task_id: e.from,
               type: e.type,
               lag_days: e.lag,
+              ...(e.lagHours != null ? { lag_unit: "h" as const, lag_hours: e.lagHours } : {}),
             });
             return (
               <g
