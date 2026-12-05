@@ -3013,6 +3013,35 @@ export const ENTITY_SPECS: EntitySpec[] = [
     label: (r) => s(r.email),
     source: "src/lib/auth/user-sessions.ts (sessions)",
   },
+  {
+    /**
+     * Single-use invite / password-reset links (1.26.0). Only the SHA-256 of
+     * the token is stored; the link itself goes out by email once.
+     */
+    key: "account_link_tokens",
+    table: "account_link_tokens",
+    module: "admin",
+    entityType: "account_link_token",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      user_id: "text",
+      purpose: "text",
+      token_hash: "text",
+      created_at: "ts",
+      expires_at: "ts",
+      used_at: "ts",
+      created_by: "text",
+    },
+    fks: [{ column: "user_id", ref: "users", onDelete: "cascade" }],
+    uniques: [["token_hash"]],
+    noAudit: true,
+    redact: ["token_hash"],
+    label: (r) => s(r.purpose),
+    source: "src/lib/auth/account-links.ts",
+  },
 
   // ---------------- secrets ----------------
   {

@@ -114,7 +114,7 @@ describe("admin create user with password", () => {
     ).toEqual({ error: "User already exists" });
   });
 
-  it("invite still uses the local default password", () => {
+  it("invite never uses the shared default password (1.26.0: emailed link instead)", () => {
     const email = `invite-${crypto.randomUUID().slice(0, 8)}@pm-tu.local`;
     const res = inviteUser({
       email,
@@ -123,7 +123,9 @@ describe("admin create user with password", () => {
     });
     expect("error" in res).toBe(false);
     if ("error" in res) throw new Error(res.error);
-    expect(verifyPasswordSync(DEFAULT_LOCAL_PASSWORD, res.password_hash)).toBe(true);
+    expect(verifyPasswordSync(DEFAULT_LOCAL_PASSWORD, res.password_hash)).toBe(false);
+    expect(res.must_change_password).toBe(false);
+    // Active, so an Admin can add them to project teams before they accept.
     expect(res.status).toBe("active");
   });
 });

@@ -20,6 +20,7 @@ export function persistenceEnabled() {
 async function loadAllStores() {
   await Promise.all([
     import("@/lib/auth/local-users"),
+    import("@/lib/auth/account-links"),
     import("@/lib/auth/user-sessions"),
     import("@/lib/email/store"),
     import("@/lib/events/store"),
@@ -111,6 +112,10 @@ export async function startPersistence() {
         await import("@/lib/persistence/reference");
       registerReferenceData();
       await loadAllStores();
+      // Sample accounts (@pm-tu.local) on an internet-facing install: refuse.
+      const { enforceBootGuard } = await import("@/lib/install/boot-guard");
+      const { listLocalUsers } = await import("@/lib/auth/local-users");
+      enforceBootGuard({ users: listLocalUsers() });
       const { ensureContractLibrary } = await import("@/modules/contracts/library");
       ensureContractLibrary();
       const { ensureDemoSeed, ensureDemoFidicContract } = await import("@/lib/demo/seed");
@@ -119,8 +124,11 @@ export async function startPersistence() {
         ensureDemoSeed();
         ensureDemoFidicContract();
       } else {
+        const { isCustomerProvision } = await import("@/lib/install/config");
         console.log(
-          `[persistence] skipping demo seed (${demoSeedMode()}: live DB already has rows; skipDemoSeed)`
+          isCustomerProvision()
+            ? "[persistence] skipping demo seed (customer install: PM_TU_PROVISION=customer)"
+            : `[persistence] skipping demo seed (${demoSeedMode()}: live DB already has rows; skipDemoSeed)`
         );
       }
       const { ensureBudgetLedger } = await import("@/modules/budget/ledger");

@@ -127,3 +127,25 @@ export function needsRehash(stored: string | null | undefined): boolean {
     Number(parts[3]) < P
   );
 }
+
+/**
+ * One-way digest for single-use link tokens (invite / password reset).
+ * The token is 32 random bytes, so a fast hash is enough; only the digest
+ * is stored, and lookups compare digests.
+ */
+export function hashLinkToken(token: string): string {
+  return createHash("sha256").update(token, "utf8").digest("hex");
+}
+
+/** A fresh link token: 32 random bytes, URL-safe. */
+export function newLinkToken(): string {
+  return randomBytes(32).toString("base64url");
+}
+
+/**
+ * A password hash nobody knows the password for: invited accounts hold one
+ * until the person sets their own through the link.
+ */
+export function unusablePasswordHash(): string {
+  return hashPassword(randomBytes(32).toString("base64url"));
+}

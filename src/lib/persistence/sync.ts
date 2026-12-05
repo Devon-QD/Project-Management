@@ -1898,6 +1898,8 @@ export const SQL_SOT_KEYS = new Set([
   "forecast_lines",
   "users",
   "user_sessions",
+  // Invite / reset links (1.26.0): issued on one worker, opened on another.
+  "account_link_tokens",
   "procurement_packages",
   // Leftover RAM caches that were last-write-wins on v1.0.62
   "file_objects",
@@ -1948,7 +1950,11 @@ export const TASK_CHILD_KEYS = new Set([
 const FK_POISON_RE = /foreign key constraint|violates foreign key/i;
 
 /** Auth maps that `getSession` / login read before a page hydrates SoT. */
-export const SQL_SOT_RESIDENT_KEYS = new Set(["users", "user_sessions"]);
+export const SQL_SOT_RESIDENT_KEYS = new Set([
+  "users",
+  "user_sessions",
+  "account_link_tokens",
+]);
 
 /** Drop heavy SoT this long after the last request so idle workers free RAM. */
 const IDLE_SQL_SOT_MS = (() => {

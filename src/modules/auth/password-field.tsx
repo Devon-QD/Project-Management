@@ -44,8 +44,8 @@ export function PasswordField() {
       </div>
       {help ? (
         <p className="pm-auth-help" role="note">
-          Ask your administrator to reset it in Settings → Users. They will give you a one-time
-          password, and you will choose a new one when you sign in.
+          Ask your administrator to send you a reset link from Settings → Users. The link lets
+          you choose a new password; it works once and lasts 72 hours.
         </p>
       ) : null}
     </div>

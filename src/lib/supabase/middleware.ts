@@ -17,6 +17,8 @@ const PASSWORD_CHANGE_PATH = "/account/password";
 
 const PUBLIC_PREFIXES = [
   "/login",
+  // Single-use invite / reset links (1.26.0): the token is the credential.
+  "/set-password",
   "/api/auth/login",
   "/api/health",
   "/api/inngest",
@@ -29,6 +31,12 @@ const PUBLIC_PREFIXES = [
   "/api/internal/overdue-digest",
   // Same backup token as db-backup; local contract-clock tick (boot.ts).
   "/api/internal/contract-clock",
+  // Same backup token; first Admin on a new customer install
+  // (scripts/ops/new-customer-admin.mjs).
+  "/api/internal/setup-admin",
+  // Development server only (404 in production) + backup token: e2e reads
+  // the email outbox.
+  "/api/dev/outbox",
   "/manifest.webmanifest",
   "/sw.js",
 ];

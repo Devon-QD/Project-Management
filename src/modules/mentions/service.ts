@@ -4,6 +4,7 @@ import { listLocalUsers } from "@/lib/auth/local-users";
 import type { SessionPayload } from "@/lib/auth/session";
 import { queueEmail } from "@/lib/email/send";
 import { emitEvent } from "@/lib/events/emit";
+import { publicAppUrl } from "@/lib/install/config";
 import { roleHasPermission } from "@/lib/permissions/matrix";
 import { canViewProject } from "@/lib/permissions/project-acl";
 import {
@@ -142,9 +143,7 @@ export async function processMentions(input: {
     });
 
     if (channels.includes("email")) {
-      const base = (
-        process.env.NEXT_PUBLIC_APP_URL ?? "http://127.0.0.1:3000"
-      ).replace(/\/$/, "");
+      const base = publicAppUrl();
       const plain = mentionsToPlain(snippet, liveUserName);
       await queueEmail({
         org_id: input.session.org_id,

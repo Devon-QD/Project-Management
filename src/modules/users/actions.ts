@@ -7,15 +7,31 @@ import {
   flushPersistence,
   persistenceDb,
   preparePgRequest,
+  reloadSqlCollections,
 } from "@/lib/persistence/sync";
 
 import { DEFAULT_AUTH_POLICY } from "@/lib/auth/constants";
 import { logAudit } from "@/lib/audit/log";
 import { emitEvent } from "@/lib/events/emit";
 import { queueEmail } from "@/lib/email/send";
-import { renderInviteEmail } from "@/lib/email/templates";
+import {
+  renderInviteEmail,
+  renderPasswordResetEmail,
+} from "@/lib/email/templates";
+import {
+  ACCOUNT_LINK_TTL_HOURS,
+  issueAccountLink,
+} from "@/lib/auth/account-links";
+import { isLocalAuthRuntime } from "@/lib/auth/constants";
 import type { SessionPayload } from "@/lib/auth/session";
-import { saveLocalUser, type LocalUser } from "@/lib/auth/local-users";
+import {
+  listLocalUsers,
+  saveLocalUser,
+  type LocalUser,
+} from "@/lib/auth/local-users";
+import { APP_NAME } from "@/lib/constants";
+import { publicAppUrl } from "@/lib/install/config";
+import { orgDisplayName } from "@/lib/org/settings-store";
 import { requirePermission } from "@/lib/permissions/check";
 import type { RolePermission } from "@/lib/permissions/matrix";
 import {
@@ -50,12 +66,13 @@ function publicUser(user: LocalUser) {
   return rest;
 }
 
+/** "Also send invite email" on create-with-password: points at /login. */
 async function queueInviteEmail(session: SessionPayload, user: LocalUser) {
-  const { html, subject } = await renderInviteEmail({
+  const { html, text, subject } = await renderInviteEmail({
     inviteeName: user.full_name,
     inviterName: session.full_name,
-    orgName: "EdgeProjects Demo",
-    inviteUrl: `${process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000"}/login`,
+    orgName: orgDisplayName(session.org_id, APP_NAME),
+    inviteUrl: `${publicAppUrl()}/login`,
     roleName: user.role_name,
   });
   await queueEmail({
@@ -64,9 +81,75 @@ async function queueInviteEmail(session: SessionPayload, user: LocalUser) {
     to_name: user.full_name,
     subject,
     html,
+    text,
     template_key: "invite",
     created_by: session.sub,
   });
+}
+
+/**
+ * Issue a single-use invite or reset link for `user` and email it straight
+ * away. Returns the link so an Admin can also pass it on by hand (installs
+ * without email set up). Never written to the audit log.
+ */
+async function sendAccountLink(
+  session: Pick<SessionPayload, "sub" | "org_id" | "full_name">,
+  user: LocalUser,
+  purpose: "invite" | "reset"
+) {
+  const { url, link } = issueAccountLink({
+    user,
+    purpose,
+    createdBy: session.sub,
+  });
+  const rendered =
+    purpose === "invite"
+      ? await renderInviteEmail({
+          inviteeName: user.full_name,
+          inviterName: session.full_name,
+          orgName: orgDisplayName(session.org_id, APP_NAME),
+          inviteUrl: url,
+          roleName: user.role_name,
+          expiresInHours: ACCOUNT_LINK_TTL_HOURS,
+        })
+      : await renderPasswordResetEmail({
+          name: user.full_name,
+          resetUrl: url,
+          expiresInHours: ACCOUNT_LINK_TTL_HOURS,
+        });
+  // Persist the link before the email goes out: another worker may serve
+  // the click.
+  await flushPersistence(null);
+  const message = await queueEmail(
+    {
+      org_id: user.org_id,
+      to_email: user.email,
+      to_name: user.full_name,
+      subject: rendered.subject,
+      html: rendered.html,
+      text: rendered.text,
+      template_key: purpose === "invite" ? "invite_link" : "password_reset_link",
+      meta: { redact_after_send: true, link_id: link.id },
+      created_by: session.sub,
+    },
+    { sendNow: true }
+  );
+  return {
+    url,
+    expiresAt: link.expires_at,
+    emailStatus: linkEmailStatus(message),
+  };
+}
+
+/** What happened to a link email, in terms an Admin can act on. */
+function linkEmailStatus(message: {
+  status: string;
+  provider: string | null;
+}): "sent" | "queued" | "not_set_up" | "failed" {
+  if (message.provider === "stub") return "not_set_up";
+  if (message.status === "sent") return "sent";
+  if (message.status === "failed") return "failed";
+  return "queued";
 }
 
 export async function listUsersAction() {
@@ -98,7 +181,7 @@ export async function inviteUserAction(formData: FormData) {
   const result = inviteUser(parsed.data);
   if ("error" in result) return { ok: false as const, error: result.error };
 
-  await queueInviteEmail(session, result);
+  const sent = await sendAccountLink(session, result, "invite");
 
   await logAudit({
     session,
@@ -107,7 +190,12 @@ export async function inviteUserAction(formData: FormData) {
     entity_type: "user",
     entity_id: result.id,
     entity_label: result.email,
-    after_data: { role: result.role_name, status: result.status },
+    after_data: {
+      role: result.role_name,
+      status: result.status,
+      invite_link_expires_at: sent.expiresAt,
+      email_status: sent.emailStatus,
+    },
   });
   await emitEvent({
     session,
@@ -118,7 +206,14 @@ export async function inviteUserAction(formData: FormData) {
     payload: { email: result.email, role: result.role_name },
   });
 
-  return { ok: true as const, user: publicUser(result) };
+  revalidatePath("/admin/users");
+  return {
+    ok: true as const,
+    user: publicUser(result),
+    inviteUrl: sent.url,
+    expiresAt: sent.expiresAt,
+    emailStatus: sent.emailStatus,
+  };
 }
 
 export async function createUserAction(input: {
@@ -233,15 +328,33 @@ export async function bulkInviteAction(csvText: string) {
     return { email, full_name: full_name || email.split("@")[0] || "User", role_name };
   });
 
-  const results = bulkInvite(rows);
+  const created = bulkInvite(rows);
+  const results = [];
+  for (const row of created) {
+    if ("error" in row.result) {
+      results.push({ input: row.input, result: row.result });
+      continue;
+    }
+    const sent = await sendAccountLink(session, row.result, "invite");
+    results.push({
+      input: row.input,
+      result: publicUser(row.result),
+      inviteUrl: sent.url,
+      emailStatus: sent.emailStatus,
+    });
+  }
   await logAudit({
     session,
     org_id: session.org_id,
     action: "bulk_invite",
     entity_type: "user",
     entity_label: `${results.length} rows`,
-    after_data: { count: results.length },
+    after_data: {
+      count: results.length,
+      invited: results.filter((r) => "inviteUrl" in r).length,
+    },
   });
+  revalidatePath("/admin/users");
   return { ok: true as const, results };
 }
 
@@ -399,6 +512,57 @@ export async function resetUserPasswordAction(userId: string) {
     ok: true as const,
     email: result.user.email,
     temporaryPassword: result.temporaryPassword,
+  };
+}
+
+/**
+ * Email the person a single-use link to choose a new password (72 hours).
+ * Their current password keeps working until they use it.
+ */
+export async function sendResetLinkAction(userId: string) {
+  const session = await requireSession();
+  await requirePermission(session, "users.manage");
+  if (!isLocalAuthRuntime()) {
+    return {
+      ok: false as const,
+      error: "Password links need local auth (AUTH_MODE=local).",
+    };
+  }
+  await reloadSqlCollections(new Set(["users", "account_link_tokens"]), {
+    force: true,
+  });
+  const parsed = z.string().min(1).safeParse(userId);
+  if (!parsed.success) return { ok: false as const, error: "Invalid user" };
+  const user = listLocalUsers().find(
+    (u) => u.id === parsed.data && u.org_id === session.org_id
+  );
+  if (!user) return { ok: false as const, error: "Not found" };
+  if (user.status === "deactivated") {
+    return {
+      ok: false as const,
+      error: "This account is deactivated. Unlock it first.",
+    };
+  }
+
+  const sent = await sendAccountLink(session, user, "reset");
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "password_reset_link",
+    entity_type: "user",
+    entity_id: user.id,
+    entity_label: user.email,
+    after_data: {
+      link_expires_at: sent.expiresAt,
+      email_status: sent.emailStatus,
+    },
+  });
+  return {
+    ok: true as const,
+    email: user.email,
+    resetUrl: sent.url,
+    expiresAt: sent.expiresAt,
+    emailStatus: sent.emailStatus,
   };
 }
 

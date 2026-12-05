@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { dismissLinkedNotices } from "@/modules/notifications/dismiss";
 
 import { DEFAULT_AUTH_POLICY } from "@/lib/auth/constants";
-import { hashPassword } from "@/lib/auth/password";
+import { hashPassword, unusablePasswordHash } from "@/lib/auth/password";
 import {
   DEFAULT_LOCAL_PASSWORD,
   deleteLocalUser,
@@ -38,7 +38,11 @@ export type InviteInput = {
 };
 
 export type CreateUserInput = InviteInput & {
-  /** Required for admin create-with-password. Invite omits this and uses the default. */
+  /**
+   * Required for admin create-with-password. Invite omits it: the account
+   * gets a password nobody knows until the person sets theirs from the
+   * emailed link (never the shared default).
+   */
   password?: string;
 };
 
@@ -88,9 +92,12 @@ export function createUser(input: CreateUserInput): LocalUser | { error: string 
     id: randomUUID(),
     org_id: DEMO_ORG_ID,
     email,
-    password_hash: hashPassword(password ?? DEFAULT_LOCAL_PASSWORD),
-    // Admin-chosen or default passwords are temporary in live databases.
-    must_change_password: forcePasswordChangeByDefault(),
+    password_hash:
+      password != null ? hashPassword(password) : unusablePasswordHash(),
+    // Admin-chosen passwords are temporary in live databases. Invitees choose
+    // their own on the link, so there is nothing to change afterwards.
+    must_change_password:
+      password != null ? forcePasswordChangeByDefault() : false,
     full_name: input.full_name.trim() || email.split("@")[0] || "User",
     role_id: primary.id,
     role_name,
@@ -109,9 +116,12 @@ export function createUser(input: CreateUserInput): LocalUser | { error: string 
   return user;
 }
 
-/** Email invite — same as create, with the local default password (no custom password). */
+/**
+ * Email invite: same as create, without a password. The caller issues a
+ * single-use link (`issueAccountLink`) for the person to set their own.
+ */
 export function inviteUser(input: InviteInput): LocalUser | { error: string } {
-  return createUser(input);
+  return createUser({ ...input, password: undefined });
 }
 
 export function bulkInvite(rows: InviteInput[]) {

@@ -21,6 +21,8 @@ const port = Number(process.env.PM_TU_PORT || 3000);
 const host = process.env.PM_TU_HOST || "0.0.0.0";
 const workers = hw.workers;
 const pidPath = path.join(root, ".data", "server.pid");
+/** src/lib/install/boot-guard.ts BOOT_GUARD_EXIT_CODE (EX_CONFIG). */
+const BOOT_GUARD_EXIT_CODE = 78;
 
 function writePid(pid) {
   fs.mkdirSync(path.dirname(pidPath), { recursive: true });
@@ -44,6 +46,18 @@ if (cluster.isPrimary) {
   writePid(process.pid);
   for (let i = 0; i < workers; i++) cluster.fork();
   cluster.on("exit", (worker, code, signal) => {
+    if (code === BOOT_GUARD_EXIT_CODE) {
+      // The boot guard refused this setup: restarting would only loop.
+      if (!shuttingDown) {
+        console.error(
+          `[pm-tu] worker ${worker.process.pid} refused to start (boot guard); stopping. Fix the setup above and start again.`
+        );
+        process.exitCode = BOOT_GUARD_EXIT_CODE;
+        shutdown("SIGTERM");
+      }
+    }
+    // Shutting down: the primary exits once the last worker is gone (with
+    // exit code 78 after a boot-guard refusal).
     if (shuttingDown) return;
     console.error(
       `[pm-tu] worker ${worker.process.pid} exited (${signal || code}); restarting`
@@ -67,7 +81,15 @@ if (cluster.isPrimary) {
   const nextFactory = next.default ?? next;
   const app = nextFactory({ dev: false, hostname: host, port, dir: root });
   const handle = app.getRequestHandler();
-  await app.prepare();
+  try {
+    await app.prepare();
+  } catch (err) {
+    if (err?.name === "BootGuardError" || err?.bootGuard === true) {
+      // Already logged by the guard; tell the primary not to restart us.
+      process.exit(BOOT_GUARD_EXIT_CODE);
+    }
+    throw err;
+  }
   const server = http.createServer((req, res) => {
     handle(req, res);
   });

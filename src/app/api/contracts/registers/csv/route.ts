@@ -14,7 +14,8 @@ import {
 } from "@/modules/contracts/store";
 import { registerCsv, type RegisterKind } from "@/modules/contracts/export-registers";
 import { listChangeOrders } from "@/modules/field-control/store";
-import { getProject } from "@/modules/projects/store";
+import { canViewProject } from "@/lib/permissions/project-acl";
+import { projectForSession } from "@/modules/projects/resolve";
 
 const KINDS: RegisterKind[] = [
   "claims",
@@ -44,19 +45,23 @@ export async function GET(request: Request) {
   if (!KINDS.includes(kind)) {
     return NextResponse.json({ error: "Unknown register" }, { status: 400 });
   }
-  const project = getProject(projectId);
-  if (!project) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  // Same org and a project the caller may open (member, or Admin bypass):
+  // anything else is "Not found", exactly like a project that does not exist.
+  const project = projectForSession(session, projectId);
+  if (!project || !canViewProject(session, project.id)) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
 
   ensureContractLibrary();
-  const contract = getPrimaryContract(projectId);
+  const contract = getPrimaryContract(project.id);
   const csv = registerCsv(kind, {
-    claims: listClaims(projectId),
-    notices: listNotices(projectId),
-    variations: listChangeOrders(projectId),
-    certificates: listCertificates(projectId),
-    securities: listSecurities(projectId),
+    claims: listClaims(project.id),
+    notices: listNotices(project.id),
+    variations: listChangeOrders(project.id),
+    certificates: listCertificates(project.id),
+    securities: listSecurities(project.id),
     eot: contract ? listCompletionDates(contract.id) : [],
-    deadlines: listProjectDeadlines(projectId),
+    deadlines: listProjectDeadlines(project.id),
   });
   const safe = project.code.replace(/[^A-Za-z0-9_-]/g, "") || "project";
   return new NextResponse("\uFEFF" + csv, {

@@ -15,6 +15,8 @@ type InviteEmailProps = {
   orgName: string;
   inviteUrl: string;
   roleName: string;
+  /** One-time link lifetime; omitted for a plain sign-in invite. */
+  expiresInHours?: number;
 };
 
 export function InviteEmail({
@@ -23,6 +25,7 @@ export function InviteEmail({
   orgName = "EdgeProjects Demo",
   inviteUrl = "https://pm-tu.local/invite",
   roleName = "Project Manager",
+  expiresInHours,
 }: InviteEmailProps) {
   return (
     <Html>
@@ -45,9 +48,12 @@ export function InviteEmail({
               borderRadius: "6px",
             }}
           >
-            Accept invite
+            {expiresInHours ? "Choose your password" : "Sign in"}
           </Button>
           <Text style={{ color: "#666", fontSize: "12px", marginTop: "24px" }}>
+            {expiresInHours
+              ? `This link works once and expires in ${expiresInHours} hours. `
+              : ""}
             If you did not expect this, ignore this email.
           </Text>
         </Container>

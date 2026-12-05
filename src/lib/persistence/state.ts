@@ -10,6 +10,7 @@
  * every change through.
  */
 
+import { isCustomerProvision } from "@/lib/install/config";
 import {
   ENTITY_SPECS,
   PROMOTED_COLLECTION_KEYS,
@@ -152,11 +153,14 @@ function hasLivePersistedData(): boolean {
  * Freeze first-empty vs live after the snapshot is loaded and before stores
  * run. Stays `first-empty` for this process even after the first flush writes
  * `persisted_collections`, so request-time ensure*Seed still runs once.
+ * A customer install (`PM_TU_PROVISION=customer`) is always `live`: its empty
+ * database must never get the sample users or projects.
  */
 export function lockDemoSeedMode(): DemoSeedMode {
   const g = persistGlobal();
   if (g.demoSeedMode !== "unset") return g.demoSeedMode;
-  g.demoSeedMode = hasLivePersistedData() ? "live" : "first-empty";
+  g.demoSeedMode =
+    isCustomerProvision() || hasLivePersistedData() ? "live" : "first-empty";
   return g.demoSeedMode;
 }
 
@@ -174,6 +178,8 @@ export function demoSeedMode(): DemoSeedMode {
  */
 export function allowDemoSeed() {
   const g = persistGlobal();
+  // Customer installs never seed, even before the snapshot has loaded.
+  if (isCustomerProvision()) return false;
   if (g.demoSeedMode === "live") return false;
   if (g.demoSeedMode === "first-empty") return true;
   if (g.hydrationPending) return false;

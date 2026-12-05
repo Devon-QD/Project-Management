@@ -10,6 +10,7 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 import {
+  Copy,
   KeyRound,
   Lock,
   Mail,
@@ -49,7 +50,7 @@ import {
   createUserAction,
   deleteUserAction,
   inviteUserAction,
-  resetUserPasswordAction,
+  sendResetLinkAction,
   setStatusAction,
   setUserPasswordAction,
   updateUserNameAction,
@@ -101,6 +102,76 @@ type Props = {
 
 type PanelMode = "create" | "edit";
 
+type LinkEmailStatus = "sent" | "queued" | "not_set_up" | "failed";
+
+/** A just-issued invite / reset link, shown once so an Admin can pass it on. */
+type IssuedLink = {
+  kind: "invite" | "reset";
+  email: string;
+  url: string;
+  expiresAt: string;
+  emailStatus: LinkEmailStatus;
+};
+
+function linkSummary(link: IssuedLink) {
+  const what = link.kind === "invite" ? "Invite link" : "Password reset link";
+  switch (link.emailStatus) {
+    case "sent":
+      return `${what} emailed to ${link.email}. It works once and expires in 72 hours.`;
+    case "queued":
+      return `${what} for ${link.email} is queued to email. It works once and expires in 72 hours.`;
+    case "failed":
+      return `${what} for ${link.email}: the email could not be sent (see Settings → Email). Copy the link below and send it to them yourself. It works once and expires in 72 hours.`;
+    default:
+      return `${what} for ${link.email}: email is not set up (Settings → Email), so nothing was sent. Copy the link below and send it to them yourself. It works once and expires in 72 hours.`;
+  }
+}
+
+function IssuedLinkBox({ link }: { link: IssuedLink }) {
+  const [copied, setCopied] = useState(false);
+  const expires = new Date(link.expiresAt).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+  return (
+    <div
+      className="border-border bg-muted/40 mb-4 flex flex-col gap-2 border px-3 py-2.5 text-sm"
+      data-testid="issued-link"
+      role="status"
+    >
+      <p>{linkSummary(link)}</p>
+      <div className="flex items-center gap-2">
+        <Input
+          readOnly
+          value={link.url}
+          aria-label={`${link.kind === "invite" ? "Invite" : "Reset"} link for ${link.email}`}
+          data-testid="issued-link-url"
+          className="rounded-md font-mono text-xs"
+          onFocus={(e) => e.currentTarget.select()}
+        />
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            void navigator.clipboard?.writeText(link.url).then(
+              () => setCopied(true),
+              () => setCopied(false)
+            );
+          }}
+        >
+          <Copy />
+          {copied ? "Copied" : "Copy"}
+        </Button>
+      </div>
+      <p className="text-muted-foreground text-xs">
+        Expires {expires}. Only share it with {link.email}: whoever opens it
+        chooses the password.
+      </p>
+    </div>
+  );
+}
+
 function toRow(user: {
   id: string;
   email: string;
@@ -151,6 +222,7 @@ export function UsersAdminClient({
   const [users, setUsers] = useState(() => initialUsers.map(toRow));
   const [query, setQuery] = useState("");
   const [message, setMessage] = useState<string | null>(null);
+  const [issuedLink, setIssuedLink] = useState<IssuedLink | null>(null);
   const [csv, setCsv] = useState("email,full_name,role_name\n");
   const [pending, start] = useTransition();
   const [mode, setMode] = useState<PanelMode>(canInvite ? "create" : "edit");
@@ -219,6 +291,7 @@ export function UsersAdminClient({
     setSelectedId(null);
     setCreateError(null);
     setMessage(null);
+    setIssuedLink(null);
   }
 
   function openEdit(user: UserRow) {
@@ -227,6 +300,7 @@ export function UsersAdminClient({
     setEditName(user.full_name);
     setEditRoles(rolesOf(user));
     setMessage(null);
+    setIssuedLink(null);
   }
 
   function saveEditProfile(userId: string) {
@@ -334,7 +408,13 @@ export function UsersAdminClient({
       setInviteName("");
       setInviteEmail("");
       openEdit(row);
-      setMessage(`Invited ${res.user.email} (email queued).`);
+      setIssuedLink({
+        kind: "invite",
+        email: res.user.email,
+        url: res.inviteUrl,
+        expiresAt: res.expiresAt,
+        emailStatus: res.emailStatus,
+      });
     });
   }
 
@@ -455,6 +535,7 @@ export function UsersAdminClient({
             {message}
           </p>
         ) : null}
+        {issuedLink ? <IssuedLinkBox link={issuedLink} /> : null}
 
         {mode === "create" && canInvite ? (
           <CreatePanel
@@ -487,7 +568,10 @@ export function UsersAdminClient({
             onBulk={() =>
               start(async () => {
                 const res = await bulkInviteAction(csv);
-                setMessage(`Bulk invite processed ${res.results.length} rows.`);
+                const invited = res.results.filter((r) => "inviteUrl" in r).length;
+                setMessage(
+                  `Bulk invite processed ${res.results.length} rows: ${invited} invited, each with a one-time link to choose their password.`
+                );
                 router.refresh();
               })
             }
@@ -647,28 +731,32 @@ export function UsersAdminClient({
         onOpenChange={(open) => {
           if (!open) setResetUser(null);
         }}
-        title="Reset to default password?"
+        title="Send a password reset link?"
         description={
           resetUser
-            ? `Reset ${resetUser.full_name} (${resetUser.email}) to the local default password Password123!.`
+            ? `${resetUser.full_name} (${resetUser.email}) gets a link to choose a new password. It works once and expires in 72 hours. Their current password keeps working until they use it.`
             : undefined
         }
-        confirmLabel="Reset password"
+        confirmLabel="Send reset link"
         loading={pending}
         onConfirm={() => {
           if (!resetUser) return;
           const userId = resetUser.id;
           start(async () => {
-            const res = await resetUserPasswordAction(userId);
+            const res = await sendResetLinkAction(userId);
+            setResetUser(null);
             if (!res.ok) {
-              setMessage(res.error ?? "Could not reset password.");
-              setResetUser(null);
+              setMessage(res.error ?? "Could not send a reset link.");
               return;
             }
-            setResetUser(null);
-            setMessage(
-              `Temporary password for ${res.email}: ${res.temporaryPassword} — share it privately. They must choose a new one when they sign in.`
-            );
+            setMessage(null);
+            setIssuedLink({
+              kind: "reset",
+              email: res.email,
+              url: res.resetUrl,
+              expiresAt: res.expiresAt,
+              emailStatus: res.emailStatus,
+            });
           });
         }}
       />
@@ -987,8 +1075,8 @@ function CreatePanel({
         </summary>
         <form action={onSubmitInvite} className="mt-3 grid gap-3">
           <p className="text-muted-foreground text-xs">
-            Creates the account with the local default password and queues an
-            invite email.
+            Creates the account and emails a one-time link (72 hours) for them
+            to choose their own password. You also get the link to copy.
           </p>
           <div className={formFieldClass}>
             <Label htmlFor={`${formId}-invite-name`}>Name</Label>
@@ -1225,7 +1313,8 @@ function EditPanel({
                   disabled={pending}
                   onClick={onResetPassword}
                 >
-                  Reset password
+                  <Mail />
+                  Send reset link
                 </Button>
                 {inactive ? (
                   <Button

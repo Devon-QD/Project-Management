@@ -16,6 +16,7 @@ import { logAudit } from "@/lib/audit/log";
 import type { SessionPayload } from "@/lib/auth/session";
 import { queueEmail } from "@/lib/email/send";
 import { emitEvent } from "@/lib/events/emit";
+import { publicAppUrl } from "@/lib/install/config";
 import { queueTalk } from "@/lib/live/talk";
 import { hasPermission, requirePermission } from "@/lib/permissions/check";
 import { canViewProject, canWriteProject } from "@/lib/permissions/project-acl";
@@ -109,7 +110,7 @@ async function notifyPerson(input: {
     channels,
   });
   if (channels.includes("email") && user.email) {
-    const base = (process.env.NEXT_PUBLIC_APP_URL ?? "http://127.0.0.1:3000").replace(/\/$/, "");
+    const base = publicAppUrl();
     await queueEmail({
       org_id: input.request.org_id,
       to_email: user.email,

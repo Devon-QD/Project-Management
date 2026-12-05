@@ -28,8 +28,10 @@ function defaultSettings(orgId: string): EmailSettings {
   return {
     org_id: orgId,
     provider: hasSmtp ? "smtp" : "stub",
-    from_name: "EdgeProjects",
-    from_email: "noreply@pm-tu.local",
+    // A hosted install sets these so invite links come from its own domain
+    // (SPF / DKIM). Settings → Email still overrides them once saved.
+    from_name: process.env.EMAIL_FROM_NAME?.trim() || "EdgeProjects",
+    from_email: process.env.EMAIL_FROM_ADDRESS?.trim() || "noreply@pm-tu.local",
     reply_to: null,
     smtp_host: process.env.EMAIL_SMTP_HOST ?? null,
     smtp_port: Number(process.env.EMAIL_SMTP_PORT ?? 587),

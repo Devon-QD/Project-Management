@@ -1,6 +1,7 @@
 import { isoDay, tzDateIso } from "@/lib/schedule/progress";
 import { listLocalUsers } from "@/lib/auth/local-users";
 import { queueEmail } from "@/lib/email/send";
+import { publicAppUrl } from "@/lib/install/config";
 import { getProject, listProjectMembers } from "@/modules/projects/store";
 import { dayToIso } from "@/modules/schedule/gantt-model";
 import { buildProjectReport, weekOf } from "@/modules/reports/build";
@@ -16,7 +17,7 @@ import {
 } from "@/modules/reports/store";
 
 export function appBaseUrl() {
-  return (process.env.NEXT_PUBLIC_APP_URL || "http://127.0.0.1:3000").replace(/\/$/, "");
+  return publicAppUrl();
 }
 
 export function reportUrl(projectId: string, runId: string) {

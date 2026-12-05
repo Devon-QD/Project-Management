@@ -15,6 +15,18 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.26.0",
+    date: "2026-12-05",
+    title: "Safe on the internet",
+    highlights: [
+      "Inviting someone in Settings → Users now emails them a link to choose their own password, instead of giving every new account the same starting password. The link works once and lasts 72 hours. You also see the link with a Copy button, so you can send it yourself if email is not set up.",
+      "Send reset link (it replaces Reset password) emails a link for the person to choose a new password, on the same terms. Their old password keeps working until they use it, and using it signs them out on every other device.",
+      "Bulk invite sends each person their own link too.",
+      "The contract registers download (claims, notices, variations, certificates, securities and extensions of time) now only works for people who can open the project. Before, anyone allowed to export registers could download them for any project, even one they were not on.",
+      "For hosted installs, which change nothing on this one: a new customer's empty database never gets the sample people or projects; the first Admin gets a one-time setup link; links in emails use the customer's own web address; sign-ins and the audit log record the real address of the person, not one their browser could make up; and the app refuses to start if it would be on the internet with an unsafe setup.",
+    ],
+  },
+  {
     version: "1.25.0",
     date: "2026-12-05",
     title: "Part-day dates",

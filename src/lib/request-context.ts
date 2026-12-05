@@ -1,5 +1,7 @@
 import { headers } from "next/headers";
 
+import { trustProxy } from "@/lib/install/config";
+
 /** Canonical headers we set in middleware for consistent server reads. */
 export const CLIENT_IP_HEADER = "x-client-ip";
 export const CLIENT_UA_HEADER = "x-client-user-agent";
@@ -21,8 +23,14 @@ export type RequestContext = {
 /**
  * Prefer the first public-looking hop from x-forwarded-for.
  * Falls back to x-real-ip / cf-connecting-ip / x-vercel-forwarded-for.
+ *
+ * Behind a trusted proxy (`PM_TU_TRUST_PROXY=1`) every one of those can be
+ * typed by the browser, so only `x-client-ip` counts: Caddy overwrites it
+ * with the real peer (`header_up X-Client-IP {remote_host}`). That keeps the
+ * audit IP and the per-IP login limit out of the client's hands.
  */
 export function extractClientIp(headerMap: Headers): string | null {
+  if (trustProxy()) return normalizeIp(headerMap.get(CLIENT_IP_HEADER));
   const candidates = [
     headerMap.get(CLIENT_IP_HEADER),
     headerMap.get("x-forwarded-for")?.split(",")[0]?.trim(),

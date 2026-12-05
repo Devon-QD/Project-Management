@@ -3,6 +3,7 @@ import "server-only";
 import { listLocalUsers, type LocalUser } from "@/lib/auth/local-users";
 import { queueEmail } from "@/lib/email/send";
 import { escapeHtml } from "@/lib/html/escape";
+import { publicAppUrl } from "@/lib/install/config";
 import { persistentMap } from "@/lib/persistence/state";
 import { tzDateIso } from "@/lib/schedule/progress";
 import { getPrefs, resolveChannels } from "@/modules/notifications/rules";
@@ -99,7 +100,7 @@ export function hasDigestRun(date: string, userId: string) {
  */
 export async function runOverdueDigest(opts: { now?: Date; baseUrl?: string } = {}) {
   const date = tzDateIso(opts.now ?? new Date());
-  const baseUrl = (opts.baseUrl ?? process.env.NEXT_PUBLIC_APP_URL ?? "http://127.0.0.1:3000").replace(/\/$/, "");
+  const baseUrl = (opts.baseUrl ?? publicAppUrl()).replace(/\/$/, "");
   const users = listLocalUsers();
   const userById = new Map(users.map((u) => [u.id, u]));
   const projects = new Map(listProjects().map((p) => [p.id, p]));
