@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { ChevronDown, FlaskConical, Monitor, Repeat, Rewind } from "lucide-react";
+import { CalendarSync, ChevronDown, FlaskConical, Monitor, Pin, Repeat, Rewind, TriangleAlert } from "lucide-react";
 import {
   Fragment,
   useCallback,
@@ -60,7 +60,15 @@ import {
   type TaskSegment,
 } from "@/lib/schedule/segments";
 import type { WorkCalendar } from "@/lib/working-days";
+import {
+  effectiveScheduleMode,
+  SCHEDULE_MODE_HINT,
+  SCHEDULE_MODE_LABEL,
+  type LinkFix,
+} from "@/lib/schedule/auto-schedule";
+import { roleHasPermission } from "@/lib/permissions/matrix";
 import { cn } from "@/lib/utils";
+import { respectLinksAction, scheduleModeStateAction } from "@/modules/schedule/auto-actions";
 import {
   getGanttAction,
   rescheduleTaskAction,
@@ -240,6 +248,12 @@ const NewRecurringTaskDialog = dynamic(
   { ssr: false, loading: () => null }
 );
 
+/** Loaded when first opened: Switch to automatic (preview on the what-if overlay). */
+const SwitchAutoDialog = dynamic(
+  () => import("@/modules/schedule/switch-auto-dialog").then((m) => m.SwitchAutoDialog),
+  { ssr: false, loading: () => null }
+);
+
 /** Loaded when first opened: Recover the finish (overtime on the critical path). */
 const RecoverFinishDialog = dynamic(
   () => import("@/modules/schedule/recover-finish-dialog").then((m) => m.RecoverFinishDialog),
@@ -317,6 +331,10 @@ type Props = {
   canManageLinks?: boolean;
   /** Custom task fields and their values (getGanttAction); none on a master. */
   initialFields?: GanttFields | null;
+  /** Links a task's dates break, with Respect links' dates (getGanttAction). */
+  initialLinkWarnings?: Record<string, LinkFix>;
+  /** The project's "new tasks are" setting (getGanttAction). */
+  initialDefaultScheduleMode?: "manual" | "auto" | null;
 };
 
 type Line =
@@ -351,6 +369,7 @@ const EMPTY_MASTER_GROUPS: GanttMemberGroup[] = [];
 const EMPTY_SEGMENTS: Record<string, TaskSegment[]> = {};
 /** Table header text per optional column (the column chooser uses the long labels). */
 const COLUMN_HEAD: Record<GanttColumn, string> = {
+  mode: "Mode",
   status: "Status",
   progress: "%",
   priority: "Pri",
@@ -361,6 +380,7 @@ const COLUMN_HEAD: Record<GanttColumn, string> = {
   duration: "Dur",
 };
 const EMPTY_DEADLINES: Record<string, string> = {};
+const EMPTY_LINK_WARNINGS: Record<string, LinkFix> = {};
 
 const TONE_FILL: Record<BarTone, string> = {
   done: "bg-health-on-track",
@@ -477,6 +497,8 @@ export function GanttView({
   interfacePicker = [],
   canManageLinks = false,
   initialFields = null,
+  initialLinkWarnings = EMPTY_LINK_WARNINGS,
+  initialDefaultScheduleMode = null,
 }: Props) {
   const [tasks, setTasks] = useState(initialTasks);
   const [undoEpoch, setUndoEpoch] = useState(0);
@@ -514,6 +536,8 @@ export function GanttView({
         interfacePicker={interfacePicker}
         canManageLinks={canManageLinks}
         initialFields={initialFields}
+        initialLinkWarnings={initialLinkWarnings}
+        initialDefaultScheduleMode={initialDefaultScheduleMode}
       />
     </TaskUndoProvider>
   );
@@ -545,6 +569,8 @@ function GanttViewInner({
   interfacePicker,
   canManageLinks,
   initialFields,
+  initialLinkWarnings,
+  initialDefaultScheduleMode,
 }: {
   projectId: string;
   tasks: Task[];
@@ -571,6 +597,8 @@ function GanttViewInner({
   interfacePicker: InterfacePickerProject[];
   canManageLinks: boolean;
   initialFields: GanttFields | null;
+  initialLinkWarnings: Record<string, LinkFix>;
+  initialDefaultScheduleMode: "manual" | "auto" | null;
 }) {
   const chartOnly = variant === "popout" || variant === "master-popout";
   const isMaster = variant === "master" || variant === "master-popout";
@@ -583,6 +611,11 @@ function GanttViewInner({
   );
   const [atRiskReasons, setAtRiskReasons] = useState<Record<string, string>>(
     initialAtRiskReasons ?? {}
+  );
+  /** Broken links (manual tasks; automatic ones a constraint holds early). */
+  const [linkWarnings, setLinkWarnings] = useState(initialLinkWarnings);
+  const [defaultScheduleMode, setDefaultScheduleMode] = useState<"manual" | "auto">(
+    initialDefaultScheduleMode === "auto" ? "auto" : "manual"
   );
   /** Split tasks' pieces by task id (lib/schedule/segments.ts). */
   const [segments, setSegments] = useState<Record<string, TaskSegment[]>>(initialSegments);
@@ -705,6 +738,9 @@ function GanttViewInner({
   const [recoverOpen, setRecoverOpen] = useState(false);
   // Kept mounted once opened, so its plan survives "Look at the Gantt".
   const [recoverLoaded, setRecoverLoaded] = useState(false);
+  const [switchOpen, setSwitchOpen] = useState(false);
+  // Kept mounted once opened, so its preview survives "Look at the Gantt".
+  const [switchLoaded, setSwitchLoaded] = useState(false);
   const [conflictOpen, setConflictOpen] = useState(false);
   const [conflictLabel, setConflictLabel] = useState<string | undefined>();
   const [pending, start] = useTransition();
@@ -1327,6 +1363,7 @@ function GanttViewInner({
       }
       const data = await getGanttAction(projectId);
       setFieldState(data.fields, data.tasks);
+      warnedFor.current = data.tasks;
       setTasks(data.tasks);
       setCpm(data.cpm);
       setContractDeadlines(data.contractDeadlines);
@@ -1334,6 +1371,61 @@ function GanttViewInner({
       if (data.overallocation) setOverallocation(data.overallocation);
       setAtRiskReasons(data.atRiskReasons);
       setSegments(data.segments ?? {});
+      setLinkWarnings(data.linkWarnings ?? {});
+      setDefaultScheduleMode(data.defaultScheduleMode === "auto" ? "auto" : "manual");
+    });
+  }
+
+  // Tasks changed here (an edit, a drag): ask for the link warnings again.
+  // A refresh above already brings them.
+  const tasksHaveLinks = useMemo(() => tasks.some((t) => (t.dependencies?.length ?? 0) > 0), [tasks]);
+  const warnedFor = useRef(tasks);
+  useEffect(() => {
+    if (isMaster || warnedFor.current === tasks) return;
+    warnedFor.current = tasks;
+    if (!tasksHaveLinks) {
+      setLinkWarnings((w) => (Object.keys(w).length ? {} : w));
+      return;
+    }
+    const t = window.setTimeout(() => {
+      scheduleModeStateAction(projectId)
+        .then((state) => {
+          setLinkWarnings(state.linkWarnings);
+          setDefaultScheduleMode(state.defaultScheduleMode);
+        })
+        .catch(() => {
+          /* keep the last warnings; the next refresh brings new ones */
+        });
+    }, 700);
+    return () => window.clearTimeout(t);
+  }, [tasks, projectId, isMaster, tasksHaveLinks]);
+
+  /** The project schedules some tasks automatically (or new ones will be). */
+  const usesAuto = useMemo(
+    () => defaultScheduleMode === "auto" || tasks.some((t) => t.schedule_mode === "auto"),
+    [tasks, defaultScheduleMode]
+  );
+  const canManageSchedule = useMemo(() => roleHasPermission(role, "schedule.manage"), [role]);
+
+  /** Respect links: a manual task moves to where its links allow (audited). */
+  function respectLinks(task: Task) {
+    start(async () => {
+      const res = await respectLinksAction({ taskId: task.id, version: task.version, source: "gantt" });
+      if (!res.ok) {
+        if (res.error === "conflict") {
+          setConflictLabel(task.title);
+          setConflictOpen(true);
+        }
+        setNotice(`Could not move “${task.title}”: ${res.message}`);
+        refresh();
+        return;
+      }
+      setNotice(
+        `Moved “${task.title}” to respect its links${
+          res.rescheduled.length ? ` · ${res.rescheduled.length} automatic task${res.rescheduled.length === 1 ? "" : "s"} followed` : ""
+        }`
+      );
+      refresh();
     });
   }
 
@@ -1688,6 +1780,15 @@ function GanttViewInner({
     });
   }
 
+  /** What automatic scheduling did after a date change, for the notice. */
+  function autoWords(res: { held?: string | null; rescheduled?: readonly Task[] }) {
+    const parts: string[] = [];
+    if (res.held) parts.push(`automatic, so it now starts no earlier than ${formatDay(isoToDay(res.held))}`);
+    const n = res.rescheduled?.length ?? 0;
+    if (n) parts.push(`${n} automatic task${n === 1 ? "" : "s"} followed`);
+    return parts.length ? ` · ${parts.join(" · ")}` : "";
+  }
+
   /** Edge drag: new start or new finish only, same reason/undo/shift flow. */
   function resizeDates(task: Task, deltaDays: number, mode: "start" | "end", reason: string) {
     const next = draggedDates(task, deltaDays, mode);
@@ -1718,7 +1819,7 @@ function GanttViewInner({
       }
       setNotice(
         res.ok
-          ? `${mode === "start" ? "Start" : "Finish"} of “${task.title}” → ${formatDay(isoToDay(mode === "start" ? next.start : next.end!))}`
+          ? `${mode === "start" ? "Start" : "Finish"} of “${task.title}” → ${formatDay(isoToDay(mode === "start" ? next.start : next.end!))}${autoWords(res)}`
           : `Could not change “${task.title}” (${res.message})`
       );
       if (res.ok && res.successorShifts.length) {
@@ -1767,7 +1868,7 @@ function GanttViewInner({
       }
       setNotice(
         res.ok
-          ? `Moved “${task.title}” to ${formatDay(isoToDay(startDate))}`
+          ? `Moved “${task.title}” to ${formatDay(isoToDay(startDate))}${autoWords(res)}`
           : `Could not move “${task.title}” (${res.message})`
       );
       if (res.ok && res.successorShifts.length) {
@@ -1928,7 +2029,7 @@ function GanttViewInner({
           className="bg-popover text-popover-foreground border-border fixed z-50 min-w-48 rounded-sm border py-1 shadow-md"
           style={{
             left: Math.min(menu.x, window.innerWidth - 220),
-            top: Math.min(menu.y, window.innerHeight - 140),
+            top: Math.min(menu.y, window.innerHeight - 170),
           }}
           ref={(el) => {
             if (el && !el.contains(document.activeElement)) {
@@ -1975,6 +2076,26 @@ function GanttViewInner({
               }}
             >
               Join pieces
+            </button>
+          ) : null}
+          {linkWarnings[task.id]?.fixable ? (
+            <button
+              type="button"
+              role="menuitem"
+              className={item}
+              data-testid="gantt-menu-respect-links"
+              disabled={!editable || whatIfOn || pending}
+              title={
+                whatIfOn
+                  ? "Turn what-if off to move tasks."
+                  : `Move it to ${formatDay(isoToDay(linkWarnings[task.id]!.start))} – ${formatDay(isoToDay(linkWarnings[task.id]!.finish))}, where its links allow`
+              }
+              onClick={() => {
+                close();
+                respectLinks(task);
+              }}
+            >
+              Respect links
             </button>
           ) : null}
           <button
@@ -2628,6 +2749,27 @@ function GanttViewInner({
           </svg>
         </span>
       ) : null;
+    // A link these dates break: a warning just before the bar (Respect links
+    // is on its right-click menu and in the drawer).
+    const linkFix = linkWarnings[t.id];
+    const linkMark = linkFix ? (
+      <button
+        type="button"
+        data-testid={`gantt-link-warning-${t.id}`}
+        aria-label={`${t.title}: ${linkFix.warnings.map((w) => w.text).join("; ")}`}
+        title={`${linkFix.warnings.map((w) => w.text).join("\n")}${
+          linkFix.fixable ? "\nRight-click the bar (or open the task) to respect its links." : ""
+        }`}
+        className="text-status-delayed hover:bg-muted absolute top-1/2 z-20 flex size-4 -translate-x-full -translate-y-1/2 items-center justify-center rounded-sm"
+        style={{ left: (row.milestone ? left + px / 2 - 8 : left) - 2 }}
+        onClick={() => setSelected(t.id)}
+      >
+        <TriangleAlert className="size-3" aria-hidden />
+      </button>
+    ) : null;
+    const mode = effectiveScheduleMode(t, row.hasChildren);
+    // Manual tasks get square ends once the project schedules any task automatically.
+    const manualEnds = usesAuto && mode === "manual" && !row.hasChildren;
     const resizable =
       canEdit && !row.hasChildren && !!t.start_date && !!t.end_date && !t.date_locked;
     const pieceDraggable = resizable && !whatIfOn;
@@ -2744,10 +2886,12 @@ function GanttViewInner({
           {overlayBar}
           {whatIfBar}
           {deadlineMark}
+          {linkMark}
           <div
             role="button"
             tabIndex={0}
             aria-label={`Milestone ${aria}`}
+            data-schedule-mode={mode}
             className={cn(
               "border-foreground/40 focus-visible:ring-ring absolute top-1/2 z-10 size-3.5 -translate-x-1/2 -translate-y-1/2 rotate-45 cursor-pointer border focus-visible:ring-2 focus-visible:outline-none",
               TONE_FILL[tone],
@@ -2768,16 +2912,50 @@ function GanttViewInner({
     }
 
     if (row.hasChildren) {
+      // A manual summary keeps its own dates: its tasks' span is a thin bar
+      // under it, with a warning when they run outside its dates.
+      const rollup = row.rollup ?? null;
+      const outside =
+        rollup != null && (rollup.start < row.span.start || rollup.end > row.span.end);
+      const rollupWords = rollup
+        ? `Its tasks run ${formatDay(rollup.start)} – ${formatDay(rollup.end)}${
+            outside ? ", outside its own dates (a manual summary keeps the dates you set)" : ""
+          }`
+        : "";
       return (
         <>
           {baseBar}
           {overlayBar}
           {whatIfBar}
           {deadlineMark}
+          {rollup ? (
+            <span
+              data-testid={`gantt-rollup-${t.id}`}
+              title={rollupWords}
+              className={cn(
+                "pointer-events-none absolute bottom-[3px] h-[3px]",
+                outside ? "bg-status-delayed/70" : "bg-foreground/40"
+              )}
+              style={{ left: x(rollup.start), width: Math.max(px, (rollup.end - rollup.start + 1) * px) }}
+            />
+          ) : null}
+          {outside ? (
+            <span
+              role="img"
+              data-testid={`gantt-summary-warning-${t.id}`}
+              aria-label={`${t.title}: ${rollupWords}`}
+              title={rollupWords}
+              className="text-status-delayed absolute top-1/2 z-20 flex size-4 -translate-x-full -translate-y-1/2 items-center justify-center"
+              style={{ left: left - 2 }}
+            >
+              <TriangleAlert className="size-3" aria-hidden />
+            </span>
+          ) : null}
           <div
             role="button"
             tabIndex={0}
             aria-label={`Summary ${aria}`}
+            data-schedule-mode={mode}
             className="focus-visible:ring-ring absolute top-1/2 z-10 h-2.5 -translate-y-1/2 cursor-pointer focus-visible:ring-2 focus-visible:outline-none"
             style={{ left, width }}
             {...handlers}
@@ -2814,11 +2992,13 @@ function GanttViewInner({
         {overlayBar}
         {whatIfBar}
         {deadlineMark}
+        {linkMark}
         <div
           role="button"
           tabIndex={0}
           aria-label={aria}
           data-split={pieces ? "true" : undefined}
+          data-schedule-mode={mode}
           className={cn(
             "absolute top-[7px] z-10 h-[20px]",
             pieces
@@ -2863,6 +3043,19 @@ function GanttViewInner({
               style={{ width: `${t.status === "na" ? 100 : row.progress}%` }}
             />
           )}
+          {manualEnds ? (
+            <>
+              <span
+                aria-hidden
+                data-testid={`gantt-manual-end-${t.id}`}
+                className="bg-foreground/60 pointer-events-none absolute inset-y-0 left-0 z-10 w-[3px]"
+              />
+              <span
+                aria-hidden
+                className="bg-foreground/60 pointer-events-none absolute inset-y-0 right-0 z-10 w-[3px]"
+              />
+            </>
+          ) : null}
           {resizable ? (
             <>
               <span
@@ -3001,6 +3194,7 @@ function GanttViewInner({
               />
             </div>
           ),
+          mode: <span />,
           priority: <span className="text-muted-foreground">{line.pkg.method}</span>,
           assignee: <span />,
           start: <DateCell day={line.span?.start} />,
@@ -3045,6 +3239,7 @@ function GanttViewInner({
               />
             </div>
           ),
+          mode: <span />,
           priority: <span />,
           assignee: <span />,
           start: <DateCell day={span?.start} />,
@@ -3127,6 +3322,7 @@ function GanttViewInner({
         ) : null}
       </div>,
       {
+        mode: <ModeCell taskId={t.id} mode={effectiveScheduleMode(t, row.hasChildren)} summary={row.hasChildren} />,
         status: (
           <span className="flex items-center gap-1.5">
             <span className={cn("size-2 shrink-0", TONE_FILL[tone])} />
@@ -3938,6 +4134,25 @@ function GanttViewInner({
                   size="sm"
                   variant="outline"
                   className="rounded-sm"
+                  data-testid="gantt-switch-auto"
+                  disabled={pending}
+                  title="Let tasks follow their links, durations and calendar: preview every move first"
+                  onClick={() => {
+                    setSwitchLoaded(true);
+                    setSwitchOpen(true);
+                  }}
+                >
+                  <CalendarSync className="size-3.5" aria-hidden />
+                  <span className="hidden lg:inline">Switch to automatic</span>
+                  <span className="lg:hidden">Automatic</span>
+                </Button>
+              ) : null}
+              {canEdit && !isMaster && !dockedToPopout ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="rounded-sm"
                   data-testid="gantt-new-recurring"
                   title="A meeting, walk or inspection that repeats: one summary task with an occurrence for each date"
                   onClick={() => setNewRecurringOpen(true)}
@@ -4329,14 +4544,21 @@ function GanttViewInner({
                 data-gantt-columns={tableLayout.columns.join(" ")}
               >
                 <span className="pl-[3.25rem]">Task</span>
-                {tableLayout.columns.map((c) => (
-                  <span
-                    key={c}
-                    className={c === "duration" ? "pr-3 text-right" : undefined}
-                  >
-                    {COLUMN_HEAD[c]}
-                  </span>
-                ))}
+                {tableLayout.columns.map((c) =>
+                  c === "mode" ? (
+                    <span key={c} title="Scheduling mode: manual or automatic" className="flex justify-center">
+                      <CalendarSync className="size-3.5" aria-hidden />
+                      <span className="sr-only">{COLUMN_HEAD[c]}</span>
+                    </span>
+                  ) : (
+                    <span
+                      key={c}
+                      className={c === "duration" ? "pr-3 text-right" : undefined}
+                    >
+                      {COLUMN_HEAD[c]}
+                    </span>
+                  )
+                )}
                 {chartOnly
                   ? null
                   : shownFields.map((d) => {
@@ -4741,7 +4963,41 @@ function GanttViewInner({
       {recoverLoaded ? (
         <RecoverFinishDialog projectId={projectId} open={recoverOpen} onOpenChange={setRecoverOpen} />
       ) : null}
+      {switchLoaded ? (
+        <SwitchAutoDialog
+          projectId={projectId}
+          open={switchOpen}
+          onOpenChange={setSwitchOpen}
+          tasks={tasks}
+          selectedTaskId={selected}
+          defaultScheduleMode={defaultScheduleMode}
+          canManage={canManageSchedule}
+          onDefaultModeChange={setDefaultScheduleMode}
+          onApplied={refresh}
+        />
+      ) : null}
     </div>
+  );
+}
+
+/** Mode column: a pin for manual, a calendar that syncs for automatic. */
+function ModeCell({ taskId, mode, summary }: { taskId: string; mode: "manual" | "auto"; summary: boolean }) {
+  const words =
+    mode === "auto" && summary
+      ? "Automatic: its dates roll up from its tasks"
+      : `${SCHEDULE_MODE_LABEL[mode]}: ${SCHEDULE_MODE_HINT[mode].toLowerCase()}`;
+  const Icon = mode === "auto" ? CalendarSync : Pin;
+  return (
+    <span
+      role="img"
+      aria-label={words}
+      title={words}
+      data-testid={`gantt-mode-${taskId}`}
+      data-mode={mode}
+      className={cn("flex justify-center", mode === "auto" ? "text-primary" : "text-muted-foreground")}
+    >
+      <Icon className="size-3.5" aria-hidden />
+    </span>
   );
 }
 

@@ -84,6 +84,11 @@ export const updateTaskSchema = z.object({
   roadmap_horizon: z.enum(["now", "next", "later"]).nullable().optional(),
   target_quarter: z.string().trim().max(32).nullable().optional(),
   custom_fields: z.record(z.string(), z.string()).optional(),
+  /** Automatic scheduling (1.23). */
+  schedule_mode: z.enum(["manual", "auto"]).optional(),
+  leveling_delay: z.number().min(0).max(3650).nullable().optional(),
+  /** Switch a contract-date task to automatic anyway (asked first). */
+  contract_ok: z.boolean().optional(),
   checklist: z
     .array(
       z.object({
@@ -111,6 +116,7 @@ export const DATE_SOURCES = [
   "dependency",
   "what-if",
   "usage",
+  "auto",
 ] as const;
 
 export const changeTaskDatesSchema = z
@@ -192,6 +198,8 @@ export type TaskPatch = Pick<
   | "roadmap_horizon"
   | "target_quarter"
   | "custom_fields"
+  | "schedule_mode"
+  | "leveling_delay"
 >;
 
 /** Fields in `patch` whose values differ from `task`. */

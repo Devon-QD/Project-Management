@@ -28,6 +28,9 @@ export type TaskPriority = "low" | "medium" | "high" | "critical";
 /** Roadmap view bucket (Monday-style now/next/later). Null = unset. */
 export type RoadmapHorizon = "now" | "next" | "later";
 
+/** Manual (dates stay put; null on old rows) or automatic (dates follow links). */
+export type TaskScheduleMode = "manual" | "auto";
+
 /** Finish-to-start (default), start-to-start, finish-to-finish, start-to-finish. */
 export type DependencyType = "FS" | "SS" | "FF" | "SF";
 
@@ -154,6 +157,14 @@ export type Task = {
   /** Roadmap bucket for milestones/summaries. */
   roadmap_horizon?: RoadmapHorizon | null;
   target_quarter?: string | null;
+  /**
+   * Automatic scheduling (1.23): "auto" dates follow links, durations,
+   * constraints and calendar (lib/schedule/auto-schedule.ts); "manual" (or
+   * null, every task from before) keeps the dates where they were put.
+   */
+  schedule_mode?: TaskScheduleMode | null;
+  /** Working days an automatic task waits after its early start (levelling). */
+  leveling_delay?: number | null;
   custom_fields?: Record<string, string>;
   /** Read-model cache; write via task_dependencies. */
   dependencies: TaskDependency[];
@@ -201,7 +212,9 @@ export type TaskDateChangeSource =
   | "gantt"
   | "dependency"
   | "what-if"
-  | "usage";
+  | "usage"
+  /** Automatic scheduling moved it (1.23): links, durations, calendar. */
+  | "auto";
 
 export type TaskDateChange = {
   id: string;
@@ -396,6 +409,9 @@ export function createTask(input: {
   source_type?: string | null;
   source_id?: string | null;
   import_uid?: string | null;
+  /** Set only when given, so tasks stay manual (null) by default. */
+  schedule_mode?: TaskScheduleMode | null;
+  leveling_delay?: number | null;
   /** Who created the task (status event actor). */
   actor?: TaskStatusActor | null;
 }) {
@@ -471,6 +487,8 @@ export function createTask(input: {
     production_rate: input.production_rate ?? null,
     roadmap_horizon: null,
     target_quarter: null,
+    ...(input.schedule_mode ? { schedule_mode: input.schedule_mode } : {}),
+    ...(input.leveling_delay ? { leveling_delay: input.leveling_delay } : {}),
     dependencies: [],
     checklist: [],
     version: 1,

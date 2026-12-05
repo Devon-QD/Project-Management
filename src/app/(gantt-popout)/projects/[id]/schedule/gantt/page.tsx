@@ -78,6 +78,8 @@ export default async function ProjectGanttPopoutPage({ params }: Props) {
       initialAtRiskReasons={data.atRiskReasons}
       initialSegments={data.segments}
       initialFields={data.fields}
+      initialLinkWarnings={data.linkWarnings}
+      initialDefaultScheduleMode={data.defaultScheduleMode}
     />
     </ProjectAclProvider>
   );

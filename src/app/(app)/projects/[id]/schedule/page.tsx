@@ -132,6 +132,8 @@ export default async function ProjectSchedulePage({
         initialAtRiskReasons={data.atRiskReasons}
         initialSegments={data.segments}
         initialFields={data.fields}
+        initialLinkWarnings={data.linkWarnings}
+        initialDefaultScheduleMode={data.defaultScheduleMode}
       />
     </PageShell>
   );

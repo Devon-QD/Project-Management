@@ -113,6 +113,8 @@ const MAPPED_TASK = new Set([
   "Active",
   "Manual",
   "Deadline",
+  "LevelingDelay",
+  "LevelingDelayFormat",
   // Reported in plain language by noteMspTaskQuirks instead of as raw tags.
   "DurationFormat",
   // A recurring series: the summary becomes a recurring task over its subtasks.
@@ -576,9 +578,6 @@ function noteMspTaskQuirks(
   if (tag(block, "Active") === "0") {
     bump(into, "task", "Inactive tasks (imported as normal tasks)", name);
   }
-  if (tag(block, "Manual") === "1") {
-    bump(into, "task", "Manually scheduled tasks (file dates kept; our schedule may move them)", name);
-  }
   const fmt = Number(tag(block, "DurationFormat"));
   if (ELAPSED_FORMATS.has(fmt)) {
     bump(into, "task", "Elapsed (24h) durations (shown on working days)", name);
@@ -665,6 +664,8 @@ function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
   const effortDrivenRaw = tag(own, "EffortDriven");
   const work = mspWorkHours(tag(own, "Work"), minutesPerDay / 60);
   const overtime = mspWorkHours(tag(own, "OvertimeWork"), minutesPerDay / 60);
+  const manualRaw = tag(own, "Manual");
+  const levelingRaw = tag(own, "LevelingDelay");
   const uid = num(tag(block, "UID"));
   const name = (tag(block, "Name") ?? "").trim();
   const outlineLevel = num(tag(block, "OutlineLevel"), 1);
@@ -742,7 +743,22 @@ function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
     ...(tag(own, "Recurring") === "1"
       ? { recurring: true, recurringData: recurringDataOf(blocks(block, "RecurringData")[0]) }
       : {}),
+    // Manual 1 = manually scheduled, 0 = automatic (1.23).
+    ...(manualRaw === "1" ? { manual: true } : manualRaw === "0" ? { manual: false } : {}),
+    ...(levelingRaw != null && levelingRaw !== ""
+      ? { levelingDelayDays: levelingDelayDays(levelingRaw, tag(own, "LevelingDelayFormat"), minutesPerDay) }
+      : {}),
   };
+}
+
+/**
+ * `<LevelingDelay>` (tenths of a minute, in `<LevelingDelayFormat>`; Project
+ * writes elapsed days by default) as working days; 0 = none.
+ */
+function levelingDelayDays(raw: string, format: string | null, minutesPerDay: number): number | null {
+  const fmt = format == null || format === "" ? 8 : Number(format);
+  const days = lagFromMspdi(num(raw, 0), Number.isFinite(fmt) ? fmt : 8, minutesPerDay).days;
+  return days > 0 ? days : null;
 }
 
 /**
@@ -1271,6 +1287,10 @@ export type ExportInput = {
     work_hours?: number | null;
     /** Planned overtime hours (its assignments' total): `<OvertimeWork>`. */
     overtime_hours?: number | null;
+    /** Null = manual for a task, automatic (rolls up) for a summary: `<Manual>`. */
+    schedule_mode?: "manual" | "auto" | null;
+    /** Working days: `<LevelingDelay>` (format 7, days). */
+    leveling_delay?: number | null;
     /**
      * A recurring task's summary: written as `<Recurring>1</Recurring>`,
      * with its occurrences as its subtasks (what Project itself writes).
@@ -1428,10 +1448,17 @@ ${days}
         t.overtime_hours != null && Number.isFinite(t.overtime_hours) && t.overtime_hours > 0
           ? `\n        <OvertimeWork>${mspWorkTag(t.overtime_hours)}</OvertimeWork>`
           : "";
+      // Manual (1.23): a task with no mode is manual; a summary rolls up.
+      const manual = (t.schedule_mode ?? (t.summary ? "auto" : "manual")) === "manual" ? 1 : 0;
+      const levelingDelay =
+        t.leveling_delay != null && Number.isFinite(t.leveling_delay) && t.leveling_delay > 0
+          ? `\n        <LevelingDelay>${Math.round(t.leveling_delay * minutes * 10)}</LevelingDelay>\n        <LevelingDelayFormat>7</LevelingDelayFormat>`
+          : "";
       return `      <Task>
         <UID>${t.uid}</UID>
         <ID>${rowIndex + 1}</ID>
         <Name>${esc(t.title)}</Name>
+        <Manual>${manual}</Manual>
         <Type>${effortTypeToMsp(effortType)}</Type>
         <OutlineLevel>${t.outlineLevel}</OutlineLevel>
         <WBS>${esc(t.wbs ?? String(t.outlineLevel))}</WBS>
@@ -1458,7 +1485,7 @@ ${days}
         }
         <PercentComplete>${Math.round(t.progress)}</PercentComplete>
         <Summary>${t.summary ? 1 : 0}</Summary>
-        <Milestone>${t.milestone ? 1 : 0}</Milestone>${notes}${cal}${constraint}${deadline}${cost}${overtimeWork}${actual}
+        <Milestone>${t.milestone ? 1 : 0}</Milestone>${notes}${cal}${constraint}${deadline}${levelingDelay}${cost}${overtimeWork}${actual}
 ${preds}${base}${taskExtendedAttributesXml(fieldSlots, input.customFields?.values[t.id])}
       </Task>`;
     })
@@ -1734,6 +1761,8 @@ export function tasksToExportShape(
     effort_type: t.effort_type ?? null,
     effort_driven: t.effort_driven ?? null,
     work_hours: t.work_hours ?? null,
+    schedule_mode: t.schedule_mode ?? null,
+    leveling_delay: t.leveling_delay ?? null,
     recurring: Boolean(t.recurrence_id) && t.occurrence_index == null && children.has(t.id),
     uid: idToUid.get(t.id) ?? 0,
   }));

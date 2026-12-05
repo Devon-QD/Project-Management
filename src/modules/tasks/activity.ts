@@ -394,6 +394,8 @@ export const TASK_FIELD_LABEL: Record<string, string> = {
   target_quarter: "Target quarter",
   deleted_at: "Deleted",
   date_locked: "Dates locked",
+  schedule_mode: "Scheduling",
+  leveling_delay: "Levelling delay",
 };
 
 /** Fields whose values are long, ids or lists: name them, don't print them. */
@@ -648,4 +650,5 @@ export const DATE_SOURCE_LABEL: Record<string, string> = {
   dependency: "successor shift",
   "what-if": "what-if / levelling",
   usage: "usage grid",
+  auto: "automatic scheduling",
 };

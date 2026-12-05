@@ -18,12 +18,25 @@ import {
   type ScenarioOverlay,
 } from "@/modules/schedule/scenario-store";
 import { setTaskSegments } from "@/modules/schedule/segments-store";
-import { changeTaskDatesAction } from "@/modules/tasks/actions";
+import { autoSchedule } from "@/lib/schedule/auto-schedule";
+import { taskEditScopeNeeded } from "@/lib/permissions/scope";
+import {
+  autoInputFor,
+  hasPredecessors,
+  holdHandSetStart,
+  rescheduleProject,
+  summaryIds,
+} from "@/modules/schedule/auto-reschedule";
+import {
+  isSwitchScenario,
+  LEVEL_SCENARIO_NAME,
+  SWITCH_AUTO_KEEP_SCENARIO_NAME,
+} from "@/modules/schedule/scenario-names";
 import {
   auditDateChange,
   changeTaskDatesWithSegments,
 } from "@/modules/tasks/date-change-server";
-import { getTask, type Task } from "@/modules/tasks/store";
+import { getTask, listTasks, updateTask, type Task } from "@/modules/tasks/store";
 
 const SOT = new Set([
   "schedule_scenarios",
@@ -184,6 +197,159 @@ async function applyDraftOvertime(
   });
 }
 
+type Session = Awaited<ReturnType<typeof requireSession>>;
+
+async function requireTaskEdit(session: Session, task: Task) {
+  await requirePermission(session, "tasks.edit", {
+    scopeNeeded: taskEditScopeNeeded(session, task),
+    projectId: task.project_id,
+    entityType: "task",
+    entityId: task.id,
+  });
+}
+
+/**
+ * Save one draft row's dates through the audited date change. An automatic
+ * task whose start the draft moved holds it as "Start no earlier than"
+ * (`holdStart`), except for levelling, whose delay is set afterwards.
+ * Rescheduling runs once, after every row.
+ */
+async function saveDraftDates(
+  session: Session,
+  task: Task,
+  row: ScenarioOverlay,
+  reason: string,
+  holdStart: boolean
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  await requireTaskEdit(session, task);
+  const res = changeTaskDatesWithSegments({
+    task,
+    start_date: row.start,
+    end_date: row.finish,
+    reason,
+    source: "what-if",
+    actor: { id: session.sub, name: session.full_name },
+    expectedVersion: task.version,
+    ...(row.draftSegments ? { segments: row.segments ?? [] } : {}),
+  });
+  if (!res.ok) {
+    if (res.error === "unchanged") {
+      // Same span: a levelling split may still change the pauses.
+      if (row.draftSegments) setTaskSegments(task, row.segments ?? []);
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      message: res.error === "date_locked" ? `${task.title}: dates are locked` : `${task.title}: ${res.error}`,
+    };
+  }
+  await auditDateChange(session, res);
+  if (holdStart) await holdHandSetStart(session, res.before, res.task, "what-if");
+  return { ok: true };
+}
+
+/**
+ * Levelling Apply on automatic tasks: a levelling delay holds each at its
+ * levelled start (Project's Leveling Delay), so it does not snap back to its
+ * links. Audited per task.
+ */
+async function setLevellingDelays(session: Session, projectId: string, starts: Record<string, string>) {
+  const tasks = listTasks(projectId);
+  const result = autoSchedule(autoInputFor(projectId, tasks, { holds: { starts, as: "delay" } }));
+  for (const [taskId, hold] of Object.entries(result.holds)) {
+    const task = getTask(taskId);
+    const next = hold.leveling_delay ?? 0;
+    if (!task || (task.leveling_delay ?? 0) === next) continue;
+    const before = task.leveling_delay ?? null;
+    const res = updateTask(task.id, { leveling_delay: next > 0 ? next : null });
+    if (!res.ok) continue;
+    await logAudit({
+      session,
+      org_id: session.org_id,
+      action: "update",
+      entity_type: "task",
+      entity_id: task.id,
+      entity_label: task.title,
+      project_id: task.project_id,
+      before_data: { leveling_delay: before },
+      after_data: { leveling_delay: next > 0 ? next : null, reason: "Resource levelling" },
+      changed_fields: ["leveling_delay"],
+    });
+  }
+}
+
+/**
+ * Switch to automatic Apply: the draft's tasks become automatic (audited
+ * each), tasks with nothing before them keep their start as "Start no
+ * earlier than" when the preview said so, and one reschedule moves them to
+ * the dates the preview showed.
+ */
+async function applySwitchToAutomatic(
+  session: Session,
+  view: NonNullable<ReturnType<typeof scenarioView>>,
+  reason: string
+) {
+  const projectId = view.scenario.project_id;
+  if (!projectId) return { ok: false as const, error: "invalid", promoted: 0 };
+  await requirePermission(session, "schedule.manage", { projectId });
+  const keepStarts = view.scenario.name === SWITCH_AUTO_KEEP_SCENARIO_NAME;
+  const tasks = listTasks(projectId);
+  const summaries = summaryIds(tasks);
+  let promoted = 0;
+  const errors: string[] = [];
+  for (const row of view.overlay) {
+    const task = getTask(row.task_id);
+    if (!task || task.schedule_mode === "auto") continue;
+    if (task.recurrence_id && task.occurrence_index != null) continue;
+    const patch: Partial<Task> = { schedule_mode: "auto" };
+    if (
+      keepStarts &&
+      !summaries.has(task.id) &&
+      task.start_date &&
+      !hasPredecessors(task, tasks) &&
+      (task.constraint_type ?? "ASAP").toUpperCase() === "ASAP"
+    ) {
+      patch.constraint_type = "SNET";
+      patch.constraint_date = task.start_date.slice(0, 10);
+    }
+    const before = {
+      schedule_mode: task.schedule_mode ?? null,
+      constraint_type: task.constraint_type ?? null,
+      constraint_date: task.constraint_date ?? null,
+    };
+    const res = updateTask(task.id, patch);
+    if (!res.ok) {
+      errors.push(`${task.title}: ${res.error}`);
+      continue;
+    }
+    await logAudit({
+      session,
+      org_id: session.org_id,
+      action: "update",
+      entity_type: "task",
+      entity_id: task.id,
+      entity_label: task.title,
+      project_id: task.project_id,
+      before_data: before,
+      after_data: { ...patch, reason },
+      changed_fields: Object.keys(patch),
+    });
+    promoted += 1;
+  }
+  const outcome = await rescheduleProject(projectId, `${plural(promoted, "task")} switched to automatic`, { session });
+  discardScenario(view.scenario.id);
+  revalidatePath(`/projects/${projectId}/schedule`);
+  await flushPersistence(null);
+  return {
+    ok: true as const,
+    promoted,
+    moved: outcome.moved.length,
+    errors: [...errors, ...outcome.errors],
+  };
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
 export async function promoteWhatIfAction(input: {
   scenarioId: string;
   reason: string;
@@ -193,17 +359,29 @@ export async function promoteWhatIfAction(input: {
   const session = await requireSession();
   await requirePermission(session, "schedule.manage");
   await hydrate();
+  await reloadSqlCollections(
+    new Set(["tasks", "task_dependencies", "task_date_changes", "task_segments", "project_members"]),
+    { force: true }
+  );
   const reason = input.reason.trim();
   if (!reason) return { ok: false as const, error: "reason_required", promoted: 0 };
   const parsedReasons = taskReasonsSchema.safeParse(input.reasons);
   const reasons = parsedReasons.success ? (parsedReasons.data ?? {}) : {};
   const view = scenarioView(input.scenarioId);
   if (!view) return { ok: false as const, error: "not_found", promoted: 0 };
+  if (isSwitchScenario(view.scenario.name)) {
+    return applySwitchToAutomatic(session, view, reason);
+  }
+  const levelling = view.scenario.name === LEVEL_SCENARIO_NAME;
   let promoted = 0;
   const errors: string[] = [];
+  const projects = new Set<string>();
+  const levelled = new Map<string, Record<string, string>>();
   for (const row of view.overlay.filter((o) => o.wouldMove)) {
     const task = getTask(row.task_id);
     if (!task) continue;
+    projects.add(task.project_id);
+    const text = promoteReason(reason, reasons[row.task_id]);
     if (row.overtime?.length) {
       // Recover the finish: the shorter dates and the overtime go together.
       await requirePermission(session, "schedule.edit", {
@@ -211,19 +389,11 @@ export async function promoteWhatIfAction(input: {
         entityType: "task",
         entityId: task.id,
       });
-      const text = promoteReason(reason, reasons[row.task_id]);
       const moves = row.start !== row.storedStart || row.finish !== row.storedFinish;
       if (moves) {
-        const res = await changeTaskDatesAction({
-          taskId: row.task_id,
-          version: task.version,
-          start_date: row.start,
-          end_date: row.finish,
-          reason: text,
-          source: "what-if",
-        });
+        const res = await saveDraftDates(session, task, row, text, true);
         if (!res.ok) {
-          errors.push(res.message ?? res.error);
+          errors.push(res.message);
           continue;
         }
       }
@@ -238,38 +408,30 @@ export async function promoteWhatIfAction(input: {
         entityType: "task",
         entityId: task.id,
       });
-      const res = changeTaskDatesWithSegments({
-        task,
-        start_date: row.start,
-        end_date: row.finish,
-        reason: promoteReason(reason, reasons[row.task_id]),
-        source: "what-if",
-        actor: { id: session.sub, name: session.full_name },
-        expectedVersion: task.version,
-        segments: row.segments ?? [],
-      });
-      if (res.ok) {
-        await auditDateChange(session, res);
-        promoted += 1;
-      } else if (res.error === "unchanged") {
-        // Same span, new pauses only.
-        setTaskSegments(task, row.segments ?? []);
-        promoted += 1;
-      } else {
-        errors.push(res.error === "date_locked" ? `${task.title}: dates are locked` : `${task.title}: ${res.error}`);
-      }
+    }
+    const res = await saveDraftDates(session, task, row, text, !levelling);
+    if (!res.ok) {
+      errors.push(res.message);
       continue;
     }
-    const res = await changeTaskDatesAction({
-      taskId: row.task_id,
-      version: task.version,
-      start_date: row.start,
-      end_date: row.finish,
-      reason: promoteReason(reason, reasons[row.task_id]),
-      source: "what-if",
+    promoted += 1;
+    if (levelling && task.schedule_mode === "auto") {
+      const starts = levelled.get(task.project_id) ?? {};
+      starts[task.id] = row.start;
+      levelled.set(task.project_id, starts);
+    }
+  }
+  // Automatic tasks: levelling holds them with a delay; then one reschedule
+  // per project moves whatever follows (each move audited with its cause).
+  for (const [projectId, starts] of levelled) {
+    await setLevellingDelays(session, projectId, starts);
+  }
+  for (const projectId of projects) {
+    const outcome = await rescheduleProject(projectId, `the what-if “${view.scenario.name}” was applied`, {
+      session,
+      reasons: levelling ? reasons : undefined,
     });
-    if (res.ok) promoted += 1;
-    else errors.push(res.message ?? res.error);
+    errors.push(...outcome.errors);
   }
   discardScenario(input.scenarioId);
   if (view.scenario.project_id) {

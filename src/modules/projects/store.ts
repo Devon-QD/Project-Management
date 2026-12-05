@@ -72,6 +72,11 @@ export type Project = {
   /** Roadmap view: now | next | later | null. */
   roadmap_horizon?: RoadmapHorizon | null;
   target_quarter?: string | null;
+  /**
+   * How new tasks on this project are scheduled (1.23): "auto" follows
+   * links and calendar; "manual" (or null) keeps dates where they are put.
+   */
+  default_schedule_mode?: "manual" | "auto" | null;
   /** User id of the creator — own-scope delete. */
   created_by: string;
   version: number;
@@ -419,6 +424,16 @@ export function setAutoWbsNumbering(projectId: string, enabled: boolean) {
   const project = getProject(projectId);
   if (!project) return null;
   project.auto_wbs_numbering = enabled;
+  project.version += 1;
+  kickProjects();
+  return project;
+}
+
+/** How new tasks on the project are scheduled (1.23); null reads as manual. */
+export function setDefaultScheduleMode(projectId: string, mode: "manual" | "auto") {
+  const project = getProject(projectId);
+  if (!project) return null;
+  project.default_schedule_mode = mode;
   project.version += 1;
   kickProjects();
   return project;

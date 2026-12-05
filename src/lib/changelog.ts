@@ -15,6 +15,22 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.23.0",
+    date: "2026-12-05",
+    title: "Automatic scheduling per task",
+    highlights: [
+      "Each task is now Manual or Automatic. Manual tasks keep the dates you set, as every task did before. Automatic tasks follow their links, durations, constraints and calendar: when a task before them moves, gets longer or finishes early, they move too, earlier or later, by working days. Nothing changes until you switch tasks to automatic: every task already in a project stays manual.",
+      "Switch to automatic: on the Schedule, click Switch to automatic and choose the whole project or the tasks you pick. You see every date that would move and why, and the new finish, on the Gantt as a what-if overlay. Apply saves it; Discard leaves the schedule as it was. Tasks with nothing before them keep their start (as \"Start no earlier than\") unless you untick that.",
+      "Every move automatic scheduling makes is saved in the task's date history and the audit log with a plain reason, for example \"Moved 2 working days later: 'Pour slab L2' finishes Thu 10 Dec 2026 (after the dates of 'Pour slab L2' changed)\".",
+      "Setting the start of an automatic task by hand keeps it there as \"Start no earlier than\" that date, and the task panel says so. Tasks finished, under way (their actual start), with locked dates or set to manual stay where they are and still drive the tasks after them. Links that go round in a loop are reported and left alone.",
+      "Tasks tied to a contract deadline or time bar stay manual unless you choose to include them, and the task panel asks before switching one. Recurring meeting and inspection dates stay manual.",
+      "The task panel has a Scheduling field (Manual or Automatic). A manual task whose dates break a link shows a warning on its bar and in the panel; Respect links moves it to where its links allow, with the move in its history. A manual summary task keeps its own dates and shows its tasks' span as a thin bar under it, red when they run past it.",
+      "Turn on the Mode column (Show → Columns on the Gantt) to see a pin for manual tasks and a calendar for automatic ones. Once a project has automatic tasks, manual bars have square ends.",
+      "Choose whether new tasks in a project start manual or automatic in Project settings, or in the Switch to automatic dialog.",
+      "Resource levelling on automatic tasks saves a levelling delay instead of a fixed start, so they still follow their links. Microsoft Project XML: Manual and Leveling Delay come in and go out, and schedule backups (.pmtu) keep them.",
+    ],
+  },
+  {
     version: "1.22.1",
     date: "2026-12-05",
     title: "Catching up after a dropped connection",

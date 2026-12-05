@@ -459,6 +459,11 @@ export const ENTITY_SPECS: EntitySpec[] = [
       /** Roadmap view: now | next | later | null. */
       roadmap_horizon: "text",
       target_quarter: "text",
+      /**
+       * Scheduling mode for tasks created on this project (1.23):
+       * manual | auto; null reads as manual.
+       */
+      default_schedule_mode: "text",
       created_by: "text",
       version: "int",
       deleted_at: "ts",
@@ -587,6 +592,13 @@ export const ENTITY_SPECS: EntitySpec[] = [
       /** Roadmap view (milestones/summaries): now | next | later | null. */
       roadmap_horizon: "text",
       target_quarter: "text",
+      /**
+       * Automatic scheduling (1.23, lib/schedule/auto-schedule.ts):
+       * manual | auto; null reads as manual, so rows from before stay put.
+       */
+      schedule_mode: "text",
+      /** Working days an automatic task waits after its early start (levelling). */
+      leveling_delay: "float",
       version: "int",
       deleted_at: "ts",
       updated_at: "ts",

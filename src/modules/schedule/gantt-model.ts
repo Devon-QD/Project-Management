@@ -40,6 +40,11 @@ export type RolledTask = {
   span: Span | null;
   /** Parents: duration-weighted child progress. Leaves: own progress. */
   progress: number;
+  /**
+   * A manual summary (schedule_mode "manual", 1.23) keeps its own dates in
+   * `span`; this is where its tasks actually run, drawn as a thin roll-up bar.
+   */
+  rollup?: Span | null;
 };
 
 export type GanttRow = RolledTask & {
@@ -68,6 +73,7 @@ function clampPct(n: number) {
 /**
  * Roll children up into parents: span = min/max of self + descendants,
  * progress = duration-weighted mean of descendants (parents with children).
+ * A dated manual summary keeps its own span; its children's go in `rollup`.
  */
 export function rollupTasks(tasks: Task[]): Map<string, RolledTask> {
   const ids = new Set(tasks.map((t) => t.id));
@@ -92,6 +98,8 @@ export function rollupTasks(tasks: Task[]): Map<string, RolledTask> {
     const kids = children.get(t.id) ?? [];
     let span = ownSpan(t);
     let progress = clampPct(t.progress);
+    const own = span;
+    let kidSpan: Span | null = null;
     if (kids.length) {
       let weight = 0;
       let acc = 0;
@@ -105,6 +113,9 @@ export function rollupTasks(tasks: Task[]): Map<string, RolledTask> {
                 end: Math.max(span.end, r.span.end),
               }
             : { ...r.span };
+          kidSpan = kidSpan
+            ? { start: Math.min(kidSpan.start, r.span.start), end: Math.max(kidSpan.end, r.span.end) }
+            : { ...r.span };
         }
         if (k.status === "na") continue;
         actionable += 1;
@@ -117,7 +128,10 @@ export function rollupTasks(tasks: Task[]): Map<string, RolledTask> {
           ? 100
           : clampPct(weight ? acc / weight : progress);
     }
-    const rolled = { task: t, span, progress };
+    const manual = kids.length > 0 && t.schedule_mode === "manual" && own != null;
+    const rolled: RolledTask = manual
+      ? { task: t, span: own, progress, rollup: kidSpan }
+      : { task: t, span, progress };
     out.set(t.id, rolled);
     visiting.delete(t.id);
     return rolled;

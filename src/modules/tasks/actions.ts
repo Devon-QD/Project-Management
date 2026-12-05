@@ -69,6 +69,15 @@ import { notifyTaskUpdated } from "@/modules/notifications/engine";
 import { taskAuditChanges } from "@/modules/tasks/activity-server";
 import { postTaskComment } from "@/modules/tasks/comment-server";
 import { listTaskInputRequests } from "@/modules/input-requests/store";
+import {
+  causeFor,
+  hasPredecessors,
+  holdHandSetStart,
+  isAutoLeaf,
+  projectLinkWarnings,
+  rescheduleProject,
+  taskWorkingDays,
+} from "@/modules/schedule/auto-reschedule";
 
 async function reloadTasksFromSql() {
   await reloadSqlCollections(
@@ -116,6 +125,8 @@ export async function getTaskDrawerAction(taskId: string) {
     contractDeadline: contractDeadlineDates([task])[task.id] ?? null,
     /** The task's working calendar, for "N working days" in the deadline words. */
     workCalendar: taskWorkCalendar(task.project_id, task.calendar_id),
+    /** Links its dates break (manual tasks), with the dates Respect links gives. */
+    linkWarning: projectLinkWarnings(task.project_id, listTasks(task.project_id))[task.id] ?? null,
     resources: listResources(task.project_id),
     assignments: listAssignments(task.project_id, task.id),
     /** This org's budget cost codes, for the task's cost code picker. */
@@ -154,6 +165,12 @@ export async function updateTaskAction(input: {
   target_quarter?: string | null;
   custom_fields?: Record<string, string>;
   checklist?: { id: string; text: string; done: boolean }[];
+  /** Manual (dates stay put) or automatic (dates follow links and calendar). */
+  schedule_mode?: "manual" | "auto";
+  /** Working days an automatic task waits after its early start (levelling). */
+  leveling_delay?: number | null;
+  /** Switch a task tied to a contract date to automatic anyway (asked first). */
+  contract_ok?: boolean;
   /** PM override when predecessors are not yet satisfied (requires tasks.manage). */
   override_reason?: string;
 }) {
@@ -167,12 +184,47 @@ export async function updateTaskAction(input: {
       message: parsed.error.issues[0]?.message ?? "Invalid task update",
     };
   }
-  const { taskId, version, ...rest } = parsed.data;
+  const { taskId, version, contract_ok, ...rest } = parsed.data;
 
   await reloadTasksFromSql();
   const before = getTask(taskId);
   if (!before) return { ok: false as const, error: "not_found" };
   await requireTaskEdit(session, before);
+  const switchingToAuto =
+    rest.schedule_mode === "auto" && before.schedule_mode !== "auto";
+  if (switchingToAuto && before.recurrence_id && before.occurrence_index != null) {
+    return {
+      ok: false as const,
+      error: "invalid",
+      message: "Recurring tasks stay manual: their dates follow the series.",
+    };
+  }
+  if (switchingToAuto && (before.contract_deadline_id || before.is_time_bar) && !contract_ok) {
+    return {
+      ok: false as const,
+      error: "contract_confirm",
+      message:
+        "This task is tied to a contract date. Automatic scheduling can move it with its links. Switch it anyway?",
+      task: before,
+    };
+  }
+  // Switching on keeps a task with nothing before it where it is, as
+  // "Start no earlier than" its start (Project would pull it to the project start).
+  const anchor =
+    switchingToAuto &&
+    before.start_date &&
+    !hasPredecessors(before, listTasks(before.project_id)) &&
+    (before.constraint_type ?? "ASAP").toUpperCase() === "ASAP" &&
+    rest.constraint_type === undefined;
+  if (anchor) {
+    rest.constraint_type = "SNET";
+    rest.constraint_date = before.start_date!.slice(0, 10);
+  }
+  // A calendar change keeps the working days the task has (as in Project).
+  const keepDays =
+    rest.calendar_id !== undefined && rest.calendar_id !== (before.calendar_id ?? null)
+      ? taskWorkingDays(before, before.calendar_id)
+      : null;
   if (rest.cost_code_id && getCostCode(rest.cost_code_id)?.org_id !== session.org_id) {
     return {
       ok: false as const,
@@ -323,8 +375,68 @@ export async function updateTaskAction(input: {
     });
   }
 
+  // Automatic scheduling: these inputs can move automatic tasks.
+  const scheduling = changed.filter((k) => SCHEDULE_INPUTS.has(k));
+  const auto = scheduling.length
+    ? await rescheduleProject(
+        result.task.project_id,
+        causeFor(scheduleInputWords(scheduling), result.task),
+        {
+          session,
+          durations:
+            keepDays != null && isAutoLeaf(result.task, listTasks(result.task.project_id))
+              ? { [result.task.id]: keepDays }
+              : undefined,
+        }
+      )
+    : null;
+
   await flushPersistence(null);
-  return { ok: true as const, task: result.task };
+  return {
+    ok: true as const,
+    task: getTask(result.task.id) ?? result.task,
+    /** Automatic tasks this edit moved. */
+    rescheduled: auto?.moved ?? [],
+    /** Switched on with nothing before it: kept at its start. */
+    anchored: anchor ? before.start_date : null,
+  };
+}
+
+/** Task fields automatic scheduling reads. */
+const SCHEDULE_INPUTS = new Set<string>([
+  "schedule_mode",
+  "leveling_delay",
+  "calendar_id",
+  "constraint_type",
+  "constraint_date",
+  "deadline",
+  "milestone",
+  "actual_start",
+  "actual_finish",
+  "progress",
+  "status",
+  "qty_measured",
+  "qty_planned",
+]);
+
+function scheduleInputWords(fields: string[]): string {
+  const words: Record<string, string> = {
+    schedule_mode: "the scheduling mode",
+    leveling_delay: "the levelling delay",
+    calendar_id: "the calendar",
+    constraint_type: "the constraint",
+    constraint_date: "the constraint",
+    deadline: "the deadline",
+    milestone: "the milestone setting",
+    actual_start: "the actual dates",
+    actual_finish: "the actual dates",
+    progress: "the progress",
+    status: "the status",
+    qty_measured: "the progress",
+    qty_planned: "the progress",
+  };
+  const list = [...new Set(fields.map((f) => words[f] ?? f.replace(/_/g, " ")))];
+  return list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list.at(-1)}` : list[0]!;
 }
 
 const DATE_ERROR_MESSAGE: Record<string, string> = {
@@ -384,12 +496,21 @@ export async function changeTaskDatesAction(input: {
     };
   }
   await auditDateChange(session, res);
+  // Automatic task: a start set by hand holds as "Start no earlier than".
+  const held = await holdHandSetStart(session, beforeDates, res.task, d.source);
+  const auto = await rescheduleProject(res.task.project_id, causeFor("the dates", res.task), { session });
   await flushPersistence(null);
+  const task = getTask(res.task.id) ?? res.task;
   return {
     ok: true as const,
-    task: res.task,
+    task,
     change: res.change,
-    successorShifts: shiftPreview(res.task),
+    // Automatic tasks move their successors themselves: no offer.
+    successorShifts: shiftPreview(task),
+    /** The "Start no earlier than" date a hand-set start became (automatic tasks). */
+    held,
+    /** Automatic tasks this change moved (this one included when links hold it). */
+    rescheduled: auto.moved,
   };
 }
 
@@ -422,6 +543,8 @@ export type SuccessorShiftPreview = {
 };
 
 function shiftPreview(task: Task): SuccessorShiftPreview[] {
+  // An automatic task's successors follow it (or warn, when manual).
+  if (task.schedule_mode === "auto") return [];
   return planSuccessorShifts(listTasks(task.project_id), task.id).map((sh) => ({
     id: sh.task.id,
     title: sh.task.title,
@@ -605,15 +728,18 @@ export async function setTaskDependenciesAction(input: {
     after_data: { dependencies: links },
     changed_fields: ["dependencies"],
   });
+  const auto = await rescheduleProject(result.task.project_id, causeFor("the links", result.task), { session });
   await flushPersistence(null);
   const from =
     input.shiftsFrom && input.shiftsFrom !== taskId
-      ? byId.get(input.shiftsFrom)
+      ? (getTask(input.shiftsFrom) ?? byId.get(input.shiftsFrom))
       : undefined;
   return {
     ok: true as const,
-    task: result.task,
-    successorShifts: shiftPreview(result.task),
+    task: getTask(result.task.id) ?? result.task,
+    /** Automatic tasks the new links moved. */
+    rescheduled: auto.moved,
+    successorShifts: shiftPreview(getTask(result.task.id) ?? result.task),
     ...(from
       ? { shiftsFrom: { taskId: from.id, shifts: shiftPreview(from) } }
       : {}),
@@ -920,7 +1046,10 @@ export async function deleteTaskAction(input: {
     after_data: result.task,
     changed_fields: ["deleted_at"],
   });
-  return { ok: true as const, task: result.task };
+  // Its successors no longer wait for it.
+  const auto = await rescheduleProject(result.task.project_id, `'${result.task.title}' was deleted`, { session });
+  if (auto.moved.length) await flushPersistence(null);
+  return { ok: true as const, task: result.task, rescheduled: auto.moved };
 }
 
 export async function restoreTaskAction(input: { taskId: string }) {
@@ -963,7 +1092,9 @@ export async function restoreTaskAction(input: { taskId: string }) {
     after_data: result.task,
     changed_fields: ["deleted_at"],
   });
-  return { ok: true as const, task: result.task };
+  const auto = await rescheduleProject(result.task.project_id, `'${result.task.title}' was restored`, { session });
+  if (auto.moved.length) await flushPersistence(null);
+  return { ok: true as const, task: result.task, rescheduled: auto.moved };
 }
 
 export async function createTaskAction(formData: FormData) {
@@ -1005,6 +1136,9 @@ export async function createTaskAction(formData: FormData) {
     }
   }
 
+  // The project's "new tasks are" setting (1.23). A start typed in holds as
+  // "Start no earlier than" it, as a start set by hand does.
+  const auto = project.default_schedule_mode === "auto";
   const task = createTask({
     org_id: session.org_id,
     project_id: data.project_id,
@@ -1015,6 +1149,14 @@ export async function createTaskAction(formData: FormData) {
     start_date: data.start_date,
     end_date: data.end_date,
     auto_wbs: autoWbsNumberingEnabled(project),
+    ...(auto
+      ? {
+          schedule_mode: "auto" as const,
+          ...(data.start_date
+            ? { constraint_type: "SNET", constraint_date: data.start_date }
+            : {}),
+        }
+      : {}),
     actor: { id: session.sub, name: session.full_name },
   });
 
@@ -1045,9 +1187,10 @@ export async function createTaskAction(formData: FormData) {
     text: task.description,
     project_id: task.project_id,
   });
+  if (auto) await rescheduleProject(task.project_id, `'${task.title}' was added`, { session });
   await flushPersistence(null);
 
-  return { ok: true as const, task };
+  return { ok: true as const, task: getTask(task.id) ?? task };
 }
 
 export async function addCommentAction(formData: FormData) {

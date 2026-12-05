@@ -202,6 +202,7 @@ export type SuccessorShift = {
  * successor shifts forward (duration kept) just enough to satisfy its links,
  * transitively. Never pulls tasks earlier. Locked or undated successors are
  * reported (locked) but not moved, and nothing propagates past them.
+ * Automatic successors are left out: rescheduling moves them.
  */
 export function planSuccessorShifts(tasks: Task[], changedId: string): SuccessorShift[] {
   const byId = new Map(tasks.map((t) => [t.id, t]));
@@ -233,6 +234,8 @@ export function planSuccessorShifts(tasks: Task[], changedId: string): Successor
     if (!pred || !p) continue;
     for (const succ of successors.get(predId) ?? []) {
       if (succ.id === changedId || succ.status === "cancelled" || isFinished(succ)) continue;
+      // Automatic tasks follow their links by themselves (auto-schedule).
+      if (succ.schedule_mode === "auto") continue;
       const sd = datesOf(succ);
       if (!sd) continue;
       const dur = sd.e - sd.s;

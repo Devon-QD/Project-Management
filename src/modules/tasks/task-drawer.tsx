@@ -29,7 +29,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { formatDayMonth } from "@/lib/format";
+import {
+  autoDayLabel,
+  effectiveScheduleMode,
+  SCHEDULE_MODE_HINT,
+  SCHEDULE_MODE_LABEL,
+  type LinkFix,
+} from "@/lib/schedule/auto-schedule";
 import { deadlineStatus } from "@/lib/schedule/deadline";
+import { respectLinksAction, scheduleModeStateAction } from "@/modules/schedule/auto-actions";
 import { RecurrenceSection } from "@/modules/schedule/recurrence-editor";
 import type { TaskSegment } from "@/lib/schedule/segments";
 import type { WorkCalendar } from "@/lib/working-days";
@@ -194,6 +202,11 @@ export function TaskDrawer({
   const [workCalendar, setWorkCalendar] = useState<WorkCalendar | null>(null);
   /** A split task's pieces (from the Split block), for the effort maths. */
   const [segments, setSegments] = useState<TaskSegment[]>([]);
+  /** Links this task's dates break, with Respect links' dates (1.23). */
+  const [linkWarning, setLinkWarning] = useState<LinkFix | null>(null);
+  /** Switching a contract-tied task to automatic: asked first. */
+  const [contractAsk, setContractAsk] = useState<string | null>(null);
+  const [scheduleNote, setScheduleNote] = useState<string | null>(null);
   const { byId } = useMentionDirectory();
   const [pending, start] = useTransition();
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -205,6 +218,13 @@ export function TaskDrawer({
     taskId,
     editingTitle || editingDescription || editingDates || flagging || requesting
   );
+
+  /** A save landed: this task, and any automatic tasks it moved. */
+  function applySaved(res: { task: Task; rescheduled?: readonly Task[] }) {
+    setTask(res.task);
+    onUpdated(res.task);
+    for (const t of res.rescheduled ?? []) if (t.id !== res.task.id) onUpdated(t);
+  }
 
   function noteSaveError(res: {
     error?: string;
@@ -233,9 +253,28 @@ export function TaskDrawer({
         setCostCodes(data.costCodes ?? []);
         setContractDeadline(data.contractDeadline ?? null);
         setWorkCalendar(data.workCalendar ?? null);
+        setLinkWarning(data.linkWarning ?? null);
       }
     });
+    setContractAsk(null);
+    setScheduleNote(null);
   }, [taskId]);
+
+  // Something in the project moved: is a link of this task broken now?
+  const warnedTasks = useRef(projectTasks);
+  const projectId = task?.project_id ?? null;
+  useEffect(() => {
+    if (!projectId || warnedTasks.current === projectTasks) return;
+    warnedTasks.current = projectTasks;
+    const t = window.setTimeout(() => {
+      scheduleModeStateAction(projectId)
+        .then((state) => setLinkWarning(state.linkWarnings[taskId] ?? null))
+        .catch(() => {
+          /* keep the last warning */
+        });
+    }, 600);
+    return () => window.clearTimeout(t);
+  }, [projectTasks, projectId, taskId]);
 
   useEffect(() => {
     const latest = projectTasks.find((t) => t.id === taskId);
@@ -473,8 +512,7 @@ export function TaskDrawer({
         status: current.status,
         progress: current.progress,
       });
-      setTask(res.task);
-      onUpdated(res.task);
+      applySaved(res);
     });
   }
 
@@ -503,8 +541,7 @@ export function TaskDrawer({
                     noteSaveError(res);
                     return;
                   }
-                  setTask(res.task);
-                  onUpdated(res.task);
+                  applySaved(res);
                   setEditingTitle(false);
                 });
               }}
@@ -689,8 +726,7 @@ export function TaskDrawer({
                     return;
                   }
                   setError(null);
-                  setTask(res.task);
-                  onUpdated(res.task);
+                  applySaved(res);
                   setEditingDescription(false);
                 });
               }}
@@ -756,6 +792,67 @@ export function TaskDrawer({
               {task.actual_start ?? "—"} → {task.actual_finish ?? "—"}
             </dd>
           </dl>
+          <SchedulingField
+            task={task}
+            summary={projectTasks.some((t) => t.parent_id === task.id && !t.deleted_at)}
+            canEdit={canEdit}
+            pending={pending}
+            linkWarning={linkWarning}
+            contractAsk={contractAsk}
+            note={scheduleNote}
+            onMode={(mode, contract_ok) => {
+              setScheduleNote(null);
+              start(async () => {
+                const res = await updateTaskAction({
+                  taskId: task.id,
+                  version: task.version,
+                  schedule_mode: mode,
+                  ...(contract_ok ? { contract_ok: true } : {}),
+                });
+                if (res.ok) {
+                  setContractAsk(null);
+                  applySaved(res);
+                  const moved = res.rescheduled?.length ?? 0;
+                  setScheduleNote(
+                    mode === "auto"
+                      ? res.anchored
+                        ? `Nothing comes before it, so it keeps its start: start no earlier than ${autoDayLabel(res.anchored)}.`
+                        : moved
+                          ? `Automatic: ${moved} task${moved === 1 ? "" : "s"} moved to follow the links.`
+                          : "Automatic: its dates already follow its links."
+                      : "Manual: its dates stay where they are."
+                  );
+                } else if (res.error === "contract_confirm") {
+                  setContractAsk(res.message ?? "This task is tied to a contract date. Switch it anyway?");
+                } else noteSaveError(res);
+              });
+            }}
+            onCancelContract={() => setContractAsk(null)}
+            onClearDelay={() => {
+              start(async () => {
+                const res = await updateTaskAction({
+                  taskId: task.id,
+                  version: task.version,
+                  leveling_delay: null,
+                });
+                if (res.ok) applySaved(res);
+                else noteSaveError(res);
+              });
+            }}
+            onRespectLinks={() => {
+              start(async () => {
+                const res = await respectLinksAction({ taskId: task.id, version: task.version, source: "drawer" });
+                if (res.ok) {
+                  applySaved({ task: res.task, rescheduled: res.rescheduled });
+                  setLinkWarning(null);
+                  setScheduleNote("Moved to where its links allow. The move is in its date history.");
+                  void getTaskDrawerAction(task.id).then((d) => {
+                    if (d) setDateChanges(d.dateChanges);
+                  });
+                } else noteSaveError(res);
+              });
+            }}
+          />
           {canEdit ? (
             <div className="grid grid-cols-2 gap-2">
               <label className="grid gap-1 text-xs">
@@ -780,8 +877,7 @@ export function TaskDrawer({
                         actual_start,
                       });
                       if (res.ok) {
-                        setTask(res.task);
-                        onUpdated(res.task);
+                        applySaved(res);
                       } else noteSaveError(res);
                     });
                   }}
@@ -809,8 +905,7 @@ export function TaskDrawer({
                         actual_finish,
                       });
                       if (res.ok) {
-                        setTask(res.task);
-                        onUpdated(res.task);
+                        applySaved(res);
                       } else noteSaveError(res);
                     });
                   }}
@@ -915,8 +1010,7 @@ export function TaskDrawer({
                       priority,
                     });
                     if (res.ok) {
-                      setTask(res.task);
-                      onUpdated(res.task);
+                      applySaved(res);
                     } else noteSaveError(res);
                   });
                 }}
@@ -948,8 +1042,7 @@ export function TaskDrawer({
                       wbs_code,
                     });
                     if (res.ok) {
-                      setTask(res.task);
-                      onUpdated(res.task);
+                      applySaved(res);
                     } else noteSaveError(res);
                   });
                 }}
@@ -973,8 +1066,7 @@ export function TaskDrawer({
                       parentId,
                     });
                     if (res.ok) {
-                      setTask(res.task);
-                      onUpdated(res.task);
+                      applySaved(res);
                     } else setError(res.error);
                   });
                 }}
@@ -1008,8 +1100,7 @@ export function TaskDrawer({
                       calendar_id,
                     });
                     if (res.ok) {
-                      setTask(res.task);
-                      onUpdated(res.task);
+                      applySaved(res);
                     } else noteSaveError(res);
                   });
                 }}
@@ -1038,8 +1129,7 @@ export function TaskDrawer({
                     milestone,
                   });
                   if (res.ok) {
-                    setTask(res.task);
-                    onUpdated(res.task);
+                    applySaved(res);
                   } else noteSaveError(res);
                 });
               }}
@@ -1060,8 +1150,7 @@ export function TaskDrawer({
                   deadline,
                 });
                 if (res.ok) {
-                  setTask(res.task);
-                  onUpdated(res.task);
+                  applySaved(res);
                 } else noteSaveError(res);
               });
             }}
@@ -1085,8 +1174,7 @@ export function TaskDrawer({
                       constraint_type,
                     });
                     if (res.ok) {
-                      setTask(res.task);
-                      onUpdated(res.task);
+                      applySaved(res);
                     } else noteSaveError(res);
                   });
                 }}
@@ -1120,8 +1208,7 @@ export function TaskDrawer({
                       constraint_date,
                     });
                     if (res.ok) {
-                      setTask(res.task);
-                      onUpdated(res.task);
+                      applySaved(res);
                     } else noteSaveError(res);
                   });
                 }}
@@ -1154,8 +1241,7 @@ export function TaskDrawer({
                       cost_amount,
                     });
                     if (res.ok) {
-                      setTask(res.task);
-                      onUpdated(res.task);
+                      applySaved(res);
                     } else noteSaveError(res);
                   });
                 }}
@@ -1181,8 +1267,7 @@ export function TaskDrawer({
                       cost_code_id,
                     });
                     if (res.ok) {
-                      setTask(res.task);
-                      onUpdated(res.task);
+                      applySaved(res);
                     } else noteSaveError(res);
                   });
                 }}
@@ -1210,8 +1295,7 @@ export function TaskDrawer({
                   custom_fields,
                 });
                 if (res.ok) {
-                  setTask(res.task);
-                  onUpdated(res.task);
+                  applySaved(res);
                 } else noteSaveError(res);
               })
             }
@@ -1390,8 +1474,7 @@ export function TaskDrawer({
                         if (res.task) setTask(res.task);
                         return;
                       }
-                      setTask(res.task);
-                      onUpdated(res.task);
+                      applySaved(res);
                     })
                   }
                 >
@@ -1419,8 +1502,7 @@ export function TaskDrawer({
                     setError(null);
                     setFlagging(false);
                     setFlagReason("");
-                    setTask(res.task);
-                    onUpdated(res.task);
+                    applySaved(res);
                   });
                 }}
               >
@@ -1538,8 +1620,7 @@ export function TaskDrawer({
                       qty_planned: n,
                     });
                     if (res.ok) {
-                      setTask(res.task);
-                      onUpdated(res.task);
+                      applySaved(res);
                     } else noteSaveError(res);
                   });
                 }}
@@ -1569,8 +1650,7 @@ export function TaskDrawer({
                       qty_measured: n,
                     });
                     if (res.ok) {
-                      setTask(res.task);
-                      onUpdated(res.task);
+                      applySaved(res);
                     } else noteSaveError(res);
                   });
                 }}
@@ -1595,8 +1675,7 @@ export function TaskDrawer({
                       qty_unit: unit,
                     });
                     if (res.ok) {
-                      setTask(res.task);
-                      onUpdated(res.task);
+                      applySaved(res);
                     } else noteSaveError(res);
                   });
                 }}
@@ -1637,8 +1716,7 @@ export function TaskDrawer({
                   if (res.task) setTask(res.task);
                   return;
                 }
-                setTask(res.task);
-                onUpdated(res.task);
+                applySaved(res);
               });
             }}
           />
@@ -1705,8 +1783,7 @@ export function TaskDrawer({
                         checklist,
                       });
                       if (res.ok) {
-                        setTask(res.task);
-                        onUpdated(res.task);
+                        applySaved(res);
                       } else {
                         noteSaveError(res);
                       }
@@ -1747,8 +1824,7 @@ export function TaskDrawer({
                       checklist,
                     });
                     if (res.ok) {
-                      setTask(res.task);
-                      onUpdated(res.task);
+                      applySaved(res);
                     }
                   });
                 }}
@@ -1862,6 +1938,143 @@ export function TaskDrawer({
  * task; the words say how the planned finish sits against it. A task made
  * from a contract deadline shows that date instead, "from contract".
  */
+/**
+ * Scheduling (1.23): Manual keeps the dates you set; Automatic follows links,
+ * durations and calendar. Says when a hand-set start holds an automatic
+ * task, shows a levelling delay, and warns of links a manual task breaks
+ * (Respect links moves it, audited).
+ */
+function SchedulingField({
+  task,
+  summary,
+  canEdit,
+  pending,
+  linkWarning,
+  contractAsk,
+  note,
+  onMode,
+  onCancelContract,
+  onClearDelay,
+  onRespectLinks,
+}: {
+  task: Task;
+  summary: boolean;
+  canEdit: boolean;
+  pending: boolean;
+  linkWarning: LinkFix | null;
+  contractAsk: string | null;
+  note: string | null;
+  onMode: (mode: "manual" | "auto", contractOk?: boolean) => void;
+  onCancelContract: () => void;
+  onClearDelay: () => void;
+  onRespectLinks: () => void;
+}) {
+  const mode = effectiveScheduleMode(task, summary);
+  const recurring = Boolean(task.recurrence_id && task.occurrence_index != null);
+  const hint = summary
+    ? mode === "auto"
+      ? "Its dates roll up from its tasks"
+      : "Keeps the dates you set; its tasks' span shows under its bar"
+    : SCHEDULE_MODE_HINT[mode];
+  const held =
+    mode === "auto" && !summary && (task.constraint_type ?? "").toUpperCase() === "SNET" && task.constraint_date;
+  const delay = mode === "auto" && !summary ? (task.leveling_delay ?? 0) : 0;
+  return (
+    <div className="space-y-2" data-testid="task-scheduling">
+      <label className="grid gap-1 text-xs">
+        <span className="text-muted-foreground font-semibold uppercase">Scheduling</span>
+        <select
+          aria-label="Scheduling"
+          data-testid="task-schedule-mode"
+          className="border-input bg-background h-8 rounded-md border px-2"
+          value={mode}
+          disabled={!canEdit || pending || (recurring && mode === "manual")}
+          title={recurring ? "Recurring tasks stay manual: their dates follow the series." : undefined}
+          onChange={(e) => onMode(e.target.value === "auto" ? "auto" : "manual")}
+        >
+          {(["manual", "auto"] as const).map((m) => (
+            <option key={m} value={m}>
+              {SCHEDULE_MODE_LABEL[m]}
+            </option>
+          ))}
+        </select>
+        <span className="text-muted-foreground">{recurring ? "Recurring tasks stay manual: their dates follow the series." : hint}</span>
+      </label>
+      {contractAsk ? (
+        <div className="border-status-at-risk/50 bg-status-at-risk/10 space-y-2 rounded-md border p-2 text-xs" role="alert">
+          <p>{contractAsk}</p>
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              size="sm"
+              className="h-7 rounded-md"
+              disabled={pending}
+              data-testid="task-schedule-contract-ok"
+              onClick={() => onMode("auto", true)}
+            >
+              Switch to automatic
+            </Button>
+            <Button type="button" size="sm" variant="outline" className="h-7 rounded-md" onClick={onCancelContract}>
+              Keep manual
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {held ? (
+        <p className="text-muted-foreground text-xs" data-testid="task-schedule-held">
+          Starts no earlier than {autoDayLabel(task.constraint_date!)}: its start was set by hand, so it stays there
+          even when its links would allow earlier. Set the constraint to &ldquo;As soon as possible&rdquo; to let its
+          links place it.
+        </p>
+      ) : null}
+      {delay > 0 ? (
+        <p className="text-muted-foreground flex flex-wrap items-center gap-2 text-xs" data-testid="task-leveling-delay">
+          Levelling delay: {delay} working day{delay === 1 ? "" : "s"} after its links allow.
+          {canEdit ? (
+            <button type="button" className="underline" disabled={pending} onClick={onClearDelay}>
+              Clear
+            </button>
+          ) : null}
+        </p>
+      ) : null}
+      {linkWarning ? (
+        <div
+          className="border-status-delayed/40 bg-status-delayed/5 space-y-1 rounded-md border p-2 text-xs"
+          data-testid="task-link-warning"
+        >
+          <p className="font-semibold">Its dates break {linkWarning.warnings.length === 1 ? "a link" : "links"}</p>
+          <ul className="list-disc pl-4">
+            {linkWarning.warnings.map((w) => (
+              <li key={`${w.predId}-${w.type}`}>{w.text}</li>
+            ))}
+          </ul>
+          {linkWarning.fixable && canEdit ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 rounded-md"
+              disabled={pending || Boolean(task.date_locked)}
+              data-testid="task-respect-links"
+              title={`Move it to ${autoDayLabel(linkWarning.start)} – ${autoDayLabel(linkWarning.finish)}, keeping its working days`}
+              onClick={onRespectLinks}
+            >
+              Respect links
+            </Button>
+          ) : !linkWarning.fixable ? (
+            <p className="text-muted-foreground">Its constraint holds it there.</p>
+          ) : null}
+        </div>
+      ) : null}
+      {note ? (
+        <p className="text-muted-foreground text-xs" role="status" data-testid="task-schedule-note">
+          {note}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function DeadlineField({
   task,
   contractDeadline,

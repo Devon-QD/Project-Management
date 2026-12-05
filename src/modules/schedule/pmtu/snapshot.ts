@@ -46,6 +46,8 @@ export type PmtuProjectMeta = {
   procurement_enabled: boolean;
   procurement_on_schedule: boolean;
   auto_wbs_numbering: boolean;
+  /** 1.23.0+: absent in older files (manual). */
+  default_schedule_mode?: "manual" | "auto" | null;
   custom_fields: Record<string, string>;
   site_address: string | null;
   site_lat: number | null;
@@ -73,6 +75,9 @@ export type PmtuTaskRow = {
   constraint_date: string | null;
   /** Optional: files from before 1.15 have none. */
   deadline?: string | null;
+  /** Optional: files from before 1.23 have none (manual). */
+  schedule_mode?: "manual" | "auto" | null;
+  leveling_delay?: number | null;
   cost_amount: number | null;
   actual_start: string | null;
   actual_finish: string | null;
@@ -237,6 +242,7 @@ function projectMeta(project: Project): PmtuProjectMeta {
     procurement_enabled: project.procurement_enabled !== false,
     procurement_on_schedule: project.procurement_on_schedule !== false,
     auto_wbs_numbering: project.auto_wbs_numbering !== false,
+    ...(project.default_schedule_mode === "auto" ? { default_schedule_mode: "auto" as const } : {}),
     custom_fields: { ...(project.custom_fields ?? {}) },
     site_address: project.site_address ?? null,
     site_lat: project.site_lat ?? null,
@@ -277,6 +283,8 @@ function taskRow(t: Task, series: Map<string, TaskRecurrence> = new Map()): Pmtu
     constraint_type: t.constraint_type ?? null,
     constraint_date: t.constraint_date ?? null,
     deadline: t.deadline ?? null,
+    ...(t.schedule_mode ? { schedule_mode: t.schedule_mode } : {}),
+    ...(t.leveling_delay ? { leveling_delay: t.leveling_delay } : {}),
     cost_amount: t.cost_amount ?? null,
     actual_start: t.actual_start ?? null,
     actual_finish: t.actual_finish ?? null,

@@ -85,6 +85,26 @@ describe("gantt model", () => {
     expect(r.progress).toBe(50);
   });
 
+  it("keeps a manual summary's own dates and shows its tasks' span as the roll-up", () => {
+    const list = [
+      task({ id: "parent", start_date: "2026-01-05", end_date: "2026-01-09", schedule_mode: "manual" }),
+      task({ id: "a", parent_id: "parent", start_date: "2026-01-05", end_date: "2026-01-09" }),
+      task({ id: "b", parent_id: "parent", start_date: "2026-01-12", end_date: "2026-01-16" }),
+    ];
+    const r = rollupTasks(list).get("parent")!;
+    expect(r.span).toEqual({ start: isoToDay("2026-01-05"), end: isoToDay("2026-01-09") });
+    expect(r.rollup).toEqual({ start: isoToDay("2026-01-05"), end: isoToDay("2026-01-16") });
+    // No mode (every summary before 1.23): rolls up as before, no roll-up bar.
+    const plain = rollupTasks(list.map((t) => (t.id === "parent" ? { ...t, schedule_mode: null } : t))).get("parent")!;
+    expect(plain.span).toEqual({ start: isoToDay("2026-01-05"), end: isoToDay("2026-01-16") });
+    expect(plain.rollup).toBeUndefined();
+    // A manual summary with no dates of its own still shows its tasks' span.
+    const undated = rollupTasks(
+      list.map((t) => (t.id === "parent" ? { ...t, start_date: null, end_date: null } : t))
+    ).get("parent")!;
+    expect(undated.span).toEqual({ start: isoToDay("2026-01-05"), end: isoToDay("2026-01-16") });
+  });
+
   it("orders WBS depth-first, flags milestones, hides collapsed children", () => {
     const rows = buildGanttRows(tasks, new Set());
     expect(rows.map((r) => [r.task.id, r.depth, r.wbs])).toEqual([

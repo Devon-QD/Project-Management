@@ -262,6 +262,73 @@ describe("export → re-import keeps what the Gantt shows", () => {
     expect(view(again)).toEqual(view(base));
   });
 
+  it("keeps manual / automatic scheduling and levelling delays both ways (<Manual>, <LevelingDelay>)", () => {
+    const base = load("mpxj/task-links-project2019-mspdi.xml");
+    const input = toExport(base);
+    const [a, b, c] = input.tasks;
+    Object.assign(a!, { schedule_mode: "auto", leveling_delay: 3 });
+    Object.assign(b!, { schedule_mode: "manual" });
+    // No mode (every task before 1.23): manual, as it behaves in the app.
+    Object.assign(c!, { schedule_mode: null });
+    const xml = exportMspXml(input);
+    expect(xml).toMatch(new RegExp(`<UID>${a!.uid}</UID>[\\s\\S]*?<Manual>0</Manual>`));
+    expect(xml).toMatch(new RegExp(`<UID>${b!.uid}</UID>[\\s\\S]*?<Manual>1</Manual>`));
+    expect(xml).toMatch(new RegExp(`<UID>${c!.uid}</UID>[\\s\\S]*?<Manual>1</Manual>`));
+    // 3 working days of 480 minutes, in tenths of a minute, format 7 (days).
+    expect(xml).toContain("<LevelingDelay>14400</LevelingDelay>");
+    expect(xml.match(/<LevelingDelay>/g)).toHaveLength(1);
+
+    const again = parseMspProject(xml);
+    const byUid = new Map(again.tasks.map((t) => [t.uid, t]));
+    expect(byUid.get(a!.uid)?.manual).toBe(false);
+    expect(byUid.get(a!.uid)?.levelingDelayDays).toBe(3);
+    expect(byUid.get(b!.uid)?.manual).toBe(true);
+    expect(byUid.get(c!.uid)?.manual).toBe(true);
+    expect(byUid.get(b!.uid)?.levelingDelayDays).toBeUndefined();
+    // Read into the field: no "manually scheduled" note any more.
+    expect(again.unsupported.some((u) => /manual/i.test(u.field))).toBe(false);
+    expect(again.mapping.some((m) => m.source === "Manual")).toBe(true);
+    // A second trip changes nothing, and the dates the Gantt shows stay put.
+    const back = toExport(again).tasks.map((t, i) => ({
+      ...t,
+      schedule_mode: again.tasks[i]!.manual == null ? null : again.tasks[i]!.manual ? ("manual" as const) : ("auto" as const),
+      leveling_delay: again.tasks[i]!.levelingDelayDays ?? null,
+    }));
+    const third = parseMspProject(exportMspXml({ ...toExport(again), tasks: back }));
+    expect(third.tasks.map((t) => [t.uid, t.manual, t.levelingDelayDays ?? null])).toEqual(
+      again.tasks.map((t) => [t.uid, t.manual, t.levelingDelayDays ?? null])
+    );
+    expect(view(again)).toEqual(view(base));
+  });
+
+  it("reads Project's <Manual> and an elapsed-day <LevelingDelay>", () => {
+    const xml = `<Project xmlns="http://schemas.microsoft.com/project">
+      <Name>Modes</Name>
+      <MinutesPerDay>480</MinutesPerDay>
+      <Tasks>
+        <Task><UID>1</UID><ID>1</ID><Name>Auto</Name><Manual>0</Manual><OutlineLevel>1</OutlineLevel>
+          <Start>2026-04-20T08:00:00</Start><Finish>2026-05-08T17:00:00</Finish>
+          <LevelingDelay>100800</LevelingDelay><LevelingDelayFormat>8</LevelingDelayFormat>
+        </Task>
+        <Task><UID>2</UID><ID>2</ID><Name>Pinned</Name><Manual>1</Manual><OutlineLevel>1</OutlineLevel>
+          <Start>2026-05-11T08:00:00</Start><Finish>2026-05-12T17:00:00</Finish>
+          <LevelingDelay>0</LevelingDelay>
+        </Task>
+        <Task><UID>3</UID><ID>3</ID><Name>Unsaid</Name><OutlineLevel>1</OutlineLevel>
+          <Start>2026-05-11T08:00:00</Start><Finish>2026-05-12T17:00:00</Finish>
+        </Task>
+      </Tasks>
+    </Project>`;
+    const parsed = parseMspProject(xml);
+    // 7 elapsed days (100800 tenths of a minute) = 5 working days.
+    expect(parsed.tasks.map((t) => [t.name, t.manual, t.levelingDelayDays])).toEqual([
+      ["Auto", false, 5],
+      ["Pinned", true, null],
+      ["Unsaid", undefined, undefined],
+    ]);
+    expect(parsed.unsupported.filter((u) => /manual|level/i.test(u.field))).toEqual([]);
+  });
+
   it("reads a Project-written <Deadline> (any time of day) into the field", () => {
     const xml = `<Project xmlns="http://schemas.microsoft.com/project">
       <Name>Deadlines</Name>

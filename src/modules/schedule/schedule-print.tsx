@@ -6,6 +6,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } f
 
 import { Button } from "@/components/ui/button";
 import type { CpmResult } from "@/lib/schedule/cpm";
+import { effectiveScheduleMode, SCHEDULE_MODE_LABEL } from "@/lib/schedule/auto-schedule";
 import { deadlineDate } from "@/lib/schedule/deadline";
 import type { WorkCalendar } from "@/lib/working-days";
 import type { Baseline } from "@/modules/schedule/baselines";
@@ -110,6 +111,7 @@ const PT_MM = 25.4 / 72;
 const PX_PER_MM = 96 / 25.4;
 
 const COLUMN_HEAD: Record<GanttColumn, string> = {
+  mode: "Mode",
   status: "Status",
   progress: "%",
   priority: "Pri",
@@ -558,7 +560,9 @@ function TableRow({
   const deadlineDay = deadline ? isoToDay(deadline) : null;
   const crit = settings.critical && Boolean(cpmMap.get(t.id)?.critical);
   const tone = barTone(t.status, row.span, row.progress, dataDay);
+  const mode = effectiveScheduleMode(t, row.hasChildren);
   const cells: Record<GanttColumn, ReactNode> = {
+    mode: <span title={SCHEDULE_MODE_LABEL[mode]}>{mode === "auto" ? "Auto" : "Man"}</span>,
     status: (
       <span>
         <span

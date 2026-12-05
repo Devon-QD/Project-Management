@@ -30,6 +30,8 @@ export const pmtuProjectSchema = z.object({
   procurement_enabled: z.boolean().default(true),
   procurement_on_schedule: z.boolean().default(true),
   auto_wbs_numbering: z.boolean().default(true),
+  /** New tasks are manual or automatic (1.23.0+); absent = manual. */
+  default_schedule_mode: z.enum(["manual", "auto"]).nullable().optional(),
   custom_fields: z.record(z.string(), z.string()).default({}),
   site_address: z.string().nullable().optional(),
   site_lat: z.number().nullable().optional(),
@@ -75,6 +77,10 @@ export const pmtuTaskSchema = z.object({
   constraint_type: z.string().nullable().optional(),
   constraint_date: z.string().nullable().optional(),
   deadline: z.string().nullable().optional(),
+  /** Manual or automatic (1.23.0+); absent = manual. */
+  schedule_mode: z.enum(["manual", "auto"]).nullable().optional(),
+  /** Levelling delay in working days (1.23.0+). */
+  leveling_delay: z.number().min(0).max(3650).nullable().optional(),
   cost_amount: z.number().nullable().optional(),
   actual_start: z.string().nullable().optional(),
   actual_finish: z.string().nullable().optional(),

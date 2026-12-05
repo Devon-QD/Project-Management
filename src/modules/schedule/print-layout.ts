@@ -65,6 +65,7 @@ const BASE = {
 };
 
 const COLUMN_MM: Record<GanttColumn, number> = {
+  mode: 7,
   status: 17,
   progress: 10,
   priority: 11,

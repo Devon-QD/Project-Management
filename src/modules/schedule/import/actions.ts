@@ -914,6 +914,13 @@ export async function updateScheduleCalendarAction(input: {
     exceptions: input.exceptions,
   });
   if (!row) return { ok: false as const, error: "Calendar not found." };
+  // Automatic tasks on it follow its new working days (1.23).
+  if (row.project_id && (input.weekdays || input.exceptions || input.is_project_calendar)) {
+    // Loaded here: it writes dates (server-only), and the import tests load this file.
+    const { rescheduleProject } = await import("@/modules/schedule/auto-reschedule");
+    const auto = await rescheduleProject(row.project_id, `the calendar '${row.name}' changed`, { session });
+    if (auto.moved.length) await flushPersistence(null);
+  }
   return { ok: true as const, calendar: row };
 }
 

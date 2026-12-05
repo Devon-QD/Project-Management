@@ -96,6 +96,9 @@ export function TaskDateEditor({
         ],
       });
       onSaved(res.task);
+      // Automatic tasks that followed (each move is audited on the server).
+      const followed = (res.rescheduled ?? []).filter((t) => t.id !== res.task.id);
+      if (followed.length) onSuccessorsMoved?.(followed);
       if (res.successorShifts.length) {
         setOffer({ shifts: res.successorShifts, reason });
       } else {

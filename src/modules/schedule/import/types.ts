@@ -222,6 +222,17 @@ export type CanonicalTask = {
    * absent = the file cannot say (re-import keeps ours).
    */
   segments?: { start: string; finish: string }[];
+  /**
+   * Microsoft Project `<Manual>` (1.23): true = manually scheduled, false =
+   * automatic. Absent = the file does not say (the task stays manual, or
+   * keeps its mode on re-import).
+   */
+  manual?: boolean;
+  /**
+   * `<LevelingDelay>` in working days; null = the file says none, absent =
+   * the format has none (re-import keeps ours).
+   */
+  levelingDelayDays?: number | null;
 };
 
 export type CanonicalCalendar = {
@@ -534,6 +545,18 @@ export const MSP_FIELD_MAP: FieldMapRow[] = [
   {
     source: "Deadline",
     target: "Deadline (marker on the Gantt)",
+    required: false,
+    remappable: false,
+  },
+  {
+    source: "Manual",
+    target: "Scheduling (manual or automatic)",
+    required: false,
+    remappable: false,
+  },
+  {
+    source: "LevelingDelay",
+    target: "Levelling delay (working days)",
     required: false,
     remappable: false,
   },

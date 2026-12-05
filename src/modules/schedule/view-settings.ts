@@ -15,6 +15,7 @@ import type { GanttZoom, Span } from "@/modules/schedule/gantt-model";
 
 /** Optional table columns, in the order the Gantt draws them. Task is always shown. */
 export const GANTT_COLUMNS = [
+  "mode",
   "status",
   "progress",
   "priority",
@@ -27,15 +28,16 @@ export const GANTT_COLUMNS = [
 export type GanttColumn = (typeof GANTT_COLUMNS)[number];
 
 /**
- * Columns a fresh Gantt shows: every column except Deadline (1.15), which
- * people turn on. Views saved before it existed list their own columns, so
- * they keep looking the same.
+ * Columns a fresh Gantt shows: every column except Deadline (1.15) and
+ * Mode (1.23), which people turn on. Views saved before they existed list
+ * their own columns, so they keep looking the same.
  */
 export const DEFAULT_GANTT_COLUMNS: readonly GanttColumn[] = GANTT_COLUMNS.filter(
-  (c) => c !== "deadline"
+  (c) => c !== "deadline" && c !== "mode"
 );
 
 export const GANTT_COLUMN_LABEL: Record<GanttColumn, string> = {
+  mode: "Mode",
   status: "Status",
   progress: "% complete",
   priority: "Priority",
@@ -64,6 +66,7 @@ export type GanttSort = { key: string; dir: "asc" | "desc" };
 
 /** On-screen grid widths (px), matching the Gantt's original fixed layout. */
 const COLUMN_PX: Record<GanttColumn, number> = {
+  mode: 30,
   status: 88,
   progress: 100,
   priority: 44,

@@ -14,6 +14,8 @@ import {
   updateProjectSiteAction,
 } from "@/modules/projects/actions";
 import { ProjectSiteFields } from "@/modules/projects/project-site-fields";
+import { SCHEDULE_MODE_HINT, SCHEDULE_MODE_LABEL } from "@/lib/schedule/auto-schedule";
+import { setDefaultScheduleModeAction } from "@/modules/schedule/auto-actions";
 
 type Props = {
   projectId: string;
@@ -22,6 +24,10 @@ type Props = {
   footprint: ProcurementFootprint;
   canEdit: boolean;
   autoWbsNumbering: boolean;
+  /** New tasks are Manual (default) or Automatic (1.23). */
+  defaultScheduleMode?: "manual" | "auto";
+  /** schedule.manage: may change the scheduling default. */
+  canManageSchedule?: boolean;
   siteAddress: string | null;
   siteLat: number | null;
   siteLng: number | null;
@@ -34,6 +40,8 @@ export function ProjectSettingsForm({
   footprint,
   canEdit,
   autoWbsNumbering: initialAutoWbs,
+  defaultScheduleMode: initialMode = "manual",
+  canManageSchedule = false,
   siteAddress,
   siteLat,
   siteLng,
@@ -44,6 +52,7 @@ export function ProjectSettingsForm({
   const [moduleOn, setModuleOn] = useState(initialModule);
   const [scheduleOn, setScheduleOn] = useState(initialSchedule);
   const [autoWbs, setAutoWbs] = useState(initialAutoWbs);
+  const [newMode, setNewMode] = useState<"manual" | "auto">(initialMode);
   const [error, setError] = useState<string | null>(null);
   const [siteError, setSiteError] = useState<string | null>(null);
   const [siteSaved, setSiteSaved] = useState(false);
@@ -133,6 +142,48 @@ export function ProjectSettingsForm({
           />
           Auto-assign outline WBS
         </label>
+      </section>
+
+      <section className="space-y-3" data-testid="default-schedule-mode">
+        <h3 className="text-sm font-semibold">Scheduling of new tasks</h3>
+        <p className="text-muted-foreground text-xs">
+          Manual tasks keep the dates you set. Automatic tasks follow their
+          links, durations and calendar, and move when a task before them
+          moves. Tasks already in the project keep their mode; switch them from
+          the Gantt (Switch to automatic).
+        </p>
+        <div className="flex flex-wrap gap-4">
+          {(["manual", "auto"] as const).map((m) => (
+            <label key={m} className="flex cursor-pointer items-start gap-2 text-sm">
+              <input
+                type="radio"
+                name="default-schedule-mode"
+                className="accent-primary mt-1"
+                checked={newMode === m}
+                disabled={!canManageSchedule || pending}
+                data-testid={`default-schedule-mode-${m}`}
+                onChange={() => {
+                  const prev = newMode;
+                  setNewMode(m);
+                  setError(null);
+                  start(async () => {
+                    const res = await setDefaultScheduleModeAction({ projectId, mode: m });
+                    if (!res.ok) {
+                      setNewMode(prev);
+                      setError(res.error);
+                      return;
+                    }
+                    refresh();
+                  });
+                }}
+              />
+              <span>
+                <span className="font-medium">{SCHEDULE_MODE_LABEL[m]}</span>
+                <span className="text-muted-foreground block text-xs">{SCHEDULE_MODE_HINT[m]}</span>
+              </span>
+            </label>
+          ))}
+        </div>
       </section>
 
       <section className="space-y-3">

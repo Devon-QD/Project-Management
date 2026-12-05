@@ -38,6 +38,7 @@ import {
   changeTaskDatesWithSegments,
   taskDayTest,
 } from "@/modules/tasks/date-change-server";
+import { rescheduleProject } from "@/modules/schedule/auto-reschedule";
 import { planSuccessorShifts } from "@/modules/tasks/dependencies";
 import { getTask, listTasks, type Task } from "@/modules/tasks/store";
 
@@ -288,9 +289,13 @@ export async function editTaskSegmentsAction(input: {
     },
     changed_fields: ["segments", ...(spanChanged ? ["start_date", "end_date"] : [])],
   });
+  // Automatic tasks after it follow its new span (and it, when it is automatic).
+  if (spanChanged) {
+    await rescheduleProject(task.project_id, `the split of '${task.title}' changed`, { session });
+  }
   await flushPersistence(null);
   revalidatePath(`/projects/${task.project_id}/schedule`);
-  const successorShifts = spanChanged
+  const successorShifts = spanChanged && task.schedule_mode !== "auto"
     ? planSuccessorShifts(listTasks(task.project_id), task.id).map((sh) => ({
         id: sh.task.id,
         title: sh.task.title,

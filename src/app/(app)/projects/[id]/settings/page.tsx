@@ -49,6 +49,11 @@ export default async function ProjectSettingsPage({ params }: Props) {
         footprint={data.footprint}
         canEdit={canEdit}
         autoWbsNumbering={data.autoWbsNumbering}
+        defaultScheduleMode={data.project.default_schedule_mode === "auto" ? "auto" : "manual"}
+        canManageSchedule={
+          canWriteProject(session, id) &&
+          roleHasPermission(session.role_name, "schedule.manage", { scopeNeeded: "project" })
+        }
         siteAddress={data.project.site_address ?? null}
         siteLat={data.project.site_lat ?? null}
         siteLng={data.project.site_lng ?? null}

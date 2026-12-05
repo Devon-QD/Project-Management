@@ -150,7 +150,7 @@ describe("view settings schema", () => {
   it("offers Deadline as an optional column, off by default and kept in table order", () => {
     expect(GANTT_COLUMNS).toContain("deadline");
     expect(DEFAULT_GANTT_COLUMNS).not.toContain("deadline");
-    expect(DEFAULT_GANTT_COLUMNS).toEqual(GANTT_COLUMNS.filter((c) => c !== "deadline"));
+    expect(DEFAULT_GANTT_COLUMNS).toEqual(GANTT_COLUMNS.filter((c) => c !== "deadline" && c !== "mode"));
     // A view saved before 1.15 lists its own columns: no Deadline appears.
     expect(parseViewSettings({ columns: ["start", "finish", "duration"] }).columns).toEqual([
       "start",
@@ -160,6 +160,13 @@ describe("view settings schema", () => {
     // Turned on, it sits between Finish and Duration.
     expect(normalizeColumns(["duration", "deadline", "finish"])).toEqual(["finish", "deadline", "duration"]);
     expect(settingsForSave({ columns: ["deadline"] }).columns).toEqual(["deadline"]);
+  });
+
+  it("offers Mode as an optional icon column, off by default and first", () => {
+    expect(GANTT_COLUMNS[0]).toBe("mode");
+    expect(DEFAULT_GANTT_COLUMNS).not.toContain("mode");
+    expect(normalizeColumns(["finish", "mode"])).toEqual(["mode", "finish"]);
+    expect(settingsForSave({ columns: ["mode"] }).columns).toEqual(["mode"]);
   });
 
   it("saves and reads the Missed deadline filter", () => {
@@ -205,11 +212,11 @@ describe("applying settings to the Gantt", () => {
       template: "minmax(200px,1fr) 88px 100px 44px 34px 70px 70px 44px",
       minWidth: 740,
     });
-    // Deadline adds one 70px date column after Finish.
+    // Mode adds a 30px icon column first; Deadline one 70px date column after Finish.
     expect(tableColumnsLayout(GANTT_COLUMNS)).toEqual({
       columns: [...GANTT_COLUMNS],
-      template: "minmax(200px,1fr) 88px 100px 44px 34px 70px 70px 70px 44px",
-      minWidth: 810,
+      template: "minmax(200px,1fr) 30px 88px 100px 44px 34px 70px 70px 70px 44px",
+      minWidth: 840,
     });
     const slim = tableColumnsLayout(["finish", "start"]);
     expect(slim.template).toBe("minmax(200px,1fr) 70px 70px");

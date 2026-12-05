@@ -39,6 +39,7 @@ import {
   overallocCalendars,
   projectWorkCalendar,
   taskCalendarRow,
+  taskWorkCalendar,
   withTypedDays,
 } from "@/modules/schedule/import/store";
 import {
@@ -50,6 +51,9 @@ import {
   type ScenarioOverlay,
 } from "@/modules/schedule/scenario-store";
 import { segmentsByTask, setTaskSegments } from "@/modules/schedule/segments-store";
+import { isAutoLeaf, projectLinkWarnings } from "@/modules/schedule/auto-reschedule";
+import { LEVEL_SCENARIO_NAME } from "@/modules/schedule/scenario-names";
+import { countWorkingDays, workingDayAxis } from "@/lib/working-days";
 import { changeTaskDatesAction } from "@/modules/tasks/actions";
 import { atRiskReason } from "@/modules/tasks/activity";
 import {
@@ -101,6 +105,10 @@ export async function getGanttAction(projectId: string, opts?: { fields?: boolea
     segments: Object.fromEntries(segmentsByTask([projectId])) as Record<string, TaskSegment[]>,
     /** Custom task fields with values worked out now (formulas are never stored). */
     fields: opts?.fields === false ? null : ganttFields(projectId, tasks, { cpm, contractDeadlines }),
+    /** Links a task's dates break (manual tasks), with Respect links' dates. */
+    linkWarnings: projectLinkWarnings(projectId, tasks),
+    /** The project's "new tasks are" setting (1.23). */
+    defaultScheduleMode: getProject(projectId)?.default_schedule_mode ?? null,
   };
 }
 
@@ -118,8 +126,14 @@ export async function rescheduleTaskAction(input: {
       error: "not_found",
       message: "Task not found.",
     };
-  const dur = durationDays(task.start_date, task.end_date);
-  const end = addDaysIso(input.start_date, dur);
+  let end = addDaysIso(input.start_date, durationDays(task.start_date, task.end_date));
+  if (isAutoLeaf(task, listTasks(task.project_id)) && task.start_date && task.end_date) {
+    // An automatic task keeps its working days on its calendar.
+    const cal = taskWorkCalendar(task.project_id, task.calendar_id);
+    const days = Math.max(1, countWorkingDays(task.start_date.slice(0, 10), task.end_date.slice(0, 10), cal));
+    const axis = workingDayAxis(input.start_date, cal);
+    end = axis.at(axis.index(input.start_date) + days - 1);
+  }
   return changeTaskDatesAction({
     taskId: input.taskId,
     version: input.version,
@@ -194,8 +208,6 @@ const levelSchema = z
     path: ["to"],
   });
 
-/** The draft scenario's name while it holds a levelling preview. */
-const LEVEL_SCENARIO_NAME = "Resource levelling";
 
 function dayOf(value: string | Date | null | undefined): string | null {
   if (value == null) return null;

@@ -249,6 +249,7 @@ export function restorePmtuPackage(input: {
     project = created.project;
     project.procurement_on_schedule = meta.procurement_on_schedule;
     project.auto_wbs_numbering = meta.auto_wbs_numbering;
+    if (meta.default_schedule_mode === "auto") project.default_schedule_mode = "auto";
     project.health = meta.health;
   } else {
     if (!input.projectId) {
@@ -382,6 +383,8 @@ export function restorePmtuPackage(input: {
       constraint_type: t.constraint_type ?? "ASAP",
       constraint_date: t.constraint_date ?? null,
       deadline: t.deadline ?? null,
+      schedule_mode: t.schedule_mode ?? null,
+      leveling_delay: t.leveling_delay ?? null,
       cost_amount: t.cost_amount ?? null,
       custom_fields: t.custom_fields ?? {},
       actual_start: t.actual_start ?? null,
