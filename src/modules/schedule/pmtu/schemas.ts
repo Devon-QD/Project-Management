@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { EFFORT_TYPES } from "@/lib/schedule/effort";
+import { HANDOVER_BODY_MAX } from "@/modules/handover/model";
 import { PULSE_SUMMARY_MAX, TASK_PULSES } from "@/modules/tasks/activity";
 import {
   ANSWER_MAX,
@@ -217,6 +218,30 @@ export const pmtuInputRequestSchema = z.object({
   acknowledged_at: z.string().max(64).nullable().optional(),
   cancelled_at: z.string().max(64).nullable().optional(),
   cancelled_by_name: z.string().max(200).nullable().optional(),
+});
+
+/**
+ * Handover notes (1.13.0+). People travel by name, mentions as plain
+ * "@Name" text; `task_id` points at a task in the same package.
+ */
+export const pmtuHandoverNoteSchema = z.object({
+  id: z.string().min(1),
+  body: z
+    .string()
+    .min(1)
+    .max(4000)
+    .transform((v) => v.slice(0, HANDOVER_BODY_MAX)),
+  task_id: z.string().min(1).nullable().optional(),
+  author_name: z.string().max(200),
+  created_at: z.string().min(1).max(64),
+  done_at: z.string().max(64).nullable().optional(),
+  done_by_name: z.string().max(200).nullable().optional(),
+  archived_at: z.string().max(64).nullable().optional(),
+  archived_by_name: z.string().max(200).nullable().optional(),
+});
+
+export const pmtuHandoverSchema = z.object({
+  notes: z.array(pmtuHandoverNoteSchema).max(5_000).default([]),
 });
 
 export const pmtuActivitySchema = z.object({

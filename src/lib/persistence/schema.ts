@@ -745,6 +745,73 @@ export const ENTITY_SPECS: EntitySpec[] = [
     projectField: "project_id",
     source: "src/modules/tasks/store.ts (tasksMemory.statusUpdates)",
   },
+  /**
+   * Handover notes (1.13.0): short notes a PM leaves at the top of a project
+   * for whoever comes in next ("Hold Pour slab until the vendor confirms").
+   * Optional link to one task. Open → done (and back); either can be
+   * archived (and restored). Audited; live topic "project".
+   */
+  {
+    key: "project_handover_notes",
+    table: "project_handover_notes",
+    module: "projects",
+    entityType: "project_handover_note",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      body: "text",
+      /** Linked task; NULL when none (or when that task is deleted). */
+      task_id: "text",
+      author_id: "text",
+      author_name: "text",
+      created_at: "ts",
+      updated_at: "ts",
+      done_at: "ts",
+      done_by: "text",
+      done_by_name: "text",
+      archived_at: "ts",
+      archived_by: "text",
+      archived_by_name: "text",
+    },
+    fks: [
+      { column: "project_id", ref: "projects", onDelete: "cascade" },
+      { column: "task_id", ref: "tasks", onDelete: "set null" },
+    ],
+    label: (r) => s(r.body)?.slice(0, 60) ?? null,
+    projectField: "project_id",
+    source: "src/modules/handover/store.ts (handoverMemory.notes)",
+  },
+  /**
+   * Per person, per project (1.13.0): whether the handover card is
+   * collapsed, and when they last looked at the notes (drives the "new
+   * since your last visit" dot). A view preference, so not audited.
+   */
+  {
+    key: "project_handover_reads",
+    table: "project_handover_reads",
+    module: "projects",
+    entityType: "project_handover_read",
+    container: "array",
+    pk: "id",
+    columns: {
+      /** `${project_id}:${user_id}` */
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      user_id: "text",
+      /** NULL = never chosen (the card opens when there are open notes). */
+      collapsed: "bool",
+      last_seen_at: "ts",
+      updated_at: "ts",
+    },
+    fks: [{ column: "project_id", ref: "projects", onDelete: "cascade" }],
+    noAudit: true,
+    projectField: "project_id",
+    source: "src/modules/handover/store.ts (handoverMemory.reads)",
+  },
   {
     key: "task_digest_runs",
     table: "task_digest_runs",

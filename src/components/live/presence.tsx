@@ -10,7 +10,7 @@ type Viewer = { userId: string; name: string; role: string | null; editing: bool
 const HEARTBEAT_MS = 15_000;
 
 /** One id per browser tab (sessionStorage survives reloads, not new tabs). */
-function tabId() {
+export function tabId() {
   try {
     const k = "pm-tu:presence-tab";
     let id = sessionStorage.getItem(k);

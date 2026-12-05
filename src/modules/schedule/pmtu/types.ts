@@ -34,6 +34,8 @@ export const PMTU_V1_PATHS = [
    * (1.11.0+); input requests (1.12.0+); optional, older packages have none.
    */
   "schedule/activity.json",
+  /** Handover notes at the top of the project (1.13.0+); optional. */
+  "schedule/handover.json",
   "files/index.json",
 ] as const;
 

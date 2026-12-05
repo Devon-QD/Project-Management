@@ -1,6 +1,11 @@
 import { getDb } from "@/lib/persistence/db";
 import { reloadSqlCollections } from "@/lib/persistence/sync";
-import { consumeLocalLiveSeq, fanoutLiveEvent } from "@/lib/live/hub";
+import {
+  consumeLocalLiveSeq,
+  fanoutLiveEvent,
+  fanoutPresence,
+} from "@/lib/live/hub";
+import { PRESENCE_CHANNEL, parsePresencePush } from "@/lib/live/presence-types";
 import {
   keysForLiveEvents,
   latestLiveEventPerTopic,
@@ -117,11 +122,18 @@ export async function startLiveListener() {
       const Client = pg.default?.Client ?? pg.Client;
       const next = new Client({ connectionString: url });
       next.on("notification", (msg) => {
-        if (msg.channel !== LIVE_CHANNEL || !msg.payload) return;
+        if (!msg.payload) return;
+        if (msg.channel !== LIVE_CHANNEL && msg.channel !== PRESENCE_CHANNEL) return;
         let parsed: unknown;
         try {
           parsed = JSON.parse(msg.payload);
         } catch {
+          return;
+        }
+        if (msg.channel === PRESENCE_CHANNEL) {
+          // Who is on a project: no data to reload, straight to the streams.
+          const push = parsePresencePush(parsed);
+          if (push) fanoutPresence(push);
           return;
         }
         const event = parseLiveEvent(parsed);
@@ -141,6 +153,7 @@ export async function startLiveListener() {
       });
       await next.connect();
       await next.query(`LISTEN ${LIVE_CHANNEL}`);
+      await next.query(`LISTEN ${PRESENCE_CHANNEL}`);
       client = next;
       st.listening = true;
       st.lastError = null;

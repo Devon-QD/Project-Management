@@ -1,3 +1,4 @@
+import type { PresencePush } from "@/lib/live/presence-types";
 import type { LiveEvent } from "@/lib/live/types";
 
 type SseClient = {
@@ -5,6 +6,12 @@ type SseClient = {
   close: () => void;
   /** Per-connection filter (org + project ACL). Omitted = receive all. */
   accepts?: (event: LiveEvent) => boolean;
+  /**
+   * Project presence for this connection (1.13.0): the SSE chunk to send,
+   * or null to skip (another org, a project they cannot open). Omitted =
+   * the connection gets no presence.
+   */
+  presence?: (push: PresencePush) => string | null;
 };
 
 const globalRef = globalThis as typeof globalThis & {
@@ -45,6 +52,20 @@ export function fanoutLiveEvent(event: LiveEvent) {
     try {
       if (client.accepts && !client.accepts(event)) continue;
       client.enqueue(payload);
+    } catch {
+      client.close();
+      subscribers().delete(client);
+    }
+  }
+}
+
+/** Who is on a project changed: tell this worker's open streams. */
+export function fanoutPresence(push: PresencePush) {
+  for (const client of [...subscribers()]) {
+    if (!client.presence) continue;
+    try {
+      const chunk = client.presence(push);
+      if (chunk) client.enqueue(chunk);
     } catch {
       client.close();
       subscribers().delete(client);

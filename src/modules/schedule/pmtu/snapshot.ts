@@ -15,6 +15,7 @@ import type { Project } from "@/modules/projects/store";
 import type { GanttViewSettings } from "@/modules/schedule/view-settings";
 import { listProjectViews } from "@/modules/schedule/views-store";
 import { mentionsToPlain } from "@/lib/mentions/tokens";
+import { listProjectHandoverNotes } from "@/modules/handover/store";
 import type { TaskPulse } from "@/modules/tasks/activity";
 import type { InputRequestStatus } from "@/modules/input-requests/model";
 import { listProjectInputRequests } from "@/modules/input-requests/store";
@@ -150,6 +151,21 @@ export type PmtuActivity = {
   inputRequests: PmtuInputRequestRow[];
 };
 
+/** A handover note (1.13.0+): people by name, mentions as plain text. */
+export type PmtuHandoverNoteRow = {
+  id: string;
+  body: string;
+  task_id: string | null;
+  author_name: string;
+  created_at: string;
+  done_at: string | null;
+  done_by_name: string | null;
+  archived_at: string | null;
+  archived_by_name: string | null;
+};
+
+export type PmtuHandover = { notes: PmtuHandoverNoteRow[] };
+
 /** Attachment stub for later “export with attachments”. */
 export type PmtuFilesIndex = {
   included: false;
@@ -168,6 +184,7 @@ export type PmtuScheduleSnapshot = {
   baselines: PmtuBaselineRow[];
   views: PmtuViewRow[];
   activity: PmtuActivity;
+  handover: PmtuHandover;
   files: PmtuFilesIndex;
 };
 
@@ -294,6 +311,29 @@ function activityRows(taskIds: Set<string>, projectId: string): PmtuActivity {
   };
 }
 
+/** Handover notes, oldest first; links only to tasks in the package. */
+function handoverRows(taskIds: Set<string>, projectId: string): PmtuHandover {
+  const names = new Map(listLocalUsers().map((u) => [u.id, u.full_name]));
+  const nameOf = (id: string | null, fallback: string | null) =>
+    (id ? names.get(id) : null) ?? fallback ?? null;
+  return {
+    notes: listProjectHandoverNotes(projectId)
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .map((n) => ({
+        id: n.id,
+        body: mentionsToPlain(n.body, (id) => names.get(id)),
+        task_id: n.task_id && taskIds.has(n.task_id) ? n.task_id : null,
+        author_name: nameOf(n.author_id, n.author_name) ?? "",
+        created_at: n.created_at,
+        done_at: n.done_at,
+        done_by_name: n.done_at ? nameOf(n.done_by, n.done_by_name) : null,
+        archived_at: n.archived_at,
+        archived_by_name: n.archived_at ? nameOf(n.archived_by, n.archived_by_name) : null,
+      }))
+      .filter((n) => n.body.trim()),
+  };
+}
+
 export function collectScheduleSnapshot(project: Project): PmtuScheduleSnapshot {
   const projectId = project.id;
   const tasks = listTasks(projectId);
@@ -350,6 +390,7 @@ export function collectScheduleSnapshot(project: Project): PmtuScheduleSnapshot 
     })),
     views: viewRows(projectId),
     activity: activityRows(new Set(tasks.map((t) => t.id)), projectId),
+    handover: handoverRows(new Set(tasks.map((t) => t.id)), projectId),
     files: {
       included: false,
       mode: "schedule-only",

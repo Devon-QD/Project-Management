@@ -327,6 +327,23 @@ const DATA_FIXUPS: { name: string; sql: string }[] = [
       WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = e.task_id)`,
   },
   {
+    name: "project_handover_notes.task_id unknown -> null",
+    sql: `UPDATE project_handover_notes n
+      SET task_id = NULL
+      WHERE n.task_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = n.task_id)`,
+  },
+  {
+    name: "project_handover_notes orphan project_id dropped",
+    sql: `DELETE FROM project_handover_notes n
+      WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = n.project_id)`,
+  },
+  {
+    name: "project_handover_reads orphan project_id dropped",
+    sql: `DELETE FROM project_handover_reads r
+      WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = r.project_id)`,
+  },
+  {
     name: "task_comments orphan task_id dropped",
     sql: `DELETE FROM task_comments c
       WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = c.task_id)`,
@@ -1835,6 +1852,9 @@ export const SQL_SOT_KEYS = new Set([
   "master_schedules",
   "master_schedule_members",
   "master_interface_links",
+  // Handover notes and who has seen them (1.13.0).
+  "project_handover_notes",
+  "project_handover_reads",
 ]);
 
 /** Child collections that require a parent row in `tasks` (FK task_id). */

@@ -14,13 +14,19 @@
  * while some tab is visible.
  */
 
+import {
+  parsePresencePush,
+  type ProjectViewer,
+} from "@/lib/live/presence-types";
 import { parseLiveEvent, type LiveEvent } from "@/lib/live/types";
 
 export type LiveMessage =
   | { type: "change"; event: LiveEvent }
   | { type: "notify" }
   | { type: "hello"; seq: number }
-  | { type: "status"; status: LiveStatus };
+  | { type: "status"; status: LiveStatus }
+  /** Who else is on a project (1.13.0); the list never includes me. */
+  | { type: "presence"; projectId: string; viewers: ProjectViewer[] };
 
 export type LiveStatus = "connecting" | "sse" | "poll";
 
@@ -42,6 +48,28 @@ type State = {
 
 const KEY = Symbol.for("pm-tu.live-connection");
 type G = typeof globalThis & { [KEY]?: State };
+
+const BROWSER_KEY = "pm-tu:presence-browser";
+let fallbackBrowserId: string | null = null;
+
+/**
+ * One id per browser (localStorage, shared by its tabs). The live stream
+ * sends it so the server keeps this browser's project presence fresh while
+ * the stream is open (1.13.0).
+ */
+export function liveBrowserId(): string {
+  try {
+    let id = localStorage.getItem(BROWSER_KEY);
+    if (!id || !/^[\w-]{6,64}$/.test(id)) {
+      id = crypto.randomUUID();
+      localStorage.setItem(BROWSER_KEY, id);
+    }
+    return id;
+  } catch {
+    fallbackBrowserId ??= `b-${Math.random().toString(36).slice(2, 14)}`;
+    return fallbackBrowserId;
+  }
+}
 
 function state(): State {
   const g = globalThis as G;
@@ -96,9 +124,10 @@ function runLeader(): Promise<void> {
       pollTimer = null;
       if (document.visibilityState === "visible") {
         try {
-          const res = await fetch(`/api/live/poll?since=${state().lastSeq}`, {
-            cache: "no-store",
-          });
+          const res = await fetch(
+            `/api/live/poll?since=${state().lastSeq}&b=${encodeURIComponent(liveBrowserId())}`,
+            { cache: "no-store" }
+          );
           if (res.ok) {
             const body = (await res.json()) as {
               seq?: number;
@@ -134,7 +163,9 @@ function runLeader(): Promise<void> {
     const connect = () => {
       reconnectTimer = null;
       try {
-        es = new EventSource("/api/live/stream");
+        es = new EventSource(
+          `/api/live/stream?b=${encodeURIComponent(liveBrowserId())}`
+        );
       } catch {
         es = null;
         startPolling();
@@ -166,6 +197,24 @@ function runLeader(): Promise<void> {
         }
       });
       es.addEventListener("notify", () => emit({ type: "notify" }));
+      es.addEventListener("presence", (ev) => {
+        try {
+          const raw = JSON.parse((ev as MessageEvent).data) as {
+            projectId?: unknown;
+            viewers?: unknown;
+          };
+          // Same shape check as the server's NOTIFY payloads (org is implied).
+          const push = parsePresencePush({ ...raw, orgId: "" });
+          if (push)
+            emit({
+              type: "presence",
+              projectId: push.projectId,
+              viewers: push.viewers,
+            });
+        } catch {
+          /* ignore */
+        }
+      });
       es.onerror = () => {
         es?.close();
         es = null;

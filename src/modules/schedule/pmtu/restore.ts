@@ -1,7 +1,13 @@
 import { snapshotForChange, summarizeImportChange } from "@/modules/schedule/import/change-summary";
 import { listLocalUsers } from "@/lib/auth/local-users";
+import { mentionsToPlain } from "@/lib/mentions/tokens";
 import { scheduleDateSpan } from "@/lib/schedule/progress";
 import { getCostCode } from "@/modules/budget/store";
+import {
+  createHandoverNote,
+  listProjectHandoverNotes,
+  relinkHandoverTasks,
+} from "@/modules/handover/store";
 import {
   addBaselineSnapshot,
   createBaseline,
@@ -31,6 +37,7 @@ import {
 import { REPLACE_CONFIRM_TEXT } from "@/modules/schedule/import/types";
 import {
   pmtuActivitySchema,
+  pmtuHandoverSchema,
   pmtuAssignmentsArraySchema,
   pmtuBaselinesArraySchema,
   pmtuCalendarsArraySchema,
@@ -80,6 +87,8 @@ export type PmtuRestoreResult = {
   statusUpdates: number;
   /** Input requests (1.12.0+ packages). */
   inputRequests: number;
+  /** Handover notes added (1.13.0+ packages). */
+  handoverNotes: number;
   replaced: number;
   warnings: string[];
   batchId: string;
@@ -189,6 +198,10 @@ export function restorePmtuPackage(input: {
   const activityIn = unpacked.files.has("schedule/activity.json")
     ? readPmtuJson(unpacked, "schedule/activity.json", pmtuActivitySchema)
     : { comments: [], statusUpdates: [], inputRequests: [] };
+  // Optional: packages from before 1.13.0 have no handover notes.
+  const handoverIn = unpacked.files.has("schedule/handover.json")
+    ? readPmtuJson(unpacked, "schedule/handover.json", pmtuHandoverSchema)
+    : { notes: [] };
   readPmtuJson(unpacked, "files/index.json", pmtuFilesIndexSchema);
 
   const warnings: string[] = [];
@@ -547,6 +560,40 @@ export function restorePmtuPackage(input: {
     inputRequests += 1;
   }
 
+  // Handover notes. Restoring into the same project: notes already on it
+  // follow their task to its restored copy, and a note that is already
+  // there (same text, same time) is not added twice.
+  if (input.mode === "update") relinkHandoverTasks(project_id, idMap);
+  const names = new Map(listLocalUsers().map((u) => [u.id, u.full_name]));
+  const existingNotes = new Set(
+    listProjectHandoverNotes(project_id).map(
+      (n) => `${n.created_at}\u0000${mentionsToPlain(n.body, (id) => names.get(id))}`
+    )
+  );
+  let handoverNotes = 0;
+  for (const n of handoverIn.notes) {
+    if (existingNotes.has(`${n.created_at}\u0000${n.body}`)) continue;
+    const author = matchUser(org_id, n.author_name);
+    const by = (name: string | null | undefined) => {
+      const u = matchUser(org_id, name);
+      return { by: u?.id ?? null, name: u?.full_name ?? (name || "Unknown") };
+    };
+    createHandoverNote({
+      org_id,
+      project_id,
+      body: n.body,
+      task_id: n.task_id ? (idMap.get(n.task_id) ?? null) : null,
+      author: {
+        id: author?.id ?? "",
+        name: author?.full_name ?? (n.author_name || "Unknown"),
+      },
+      created_at: n.created_at,
+      done: n.done_at ? { at: n.done_at, ...by(n.done_by_name) } : null,
+      archived: n.archived_at ? { at: n.archived_at, ...by(n.archived_by_name) } : null,
+    });
+    handoverNotes += 1;
+  }
+
   const span = scheduleDateSpan(listTasks(project_id));
   if (span.start || span.end) {
     setProjectDates(project_id, {
@@ -589,6 +636,7 @@ export function restorePmtuPackage(input: {
     comments,
     statusUpdates,
     inputRequests,
+    handoverNotes,
     replaced,
     warnings,
     batchId,

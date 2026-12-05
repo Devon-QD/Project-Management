@@ -36,6 +36,11 @@ import { encodeJsonForPack } from "@/modules/schedule/pmtu/unpack";
 import { DEMO_ORG_ID } from "@/lib/permissions";
 import { addInputRequest, listTaskInputRequests } from "@/modules/input-requests/store";
 import { REPLACE_CONFIRM_TEXT } from "@/modules/schedule/import/types";
+import {
+  changeHandoverNote,
+  createHandoverNote,
+  listProjectHandoverNotes,
+} from "@/modules/handover/store";
 import { defaultViewSettings } from "@/modules/schedule/view-settings";
 import {
   createScheduleView,
@@ -548,5 +553,125 @@ describe("pmtu pack/unpack", () => {
     expect(restored.statusUpdates).toBe(0);
     expect(restored.inputRequests).toBe(0);
     expect(restored.created).toBe(2);
+  });
+  it("keeps handover notes with their task, state and people by name (no user ids)", () => {
+    const KEVIN = "00000000-0000-4000-8000-000000000102";
+    const ANYA = "00000000-0000-4000-8000-000000000101";
+    const { project } = createProjectFromWizard({
+      org_id: DEMO_ORG_ID,
+      name: `PMTU handover ${Date.now()}`,
+      creator: { id: KEVIN, name: "Kevin Ramdial" },
+    });
+    const task = createTask({
+      org_id: project.org_id,
+      project_id: project.id,
+      title: "Pour slab",
+      start_date: "2026-05-04",
+      end_date: "2026-05-08",
+    });
+    createHandoverNote({
+      org_id: project.org_id,
+      project_id: project.id,
+      body: `Hold Pour slab until the vendor confirms receipt, @[Anya Admin](${ANYA})`,
+      task_id: task.id,
+      author: { id: KEVIN, name: "Kevin Ramdial" },
+      created_at: "2026-05-01T10:00:00.000Z",
+    });
+    const done = createHandoverNote({
+      org_id: project.org_id,
+      project_id: project.id,
+      body: "Crane permit renewed",
+      author: { id: ANYA, name: "Anya Admin" },
+      created_at: "2026-05-02T10:00:00.000Z",
+    });
+    changeHandoverNote(done.id, "done", { id: KEVIN, name: "Kevin Ramdial" }, "2026-05-03T10:00:00.000Z");
+    const gone = createHandoverNote({
+      org_id: project.org_id,
+      project_id: project.id,
+      body: "Old gate code",
+      author: { id: "gone-user", name: "Former Staff" },
+      created_at: "2026-04-30T10:00:00.000Z",
+    });
+    changeHandoverNote(gone.id, "archive", { id: ANYA, name: "Anya Admin" }, "2026-05-04T10:00:00.000Z");
+
+    const packed = packPmtuSchedule(project);
+    expect(packed.manifest.contents).toContain("schedule/handover.json");
+    const text = new TextDecoder().decode(unpackPmtu(packed.bytes).files.get("schedule/handover.json")!);
+    expect(text).not.toContain(KEVIN);
+    expect(text).not.toContain(ANYA);
+    expect(text).not.toContain("gone-user");
+    expect(text).toContain("confirms receipt, @Anya Admin");
+
+    const restored = restorePmtuPackage({
+      archive: packed.bytes,
+      org_id: DEMO_ORG_ID,
+      actor: { id: "restorer", name: "Rita" },
+      mode: "create",
+    });
+    expect(restored.handoverNotes).toBe(3);
+    const [newTask] = listTasks(restored.project.id);
+    const notes = listProjectHandoverNotes(restored.project.id);
+    expect(notes.find((n) => n.body.startsWith("Hold"))).toMatchObject({
+      task_id: newTask!.id,
+      author_id: KEVIN,
+      author_name: "Kevin Ramdial",
+      created_at: "2026-05-01T10:00:00.000Z",
+      done_at: null,
+      archived_at: null,
+    });
+    expect(notes.find((n) => n.body === "Crane permit renewed")).toMatchObject({
+      author_id: ANYA,
+      done_at: "2026-05-03T10:00:00.000Z",
+      done_by: KEVIN,
+      done_by_name: "Kevin Ramdial",
+    });
+    // Someone not in this organisation keeps their name, with no user behind it.
+    expect(notes.find((n) => n.body === "Old gate code")).toMatchObject({
+      author_id: "",
+      author_name: "Former Staff",
+      archived_at: "2026-05-04T10:00:00.000Z",
+      archived_by: ANYA,
+    });
+
+    // Restoring the same package into the project again: the note follows
+    // its task to the restored copy and nothing is added twice.
+    const again = restorePmtuPackage({
+      archive: packPmtuSchedule(restored.project).bytes,
+      org_id: DEMO_ORG_ID,
+      actor: { id: "restorer", name: "Rita" },
+      mode: "update",
+      projectId: restored.project.id,
+      replaceConfirm: REPLACE_CONFIRM_TEXT,
+    });
+    expect(again.handoverNotes).toBe(0);
+    const after = listProjectHandoverNotes(restored.project.id);
+    expect(after).toHaveLength(3);
+    const [copy] = listTasks(restored.project.id);
+    expect(copy!.id).not.toBe(newTask!.id);
+    expect(after.find((n) => n.body.startsWith("Hold"))?.task_id).toBe(copy!.id);
+  });
+
+  it("restores packages from before handover notes (no handover.json)", () => {
+    const project = seedProject(`H${Date.now()}`);
+    const packed = packPmtuSchedule(project);
+    const unpacked = unpackPmtu(packed.bytes);
+    const files: Record<string, Uint8Array> = {};
+    for (const [k, v] of unpacked.files) {
+      if (k !== "schedule/handover.json" && k !== "manifest.json") files[k] = v;
+    }
+    const manifest = { ...unpacked.manifest, appVersion: "1.11.0" };
+    manifest.contents = manifest.contents.filter((c) => c !== "schedule/handover.json");
+    const { ["schedule/handover.json"]: _dropped, ...checksums } = manifest.checksums;
+    void _dropped;
+    manifest.checksums = checksums;
+    const old = zipEntries({ "manifest.json": encodeJsonForPack(manifest), ...files });
+    const restored = restorePmtuPackage({
+      archive: old,
+      org_id: "org-pmtu-1",
+      actor: { id: "user-pmtu", name: "Pat" },
+      mode: "create",
+    });
+    expect(restored.handoverNotes).toBe(0);
+    expect(listProjectHandoverNotes(restored.project.id)).toEqual([]);
   });
 });

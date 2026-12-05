@@ -1,5 +1,11 @@
 import { getSession } from "@/modules/auth/actions";
 import { subscribeLiveSse } from "@/lib/live/hub";
+import { registerPresenceBrowser } from "@/lib/live/presence-keepalive";
+import {
+  PRESENCE_ID_RE,
+  othersOnly,
+  type PresencePush,
+} from "@/lib/live/presence-types";
 import { latestLiveSeq } from "@/lib/live/publish";
 import { liveEventVisible } from "@/lib/live/visibility";
 import { subscribeNotificationSse } from "@/modules/notifications/sse-hub";
@@ -16,6 +22,10 @@ export async function GET(request: Request) {
     return new Response("Unauthorized", { status: 401 });
   }
 
+  // The browser's id (one per browser, shared by its tabs): while this
+  // stream is open, its project-presence rows stay fresh (1.13.0).
+  const browserId = new URL(request.url).searchParams.get("b") ?? "";
+  let unregisterPresence: (() => void) | undefined;
   let unsubscribe: (() => void) | undefined;
   let unsubscribeNotify: (() => void) | undefined;
   let heartbeat: ReturnType<typeof setInterval> | undefined;
@@ -41,6 +51,8 @@ export async function GET(request: Request) {
         unsubscribe = undefined;
         unsubscribeNotify?.();
         unsubscribeNotify = undefined;
+        unregisterPresence?.();
+        unregisterPresence = undefined;
         try {
           controller.close();
         } catch {
@@ -59,7 +71,28 @@ export async function GET(request: Request) {
         enqueue: send,
         close: shutdown,
         accepts: (event) => liveEventVisible(session, event),
+        // Who else is on a project this person can open (never themselves).
+        presence: (push: PresencePush) => {
+          const visible = liveEventVisible(session, {
+            seq: 1,
+            orgId: push.orgId,
+            projectId: push.projectId,
+            topic: "project",
+            entityType: "presence",
+            entityId: null,
+            actorId: null,
+          });
+          if (!visible) return null;
+          const data = {
+            projectId: push.projectId,
+            viewers: othersOnly(push.viewers, session.sub),
+          };
+          return `event: presence\ndata: ${JSON.stringify(data)}\n\n`;
+        },
       });
+      if (PRESENCE_ID_RE.test(browserId)) {
+        unregisterPresence = registerPresenceBrowser(session.sub, browserId);
+      }
       // One connection per browser: the bell's "refresh" nudges ride here too
       // (the separate /api/notifications/stream used a second HTTP/1.1 slot).
       unsubscribeNotify = subscribeNotificationSse(session.sub, {
@@ -76,6 +109,7 @@ export async function GET(request: Request) {
       if (heartbeat) clearInterval(heartbeat);
       unsubscribe?.();
       unsubscribeNotify?.();
+      unregisterPresence?.();
     },
   });
 

@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 
 import { HealthBadge } from "@/components/health-badge";
 import { ProjectWorkspaceChromeProvider } from "@/components/layout/project-workspace-chrome";
+import { ProjectPresence } from "@/components/live/project-presence";
 import {
   activeProjectSection,
   isGanttPopoutPath,
@@ -16,9 +17,13 @@ import {
 import { PageBreadcrumbs } from "@/components/page-breadcrumbs";
 import { pageShellHeaderPadClass } from "@/components/page-shell";
 import type { HealthKey } from "@/lib/design-tokens";
+import { presenceViewLabel } from "@/lib/live/presence-types";
 import { cn } from "@/lib/utils";
 import { ProjectViewSwitcher } from "@/modules/tasks/project-view-switcher";
-import type { ProjectViewAvailability } from "@/modules/tasks/project-views";
+import {
+  matchProjectView,
+  type ProjectViewAvailability,
+} from "@/modules/tasks/project-views";
 
 export type { ProjectSubNavItem };
 
@@ -32,6 +37,8 @@ type ProjectWorkspaceHeaderProps = {
   projectId: string;
   viewAvailability?: ProjectViewAvailability;
   readOnly?: boolean;
+  /** Handover notes card (1.13.0), shown above the tab's page. */
+  handover?: React.ReactNode;
   children: React.ReactNode;
 };
 
@@ -49,11 +56,16 @@ export function ProjectWorkspaceHeader({
   projectId,
   viewAvailability = {},
   readOnly = false,
+  handover,
   children,
 }: ProjectWorkspaceHeaderProps) {
   const pathname = usePathname();
   const popout = isGanttPopoutPath(pathname);
   const section = activeProjectSection(pathname, tabs, overviewHref);
+  // Live presence (1.13.0): which tab of the project this person is on.
+  const presenceView = popout
+    ? "Gantt (pop-out)"
+    : presenceViewLabel(section, matchProjectView(pathname)?.label ?? null);
 
   return (
     <ProjectWorkspaceChromeProvider section={section}>
@@ -110,27 +122,32 @@ export function ProjectWorkspaceHeader({
                     {section}
                   </span>
                 </h1>
-                <p className="text-muted-foreground flex shrink-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-sm">
-                  <span className="capitalize">{status.replace("_", " ")}</span>
-                  <span aria-hidden className="text-muted-foreground/60">
-                    ·
-                  </span>
-                  <HealthBadge health={healthKey} />
-                  {readOnly ? (
-                    <>
-                      <span aria-hidden className="text-muted-foreground/60">
-                        ·
-                      </span>
-                      <span
-                        data-testid="project-acl-readonly"
-                        title="Viewers cannot edit, comment, or mention on this project"
-                        className="shrink-0 text-xs font-medium"
-                      >
-                        Read only
-                      </span>
-                    </>
-                  ) : null}
-                </p>
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
+                  <ProjectPresence projectId={projectId} view={presenceView} />
+                  <p className="text-muted-foreground flex shrink-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-sm">
+                    <span className="capitalize">
+                      {status.replace("_", " ")}
+                    </span>
+                    <span aria-hidden className="text-muted-foreground/60">
+                      ·
+                    </span>
+                    <HealthBadge health={healthKey} />
+                    {readOnly ? (
+                      <>
+                        <span aria-hidden className="text-muted-foreground/60">
+                          ·
+                        </span>
+                        <span
+                          data-testid="project-acl-readonly"
+                          title="Viewers cannot edit, comment, or mention on this project"
+                          className="shrink-0 text-xs font-medium"
+                        >
+                          Read only
+                        </span>
+                      </>
+                    ) : null}
+                  </p>
+                </div>
               </div>
             </div>
             {popout ? null : (
@@ -146,6 +163,14 @@ export function ProjectWorkspaceHeader({
             )}
           </div>
         </div>
+        {handover && !popout ? (
+          <div
+            data-slot="project-handover"
+            className="mx-auto w-full max-w-7xl px-4 pt-4 sm:px-6"
+          >
+            {handover}
+          </div>
+        ) : null}
         {/* pm-page-slot: each tab's page fades in as it mounts (globals.css). */}
         <div className="pm-page-slot flex-1">{children}</div>
       </div>

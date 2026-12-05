@@ -322,6 +322,10 @@ export const DEFERRED_PROJECT_TABLES = [
   "import_jobs",
   // Saved Gantt layouts (filters, columns, zoom): how people look, not project data.
   "schedule_views",
+  // Handover notes are messages between people on the team, and the reads
+  // table only remembers who has seen them.
+  "project_handover_notes",
+  "project_handover_reads",
 ] as const;
 
 export function includedBlocks(d: ProjectReportData): ReportBlockId[] {

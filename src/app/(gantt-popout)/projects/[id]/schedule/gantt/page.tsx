@@ -1,5 +1,6 @@
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { requireProjectOrNotFound } from "@/lib/live/resolve-project";
+import { ProjectPresenceBeacon } from "@/components/live/project-presence";
 
 import { canWriteProject } from "@/lib/permissions/project-acl";
 import { roleHasPermission } from "@/lib/permissions/matrix";
@@ -53,6 +54,7 @@ export default async function ProjectGanttPopoutPage({ params }: Props) {
   const write = canWriteProject(session, id);
   return (
     <ProjectAclProvider canWrite={write} teamRole={null}>
+    <ProjectPresenceBeacon projectId={id} view="Gantt (pop-out)" />
     <GanttView
       variant="popout"
       projectId={id}

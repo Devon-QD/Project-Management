@@ -10,6 +10,7 @@ export const SOURCE_LABELS: Record<MentionSourceType, string> = {
   announcement: "announcement",
   drawing_pin: "markup",
   report: "project report",
+  handover_note: "a handover note on",
 };
 
 /** "a comment on task “Pour slab”" / "RFI “RFI-003 Rebar”". */
@@ -18,6 +19,7 @@ export function describeMentionSource(
   label: string
 ) {
   if (sourceType === "task_comment") return `a comment on task “${label}”`;
+  if (sourceType === "handover_note") return `a handover note on “${label}”`;
   return `${SOURCE_LABELS[sourceType]} “${label}”`;
 }
 
@@ -46,5 +48,8 @@ export function mentionHref(input: {
       return `${p}/reports?run=${input.source_id}&${hl(`report-text-${input.source_id}`)}`;
     case "announcement":
       return `/announcements?${hl(`announcement-${input.source_id}`)}`;
+    case "handover_note":
+      // The card sits on every project tab; Overview is the landing one.
+      return `${p}?${hl(`handover-${input.source_id}`)}`;
   }
 }

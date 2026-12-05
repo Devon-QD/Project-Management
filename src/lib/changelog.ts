@@ -15,6 +15,21 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.13.0",
+    date: "2026-12-05",
+    title: "Handover and presence",
+    highlights: [
+      "Handover notes: a soft card at the top of every project tab where you can leave a note for whoever picks the project up next, for example \"Hold the slab pour until the vendor confirms receipt\". Each note shows who wrote it and when, and can point to one task: click Link a task and search by name or WBS.",
+      "Type @ in a handover note to mention someone on the project. They get a notification that opens the project with the note highlighted.",
+      "Mark a note Done when it is dealt with, or Archive it to take it off the card. Done notes stay under the open ones; archived notes sit behind Archived. Both can be undone with Reopen or Restore.",
+      "Anyone on the project can read the notes. People who can edit the schedule or the project can add notes and mark them done or archived. Every change is in the audit log, and the card updates for everyone as it happens.",
+      "Click the card's title bar to fold it away or open it again. The app remembers your choice for each project, just for you. A dot shows how many notes are new since you last looked; when the card is folded the newest note shows next to the title.",
+      "See who else is here: the avatars of people looking at the same project appear in the project header with a small green dot, on every tab including Schedule and the Gantt. Hover over (or tab to) an avatar to see which tab they are on. People drop off the list on their own when they leave the project, or after about half a minute with it in a background tab.",
+      "Schedule backups (.pmtu) now include handover notes, with their task, who wrote them and whether they were done or archived. Restoring into the same project does not add notes twice, and notes follow their task to its restored copy.",
+      "The card folds and opens smoothly and new avatars ease in. With Animations off (Profile menu → Animations) they appear without motion. The card and avatars suit light, dark and every organisation theme, Amber included.",
+    ],
+  },
+  {
     version: "1.12.0",
     date: "2026-12-05",
     title: "Needs my input",

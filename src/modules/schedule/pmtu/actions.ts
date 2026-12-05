@@ -41,6 +41,7 @@ export async function exportPmtuPackageAction(projectId: string) {
         "task_comments",
         "task_status_updates",
         "input_requests",
+        "project_handover_notes",
       ])
     );
     const packed = packPmtuSchedule(project);
@@ -120,8 +121,11 @@ export async function restorePmtuPackageAction(input: {
   }
 
   try {
-    // Update restores match saved views by name: start from the stored list.
-    await reloadSqlCollections(new Set(["schedule_views"]));
+    // Update restores match saved views by name and handover notes by text
+    // and time: start from the stored lists.
+    await reloadSqlCollections(
+      new Set(["schedule_views", "project_handover_notes"])
+    );
     const res = restorePmtuPackage({
       archive,
       org_id: session.org_id,
@@ -153,6 +157,7 @@ export async function restorePmtuPackageAction(input: {
         comments: res.comments,
         status_updates: res.statusUpdates,
         input_requests: res.inputRequests,
+        handover_notes: res.handoverNotes,
         warnings: res.warnings.slice(0, 20),
       },
     });
@@ -182,6 +187,7 @@ export async function restorePmtuPackageAction(input: {
       comments: res.comments,
       statusUpdates: res.statusUpdates,
       inputRequests: res.inputRequests,
+      handoverNotes: res.handoverNotes,
       warnings: res.warnings,
     };
   } catch (err) {

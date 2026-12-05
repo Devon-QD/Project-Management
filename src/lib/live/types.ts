@@ -24,6 +24,7 @@ export const LIVE_CHANNEL = "pm_tu_live";
 const COLLECTION_TOPIC: Record<string, LiveTopic> = {
   projects: "project",
   project_members: "project",
+  project_handover_notes: "project",
   tasks: "schedule",
   task_dependencies: "schedule",
   task_checklist_items: "schedule",
@@ -116,7 +117,7 @@ export const TOPIC_COLLECTION_KEYS: Record<LiveTopic, readonly string[]> = {
     "user_sessions",
     "users",
   ],
-  project: ["projects", "project_members"],
+  project: ["projects", "project_members", "project_handover_notes"],
 };
 
 export function topicFromCollection(key: string): LiveTopic | null {

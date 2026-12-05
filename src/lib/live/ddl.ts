@@ -26,4 +26,8 @@ CREATE TABLE IF NOT EXISTS user_presence (
   PRIMARY KEY (user_id, tab_id)
 );
 CREATE INDEX IF NOT EXISTS user_presence_entity_idx ON user_presence (entity_type, entity_id, seen_at DESC);
+-- Project presence (1.13.0): which tab they are on, and the browser whose
+-- live stream keeps the row fresh (no per-tab heartbeat).
+ALTER TABLE user_presence ADD COLUMN IF NOT EXISTS view_label text;
+ALTER TABLE user_presence ADD COLUMN IF NOT EXISTS browser_id text;
 `;

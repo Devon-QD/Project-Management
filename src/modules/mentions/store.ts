@@ -12,7 +12,8 @@ export type MentionSourceType =
   | "daily_log"
   | "announcement"
   | "drawing_pin"
-  | "report";
+  | "report"
+  | "handover_note";
 
 export type Mention = {
   id: string;

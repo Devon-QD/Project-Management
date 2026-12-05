@@ -1,5 +1,6 @@
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { notFound } from "next/navigation";
+import { Suspense } from "react";
 
 import {
   ProjectWorkspaceHeader,
@@ -12,6 +13,8 @@ import { requireSession } from "@/modules/auth/actions";
 import { getProjectWorkspaceAction } from "@/modules/projects/actions";
 import { ProjectAclProvider } from "@/modules/projects/project-acl-context";
 import { getPrimaryContract } from "@/modules/contracts/store";
+import { HandoverCard } from "@/modules/handover/handover-card";
+import { loadHandoverSnapshot } from "@/modules/handover/server";
 import { ensureContractLibrary } from "@/modules/contracts/library";
 import { procurementEnabled } from "@/modules/projects/procurement-module";
 import { discoverProjectViewAvailability } from "@/modules/tasks/project-view-routes";
@@ -39,6 +42,7 @@ export default async function ProjectWorkspaceLayout({
   const acl = projectAcl(session, id);
   if (!acl.visible) notFound();
   const healthKey = kpiHealthToKey(projectKpis(listTasks(id)).health);
+  const handover = await loadHandoverSnapshot(session, id);
   const viewAvailability = discoverProjectViewAvailability();
 
   const overviewHref = `/projects/${id}`;
@@ -86,6 +90,13 @@ export default async function ProjectWorkspaceLayout({
         projectId={id}
         viewAvailability={viewAvailability}
         readOnly={!acl.canWrite}
+        handover={
+          handover ? (
+            <Suspense fallback={null}>
+              <HandoverCard key={id} snapshot={handover} />
+            </Suspense>
+          ) : null
+        }
       >
         {children}
       </ProjectWorkspaceHeader>
