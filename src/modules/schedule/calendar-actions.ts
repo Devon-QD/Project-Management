@@ -149,6 +149,10 @@ export async function saveCalendarWorkingTimesAction(input: SaveWorkingTimesInpu
       exceptions: row.exceptions.length,
     },
   });
+  // Automatic tasks on it follow its new working days (1.23).
+  // Loaded here: it writes dates (server-only), as in updateScheduleCalendarAction.
+  const { rescheduleProject } = await import("@/modules/schedule/auto-reschedule");
+  await rescheduleProject(row.project_id, `the working times of the calendar '${row.name}' changed`, { session: ctx.session });
   revalidatePath(`/projects/${row.project_id}/schedule`);
   await flushPersistence(null);
   return { ok: true, calendar: row };
@@ -206,6 +210,12 @@ export async function createProjectCalendarAction(
       week: weekSummary(row.working_times),
     },
   });
+  if (row.is_project_calendar) {
+    // Automatic tasks on it follow its new working days (1.23).
+    // Loaded here: it writes dates (server-only), as in updateScheduleCalendarAction.
+    const { rescheduleProject } = await import("@/modules/schedule/auto-reschedule");
+    await rescheduleProject(projectId, `the project calendar '${row.name}' was set up`, { session: ctx.session });
+  }
   revalidatePath(`/projects/${projectId}/schedule`);
   await flushPersistence(null);
   return { ok: true, calendar: row };

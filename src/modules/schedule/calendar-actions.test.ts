@@ -33,6 +33,8 @@ vi.mock("@/lib/audit/log", () => ({
 }));
 
 vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
+// Saving a calendar reschedules automatic tasks (auto-reschedule is server-only).
+vi.mock("server-only", () => ({}));
 
 vi.mock("@/lib/persistence/sync", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/persistence/sync")>();
@@ -40,6 +42,7 @@ vi.mock("@/lib/persistence/sync", async (importOriginal) => {
 });
 
 import { createProjectFromWizard } from "@/modules/projects/store";
+import { createTask, getTask } from "@/modules/tasks/store";
 import {
   createProjectCalendarAction,
   saveCalendarWorkingTimesAction,
@@ -193,5 +196,41 @@ describe("createProjectCalendarAction", () => {
     ]);
     expect(res.calendar.weekdays.filter((d) => d.working).map((d) => d.day)).toEqual([1, 2, 3, 4, 5]);
     expect(audits.map((a) => a.action)).toEqual(["schedule_calendar_created"]);
+  });
+});
+
+describe("working times and automatic tasks (1.23 + 1.24)", () => {
+  it("moves automatic tasks when a save makes another day a working day", async () => {
+    const p = project();
+    const row = dayBased(p.id);
+    // Fri 5 Mar 2027, held there; its follower starts on the next working day.
+    const a = createTask({
+      org_id: "org-1",
+      project_id: p.id,
+      title: "Pour footings",
+      start_date: "2027-03-05",
+      end_date: "2027-03-05",
+      constraint_type: "SNET",
+      constraint_date: "2027-03-05",
+    });
+    const b = createTask({
+      org_id: "org-1",
+      project_id: p.id,
+      title: "Strip forms",
+      start_date: "2027-03-08",
+      end_date: "2027-03-08",
+      dependencies: [{ depends_on_task_id: a.id, type: "FS", lag_days: 0 }],
+    });
+    for (const t of [a, b]) Object.assign(getTask(t.id)!, { schedule_mode: "auto" });
+
+    // Saturday mornings become working time.
+    const res = await saveCalendarWorkingTimesAction({
+      calendarId: row.id,
+      working_times: [[], LUNCH, LUNCH, LUNCH, LUNCH, LUNCH, [{ from: "07:00", to: "12:00" }]],
+    });
+    expect(res.ok).toBe(true);
+    expect(getTask(a.id)!.start_date).toBe("2027-03-05");
+    expect(getTask(b.id)!.start_date).toBe("2027-03-06");
+    expect(getTask(b.id)!.end_date).toBe("2027-03-06");
   });
 });
