@@ -13,6 +13,11 @@ certs
 .data-dev
 backups
 
+# Agent worktrees and settings: the main checkout holds full copies of the
+# project (with node_modules) under .claude/worktrees, gigabytes that next
+# build would otherwise copy in and type-check.
+.claude
+
 # VCS / OS / IDE
 .git
 .gitignore

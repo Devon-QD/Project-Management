@@ -111,10 +111,6 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["@electric-sql/pglite", "pg", "playwright", "playwright-core"],
   // Document / photo / import uploads go through server actions (25 MB cap in lib/files).
   experimental: {
-    // Build workers. Next defaults to one per CPU less one (15 on the
-    // server), and that many no longer fit host-guard's 8 GiB builder:
-    // the 1.17.0 build ran out of memory. Four keep the build well inside it.
-    cpus: 4,
     staleTimes: {
       dynamic: 0,
       static: 0,
