@@ -223,16 +223,22 @@ export function Sidebar({
           >
             A product of {COMPANY_NAME}
           </a>
-          <span className="block tabular-nums" data-testid="sidebar-version">
+          <Link
+            href="/changelog"
+            className="hover:text-sidebar-foreground block tabular-nums underline-offset-2 hover:underline"
+            data-testid="sidebar-version"
+            title="What's new"
+          >
             {APP_NAME} v{APP_VERSION} · © {COPYRIGHT_YEAR}
-          </span>
+          </Link>
         </div>
-        <span
-          className="pm-sidebar-fade-in pm-sidebar-footer__layer tabular-nums"
-          title={`${APP_NAME} v${APP_VERSION} · ${COMPANY_NAME}`}
+        <Link
+          href="/changelog"
+          className="pm-sidebar-fade-in pm-sidebar-footer__layer hover:text-sidebar-foreground tabular-nums underline-offset-2 hover:underline"
+          title={`What's new · ${APP_NAME} v${APP_VERSION} · ${COMPANY_NAME}`}
         >
           v{APP_VERSION}
-        </span>
+        </Link>
       </div>
     </aside>
   );

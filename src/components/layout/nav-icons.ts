@@ -6,6 +6,7 @@ import {
   Map,
   Megaphone,
   Package,
+  ScrollText,
   Settings,
   User,
   Users,
@@ -34,6 +35,7 @@ const CHROME_NAV_ICONS = [
   { href: "/inbox", icon: Bell },
   { href: "/announcements", icon: Megaphone },
   { href: "/account", icon: User },
+  { href: "/changelog", icon: ScrollText },
 ] as const satisfies ReadonlyArray<{ href: string; icon: LucideIcon }>;
 
 /** Title row: icon scales with heading font; gap is fixed across pages. */

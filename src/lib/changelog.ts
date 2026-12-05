@@ -1,0 +1,177 @@
+/**
+ * What's new: one entry per released version, newest first, written for
+ * the people who use the app (not for developers).
+ *
+ * Every release adds an entry here; changelog.test.ts fails when the
+ * package.json version has none.
+ */
+export type ChangelogEntry = {
+  version: string;
+  /** Release date, YYYY-MM-DD (Trinidad and Tobago time). */
+  date: string;
+  title: string;
+  highlights: string[];
+};
+
+export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.4.4",
+    date: "2026-12-05",
+    title: "Release notes in the app",
+    highlights: [
+      "This page: see what changed in each version. Open it from the version number at the bottom of the sidebar, or from your profile menu.",
+      "A dot on What's new in your profile menu tells you when a new version is out.",
+    ],
+  },
+  {
+    version: "1.4.3",
+    date: "2026-12-05",
+    title: "Animations setting, smoother sidebar and pages",
+    highlights: [
+      "Profile menu → Animations: Match device, On or Off. If your computer has animations turned off, choose On to see them in the app.",
+      "The sidebar eases open and closed; icons stay in place while labels fade.",
+      "Pages fade in softly when you move between them. On a project, only the tab content changes.",
+      "The sidebar's collapse button is bigger and easier to click (or press Ctrl+[).",
+    ],
+  },
+  {
+    version: "1.4.2",
+    date: "2026-12-05",
+    title: "Soft edges and organisation themes",
+    highlights: [
+      "Rounded corners and calmer shadows across the app.",
+      "Settings → Organization: choose one of six colour themes for your organisation.",
+      "Date ranges read naturally, for example 6 Jan – 30 Apr 2026.",
+      "One typeface for headings and text.",
+    ],
+  },
+  {
+    version: "1.4.1",
+    date: "2026-12-05",
+    title: "Audit log you can trust",
+    highlights: [
+      "The audit log's tamper-evident chain now stays intact when many people save at the same time.",
+      "Settings → Audit shows a clear chain report, including documented gaps from archived history.",
+    ],
+  },
+  {
+    version: "1.4.0",
+    date: "2026-12-05",
+    title: "Faster, more polished app",
+    highlights: [
+      "Pages load less code, and the first click after a break is quicker.",
+      "Moving a card on the task board shows straight away.",
+      "After an update you see a “New version available” notice with a Refresh button.",
+      "Loading placeholders shaped like the Schedule, Tasks and Dashboard pages.",
+    ],
+  },
+  {
+    version: "1.3.2",
+    date: "2026-12-05",
+    title: "Sidebar logo",
+    highlights: [
+      "The EdgeProjects mark sits directly on the sidebar in a lighter violet.",
+    ],
+  },
+  {
+    version: "1.3.1",
+    date: "2026-12-05",
+    title: "Wider, lighter sidebar",
+    highlights: [
+      "The sidebar is wider and more see-through, and its labels stay readable over pale pages.",
+    ],
+  },
+  {
+    version: "1.3.0",
+    date: "2026-12-05",
+    title: "Now EdgeProjects",
+    highlights: [
+      "New name and logo across the app, emails and reports.",
+      "New sign-in page with a show/hide password button.",
+      "The sidebar footer shows the version and who makes the app.",
+    ],
+  },
+  {
+    version: "1.2.1",
+    date: "2026-12-01",
+    title: "Safer imports",
+    highlights: [
+      "Creating a project and importing a schedule no longer loses work if the server reloads part-way through.",
+      "Imports now take up to 5,000 tasks (was 500).",
+      "Stopped needless background rewrites of every task.",
+    ],
+  },
+  {
+    version: "1.2.0",
+    date: "2026-12-01",
+    title: "Schedule page upgrade",
+    highlights: [
+      "Summary tiles filter the Gantt, and At risk also flags tasks due within two weeks that are behind.",
+      "Filter chips: My tasks, Critical, Overdue, At risk, Next 2 weeks, and by resource.",
+      "A Resources drawer with calendars, capacity and peak load, plus a resource load strip under the Gantt.",
+      "Tidier Import/Export, Outline and Show menus; your view settings are remembered.",
+    ],
+  },
+  {
+    version: "1.1.1",
+    date: "2026-12-01",
+    title: "Drag Gantt bar ends",
+    highlights: [
+      "Drag either end of a Gantt bar to change only the start or only the finish.",
+      "Timesheets keep rows you just saved when the page refreshes.",
+    ],
+  },
+  {
+    version: "1.1.0",
+    date: "2026-12-01",
+    title: "First numbered release",
+    highlights: [
+      "Projects, tasks and the Gantt schedule with critical path, baselines and what-if.",
+      "Import and export schedules with Microsoft Project, Primavera P6 and other planning tools.",
+      "Procurement, budget, FIDIC contracts, field records, timesheets and reports.",
+    ],
+  },
+];
+
+const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
+
+export function parseVersion(v: string): [number, number, number] | null {
+  const m = SEMVER.exec(v.trim());
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+/** Negative when a < b, 0 when equal, positive when a > b. Unknown sorts lowest. */
+export function compareVersions(a: string, b: string): number {
+  const pa = parseVersion(a);
+  const pb = parseVersion(b);
+  if (!pa || !pb) return (pa ? 1 : 0) - (pb ? 1 : 0);
+  for (let i = 0; i < 3; i++) {
+    if (pa[i] !== pb[i]) return pa[i]! - pb[i]!;
+  }
+  return 0;
+}
+
+/** True when `current` is a release this browser has not opened What's new for. */
+export function hasUnseenRelease(current: string, seen: string | null): boolean {
+  if (!parseVersion(current)) return false;
+  if (!seen) return true;
+  return compareVersions(current, seen) > 0;
+}
+
+export const SEEN_VERSION_STORAGE_KEY = "pm-tu:seen-version";
+
+export function readSeenVersion(): string | null {
+  try {
+    return localStorage.getItem(SEEN_VERSION_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function writeSeenVersion(version: string): void {
+  try {
+    localStorage.setItem(SEEN_VERSION_STORAGE_KEY, version);
+  } catch {
+    /* private mode / blocked storage: the dot just shows again */
+  }
+}

@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { KeyRound, LogOut, Moon, Sparkles, Sun } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { KeyRound, LogOut, Moon, ScrollText, Sparkles, Sun } from "lucide-react";
 
 import { RoleAvatar, RoleDot } from "@/components/role-avatar";
 import { Button } from "@/components/ui/button";
@@ -21,7 +22,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useMotionPreference } from "@/hooks/use-motion-preference";
 import { useThemeToggle } from "@/hooks/use-theme-toggle";
+import { useUnseenRelease } from "@/hooks/use-unseen-release";
 import type { MotionPreference } from "@/lib/layout/motion-pref";
+import { cn } from "@/lib/utils";
 import { ChangePasswordDialog } from "@/modules/auth/change-password-dialog";
 import { logoutAction } from "@/modules/auth/actions";
 
@@ -41,6 +44,8 @@ export function ProfileMenu({ user, controlClass }: ProfileMenuProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const isDark = mounted && theme === "dark";
+  const router = useRouter();
+  const unseenRelease = useUnseenRelease();
   const motion = useMotionPreference();
   const motionLabel =
     motion.preference === "on"
@@ -61,8 +66,8 @@ export function ProfileMenu({ user, controlClass }: ProfileMenuProps) {
               variant="ghost"
               size="icon"
               data-testid="profile-badge"
-              className={controlClass}
-              aria-label={`Account menu, ${user.fullName}${user.roleName ? `, ${user.roleName}` : ""}`}
+              className={cn(controlClass, "relative")}
+              aria-label={`Account menu, ${user.fullName}${user.roleName ? `, ${user.roleName}` : ""}${unseenRelease ? ", new version available" : ""}`}
             />
           }
         >
@@ -71,6 +76,13 @@ export function ProfileMenu({ user, controlClass }: ProfileMenuProps) {
             role={user.roleName}
             className="rounded-md"
           />
+          {unseenRelease ? (
+            <span
+              className="bg-primary ring-background pointer-events-none absolute -top-0.5 -right-0.5 size-2.5 rounded-full ring-2"
+              data-testid="whats-new-dot"
+              aria-hidden
+            />
+          ) : null}
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-60">
           {/* GroupLabel requires Menu.Group — Base UI error #31 without it */}
@@ -149,6 +161,22 @@ export function ProfileMenu({ user, controlClass }: ProfileMenuProps) {
           >
             <KeyRound className="size-4" aria-hidden />
             Change password
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            data-testid="whats-new-menu"
+            onClick={() => {
+              setMenuOpen(false);
+              router.push("/changelog");
+            }}
+          >
+            <ScrollText className="size-4" aria-hidden />
+            What&apos;s new
+            {unseenRelease ? (
+              <span className="text-primary ml-auto flex items-center gap-1.5 text-xs font-medium">
+                <span className="bg-primary size-2 rounded-full" aria-hidden />
+                New
+              </span>
+            ) : null}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem
