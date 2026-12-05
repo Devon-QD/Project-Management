@@ -7,7 +7,134 @@
   backdrop-filter: blur(28px) saturate(1.3);
   -webkit-backdrop-filter: blur(28px) saturate(1.3);
   box-shadow: var(--elevation-float);
-  transition: width 200ms ease-out;
+  --pm-sidebar-duration: 300ms;
+  --pm-sidebar-ease: cubic-bezier(0.4, 0, 0.2, 1);
+  transition: width var(--pm-sidebar-duration) var(--pm-sidebar-ease);
+}
+
+/* ---- Collapse / expand ------------------------------------------------
+ * Nothing mounts or unmounts on toggle. Icons sit in a fixed 72px column
+ * (centre 36px), so only the width eases while labels fade: out fast on
+ * collapse, in after a beat on expand. */
+
+.pm-sidebar-header {
+  height: 64px;
+  transition: height var(--pm-sidebar-duration) var(--pm-sidebar-ease);
+}
+
+.pm-sidebar--collapsed .pm-sidebar-header {
+  height: 90px;
+}
+
+.pm-sidebar-header__logo {
+  position: absolute;
+  top: 18px;
+  left: 21px;
+}
+
+.pm-sidebar-header__title {
+  position: absolute;
+  top: 18px;
+  left: 61px;
+  width: 179px;
+  height: 28px;
+  line-height: 28px;
+}
+
+/* The toggle glides from the top-right corner to under the logo. Doubled
+ * class so this beats the base .pm-sidebar-collapse transition below. */
+.pm-sidebar-collapse.pm-sidebar-header__toggle {
+  position: absolute;
+  top: 19px;
+  left: calc(100% - 38px);
+  transition:
+    top var(--pm-sidebar-duration) var(--pm-sidebar-ease),
+    left var(--pm-sidebar-duration) var(--pm-sidebar-ease),
+    opacity 160ms ease-out,
+    background-color 160ms ease-out;
+}
+
+.pm-sidebar--collapsed .pm-sidebar-header__toggle {
+  top: 52px;
+  left: 22px;
+}
+
+/* Shown when expanded. */
+.pm-sidebar-fade {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 220ms ease-out 120ms,
+    visibility 0s linear 0s;
+}
+
+.pm-sidebar--collapsed .pm-sidebar-fade {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 110ms ease-out,
+    visibility 0s linear 110ms;
+}
+
+/* The title waits for the toggle to glide past it before fading in. */
+.pm-sidebar:not(.pm-sidebar--collapsed) .pm-sidebar-header__title {
+  transition:
+    opacity 200ms ease-out 190ms,
+    visibility 0s linear 0s;
+}
+
+/* Shown when collapsed. */
+.pm-sidebar-fade-in {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 100ms ease-out,
+    visibility 0s linear 100ms;
+}
+
+.pm-sidebar--collapsed .pm-sidebar-fade-in {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 220ms ease-out 160ms,
+    visibility 0s linear 0s;
+}
+
+/* Section labels also fold their height away. */
+.pm-sidebar-section {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows var(--pm-sidebar-duration) var(--pm-sidebar-ease),
+    opacity 220ms ease-out 120ms,
+    visibility 0s linear 0s;
+}
+
+.pm-sidebar-section > * {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.pm-sidebar--collapsed .pm-sidebar-section {
+  grid-template-rows: 0fr;
+  transition:
+    grid-template-rows var(--pm-sidebar-duration) var(--pm-sidebar-ease),
+    opacity 110ms ease-out,
+    visibility 0s linear 110ms;
+}
+
+/* Footer: the two-line credit and the short version cross-fade in place. */
+.pm-sidebar-footer__layer {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+}
+
+html[data-motion="reduce"] .pm-sidebar,
+html[data-motion="reduce"] .pm-sidebar * {
+  transition-delay: 0s !important;
 }
 
 .pm-sidebar--collapsed .pm-sidebar-link:hover {
@@ -36,7 +163,8 @@ html:not(.dark) .pm-sidebar-version {
 
 .pm-sidebar-collapse {
   display: inline-flex;
-  size: 1.625rem;
+  width: 1.625rem;
+  height: 1.625rem;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
@@ -66,10 +194,8 @@ html:not(.dark) .pm-sidebar-collapse:hover {
   background: rgba(255, 255, 255, 0.1);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .pm-sidebar-collapse {
-    transition: none;
-  }
+html[data-motion="reduce"] .pm-sidebar-collapse {
+  transition: none;
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -241,19 +367,17 @@ html:not(.dark) .pm-sidebar-footer {
   opacity: 0.55;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .pm-sidebar-link,
-  .pm-sidebar-link__icon {
-    transition: none;
-  }
+html[data-motion="reduce"] .pm-sidebar-link,
+html[data-motion="reduce"] .pm-sidebar-link__icon {
+  transition: none;
+}
 
-  .pm-sidebar-link:hover,
-  .pm-sidebar-link:active,
-  .pm-sidebar-link[data-active="true"],
-  .pm-sidebar-link[data-active="true"]:active,
-  .pm-sidebar-link[data-active="true"] .pm-sidebar-link__icon {
-    transform: none;
-  }
+html[data-motion="reduce"] .pm-sidebar-link:hover,
+html[data-motion="reduce"] .pm-sidebar-link:active,
+html[data-motion="reduce"] .pm-sidebar-link[data-active="true"],
+html[data-motion="reduce"] .pm-sidebar-link[data-active="true"]:active,
+html[data-motion="reduce"] .pm-sidebar-link[data-active="true"] .pm-sidebar-link__icon {
+  transform: none;
 }
 
 /* Brand mark: bare violet, no tile. A lighter tint of the brand violet

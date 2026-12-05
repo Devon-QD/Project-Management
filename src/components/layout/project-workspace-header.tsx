@@ -146,7 +146,8 @@ export function ProjectWorkspaceHeader({
             )}
           </div>
         </div>
-        <div className="flex-1">{children}</div>
+        {/* pm-page-slot: each tab's page fades in as it mounts (globals.css). */}
+        <div className="pm-page-slot flex-1">{children}</div>
       </div>
     </ProjectWorkspaceChromeProvider>
   );

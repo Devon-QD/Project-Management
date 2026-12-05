@@ -79,16 +79,16 @@
   box-shadow: 0 1px 2px color-mix(in srgb, var(--primary) 35%, transparent);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .barPulse {
-    animation: gantt-bar-pulse 2.4s ease-in-out infinite;
-  }
+/* Live pulses play unless the Animations setting (or the device) reduces
+ * motion: see src/lib/layout/motion-pref.ts. */
+:global(html:not([data-motion="reduce"])) .barPulse {
+  animation: gantt-bar-pulse 2.4s ease-in-out infinite;
+}
 
-  .fillPulse {
-    animation: gantt-fill-sheen 2.4s ease-in-out infinite;
-  }
+:global(html:not([data-motion="reduce"])) .fillPulse {
+  animation: gantt-fill-sheen 2.4s ease-in-out infinite;
+}
 
-  .todayPing {
-    animation: gantt-today-ping 2s ease-out infinite;
-  }
+:global(html:not([data-motion="reduce"])) .todayPing {
+  animation: gantt-today-ping 2s ease-out infinite;
 }

@@ -37,9 +37,7 @@ html:not(.dark) .pm-header-search:hover {
   opacity: 1;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .pm-header-search,
-  .pm-header-search__icon {
-    transition: none;
-  }
+html[data-motion="reduce"] .pm-header-search,
+html[data-motion="reduce"] .pm-header-search__icon {
+  transition: none;
 }

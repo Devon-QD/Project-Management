@@ -3,6 +3,9 @@
 @import "shadcn/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
+/* motion-safe: / motion-reduce: follow the in-app Animations setting. */
+@custom-variant motion-safe (&:where(html:not([data-motion="reduce"]) *));
+@custom-variant motion-reduce (&:where(html[data-motion="reduce"] *));
 
 /* SPEC §6 design tokens */
 @theme inline {
@@ -240,15 +243,18 @@
     letter-spacing: -0.015em;
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    *,
-    *::before,
-    *::after {
-      animation-duration: 0.01ms !important;
-      animation-iteration-count: 1 !important;
-      transition-duration: 0.01ms !important;
-      scroll-behavior: auto !important;
-    }
+  /* Reduced motion. data-motion is set before paint from the in-app
+   * Animations setting (profile menu), defaulting to the device setting, so
+   * key reduced-motion rules off html[data-motion="reduce"], not the media
+   * query (src/lib/layout/motion-pref.ts). */
+  html[data-motion="reduce"],
+  html[data-motion="reduce"] *,
+  html[data-motion="reduce"] *::before,
+  html[data-motion="reduce"] *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -379,18 +385,31 @@
   will-change: opacity;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .mention-highlight {
-    animation-duration: 0.01s;
-    animation-delay: 4s;
+/* Soft page change: whatever mounts directly in a page slot (the app shell's
+ * main area, the project workspace) fades in: a new page, or a page replacing
+ * its loading skeleton. Opacity only, so fixed-position children stay put. */
+@keyframes pm-page-enter {
+  from {
+    opacity: 0;
   }
-  .procurement-step-saved,
-  .procurement-phase-complete-flash {
-    animation-duration: 0.01s;
-    animation-delay: 4s;
-  }
-  .progress-fill-breathe {
-    animation: none;
-    opacity: 1;
-  }
+}
+
+.pm-page-slot > * {
+  animation: pm-page-enter 260ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+html[data-motion="reduce"] .mention-highlight {
+  animation-duration: 0.01s;
+  animation-delay: 4s;
+}
+
+html[data-motion="reduce"] .procurement-step-saved,
+html[data-motion="reduce"] .procurement-phase-complete-flash {
+  animation-duration: 0.01s;
+  animation-delay: 4s;
+}
+
+html[data-motion="reduce"] .progress-fill-breathe {
+  animation: none;
+  opacity: 1;
 }

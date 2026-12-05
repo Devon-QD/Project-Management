@@ -85,7 +85,7 @@ export function AppShell({
         <div className="flex min-w-0 flex-1 flex-col">
           <TopBar user={user} onMenuClick={() => setMobileNavOpen(true)} />
           <main
-            className={cn("flex-1 overflow-y-auto", className)}
+            className={cn("pm-page-slot flex-1 overflow-y-auto", className)}
             id="main-content"
           >
             {children}

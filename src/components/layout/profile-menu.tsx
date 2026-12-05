@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { KeyRound, LogOut, Moon, Sun } from "lucide-react";
+import { KeyRound, LogOut, Moon, Sparkles, Sun } from "lucide-react";
 
 import { RoleAvatar, RoleDot } from "@/components/role-avatar";
 import { Button } from "@/components/ui/button";
@@ -11,10 +11,17 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useMotionPreference } from "@/hooks/use-motion-preference";
 import { useThemeToggle } from "@/hooks/use-theme-toggle";
+import type { MotionPreference } from "@/lib/layout/motion-pref";
 import { ChangePasswordDialog } from "@/modules/auth/change-password-dialog";
 import { logoutAction } from "@/modules/auth/actions";
 
@@ -34,6 +41,15 @@ export function ProfileMenu({ user, controlClass }: ProfileMenuProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const isDark = mounted && theme === "dark";
+  const motion = useMotionPreference();
+  const motionLabel =
+    motion.preference === "on"
+      ? "On"
+      : motion.preference === "off"
+        ? "Off"
+        : motion.deviceReduces
+          ? "Device (off)"
+          : "Device (on)";
 
   return (
     <>
@@ -95,6 +111,36 @@ export function ProfileMenu({ user, controlClass }: ProfileMenuProps) {
               {isDark ? "Dark" : "Light"}
             </span>
           </DropdownMenuItem>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger data-testid="motion-menu">
+              <Sparkles className="size-4" aria-hidden />
+              Animations
+              <span className="text-muted-foreground ml-auto text-xs">
+                {motionLabel}
+              </span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="min-w-48">
+              <DropdownMenuRadioGroup
+                value={motion.preference}
+                onValueChange={(value) =>
+                  motion.setPreference(value as MotionPreference)
+                }
+              >
+                <DropdownMenuRadioItem value="system" closeOnClick={false}>
+                  Match device
+                  <span className="text-muted-foreground ml-auto text-xs">
+                    {motion.deviceReduces ? "Off" : "On"}
+                  </span>
+                </DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="on" closeOnClick={false}>
+                  On
+                </DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="off" closeOnClick={false}>
+                  Off
+                </DropdownMenuRadioItem>
+              </DropdownMenuRadioGroup>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
           <DropdownMenuItem
             onClick={() => {
               setMenuOpen(false);

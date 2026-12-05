@@ -771,20 +771,18 @@
   animation: rpt-fade-in 0.45s ease-out 0.2s both;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .pm-report--screen .rpt-chart--animate .rpt-area,
-  .pm-report--screen .rpt-chart--animate .rpt-line,
-  .pm-report--screen .rpt-chart--animate .rpt-dot,
-  .pm-report--screen .rpt-chart--animate .rpt-dot--actual,
-  .pm-report--screen .rpt-chart--animate .rpt-dot--history,
-  .pm-report--screen .rpt-chart--animate .rpt-dot--ev,
-  .pm-report--screen .rpt-chart--animate .rpt-bar,
-  .pm-report--screen .rpt-chart--animate .rpt-gantt-row,
-  .pm-report--screen .rpt-chart--animate .rpt-donut-seg,
-  .pm-report--screen .rpt-chart--animate .rpt-legend,
-  .pm-report--screen .rpt-donut.rpt-chart--animate figcaption {
-    animation: none !important;
-  }
+html[data-motion="reduce"] .pm-report--screen .rpt-chart--animate .rpt-area,
+html[data-motion="reduce"] .pm-report--screen .rpt-chart--animate .rpt-line,
+html[data-motion="reduce"] .pm-report--screen .rpt-chart--animate .rpt-dot,
+html[data-motion="reduce"] .pm-report--screen .rpt-chart--animate .rpt-dot--actual,
+html[data-motion="reduce"] .pm-report--screen .rpt-chart--animate .rpt-dot--history,
+html[data-motion="reduce"] .pm-report--screen .rpt-chart--animate .rpt-dot--ev,
+html[data-motion="reduce"] .pm-report--screen .rpt-chart--animate .rpt-bar,
+html[data-motion="reduce"] .pm-report--screen .rpt-chart--animate .rpt-gantt-row,
+html[data-motion="reduce"] .pm-report--screen .rpt-chart--animate .rpt-donut-seg,
+html[data-motion="reduce"] .pm-report--screen .rpt-chart--animate .rpt-legend,
+html[data-motion="reduce"] .pm-report--screen .rpt-donut.rpt-chart--animate figcaption {
+  animation: none !important;
 }
 
 .rpt-photos {
