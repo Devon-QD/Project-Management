@@ -5,6 +5,7 @@ import { parseChangeSummary } from "@/modules/schedule/import/change-summary";
 import { canViewProject } from "@/lib/permissions/project-acl";
 import { preparePgRequest } from "@/lib/persistence/sync";
 import { revalidatePath } from "next/cache";
+import type { z } from "zod";
 import { logAudit } from "@/lib/audit/log";
 import { commitLiveProject } from "@/lib/live/resolve-project";
 import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
@@ -68,6 +69,9 @@ import {
   tasksToExportShape,
 } from "@/modules/schedule/import/msp-xml";
 import {
+  addResource,
+  getCalendar,
+  getResource,
   lastImportBatch,
   listImportBatches,
   listAssignments,
@@ -77,7 +81,17 @@ import {
   setTaskAssignments,
   updateCalendar,
   updateResource,
+  type ScheduleResource,
+  type ScheduleResourcePatch,
 } from "@/modules/schedule/import/store";
+import {
+  createResourceSchema,
+  setTaskAssignmentsSchema,
+  updateResourceSchema,
+  type TaskEffortFields,
+} from "@/modules/schedule/resource-schemas";
+import { getCostCode, listCostCodes } from "@/modules/budget/store";
+import { listLocalUsers } from "@/lib/auth/local-users";
 import {
   listTasks,
   reparentTask,
@@ -674,7 +688,7 @@ export async function exportScheduleXmlAction(projectId: string) {
     const taskUid = idToUid.get(a.task_id);
     const resourceUid = resUidById.get(a.resource_id);
     if (!taskUid || !resourceUid) return [];
-    return [{ taskUid, resourceUid, units: a.units }];
+    return [{ taskUid, resourceUid, units: a.units, workHours: a.work_hours ?? null }];
   });
   const taskById = new Map(tasks.map((x) => [x.id, x]));
   const exportTasks = tasksToExportShape(tasks, idToUid).map((t) => {
@@ -765,49 +779,307 @@ export async function updateScheduleCalendarAction(input: {
   return { ok: true as const, calendar: row };
 }
 
-export async function updateScheduleResourceAction(input: {
-  resourceId: string;
-  name?: string;
-  type?: "work" | "material" | "cost";
-}) {
-  const session = await requireSession();
-  await requirePermission(session, "schedule.manage");
-  const row = updateResource(input.resourceId, {
-    name: input.name,
-    type: input.type,
-  });
-  if (!row) return { ok: false as const, error: "Resource not found." };
-  return { ok: true as const, resource: row };
+const RESOURCE_FIELDS = [
+  "name",
+  "type",
+  "user_id",
+  "calendar_id",
+  "max_units",
+  "standard_rate",
+  "unit_label",
+  "cost_per_use",
+  "cost_code_id",
+] as const;
+
+/**
+ * Links on a resource must point inside the same org / project. Returns an
+ * error message, or null when every link is fine.
+ */
+function resourceLinkError(
+  session: { org_id: string },
+  projectId: string,
+  patch: ScheduleResourcePatch
+): string | null {
+  if (patch.calendar_id) {
+    const cal = getCalendar(patch.calendar_id);
+    if (!cal || cal.project_id !== projectId) {
+      return "That calendar is not on this project.";
+    }
+  }
+  if (patch.user_id) {
+    const user = listLocalUsers().find((u) => u.id === patch.user_id);
+    if (!user || user.org_id !== session.org_id) {
+      return "That person is not in your directory.";
+    }
+  }
+  if (patch.cost_code_id) {
+    const code = getCostCode(patch.cost_code_id);
+    if (!code || code.org_id !== session.org_id) {
+      return "That cost code does not exist.";
+    }
+  }
+  return null;
 }
 
+/** Work-only and material-only fields are cleared when the type changes. */
+function normalizeResourcePatch(
+  patch: ScheduleResourcePatch,
+  type: ScheduleResource["type"]
+): ScheduleResourcePatch {
+  const out: ScheduleResourcePatch = { ...patch };
+  if (type !== "work") {
+    if ("user_id" in out || patch.type) out.user_id = null;
+    if ("max_units" in out || patch.type) out.max_units = null;
+  }
+  if (type !== "material" && ("unit_label" in out || patch.type)) {
+    out.unit_label = null;
+  }
+  if (out.unit_label === "") out.unit_label = null;
+  return out;
+}
+
+/** Cost codes for the resource editor's picker (this org only). */
+export async function scheduleResourceOptionsAction(projectId: string) {
+  const session = await requireSession();
+  await requirePermission(session, "schedule.view", { projectId });
+  return {
+    costCodes: listCostCodes()
+      .filter((c) => c.org_id === session.org_id)
+      .map((c) => ({ id: c.id, code: c.code, name: c.name }))
+      .sort((a, b) => a.code.localeCompare(b.code)),
+  };
+}
+
+/** Add a person, crew, material or cost resource to a project's schedule. */
+export async function createScheduleResourceAction(
+  input: z.input<typeof createResourceSchema>
+) {
+  const session = await requireSession();
+  const parsed = createResourceSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false as const,
+      error: parsed.error.issues[0]?.message ?? "Invalid resource.",
+    };
+  }
+  const { projectId, ...fields } = parsed.data;
+  const project = getProject(projectId);
+  if (!project || project.org_id !== session.org_id) {
+    return { ok: false as const, error: "Project not found." };
+  }
+  await requirePermission(session, "schedule.edit", {
+    projectId,
+    entityType: "schedule_resource",
+  });
+  const patch = normalizeResourcePatch(fields, fields.type);
+  const linkError = resourceLinkError(session, projectId, patch);
+  if (linkError) return { ok: false as const, error: linkError };
+  const row = addResource({
+    id: crypto.randomUUID(),
+    org_id: session.org_id,
+    project_id: projectId,
+    msp_uid: null,
+    name: fields.name,
+    type: fields.type,
+    user_id: patch.user_id ?? null,
+    calendar_id: patch.calendar_id ?? null,
+    max_units: patch.max_units ?? (fields.type === "work" ? 1 : null),
+    standard_rate: patch.standard_rate ?? null,
+    unit_label: patch.unit_label ?? null,
+    cost_per_use: patch.cost_per_use ?? null,
+    cost_code_id: patch.cost_code_id ?? null,
+  });
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "create",
+    entity_type: "schedule_resource",
+    entity_id: row.id,
+    entity_label: row.name,
+    project_id: projectId,
+    after_data: row,
+    changed_fields: RESOURCE_FIELDS.filter((k) => row[k] != null),
+  });
+  await flushPersistence(null);
+  revalidatePath(`/projects/${projectId}/schedule`);
+  return { ok: true as const, resource: { ...row } };
+}
+
+/** Edit any of a resource's fields; fields left out stay as they are. */
+export async function updateScheduleResourceAction(
+  input: z.input<typeof updateResourceSchema>
+) {
+  const session = await requireSession();
+  const parsed = updateResourceSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false as const,
+      error: parsed.error.issues[0]?.message ?? "Invalid resource.",
+    };
+  }
+  const { resourceId, ...fields } = parsed.data;
+  const current = getResource(resourceId);
+  if (!current || (current.org_id && current.org_id !== session.org_id)) {
+    return { ok: false as const, error: "Resource not found." };
+  }
+  const project = getProject(current.project_id);
+  if (!project || project.org_id !== session.org_id) {
+    return { ok: false as const, error: "Resource not found." };
+  }
+  await requirePermission(session, "schedule.edit", {
+    projectId: current.project_id,
+    entityType: "schedule_resource",
+    entityId: current.id,
+  });
+  const patch = normalizeResourcePatch(fields, fields.type ?? current.type);
+  const linkError = resourceLinkError(session, current.project_id, patch);
+  if (linkError) return { ok: false as const, error: linkError };
+  const before = { ...current };
+  const changed = RESOURCE_FIELDS.filter(
+    (k) => patch[k] !== undefined && (patch[k] ?? null) !== (before[k] ?? null)
+  );
+  if (!changed.length) return { ok: true as const, resource: before };
+  const row = updateResource(resourceId, patch);
+  if (!row) return { ok: false as const, error: "Resource not found." };
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "update",
+    entity_type: "schedule_resource",
+    entity_id: row.id,
+    entity_label: row.name,
+    project_id: row.project_id,
+    before_data: before,
+    after_data: row,
+    changed_fields: [...changed],
+  });
+  await flushPersistence(null);
+  revalidatePath(`/projects/${row.project_id}/schedule`);
+  return { ok: true as const, resource: { ...row } };
+}
+
+const EFFORT_FIELDS = [
+  "effort_type",
+  "effort_driven",
+  "work_hours",
+  "production_rate",
+] as const;
+
+/**
+ * Replace a task's resource assignments (units + hours) and, optionally, its
+ * effort settings. Dates are not changed here: the drawer moves them first
+ * through the audited changeTaskDatesAction.
+ */
 export async function setTaskAssignmentsAction(input: {
   taskId: string;
-  rows: { resource_id: string; units: number }[];
+  rows: { resource_id: string; units: number; work_hours?: number | null }[];
+  effort?: TaskEffortFields;
+  /** When given, refuse if the task changed since the editor loaded it. */
+  version?: number;
 }) {
   const session = await requireSession();
+  const parsed = setTaskAssignmentsSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false as const,
+      error: parsed.error.issues[0]?.message ?? "Invalid assignments.",
+    };
+  }
+  const { taskId, rows, effort, version } = parsed.data;
+  await reloadSqlCollections(
+    new Set([
+      "tasks",
+      "task_dependencies",
+      "task_checklist_items",
+      "task_date_changes",
+      "task_status_events",
+    ]),
+    { force: true }
+  );
   const { getTask } = await import("@/modules/tasks/store");
-  const task = getTask(input.taskId);
+  const task = getTask(taskId);
   if (!task) return { ok: false as const, error: "Task not found." };
   await requirePermission(session, "tasks.edit", {
     projectId: task.project_id,
     entityType: "task",
     entityId: task.id,
   });
-  const created = setTaskAssignments(task.project_id, task.id, input.rows);
-  const first = created[0]
-    ? listResources(task.project_id).find(
-        (r) => r.id === created[0]!.resource_id
-      )
-    : null;
-  if (first) {
-    updateTask(task.id, {
-      assignee_name: first.name,
-      assignee_id: first.user_id,
-    });
-  } else {
-    updateTask(task.id, { assignee_name: null, assignee_id: null });
+  const projectResources = listResources(task.project_id);
+  const byId = new Map(projectResources.map((r) => [r.id, r]));
+  if (rows.some((r) => !byId.has(r.resource_id))) {
+    return {
+      ok: false as const,
+      error: "That resource is not on this project.",
+    };
   }
-  return { ok: true as const, assignments: created };
+  const beforeRows = listAssignments(task.project_id, task.id).map((a) => ({
+    resource_id: a.resource_id,
+    units: a.units,
+    work_hours: a.work_hours ?? null,
+  }));
+  const beforeEffort = Object.fromEntries(
+    EFFORT_FIELDS.map((k) => [k, task[k] ?? null])
+  );
+  const first = rows[0] ? byId.get(rows[0].resource_id) : null;
+  const result = updateTask(
+    task.id,
+    {
+      assignee_name: first ? first.name : null,
+      assignee_id: first ? first.user_id : null,
+      ...(effort ?? {}),
+    },
+    version,
+    { actor: { id: session.sub, name: session.full_name } }
+  );
+  if (!result.ok) {
+    return {
+      ok: false as const,
+      error:
+        result.error === "conflict"
+          ? "Someone else changed this task. Reload it and try again."
+          : "Task not found.",
+      task: result.task,
+    };
+  }
+  const created = setTaskAssignments(task.project_id, task.id, rows);
+  const afterEffort = Object.fromEntries(
+    EFFORT_FIELDS.map((k) => [k, result.task[k] ?? null])
+  );
+  const changed = [
+    ...(JSON.stringify(beforeRows) !==
+    JSON.stringify(
+      created.map((a) => ({
+        resource_id: a.resource_id,
+        units: a.units,
+        work_hours: a.work_hours ?? null,
+      }))
+    )
+      ? ["assignments"]
+      : []),
+    ...EFFORT_FIELDS.filter((k) => beforeEffort[k] !== afterEffort[k]),
+  ];
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "resources_changed",
+    entity_type: "task",
+    entity_id: task.id,
+    entity_label: task.title,
+    project_id: task.project_id,
+    before_data: { assignments: beforeRows, ...beforeEffort },
+    after_data: {
+      assignments: created.map((a) => ({
+        resource_id: a.resource_id,
+        resource_name: byId.get(a.resource_id)?.name ?? null,
+        units: a.units,
+        work_hours: a.work_hours ?? null,
+      })),
+      ...afterEffort,
+    },
+    changed_fields: changed,
+  });
+  await flushPersistence(null);
+  return { ok: true as const, assignments: created, task: result.task };
 }
 
 export async function setTaskParentAction(input: {

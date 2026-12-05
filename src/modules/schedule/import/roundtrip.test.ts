@@ -11,7 +11,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { convertMspdiToFormat } from "@/modules/schedule/import/mpp-sidecar";
-import { exportMspXml } from "@/modules/schedule/import/msp-xml";
+import { exportMspXml, parseMspProject } from "@/modules/schedule/import/msp-xml";
 import { parseSchedule } from "@/modules/schedule/import/parse";
 import { parseP6Xer } from "@/modules/schedule/import/p6-xer";
 import type { CanonicalSchedule } from "@/modules/schedule/import/types";
@@ -54,6 +54,27 @@ function toExport(parsed: CanonicalSchedule): Parameters<typeof exportMspXml>[0]
       cost_amount: t.cost,
       actual_start: t.actualStart ?? null,
       actual_finish: t.actualFinish ?? null,
+      effort_type: t.effortType ?? null,
+      effort_driven: t.effortDriven ?? null,
+      work_hours: t.workHours ?? null,
+    })),
+  };
+}
+
+/** Task types, effort-driven and work, by task name (resource-loaded scheduling). */
+function effort(parsed: CanonicalSchedule) {
+  const nameOf = new Map(parsed.tasks.map((t) => [t.uid, t.name]));
+  return {
+    tasks: parsed.tasks.map((t) => ({
+      name: t.name,
+      type: t.effortType ?? "fixed_duration",
+      effortDriven: Boolean(t.effortDriven) || t.effortType === "fixed_work",
+      work: t.workHours ?? null,
+    })),
+    assignments: parsed.assignments.map((a) => ({
+      task: nameOf.get(a.taskUid),
+      units: a.units,
+      work: a.workHours ?? null,
     })),
   };
 }
@@ -95,6 +116,41 @@ describe("export → re-import keeps what the Gantt shows", () => {
       expect(view(again.parsed)).toEqual(view(first));
     });
   }
+
+  it("keeps task types, effort-driven and work hours (MS Project XML sample)", () => {
+    const first = load("mpxj/task-links-project2019-mspdi.xml");
+    expect(first.tasks.every((t) => t.effortType === "fixed_units")).toBe(true);
+    expect(first.assignments.some((a) => a.workHours === 8)).toBe(true);
+    const again = parseMspProject(exportMspXml(toExport(first)));
+    expect(effort(again)).toEqual(effort(first));
+  });
+
+  it("keeps all three task types, effort-driven and part hours", () => {
+    const base = load("mpxj/task-links-project2019-mspdi.xml");
+    const input = toExport(base);
+    const [a, b, c] = input.tasks;
+    Object.assign(a!, { effort_type: "fixed_duration", effort_driven: false, work_hours: 12.5 });
+    Object.assign(b!, { effort_type: "fixed_units", effort_driven: true, work_hours: 40 });
+    Object.assign(c!, { effort_type: "fixed_work", effort_driven: false, work_hours: 26.67 });
+    input.assignments = [
+      { taskUid: a!.uid, resourceUid: input.resources[0]!.uid, units: 1.5, workHours: 12.5 },
+      { taskUid: b!.uid, resourceUid: input.resources[0]!.uid, units: 0.5, workHours: null },
+    ];
+    const xml = exportMspXml(input);
+    expect(xml).toContain("<Work>PT12H30M0S</Work>");
+    const again = parseMspProject(xml);
+    const byUid = new Map(again.tasks.map((t) => [t.uid, t]));
+    expect(byUid.get(a!.uid)).toMatchObject({ effortType: "fixed_duration", effortDriven: false, workHours: 12.5 });
+    expect(byUid.get(b!.uid)).toMatchObject({ effortType: "fixed_units", effortDriven: true, workHours: 40 });
+    // Fixed work is always effort-driven in Microsoft Project.
+    expect(byUid.get(c!.uid)).toMatchObject({ effortType: "fixed_work", effortDriven: true, workHours: 26.67 });
+    expect(again.assignments.map((x) => [x.units, x.workHours ?? null])).toEqual([
+      [1.5, 12.5],
+      [0.5, null],
+    ]);
+    // A task with no work hours writes no <Work> and reads back as none.
+    expect(again.tasks.find((t) => t.uid === input.tasks[3]!.uid)?.workHours ?? null).toBeNull();
+  });
 
   it("MS Project XML → Primavera XER (MPXJ) → back keeps tasks and links", () => {
     const first = load("mpxj/task-links-project2019-mspdi.xml");

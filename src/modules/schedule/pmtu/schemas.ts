@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { EFFORT_TYPES } from "@/lib/schedule/effort";
+
 const depSchema = z.object({
   depends_on_task_id: z.string().min(1),
   type: z.enum(["FS", "SS", "FF", "SF"]).nullable(),
@@ -49,6 +51,10 @@ export const pmtuTaskSchema = z.object({
   actual_start: z.string().nullable().optional(),
   actual_finish: z.string().nullable().optional(),
   import_uid: z.string().nullable().optional(),
+  effort_type: z.enum(EFFORT_TYPES).nullable().optional(),
+  effort_driven: z.boolean().nullable().optional(),
+  work_hours: z.number().min(0).nullable().optional(),
+  production_rate: z.number().min(0).nullable().optional(),
   custom_fields: z.record(z.string(), z.string()).default({}),
   dependencies: z.array(depSchema).default([]),
 });
@@ -85,6 +91,10 @@ export const pmtuResourceSchema = z.object({
   calendar_id: z.string().nullable(),
   max_units: z.number().nullable().optional(),
   standard_rate: z.number().nullable().optional(),
+  unit_label: z.string().max(32).nullable().optional(),
+  cost_per_use: z.number().min(0).nullable().optional(),
+  /** Kept on restore only when that cost code exists in the target org. */
+  cost_code_id: z.string().nullable().optional(),
 });
 
 export const pmtuAssignmentSchema = z.object({
@@ -93,6 +103,7 @@ export const pmtuAssignmentSchema = z.object({
   task_id: z.string().min(1),
   resource_id: z.string().min(1),
   units: z.number(),
+  work_hours: z.number().min(0).nullable().optional(),
 });
 
 export const pmtuBaselineSchema = z.object({

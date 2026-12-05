@@ -18,6 +18,7 @@ import {
   listAssignments,
   listResources,
   memoTaskWorkCalendar,
+  overallocCalendars,
   projectWorkCalendar,
 } from "@/modules/schedule/import/store";
 import { changeTaskDatesAction } from "@/modules/tasks/actions";
@@ -58,6 +59,7 @@ export async function getGanttAction(projectId: string) {
     tasks,
     resources: listResources(projectId),
     assignments: listAssignments(projectId),
+    calendars: overallocCalendars(),
   });
   return {
     tasks,

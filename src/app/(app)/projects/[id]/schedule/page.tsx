@@ -100,6 +100,10 @@ export default async function ProjectSchedulePage({
                 canWriteProject(session, id) &&
                 hasPermission(session, "schedule.manage", { projectId: id })
               }
+              canEditResources={
+                canWriteProject(session, id) &&
+                hasPermission(session, "schedule.edit", { projectId: id })
+              }
               initialLast={importState.lastImport}
               initialCalendars={importState.calendars}
               initialResources={importState.resources}

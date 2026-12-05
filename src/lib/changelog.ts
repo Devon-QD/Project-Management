@@ -15,6 +15,19 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.5.0",
+    date: "2026-12-05",
+    title: "Crews, hours and resources",
+    highlights: [
+      "Open a task and assign people or crews with a % and hours each. The total hours and crew size add up as you go.",
+      "Choose what to keep when something changes: the duration, the crew size or the total hours. You see the new duration and finish date before you save, and later tasks are offered a shift.",
+      "Give a task a quantity and a production rate (for example 50 m³ a day) and its duration follows from the crew you assign.",
+      "Schedule → Resources: add people, crews, materials and costs, and edit their rate, availability, working days and cost code.",
+      "Weekends and holidays no longer show a resource as over-allocated.",
+      "Microsoft Project XML files keep each task's work hours and task type when you import and export.",
+    ],
+  },
+  {
     version: "1.4.4",
     date: "2026-12-05",
     title: "Release notes in the app",

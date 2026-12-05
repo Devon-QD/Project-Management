@@ -57,6 +57,10 @@ export type PmtuTaskRow = {
   actual_start: string | null;
   actual_finish: string | null;
   import_uid: string | null;
+  effort_type: NonNullable<Task["effort_type"]> | null;
+  effort_driven: boolean | null;
+  work_hours: number | null;
+  production_rate: number | null;
   custom_fields: Record<string, string>;
   dependencies: TaskDependency[];
 };
@@ -138,6 +142,10 @@ function taskRow(t: Task): PmtuTaskRow {
     actual_start: t.actual_start ?? null,
     actual_finish: t.actual_finish ?? null,
     import_uid: t.import_uid ?? null,
+    effort_type: t.effort_type ?? null,
+    effort_driven: t.effort_driven ?? null,
+    work_hours: t.work_hours ?? null,
+    production_rate: t.production_rate ?? null,
     custom_fields: { ...(t.custom_fields ?? {}) },
     dependencies: (t.dependencies ?? []).map((d) => ({
       depends_on_task_id: d.depends_on_task_id,
@@ -172,6 +180,9 @@ export function collectScheduleSnapshot(project: Project): PmtuScheduleSnapshot 
       calendar_id: r.calendar_id,
       max_units: r.max_units ?? null,
       standard_rate: r.standard_rate ?? null,
+      unit_label: r.unit_label ?? null,
+      cost_per_use: r.cost_per_use ?? null,
+      cost_code_id: r.cost_code_id ?? null,
     })),
     assignments: listAssignments(projectId).map((a) => ({
       id: a.id,
@@ -179,6 +190,7 @@ export function collectScheduleSnapshot(project: Project): PmtuScheduleSnapshot 
       task_id: a.task_id,
       resource_id: a.resource_id,
       units: a.units,
+      work_hours: a.work_hours ?? null,
     })),
     baselines: listBaselines(projectId).map((b) => ({
       id: b.id,

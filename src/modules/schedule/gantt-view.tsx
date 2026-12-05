@@ -122,6 +122,7 @@ import {
   timeLeftLabel,
   type QuickFilter,
 } from "@/modules/schedule/gantt-filters";
+import { RESOURCES_CHANGED_EVENT } from "@/modules/schedule/resource-events";
 import {
   GANTT_FILTER_EVENT,
   type GanttFilterDetail,
@@ -928,6 +929,22 @@ function GanttViewInner({
     // Refresh CPM after an undo applied to the shared task list.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [undoEpoch]);
+
+  // Resources or a task's crew changed: the load heatmap must follow.
+  useEffect(() => {
+    function onResourcesChanged(ev: Event) {
+      const id = (ev as CustomEvent<{ projectId?: string }>).detail?.projectId;
+      if (isMaster) {
+        if (id && !memberGroups.some((g) => g.projectId === id)) return;
+      } else if (id && id !== projectId) return;
+      refresh();
+    }
+    window.addEventListener(RESOURCES_CHANGED_EVENT, onResourcesChanged);
+    return () =>
+      window.removeEventListener(RESOURCES_CHANGED_EVENT, onResourcesChanged);
+    // refresh reads latest projectId/setters from this render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId]);
 
   useEffect(() => {
     function onImportRefresh(ev: Event) {

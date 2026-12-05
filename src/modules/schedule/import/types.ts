@@ -1,3 +1,4 @@
+import type { EffortType } from "@/lib/schedule/effort";
 import type { DependencyType, TaskPriority } from "@/modules/tasks/store";
 
 export const IMPORT_FORMATS = [
@@ -193,6 +194,12 @@ export type CanonicalTask = {
   customFields: Record<string, string>;
   actualStart?: string | null;
   actualFinish?: string | null;
+  /** MS Project task type (`<Type>`), null when the file has none. */
+  effortType?: EffortType | null;
+  /** `<EffortDriven>`; null when the file has none. */
+  effortDriven?: boolean | null;
+  /** `<Work>` in hours. */
+  workHours?: number | null;
 };
 
 export type CanonicalCalendar = {
@@ -218,6 +225,8 @@ export type CanonicalAssignment = {
   taskUid: number;
   resourceUid: number;
   units: number;
+  /** `<Work>` in hours; null/absent = units × duration. */
+  workHours?: number | null;
 };
 
 export type CanonicalSchedule = {
@@ -427,6 +436,12 @@ export const MSP_FIELD_MAP: FieldMapRow[] = [
   {
     source: "Resource / Assignment",
     target: "Resources + assignee",
+    required: false,
+    remappable: false,
+  },
+  {
+    source: "Type / EffortDriven / Work",
+    target: "Keep duration, crew size or hours + work hours",
     required: false,
     remappable: false,
   },

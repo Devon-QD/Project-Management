@@ -1,5 +1,9 @@
 import { isStaleVersion } from "@/lib/live/conflict";
 import { parseMentionIds } from "@/lib/mentions/tokens";
+import {
+  DEFAULT_EFFORT_TYPE,
+  type EffortType,
+} from "@/lib/schedule/effort";
 import { memoryRepo } from "@/lib/persistence/repo";
 import {
   isSeeded,
@@ -115,6 +119,18 @@ export type Task = {
    * across working days; when null, falls back to duration × calendar hours_per_day.
    */
   estimate_hours?: number | null;
+  /**
+   * Effort-driven scheduling (lib/schedule/effort.ts). What stays put when
+   * crew, hours or duration change: fixed_duration (default) | fixed_units |
+   * fixed_work. Not `task_type`, which contracts use.
+   */
+  effort_type?: EffortType | null;
+  /** Adding or removing resources shares the existing work. */
+  effort_driven?: boolean | null;
+  /** Total planned work in hours (sum of the task's assignment hours). */
+  work_hours?: number | null;
+  /** Quantity per working day at 100% crew; duration = qty_planned ÷ (rate × crew). */
+  production_rate?: number | null;
   /** Roadmap bucket for milestones/summaries. */
   roadmap_horizon?: RoadmapHorizon | null;
   target_quarter?: string | null;
@@ -326,6 +342,10 @@ export function createTask(input: {
   custom_fields?: Record<string, string>;
   actual_start?: string | null;
   actual_finish?: string | null;
+  effort_type?: EffortType | null;
+  effort_driven?: boolean | null;
+  work_hours?: number | null;
+  production_rate?: number | null;
   source_type?: string | null;
   source_id?: string | null;
   import_uid?: string | null;
@@ -394,6 +414,10 @@ export function createTask(input: {
     source_id: input.source_id ?? null,
     import_uid: input.import_uid ?? null,
     estimate_hours: null,
+    effort_type: input.effort_type ?? DEFAULT_EFFORT_TYPE,
+    effort_driven: input.effort_driven ?? false,
+    work_hours: input.work_hours ?? null,
+    production_rate: input.production_rate ?? null,
     roadmap_horizon: null,
     target_quarter: null,
     dependencies: [],

@@ -1,5 +1,6 @@
 import { persistGlobal, persistentArray } from "@/lib/persistence/state";
-import type { WorkCalendar } from "@/lib/working-days";
+import type { OverallocCalendars } from "@/lib/schedule/overallocation";
+import { toWorkCalendar, type WorkCalendar } from "@/lib/working-days";
 
 export type ScheduleCalendar = {
   id: string;
@@ -24,7 +25,29 @@ export type ScheduleResource = {
   calendar_id: string | null;
   max_units?: number | null;
   standard_rate?: number | null;
+  /** Material unit ("m³", "t", "bags"); work resources leave it empty. */
+  unit_label?: string | null;
+  /** One-off charge each time the resource is used on a task (TT$). Phase 3 cost loading. */
+  cost_per_use?: number | null;
+  /** Budget cost code this resource's cost rolls up to. Phase 3 cost loading. */
+  cost_code_id?: string | null;
 };
+
+/** Fields a person can set on a resource (create or edit). */
+export type ScheduleResourcePatch = Partial<
+  Pick<
+    ScheduleResource,
+    | "name"
+    | "type"
+    | "user_id"
+    | "calendar_id"
+    | "max_units"
+    | "standard_rate"
+    | "unit_label"
+    | "cost_per_use"
+    | "cost_code_id"
+  >
+>;
 
 export type ScheduleAssignment = {
   id: string;
@@ -32,7 +55,14 @@ export type ScheduleAssignment = {
   project_id: string;
   task_id: string;
   resource_id: string;
+  /** 1 = 100% (one full-time person or crew). */
   units: number;
+  /**
+   * Planned work in hours for this assignment. Null on rows imported before
+   * work was tracked: read it as duration × hours/day × units
+   * (`seedEffortState` in lib/schedule/effort.ts).
+   */
+  work_hours?: number | null;
 };
 
 export type ScheduleImportBatch = {
@@ -129,18 +159,8 @@ export function removeCalendars(ids: string[]) {
   kick();
 }
 
-export function workCalendarOf(row: ScheduleCalendar) {
-  const weekdays = [false, false, false, false, false, false, false];
-  for (const d of row.weekdays) {
-    if (d.day >= 0 && d.day <= 6) weekdays[d.day] = d.working;
-  }
-  return {
-    weekdays,
-    exceptions: row.exceptions.map((e) => ({
-      date: e.date,
-      working: e.working,
-    })),
-  };
+export function workCalendarOf(row: ScheduleCalendar): WorkCalendar {
+  return toWorkCalendar(row);
 }
 
 export function projectWorkCalendar(projectId: string) {
@@ -181,6 +201,27 @@ export function memoTaskWorkCalendar(projectId: string) {
   };
 }
 
+/** Calendar lookups for one over-allocation pass (each calendar read once). */
+export function overallocCalendars(): OverallocCalendars {
+  const byId = new Map<string, WorkCalendar | null>();
+  const byProject = new Map<string, WorkCalendar | null>();
+  return {
+    byId: (id) => {
+      if (!byId.has(id)) {
+        const row = getCalendar(id);
+        byId.set(id, row ? workCalendarOf(row) : null);
+      }
+      return byId.get(id) ?? null;
+    },
+    projectDefault: (task) => {
+      const pid = task.project_id;
+      if (!pid) return null;
+      if (!byProject.has(pid)) byProject.set(pid, projectWorkCalendar(pid));
+      return byProject.get(pid) ?? null;
+    },
+  };
+}
+
 export function listResources(projectId: string) {
   return resources.filter((r) => r.project_id === projectId);
 }
@@ -196,15 +237,17 @@ export function addResource(row: ScheduleResource) {
   return row;
 }
 
-export function updateResource(
-  id: string,
-  patch: Partial<
-    Pick<ScheduleResource, "name" | "type" | "user_id" | "calendar_id">
-  >
-) {
+export function getResource(id: string) {
+  return resources.find((r) => r.id === id) ?? null;
+}
+
+export function updateResource(id: string, patch: ScheduleResourcePatch) {
   const row = resources.find((r) => r.id === id);
   if (!row) return null;
-  Object.assign(row, patch);
+  const cleaned = Object.fromEntries(
+    Object.entries(patch).filter(([, v]) => v !== undefined)
+  ) as ScheduleResourcePatch;
+  Object.assign(row, cleaned);
   kick();
   return row;
 }
@@ -237,7 +280,7 @@ export function addAssignment(row: ScheduleAssignment) {
 export function setTaskAssignments(
   projectId: string,
   taskId: string,
-  rows: { resource_id: string; units: number }[]
+  rows: { resource_id: string; units: number; work_hours?: number | null }[]
 ) {
   for (let i = assignments.length - 1; i >= 0; i--) {
     if (assignments[i]!.task_id === taskId) assignments.splice(i, 1);
@@ -250,6 +293,7 @@ export function setTaskAssignments(
       task_id: taskId,
       resource_id: r.resource_id,
       units: r.units,
+      work_hours: r.work_hours ?? null,
     };
     assignments.push(row);
     created.push(row);

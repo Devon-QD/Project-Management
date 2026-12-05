@@ -30,6 +30,7 @@ import { getGanttAction } from "@/modules/schedule/actions";
 import {
   listAssignmentsForProjects,
   listResourcesForProjects,
+  overallocCalendars,
 } from "@/modules/schedule/import/store";
 import { filterTasksByWbsPrefix, packagePhases } from "@/modules/schedule/gantt-model";
 import {
@@ -234,6 +235,7 @@ export async function getMasterGanttAction(id: string) {
     tasks: allTasks,
     resources: listResourcesForProjects(projectIds),
     assignments: listAssignmentsForProjects(projectIds),
+    calendars: overallocCalendars(),
   });
   return {
     master,

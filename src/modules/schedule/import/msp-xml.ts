@@ -1,3 +1,8 @@
+import {
+  effortTypeFromMsp,
+  effortTypeToMsp,
+  type EffortType,
+} from "@/lib/schedule/effort";
 import { lagFromMspdi, resolveLagNotes } from "@/modules/schedule/import/lag";
 import {
   CONSTRAINT_TO_MSP,
@@ -44,6 +49,8 @@ const MAPPED_TASK = new Set([
   "Finish",
   "Duration",
   "DurationFormat",
+  "Work",
+  "EffortDriven",
   "PercentComplete",
   "PercentWorkComplete",
   "Summary",
@@ -94,6 +101,7 @@ const MAPPED_ASSIGNMENT = new Set([
   "TaskUID",
   "ResourceUID",
   "Units",
+  "Work",
   "Start",
   "Finish",
 ]);
@@ -308,6 +316,38 @@ function num(raw: string | null, fallback = 0) {
   return Number.isFinite(n) ? n : fallback;
 }
 
+/** A block without its nested records, whose tags (Type, Work…) would shadow the row's own. */
+function ownTags(block: string) {
+  return block.replace(
+    /<(PredecessorLink|Baseline|ExtendedAttribute|TimephasedData)(?:\s[^>]*)?>[\s\S]*?<\/\1>/g,
+    ""
+  );
+}
+
+/**
+ * MSPDI work ("PT80H0M0S", "PT7H30M0S") in hours. Days, if any, count as
+ * working days of `hoursPerDay`. Null when missing or unreadable.
+ */
+export function mspWorkHours(raw: string | null, hoursPerDay = 8): number | null {
+  if (!raw) return null;
+  const m = /^P(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$/.exec(
+    raw.trim()
+  );
+  if (!m || raw.trim() === "P" || raw.trim() === "PT") return null;
+  const hours =
+    Number(m[1] ?? 0) * hoursPerDay +
+    Number(m[2] ?? 0) +
+    Number(m[3] ?? 0) / 60 +
+    Number(m[4] ?? 0) / 3600;
+  return Number.isFinite(hours) ? Math.round(hours * 100) / 100 : null;
+}
+
+/** Hours → MSPDI work ("PT7H30M0S"). */
+export function mspWorkTag(hours: number) {
+  const totalMinutes = Math.max(0, Math.round(hours * 60));
+  return `PT${Math.floor(totalMinutes / 60)}H${totalMinutes % 60}M0S`;
+}
+
 /**
  * Microsoft Project null/unassigned ResourceUID (MSPDI / VBA / MPXJ).
  * Assignments with this UID mean “no named resource”, not a missing labour row.
@@ -513,6 +553,10 @@ function parseCalendar(block: string, hoursPerDay: number): CanonicalCalendar {
 
 function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
   if (tag(block, "IsNull") === "1") return null;
+  const own = ownTags(block);
+  const typeRaw = tag(own, "Type");
+  const effortDrivenRaw = tag(own, "EffortDriven");
+  const work = mspWorkHours(tag(own, "Work"), minutesPerDay / 60);
   const uid = num(tag(block, "UID"));
   const name = (tag(block, "Name") ?? "").trim();
   const outlineLevel = num(tag(block, "OutlineLevel"), 1);
@@ -579,6 +623,11 @@ function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
     customFields,
     actualStart: toIsoDate(tag(block, "ActualStart")),
     actualFinish: toIsoDate(tag(block, "ActualFinish")),
+    effortType:
+      typeRaw != null && typeRaw !== "" ? effortTypeFromMsp(Number(typeRaw)) : null,
+    effortDriven:
+      effortDrivenRaw === "1" ? true : effortDrivenRaw === "0" ? false : null,
+    workHours: work != null && work > 0 ? work : null,
   };
 }
 
@@ -747,6 +796,7 @@ export function parseMspProject(text: string): CanonicalSchedule {
     );
     const taskUid = num(tag(b, "TaskUID"));
     const resourceUid = num(tag(b, "ResourceUID"));
+    const workHours = mspWorkHours(tag(ownTags(b), "Work"), hoursPerDay);
     // ResourceUID 0 is junk; −65535 is the unassigned sentinel (truthy — keep).
     if (!taskUid || resourceUid === 0) return [];
     if (isMspUnassignedResourceUid(resourceUid)) {
@@ -760,6 +810,7 @@ export function parseMspProject(text: string): CanonicalSchedule {
           taskUid,
           resourceUid: MSP_UNASSIGNED_RESOURCE_UID,
           units: num(tag(b, "Units"), 1) || 1,
+          workHours,
         },
       ];
     }
@@ -770,7 +821,9 @@ export function parseMspProject(text: string): CanonicalSchedule {
       }
       return [];
     }
-    return [{ taskUid, resourceUid, units: num(tag(b, "Units"), 1) || 1 }];
+    return [
+      { taskUid, resourceUid, units: num(tag(b, "Units"), 1) || 1, workHours },
+    ];
   });
   if (unassignedAssignmentCount > 0) {
     warnings.push(
@@ -858,6 +911,10 @@ export type ExportInput = {
     cost_amount?: number | null;
     actual_start?: string | null;
     actual_finish?: string | null;
+    /** Null = fixed_duration (the app default). */
+    effort_type?: EffortType | null;
+    effort_driven?: boolean | null;
+    work_hours?: number | null;
     uid: number;
   }[];
   calendars: CanonicalCalendar[];
@@ -866,7 +923,12 @@ export type ExportInput = {
     name: string;
     type: "work" | "material" | "cost";
   }[];
-  assignments: { taskUid: number; resourceUid: number; units: number }[];
+  assignments: {
+    taskUid: number;
+    resourceUid: number;
+    units: number;
+    workHours?: number | null;
+  }[];
 };
 
 export function exportMspXml(input: ExportInput): string {
@@ -952,10 +1014,16 @@ ${days}
           <Finish>${isoDateTime(t.baseline_due ?? t.baseline_start, "17:00:00")}</Finish>
         </Baseline>`
           : "";
+      const effortType = t.effort_type ?? "fixed_duration";
+      const work =
+        t.work_hours != null && Number.isFinite(t.work_hours) && t.work_hours > 0
+          ? `\n        <Work>${mspWorkTag(t.work_hours)}</Work>`
+          : "";
       return `      <Task>
         <UID>${t.uid}</UID>
         <ID>${rowIndex + 1}</ID>
         <Name>${esc(t.title)}</Name>
+        <Type>${effortTypeToMsp(effortType)}</Type>
         <OutlineLevel>${t.outlineLevel}</OutlineLevel>
         <WBS>${esc(t.wbs ?? String(t.outlineLevel))}</WBS>
         <Priority>${priorityToMsp(t.priority)}</Priority>
@@ -971,7 +1039,8 @@ ${days}
             ? `\n        <EarlyFinish>${isoDateTime(t.end_date, "17:00:00")}</EarlyFinish>`
             : ""
         }
-        <Duration>${durationTag(t.start_date, t.end_date, hours)}</Duration>
+        <Duration>${durationTag(t.start_date, t.end_date, hours)}</Duration>${work}
+        <EffortDriven>${t.effort_driven || effortType === "fixed_work" ? 1 : 0}</EffortDriven>
         <PercentComplete>${Math.round(t.progress)}</PercentComplete>
         <Summary>${t.summary ? 1 : 0}</Summary>
         <Milestone>${t.milestone ? 1 : 0}</Milestone>${notes}${cal}${constraint}${cost}${actual}
@@ -998,7 +1067,11 @@ ${preds}${base}
         <UID>${i + 1}</UID>
         <TaskUID>${a.taskUid}</TaskUID>
         <ResourceUID>${a.resourceUid}</ResourceUID>
-        <Units>${a.units}</Units>
+        <Units>${a.units}</Units>${
+          a.workHours != null && Number.isFinite(a.workHours)
+            ? `\n        <Work>${mspWorkTag(a.workHours)}</Work>`
+            : ""
+        }
       </Assignment>`
     )
     .join("\n");
@@ -1190,6 +1263,9 @@ export function tasksToExportShape(
     cost_amount: t.cost_amount ?? null,
     actual_start: t.actual_start ?? null,
     actual_finish: t.actual_finish ?? null,
+    effort_type: t.effort_type ?? null,
+    effort_driven: t.effort_driven ?? null,
+    work_hours: t.work_hours ?? null,
     uid: idToUid.get(t.id) ?? 0,
   }));
 }

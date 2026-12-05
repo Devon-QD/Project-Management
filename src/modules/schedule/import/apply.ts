@@ -100,6 +100,9 @@ function snapshotTask(t: Task): Record<string, unknown> {
     baseline_due: t.baseline_due ?? null,
     actual_start: t.actual_start ?? null,
     actual_finish: t.actual_finish ?? null,
+    effort_type: t.effort_type ?? null,
+    effort_driven: t.effort_driven ?? null,
+    work_hours: t.work_hours ?? null,
   };
 }
 
@@ -359,6 +362,10 @@ export function applyCanonical(input: {
         custom_fields: { ...(match.custom_fields ?? {}), ...t.customFields },
         actual_start: t.actualStart ?? match.actual_start ?? null,
         actual_finish: t.actualFinish ?? match.actual_finish ?? null,
+        // Only what the file states; a CSV without task types keeps ours.
+        effort_type: t.effortType ?? undefined,
+        effort_driven: t.effortDriven ?? undefined,
+        work_hours: t.workHours ?? undefined,
         baseline_start: t.baselineStart ?? start ?? match.baseline_start,
         baseline_due: t.baselineFinish ?? finish ?? match.baseline_due,
         import_uid: String(t.uid),
@@ -390,6 +397,9 @@ export function applyCanonical(input: {
       custom_fields: t.customFields,
       actual_start: t.actualStart ?? null,
       actual_finish: t.actualFinish ?? null,
+      effort_type: t.effortType ?? undefined,
+      effort_driven: t.effortDriven ?? undefined,
+      work_hours: t.workHours ?? null,
       baseline_start: t.baselineStart ?? start,
       baseline_due: t.baselineFinish ?? finish,
       source_type: parsed.format,
@@ -458,6 +468,7 @@ export function applyCanonical(input: {
       task_id: taskId,
       resource_id: resourceId,
       units: a.units,
+      work_hours: a.workHours ?? null,
     });
     assignmentIds.push(row.id);
     assignedTasks.add(taskId);

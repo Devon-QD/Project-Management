@@ -534,6 +534,17 @@ export const ENTITY_SPECS: EntitySpec[] = [
       actual_finish: "date",
       /** Workload / capacity: hours only (no story points). */
       estimate_hours: "float",
+      /**
+       * Effort-driven scheduling (lib/schedule/effort.ts). Not `task_type`,
+       * which contracts use for certificate / contract_action rows.
+       * fixed_duration | fixed_units | fixed_work; null reads as fixed_duration.
+       */
+      effort_type: "text",
+      effort_driven: "bool",
+      /** Total planned work in hours (sum of schedule_assignments.work_hours). */
+      work_hours: "float",
+      /** Quantity per working day at 100% crew (drives duration from qty_planned). */
+      production_rate: "float",
       /** Roadmap view (milestones/summaries): now | next | later | null. */
       roadmap_horizon: "text",
       target_quarter: "text",
@@ -793,6 +804,11 @@ export const ENTITY_SPECS: EntitySpec[] = [
       calendar_id: "text",
       max_units: "float",
       standard_rate: "float",
+      /** Material unit label ("m³", "t"). */
+      unit_label: "text",
+      /** Phase 3 cost loading: charge per use and the cost code it rolls up to. */
+      cost_per_use: "float",
+      cost_code_id: "text",
     },
     fks: [
       { column: "project_id", ref: "projects", onDelete: "cascade" },
@@ -801,6 +817,7 @@ export const ENTITY_SPECS: EntitySpec[] = [
         ref: "schedule_calendars",
         onDelete: "set null",
       },
+      { column: "cost_code_id", ref: "cost_codes", onDelete: "set null" },
     ],
     label: (r) => s(r.name),
     projectField: "project_id",
@@ -820,6 +837,8 @@ export const ENTITY_SPECS: EntitySpec[] = [
       task_id: "text",
       resource_id: "text",
       units: "float",
+      /** Planned hours on this assignment (duration × hours/day × units). */
+      work_hours: "float",
     },
     fks: [
       { column: "project_id", ref: "projects", onDelete: "cascade" },

@@ -22,6 +22,28 @@ export type WorkCalendar = {
   exceptions: { date: string; working: boolean }[];
 };
 
+/**
+ * A stored schedule calendar row (`schedule_calendars`: weekday rows with
+ * 0 = Sunday, plus dated exceptions) as a WorkCalendar. Pure, so client code
+ * can use it too.
+ */
+export function toWorkCalendar(row: {
+  weekdays: { day: number; working: boolean }[];
+  exceptions: { date: string; working: boolean }[];
+}): WorkCalendar {
+  const weekdays = [false, false, false, false, false, false, false];
+  for (const d of row.weekdays) {
+    if (d.day >= 0 && d.day <= 6) weekdays[d.day] = d.working;
+  }
+  return {
+    weekdays,
+    exceptions: row.exceptions.map((e) => ({
+      date: e.date,
+      working: e.working,
+    })),
+  };
+}
+
 function ymd(d: Date): string {
   return d.toISOString().slice(0, 10);
 }

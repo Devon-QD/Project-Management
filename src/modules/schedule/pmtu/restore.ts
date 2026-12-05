@@ -1,6 +1,7 @@
 import { snapshotForChange, summarizeImportChange } from "@/modules/schedule/import/change-summary";
 import { listLocalUsers } from "@/lib/auth/local-users";
 import { scheduleDateSpan } from "@/lib/schedule/progress";
+import { getCostCode } from "@/modules/budget/store";
 import {
   addBaselineSnapshot,
   createBaseline,
@@ -272,6 +273,12 @@ export function restorePmtuPackage(input: {
       calendar_id: r.calendar_id ? (calMap.get(r.calendar_id) ?? null) : null,
       max_units: r.max_units ?? null,
       standard_rate: r.standard_rate ?? null,
+      unit_label: r.unit_label ?? null,
+      cost_per_use: r.cost_per_use ?? null,
+      cost_code_id:
+        r.cost_code_id && getCostCode(r.cost_code_id)?.org_id === org_id
+          ? r.cost_code_id
+          : null,
     };
     addResource(row);
     resources += 1;
@@ -312,6 +319,10 @@ export function restorePmtuPackage(input: {
       actual_start: t.actual_start ?? null,
       actual_finish: t.actual_finish ?? null,
       import_uid: t.import_uid ?? null,
+      effort_type: t.effort_type ?? undefined,
+      effort_driven: t.effort_driven ?? undefined,
+      work_hours: t.work_hours ?? null,
+      production_rate: t.production_rate ?? null,
       dependencies: deps,
     });
     idMap.set(t.id, row.id);
@@ -357,6 +368,7 @@ export function restorePmtuPackage(input: {
       task_id: taskId,
       resource_id: resourceId,
       units: a.units,
+      work_hours: a.work_hours ?? null,
     });
     assignments += 1;
   }

@@ -84,7 +84,10 @@ describe("MSP XML parse/export", () => {
     expect(
       parsed.calendars[0]?.exceptions.some((e) => e.date === "2026-03-30")
     ).toBe(true);
-    expect(parsed.unsupported.some((u) => u.field === "Work")).toBe(true);
+    // <Work> is mapped now (effort-driven scheduling), not "unsupported".
+    expect(parsed.unsupported.some((u) => u.field === "Work")).toBe(false);
+    expect(mob.workHours).toBe(40);
+    expect(mob.effortType).toBeNull();
     expect(parsed.unsupported.some((u) => u.field === "CurrencyCode")).toBe(
       true
     );

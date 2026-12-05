@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import { createProjectFromWizard } from "@/modules/projects/store";
-import { addCalendar, addResource, addAssignment } from "@/modules/schedule/import/store";
+import {
+  addAssignment,
+  addCalendar,
+  addResource,
+  listAssignments,
+  listResources,
+} from "@/modules/schedule/import/store";
 import { createBaseline } from "@/modules/schedule/baselines";
 import { packPmtuSchedule } from "@/modules/schedule/pmtu/pack";
 import { unpackPmtu } from "@/modules/schedule/pmtu/unpack";
@@ -53,6 +59,10 @@ function seedProject(stamp: string) {
     user_id: "should-not-export",
     calendar_id: calId,
     max_units: 1,
+    standard_rate: 85,
+    cost_per_use: 250,
+    // A cost code from another org is dropped on restore.
+    cost_code_id: "not-in-target-org",
   });
   const t1 = createTask({
     org_id: project.org_id,
@@ -75,6 +85,10 @@ function seedProject(stamp: string) {
     dependencies: [
       { depends_on_task_id: t1.id, type: "FS", lag_days: 0 },
     ],
+    effort_type: "fixed_work",
+    effort_driven: true,
+    work_hours: 88,
+    production_rate: 12.5,
   });
   addAssignment({
     id: crypto.randomUUID(),
@@ -83,6 +97,7 @@ function seedProject(stamp: string) {
     task_id: t2.id,
     resource_id: resId,
     units: 1,
+    work_hours: 88,
   });
   createBaseline(project.id, "BL1", [t1, t2]);
   return project;
@@ -126,6 +141,19 @@ describe("pmtu pack/unpack", () => {
     ]);
     const piling = listTasks(restored.project.id).find((t) => t.title === "Piling")!;
     expect(piling.dependencies[0]?.depends_on_task_id).toBeTruthy();
+    expect({
+      type: piling.effort_type,
+      driven: piling.effort_driven,
+      work: piling.work_hours,
+      rate: piling.production_rate,
+    }).toEqual({ type: "fixed_work", driven: true, work: 88, rate: 12.5 });
+    const crew = listResources(restored.project.id)[0]!;
+    expect({ rate: crew.standard_rate, perUse: crew.cost_per_use, code: crew.cost_code_id }).toEqual({
+      rate: 85,
+      perUse: 250,
+      code: null,
+    });
+    expect(listAssignments(restored.project.id)[0]?.work_hours).toBe(88);
   });
 
   it("rejects zip-slip paths", () => {

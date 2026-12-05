@@ -1,9 +1,13 @@
 import { addDaysIso, dayDelta } from "@/lib/schedule/cpm";
+import { isWorkingDay, type WorkCalendar } from "@/lib/working-days";
 
 export type OverallocTask = {
   id: string;
   start_date: string | null;
   end_date: string | null;
+  /** Task's own calendar; null = its project calendar. */
+  calendar_id?: string | null;
+  project_id?: string;
 };
 
 export type OverallocResource = {
@@ -12,6 +16,19 @@ export type OverallocResource = {
   type?: string | null;
   max_units?: number | null;
   user_id?: string | null;
+  /** Resource's own working week (e.g. a 6-day crew). */
+  calendar_id?: string | null;
+};
+
+/**
+ * Where working days come from. Without it every task runs Monday–Friday
+ * less T&T fixed holidays (lib/working-days).
+ */
+export type OverallocCalendars = {
+  /** A calendar row by id (task or resource `calendar_id`). */
+  byId: (calendarId: string) => WorkCalendar | null;
+  /** The project calendar for a task that has none of its own. */
+  projectDefault: (task: OverallocTask) => WorkCalendar | null;
 };
 
 export type OverallocAssignment = {
@@ -43,7 +60,31 @@ function daysInclusive(start: string, end: string): string[] {
 }
 
 /**
- * Sum assignment units per work resource per calendar day the task occupies.
+ * Is `date` a day this resource works on this task?
+ * - Resource and task both have their own calendar: both must be working
+ *   (Microsoft Project's rule).
+ * - Only one has its own calendar: that one decides.
+ * - Neither: the task's project calendar, else Monday–Friday.
+ */
+function workingDayTest(
+  task: OverallocTask,
+  res: OverallocResource,
+  calendars: OverallocCalendars | undefined
+): (date: string) => boolean {
+  const own = (id: string | null | undefined) =>
+    id && calendars ? calendars.byId(id) : null;
+  const resCal = own(res.calendar_id);
+  const taskCal = own(task.calendar_id);
+  if (resCal && taskCal) {
+    return (d) => isWorkingDay(d, resCal) && isWorkingDay(d, taskCal);
+  }
+  const cal = resCal ?? taskCal ?? calendars?.projectDefault(task) ?? null;
+  return (d) => isWorkingDay(d, cal);
+}
+
+/**
+ * Sum assignment units per work resource per working day the task occupies
+ * (weekends and holidays off that resource's or task's calendar don't count).
  * Over-allocated when the sum exceeds `max_units` (default 1.0 = 100%).
  * Not levelling — display only.
  */
@@ -51,7 +92,26 @@ export function resourceOverallocation(input: {
   tasks: OverallocTask[];
   resources: OverallocResource[];
   assignments: OverallocAssignment[];
+  calendars?: OverallocCalendars;
 }): OverallocResult {
+  return tally(input, (a) => a.resource_id);
+}
+
+/**
+ * `calendarResource` names the resource whose calendar applies to an
+ * assignment. It differs from `resource_id` only when resources were folded
+ * across projects (`orgResourceOverallocation`).
+ */
+function tally(
+  input: {
+    tasks: OverallocTask[];
+    resources: OverallocResource[];
+    assignments: OverallocAssignment[];
+    calendars?: OverallocCalendars;
+  },
+  calendarResource: (a: OverallocAssignment) => string,
+  calendarResources?: Map<string, OverallocResource>
+): OverallocResult {
   const taskById = new Map(input.tasks.map((t) => [t.id, t]));
   const resById = new Map(input.resources.map((r) => [r.id, r]));
   const byKey = new Map<string, OverallocCell>();
@@ -68,7 +128,11 @@ export function resourceOverallocation(input: {
     const units = Number.isFinite(a.units) ? a.units : 1;
     const list = (resourceTasks[res.id] ??= []);
     if (!list.includes(task.id)) list.push(task.id);
+    const calRes =
+      calendarResources?.get(calendarResource(a)) ?? res;
+    const works = workingDayTest(task, calRes, input.calendars);
     for (const date of daysInclusive(task.start_date, end)) {
+      if (!works(date)) continue;
       const key = `${res.id}:${date}`;
       const row = byKey.get(key);
       if (row) {
@@ -130,16 +194,25 @@ export function orgResourceOverallocation(input: {
   tasks: OverallocTask[];
   resources: OverallocResource[];
   assignments: OverallocAssignment[];
+  calendars?: OverallocCalendars;
 }): OverallocResult {
   const { resources, remap } = foldOrgResources(input.resources);
-  return resourceOverallocation({
-    tasks: input.tasks,
-    resources,
-    assignments: input.assignments.map((a) => ({
+  // Each project's resource row keeps its own calendar after folding.
+  const original = new Map(input.resources.map((r) => [r.id, r]));
+  const sourceOf = new Map<OverallocAssignment, string>();
+  const assignments = input.assignments.map((a) => {
+    const folded = {
       ...a,
       resource_id: remap.get(a.resource_id) ?? a.resource_id,
-    })),
+    };
+    sourceOf.set(folded, a.resource_id);
+    return folded;
   });
+  return tally(
+    { tasks: input.tasks, resources, assignments, calendars: input.calendars },
+    (a) => sourceOf.get(a) ?? a.resource_id,
+    original
+  );
 }
 
 export type ResourcePeak = {

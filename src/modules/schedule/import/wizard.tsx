@@ -48,7 +48,6 @@ import {
   scheduleImportStateAction,
   undoScheduleImportAction,
   updateScheduleCalendarAction,
-  updateScheduleResourceAction,
 } from "@/modules/schedule/import/actions";
 import type { ScheduleImportDiff } from "@/modules/schedule/import/diff";
 import { MatchDiffPanel } from "@/modules/schedule/import/match-diff-panel";
@@ -68,6 +67,7 @@ import { DifferencesPanel } from "@/modules/schedule/import/differences-panel";
 import { ValidationIssuesPanel } from "@/modules/schedule/import/validation-issues-panel";
 import { ImportHistory } from "@/modules/schedule/import/import-history";
 import { PmtuControls, type PmtuApi } from "@/modules/schedule/pmtu/pmtu-controls";
+import { RESOURCES_CHANGED_EVENT } from "@/modules/schedule/resource-events";
 import { ResourcesDrawer } from "@/modules/schedule/resources-drawer";
 import { outlineCodesFromLevels } from "@/modules/tasks/wbs";
 import type {
@@ -143,6 +143,7 @@ export function ScheduleImportBar({
   canImport,
   canExport = false,
   canManage = false,
+  canEditResources = false,
   initialLast,
   initialCalendars,
   initialResources,
@@ -157,8 +158,10 @@ export function ScheduleImportBar({
   canImport: boolean;
   /** schedule.export — MSPDI download. */
   canExport?: boolean;
-  /** schedule.manage — calendar / resource editors. */
+  /** schedule.manage — calendar editors. */
   canManage?: boolean;
+  /** schedule.edit — add and edit resources. */
+  canEditResources?: boolean;
   initialLast: LastImport | null;
   initialCalendars: ScheduleCalendar[];
   initialResources: ScheduleResource[];
@@ -558,13 +561,16 @@ export function ScheduleImportBar({
         router.refresh();
       }
     });
-  const onResource = (id: string, name: string) =>
-    start(async () => {
-      const res = await updateScheduleResourceAction({ resourceId: id, name });
-      if (res.ok) {
-        setResources((list) => list.map((r) => (r.id === id ? res.resource : r)));
-      }
-    });
+  const onResourceSaved = (row: ScheduleResource) => {
+    setResources((list) =>
+      list.some((r) => r.id === row.id)
+        ? list.map((r) => (r.id === row.id ? row : r))
+        : [...list, row]
+    );
+    window.dispatchEvent(
+      new CustomEvent(RESOURCES_CHANGED_EVENT, { detail: { projectId: row.project_id } })
+    );
+  };
   const undoLast = () => {
     if (!projectId) return;
     const id = projectId;
@@ -743,9 +749,10 @@ export function ScheduleImportBar({
           resources={resources}
           overallocation={overallocation}
           canManage={canManage}
+          canEditResources={canEditResources}
           pending={pending}
           onCalendar={onCalendar}
-          onResource={onResource}
+          onResourceSaved={onResourceSaved}
         />
       ) : null}
       {projectId && historyCount ? (

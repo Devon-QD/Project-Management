@@ -71,6 +71,7 @@ import {
   listAssignments,
   listCalendars,
   listResources,
+  overallocCalendars,
   taskWorkCalendar,
   workCalendarOf,
 } from "@/modules/schedule/import/store";
@@ -939,6 +940,7 @@ export function buildProjectReport(input: {
         tasks,
         resources: listResources(pid),
         assignments: listAssignments(pid),
+        calendars: overallocCalendars(),
       }).over.slice(0, 80).map((c) => ({
         resourceName: c.resourceName,
         date: c.date.slice(0, 10),

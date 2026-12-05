@@ -20,16 +20,14 @@ import {
   markOverdueAction,
   updateTaskAction,
 } from "@/modules/tasks/actions";
-import {
-  setTaskAssignmentsAction,
-  setTaskParentAction,
-} from "@/modules/schedule/import/actions";
+import { setTaskParentAction } from "@/modules/schedule/import/actions";
 import { TASK_PRIORITIES } from "@/modules/tasks/schemas";
 import {
   CONSTRAINT_LABEL,
   CONSTRAINT_TYPES,
 } from "@/modules/schedule/constraints";
 import type {
+  ScheduleAssignment,
   ScheduleCalendar,
   ScheduleResource,
 } from "@/modules/schedule/import/store";
@@ -62,6 +60,7 @@ import { AtRiskBadge } from "@/modules/tasks/at-risk-badge";
 import { DueBadge, VarianceText } from "@/modules/tasks/due-badge";
 import { dueInfo, varianceDays } from "@/modules/tasks/overdue";
 import { TaskDateEditor } from "@/modules/tasks/task-date-editor";
+import { TaskResourcesEditor } from "@/modules/tasks/task-resources-editor";
 
 type Props = {
   taskId: string;
@@ -107,7 +106,7 @@ export function TaskDrawer({
   const [title, setTitle] = useState("");
   const [calendars, setCalendars] = useState<ScheduleCalendar[]>([]);
   const [resources, setResources] = useState<ScheduleResource[]>([]);
-  const [assignedIds, setAssignedIds] = useState<string[]>([]);
+  const [assignments, setAssignments] = useState<ScheduleAssignment[]>([]);
   const { byId } = useMentionDirectory();
   const [pending, start] = useTransition();
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -138,7 +137,7 @@ export function TaskDrawer({
         setDateChanges(data.dateChanges);
         setCalendars(data.calendars ?? []);
         setResources(data.resources ?? []);
-        setAssignedIds((data.assignments ?? []).map((a) => a.resource_id));
+        setAssignments(data.assignments ?? []);
       }
     });
   }, [taskId]);
@@ -802,42 +801,31 @@ export function TaskDrawer({
               ))}
             </dl>
           ) : null}
-          {resources.length ? (
-            <div className="space-y-1">
+          {resources.length || canEdit ? (
+            <div className="space-y-1" id="task-resources">
               <h4 className="text-muted-foreground text-xs font-semibold uppercase">
                 Resources
               </h4>
-              <ul className="space-y-1 text-xs">
-                {resources.map((r) => (
-                  <li key={r.id}>
-                    <label className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={assignedIds.includes(r.id)}
-                        disabled={!canEdit || pending}
-                        aria-label={`Assign ${r.name}`}
-                        onChange={(e) => {
-                          const next = e.target.checked
-                            ? [...assignedIds, r.id]
-                            : assignedIds.filter((id) => id !== r.id);
-                          setAssignedIds(next);
-                          start(async () => {
-                            const res = await setTaskAssignmentsAction({
-                              taskId: task.id,
-                              rows: next.map((id) => ({
-                                resource_id: id,
-                                units: 1,
-                              })),
-                            });
-                            if (!res.ok) setError(res.error);
-                          });
-                        }}
-                      />
-                      {r.name} · {r.type}
-                    </label>
-                  </li>
-                ))}
-              </ul>
+              <TaskResourcesEditor
+                task={task}
+                resources={resources}
+                assignments={assignments}
+                calendars={calendars}
+                canEdit={canEdit}
+                onSaved={(t, rows) => {
+                  setAssignments(rows);
+                  setTask(t);
+                  onUpdated(t);
+                  void getTaskDrawerAction(t.id).then((d) => {
+                    if (d) setDateChanges(d.dateChanges);
+                  });
+                }}
+                onTask={(t) => {
+                  setTask(t);
+                  onUpdated(t);
+                }}
+                onSuccessorsMoved={(moved) => moved.forEach(onUpdated)}
+              />
             </div>
           ) : null}
           {dateChanges.length ? (

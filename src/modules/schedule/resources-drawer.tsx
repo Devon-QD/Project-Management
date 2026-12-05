@@ -1,19 +1,25 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 
 import { Drawer } from "@/components/drawer";
+import { useMentionDirectory } from "@/components/mentions/mention-directory";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { formatMoney } from "@/lib/format";
 import {
   loadPercent,
   resourcePeaks,
   type OverallocResult,
 } from "@/lib/schedule/overallocation";
 import { cn } from "@/lib/utils";
+import { scheduleResourceOptionsAction } from "@/modules/schedule/import/actions";
 import type {
   ScheduleCalendar,
   ScheduleResource,
 } from "@/modules/schedule/import/store";
+import { ResourceForm, type CostCodeOption } from "@/modules/schedule/resource-form";
+import { RESOURCE_TYPE_LABEL } from "@/modules/schedule/resource-schemas";
 
 /** Monday-first, as people read a site week. `day` is 0 = Sunday. */
 const WEEK = [
@@ -106,9 +112,10 @@ export function ResourcesDrawer({
   resources,
   overallocation,
   canManage,
+  canEditResources,
   pending,
   onCalendar,
-  onResource,
+  onResourceSaved,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -117,12 +124,30 @@ export function ResourcesDrawer({
   resources: ScheduleResource[];
   overallocation: OverallocResult | null;
   canManage: boolean;
+  /** schedule.edit on this project: add and edit resources. */
+  canEditResources: boolean;
   pending: boolean;
   onCalendar: (id: string, weekdays: { day: number; working: boolean }[]) => void;
-  onResource: (id: string, name: string) => void;
+  onResourceSaved: (row: ScheduleResource) => void;
 }) {
   const [q, setQ] = useState("");
   const [showCals, setShowCals] = useState(false);
+  /** Resource id being edited, "new" for the add form. */
+  const [editing, setEditing] = useState<string | null>(null);
+  const [costCodes, setCostCodes] = useState<CostCodeOption[] | null>(null);
+  const { byId: people } = useMentionDirectory();
+  const startEditing = (id: string) => {
+    setEditing(id);
+    if (costCodes == null) {
+      scheduleResourceOptionsAction(projectId)
+        .then((o) => setCostCodes(o.costCodes))
+        .catch(() => setCostCodes([]));
+    }
+  };
+  const saved = (row: ScheduleResource) => {
+    setEditing(null);
+    onResourceSaved(row);
+  };
   const projectCal = calendars.find((c) => c.is_project_calendar) ?? calendars[0] ?? null;
   const calById = useMemo(() => new Map(calendars.map((c) => [c.id, c])), [calendars]);
   const peakById = useMemo(
@@ -220,19 +245,45 @@ export function ResourcesDrawer({
         <section className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm font-semibold">Resources</h3>
-            {resources.length > 10 ? (
-              <Input
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                placeholder="Find a resource"
-                aria-label="Find a resource"
-                className="h-7 w-48 rounded-md text-xs"
-              />
-            ) : null}
+            <div className="flex items-center gap-2">
+              {resources.length > 10 ? (
+                <Input
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  placeholder="Find a resource"
+                  aria-label="Find a resource"
+                  className="h-7 w-48 rounded-md text-xs"
+                />
+              ) : null}
+              {canEditResources && editing !== "new" ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 rounded-md text-xs"
+                  data-testid="resource-add"
+                  onClick={() => startEditing("new")}
+                >
+                  Add resource
+                </Button>
+              ) : null}
+            </div>
           </div>
+          {editing === "new" ? (
+            <ResourceForm
+              projectId={projectId}
+              resource={null}
+              calendars={calendars}
+              costCodes={costCodes}
+              onSaved={saved}
+              onCancel={() => setEditing(null)}
+            />
+          ) : null}
           {resources.length === 0 ? (
             <p className="text-muted-foreground text-xs">
-              None yet. Resources come in with an imported schedule.
+              {canEditResources
+                ? "None yet. Add people, crews, plant or materials here, or import a schedule that has them."
+                : "None yet. Resources come in with an imported schedule."}
             </p>
           ) : (
             <div className="overflow-x-auto border">
@@ -250,24 +301,20 @@ export function ResourcesDrawer({
                   {rows.map(({ r, peak }) => {
                     const cal = r.calendar_id ? calById.get(r.calendar_id) : null;
                     const ownWeek = cal && projectCal && !sameWeek(cal, projectCal);
+                    const person = r.user_id ? people.get(r.user_id)?.name : null;
+                    const rate =
+                      r.standard_rate != null && r.type !== "cost"
+                        ? `${formatMoney(r.standard_rate)}/${r.type === "work" ? "h" : r.unit_label || "unit"}`
+                        : null;
                     return (
-                      <tr key={r.id} className="border-t" data-resource-row={r.id}>
+                      <Fragment key={r.id}>
+                      <tr className="border-t" data-resource-row={r.id}>
                         <td className="p-2">
-                          {canManage ? (
-                            <Input
-                              defaultValue={r.name}
-                              aria-label={`Resource ${r.name}`}
-                              className="h-7 min-w-40 rounded-md text-xs"
-                              onBlur={(e) => {
-                                const name = e.target.value.trim();
-                                if (name && name !== r.name) onResource(r.id, name);
-                              }}
-                            />
-                          ) : (
-                            <span className="font-medium">{r.name}</span>
-                          )}
-                          <span className="text-muted-foreground mt-0.5 block capitalize">
-                            {r.type}
+                          <span className="font-medium">{r.name}</span>
+                          <span className="text-muted-foreground mt-0.5 block">
+                            {[RESOURCE_TYPE_LABEL[r.type] ?? r.type, person, r.type === "material" ? r.unit_label : null, rate]
+                              .filter(Boolean)
+                              .join(" · ")}
                           </span>
                         </td>
                         <td className="p-2">
@@ -304,7 +351,18 @@ export function ResourcesDrawer({
                             <span className="text-muted-foreground">Not assigned</span>
                           )}
                         </td>
-                        <td className="p-2 text-right">
+                        <td className="space-x-3 p-2 text-right whitespace-nowrap">
+                          {canEditResources ? (
+                            <button
+                              type="button"
+                              className="text-primary hover:underline"
+                              aria-expanded={editing === r.id}
+                              aria-label={`Edit ${r.name}`}
+                              onClick={() => (editing === r.id ? setEditing(null) : startEditing(r.id))}
+                            >
+                              Edit
+                            </button>
+                          ) : null}
                           {peak ? (
                             <button
                               type="button"
@@ -323,6 +381,21 @@ export function ResourcesDrawer({
                           ) : null}
                         </td>
                       </tr>
+                      {editing === r.id ? (
+                        <tr>
+                          <td colSpan={5} className="p-2">
+                            <ResourceForm
+                              projectId={projectId}
+                              resource={r}
+                              calendars={calendars}
+                              costCodes={costCodes}
+                              onSaved={saved}
+                              onCancel={() => setEditing(null)}
+                            />
+                          </td>
+                        </tr>
+                      ) : null}
+                      </Fragment>
                     );
                   })}
                 </tbody>
