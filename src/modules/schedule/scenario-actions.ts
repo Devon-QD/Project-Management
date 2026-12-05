@@ -3,9 +3,11 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
+import { logAudit } from "@/lib/audit/log";
 import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
 import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
+import { getAssignment, getResource, updateAssignment } from "@/modules/schedule/import/store";
 import {
   discardScenario,
   ensureDraftScenario,
@@ -13,6 +15,7 @@ import {
   overlayForScenario,
   scenarioView,
   setScenarioDate,
+  type ScenarioOverlay,
 } from "@/modules/schedule/scenario-store";
 import { setTaskSegments } from "@/modules/schedule/segments-store";
 import { changeTaskDatesAction } from "@/modules/tasks/actions";
@@ -20,9 +23,16 @@ import {
   auditDateChange,
   changeTaskDatesWithSegments,
 } from "@/modules/tasks/date-change-server";
-import { getTask } from "@/modules/tasks/store";
+import { getTask, type Task } from "@/modules/tasks/store";
 
-const SOT = new Set(["schedule_scenarios", "schedule_scenario_dates", "task_segments"]);
+const SOT = new Set([
+  "schedule_scenarios",
+  "schedule_scenario_dates",
+  "schedule_scenario_overtime",
+  "schedule_assignments",
+  "schedule_resources",
+  "task_segments",
+]);
 
 async function hydrate() {
   await reloadSqlCollections(SOT);
@@ -129,6 +139,51 @@ function promoteReason(reason: string, own: string | undefined) {
   return text.length > 500 ? `${text.slice(0, 499)}…` : text;
 }
 
+const fmtH = (n: number) => String(Math.round(n * 100) / 100);
+
+/**
+ * Set the overtime a draft planned on one task's assignments (Recover the
+ * finish), with one audit row for the task. Hours that were empty are saved
+ * with it, since the duration they followed has changed.
+ */
+async function applyDraftOvertime(
+  session: Awaited<ReturnType<typeof requireSession>>,
+  task: Task,
+  overtime: NonNullable<ScenarioOverlay["overtime"]>,
+  reason: string
+) {
+  const before: Record<string, unknown>[] = [];
+  const after: Record<string, unknown>[] = [];
+  for (const o of overtime) {
+    const a = getAssignment(o.assignment_id);
+    if (!a || a.task_id !== task.id) continue;
+    const name = getResource(a.resource_id)?.name ?? "Resource";
+    before.push({ resource_name: name, overtime_hours: a.overtime_hours ?? null, work_hours: a.work_hours ?? null });
+    updateAssignment(a.id, {
+      overtime_hours: o.after > 0 ? o.after : null,
+      ...(a.work_hours == null && o.work_hours != null ? { work_hours: o.work_hours } : {}),
+    });
+    after.push({ resource_name: name, overtime_hours: a.overtime_hours ?? null, work_hours: a.work_hours ?? null });
+  }
+  if (!after.length) return;
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "overtime_changed",
+    entity_type: "task",
+    entity_id: task.id,
+    entity_label: task.title,
+    project_id: task.project_id,
+    before_data: { assignments: before },
+    after_data: {
+      assignments: after,
+      reason,
+      overtime: overtime.map((o) => `${fmtH(o.before)} h → ${fmtH(o.after)} h`).join(", "),
+    },
+    changed_fields: ["overtime_hours"],
+  });
+}
+
 export async function promoteWhatIfAction(input: {
   scenarioId: string;
   reason: string;
@@ -149,6 +204,33 @@ export async function promoteWhatIfAction(input: {
   for (const row of view.overlay.filter((o) => o.wouldMove)) {
     const task = getTask(row.task_id);
     if (!task) continue;
+    if (row.overtime?.length) {
+      // Recover the finish: the shorter dates and the overtime go together.
+      await requirePermission(session, "schedule.edit", {
+        projectId: task.project_id,
+        entityType: "task",
+        entityId: task.id,
+      });
+      const text = promoteReason(reason, reasons[row.task_id]);
+      const moves = row.start !== row.storedStart || row.finish !== row.storedFinish;
+      if (moves) {
+        const res = await changeTaskDatesAction({
+          taskId: row.task_id,
+          version: task.version,
+          start_date: row.start,
+          end_date: row.finish,
+          reason: text,
+          source: "what-if",
+        });
+        if (!res.ok) {
+          errors.push(res.message ?? res.error);
+          continue;
+        }
+      }
+      await applyDraftOvertime(session, getTask(row.task_id) ?? task, row.overtime, text);
+      promoted += 1;
+      continue;
+    }
     if (row.draftSegments) {
       // Levelling split this task: its dates and pieces change together.
       await requirePermission(session, "schedule.edit", {

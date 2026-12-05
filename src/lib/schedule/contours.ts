@@ -150,3 +150,28 @@ export function contourDays(
   }
   return Math.min(limit, 3660);
 }
+
+/**
+ * Most hours that fit in `days` whole working days without any day going
+ * above `units` × `hoursPerDay` under the contour: the inverse of
+ * `contourDays`. Flat is days × hours per day × units. 0 when units or
+ * hours per day are not above zero.
+ */
+export function contourCapacity(
+  days: number,
+  units: number,
+  hoursPerDay: number,
+  contour: Contour | string | null | undefined
+): number {
+  const n = Math.floor(days);
+  if (!(n > 0) || !(units > 0) || !(hoursPerDay > 0) || !Number.isFinite(units) || !Number.isFinite(hoursPerDay)) {
+    return 0;
+  }
+  const daily = units * hoursPerDay;
+  const c = contourOf(contour);
+  if (c === "flat") return n * daily;
+  const w = contourWeights(c, n);
+  const sum = w.reduce((a, b) => a + b, 0);
+  const peak = Math.max(...w);
+  return peak > 0 ? (daily * sum) / peak : 0;
+}

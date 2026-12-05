@@ -139,6 +139,8 @@ export const pmtuResourceSchema = z.object({
   standard_rate: z.number().nullable().optional(),
   unit_label: z.string().max(32).nullable().optional(),
   cost_per_use: z.number().min(0).nullable().optional(),
+  /** Most planned overtime hours a week (1.21.0+); absent = no cap. */
+  max_overtime_week: z.number().min(0).max(168).nullable().optional(),
   /** Kept on restore only when that cost code exists in the target org. */
   cost_code_id: z.string().nullable().optional(),
   /** Rate table (1.7.0+); older packages have none and keep standard_rate only. */
@@ -164,6 +166,8 @@ export const pmtuAssignmentSchema = z.object({
   resource_id: z.string().min(1),
   units: z.number(),
   work_hours: z.number().min(0).nullable().optional(),
+  /** Planned overtime within the work (1.21.0+); absent = none. */
+  overtime_hours: z.number().min(0).nullable().optional(),
   /** Work contour (lib/schedule/contours.ts); absent = flat. */
   contour: z.string().max(40).nullable().optional(),
   /** Days whose hours were typed in the usage grid. */

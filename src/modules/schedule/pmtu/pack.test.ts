@@ -100,6 +100,7 @@ function seedProject(stamp: string) {
     cost_per_use: 250,
     // A cost code from another org is dropped on restore.
     cost_code_id: "not-in-target-org",
+    max_overtime_week: 10,
   });
   setResourceRates(
     { id: resId, org_id: project.org_id, project_id: project.id },
@@ -157,6 +158,7 @@ function seedProject(stamp: string) {
     resource_id: resId,
     units: 1,
     work_hours: 88,
+    overtime_hours: 8,
     contour: "back_loaded",
   });
   setAssignmentDays(piling, [{ date: "2026-03-09", hours: 2 }]);
@@ -234,6 +236,9 @@ describe("pmtu pack/unpack", () => {
     // The contour and the hours typed by day come back too.
     const asg = listAssignments(restored.project.id)[0]!;
     expect(asg.contour).toBe("back_loaded");
+    // Planned overtime and the resource's weekly overtime cap too.
+    expect(asg.overtime_hours).toBe(8);
+    expect(crew.max_overtime_week).toBe(10);
     expect(listAssignmentDays(asg.id)).toMatchObject([{ date: "2026-03-09", hours: 2 }]);
     // The split comes back with its pause and why.
     expect(listTaskSegments(piling.id)).toEqual([

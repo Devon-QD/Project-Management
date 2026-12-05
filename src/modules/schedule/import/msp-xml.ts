@@ -33,6 +33,7 @@ import type { DependencyType, Task, TaskPriority } from "@/modules/tasks/store";
 import {
   MAX_IMPORT_TASKS,
   MSP_FIELD_MAP,
+  type CanonicalAssignment,
   type CanonicalCalendar,
   type CanonicalRate,
   type CanonicalResource,
@@ -73,6 +74,7 @@ const MAPPED_TASK = new Set([
   "Duration",
   "DurationFormat",
   "Work",
+  "OvertimeWork",
   "EffortDriven",
   "PercentComplete",
   "PercentWorkComplete",
@@ -142,6 +144,7 @@ const MAPPED_ASSIGNMENT = new Set([
   "ResourceUID",
   "Units",
   "Work",
+  "OvertimeWork",
   "WorkContour",
   "Start",
   "Finish",
@@ -652,6 +655,7 @@ function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
   const typeRaw = tag(own, "Type");
   const effortDrivenRaw = tag(own, "EffortDriven");
   const work = mspWorkHours(tag(own, "Work"), minutesPerDay / 60);
+  const overtime = mspWorkHours(tag(own, "OvertimeWork"), minutesPerDay / 60);
   const uid = num(tag(block, "UID"));
   const name = (tag(block, "Name") ?? "").trim();
   const outlineLevel = num(tag(block, "OutlineLevel"), 1);
@@ -725,10 +729,50 @@ function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
     effortDriven:
       effortDrivenRaw === "1" ? true : effortDrivenRaw === "0" ? false : null,
     workHours: work != null && work > 0 ? work : null,
+    ...(overtime != null && overtime > 0 ? { overtimeHours: overtime } : {}),
     ...(tag(own, "Recurring") === "1"
       ? { recurring: true, recurringData: recurringDataOf(blocks(block, "RecurringData")[0]) }
       : {}),
   };
+}
+
+/**
+ * Overtime on assignments (release D):
+ * - a task with `<OvertimeWork>` whose assignments carry none shares it
+ *   over its work assignments in proportion to their hours (files that
+ *   only write the task total);
+ * - an assignment's hours by day are each split into regular and
+ *   overtime in the assignment's proportion, so they still add up.
+ */
+export function shareMspOvertime(
+  tasks: readonly { uid: number; overtimeHours?: number | null }[],
+  resources: readonly { uid: number; type?: string | null }[],
+  assignments: CanonicalAssignment[]
+) {
+  const typeByUid = new Map(resources.map((r) => [r.uid, r.type ?? "work"]));
+  const isWork = (a: CanonicalAssignment) => (typeByUid.get(a.resourceUid) ?? "work") === "work";
+  for (const t of tasks) {
+    const total = t.overtimeHours ?? 0;
+    if (!(total > 0)) continue;
+    const mine = assignments.filter((a) => a.taskUid === t.uid && isWork(a));
+    if (!mine.length || mine.some((a) => (a.overtimeHours ?? 0) > 0)) continue;
+    const work = mine.reduce((s, a) => s + Math.max(0, a.workHours ?? 0), 0);
+    if (!(work > 0)) continue;
+    for (const a of mine) {
+      const share = Math.round(Math.min(a.workHours ?? 0, (total * (a.workHours ?? 0)) / work) * 100) / 100;
+      if (share > 0) a.overtimeHours = share;
+    }
+  }
+  for (const a of assignments) {
+    const ot = a.overtimeHours ?? 0;
+    const work = a.workHours ?? 0;
+    if (!(ot > 0) || !(work > 0) || !a.days?.length) continue;
+    const r = Math.min(1, ot / work);
+    a.days = a.days.map((d) => {
+      const o = Math.round(d.hours * r * 100) / 100;
+      return { date: d.date, hours: Math.round((d.hours - o) * 100) / 100, overtime_hours: o || null };
+    });
+  }
 }
 
 /** `<RecurringData>` when a file has one (calendar exception encoding). */
@@ -1034,6 +1078,9 @@ export function parseMspProject(text: string): CanonicalSchedule {
     const taskUid = num(tag(b, "TaskUID"));
     const resourceUid = num(tag(b, "ResourceUID"));
     const workHours = mspWorkHours(tag(ownTags(b), "Work"), hoursPerDay);
+    const otRaw = mspWorkHours(tag(ownTags(b), "OvertimeWork"), hoursPerDay);
+    const overtime =
+      otRaw != null && otRaw > 0 ? { overtimeHours: workHours != null ? Math.min(otRaw, workHours) : otRaw } : {};
     // ResourceUID 0 is junk; −65535 is the unassigned sentinel (truthy — keep).
     if (!taskUid || resourceUid === 0) return [];
     if (isMspUnassignedResourceUid(resourceUid)) {
@@ -1048,6 +1095,7 @@ export function parseMspProject(text: string): CanonicalSchedule {
           resourceUid: MSP_UNASSIGNED_RESOURCE_UID,
           units: num(tag(b, "Units"), 1) || 1,
           workHours,
+          ...overtime,
           ...shapeOf(b, taskUid, MSP_UNASSIGNED_RESOURCE_UID, workHours),
         },
       ];
@@ -1065,10 +1113,12 @@ export function parseMspProject(text: string): CanonicalSchedule {
         resourceUid,
         units: num(tag(b, "Units"), 1) || 1,
         workHours,
+        ...overtime,
         ...shapeOf(b, taskUid, resourceUid, workHours),
       },
     ];
   });
+  shareMspOvertime(tasks, resources, assignments);
   if (unassignedAssignmentCount > 0) {
     warnings.push(
       `${unassignedAssignmentCount} assignment(s) use Microsoft Project’s unassigned resource (ResourceUID ${MSP_UNASSIGNED_RESOURCE_UID}); imported as schedule resource “${MSP_UNASSIGNED_RESOURCE_NAME}” (units kept; no user assignee).`
@@ -1180,6 +1230,8 @@ export type ExportInput = {
     effort_type?: EffortType | null;
     effort_driven?: boolean | null;
     work_hours?: number | null;
+    /** Planned overtime hours (its assignments' total): `<OvertimeWork>`. */
+    overtime_hours?: number | null;
     /**
      * A recurring task's summary: written as `<Recurring>1</Recurring>`,
      * with its occurrences as its subtasks (what Project itself writes).
@@ -1209,6 +1261,8 @@ export type ExportInput = {
     resourceUid: number;
     units: number;
     workHours?: number | null;
+    /** Planned overtime within the work: `<OvertimeWork>`. */
+    overtimeHours?: number | null;
     /** Cost-loaded cost of this assignment (currency units). */
     cost?: number | null;
     /** Work contour; null/flat writes nothing unless `days` is given. */
@@ -1322,6 +1376,10 @@ ${days}
         t.work_hours != null && Number.isFinite(t.work_hours) && t.work_hours > 0
           ? `\n        <Work>${mspWorkTag(t.work_hours)}</Work>`
           : "";
+      const overtimeWork =
+        t.overtime_hours != null && Number.isFinite(t.overtime_hours) && t.overtime_hours > 0
+          ? `\n        <OvertimeWork>${mspWorkTag(t.overtime_hours)}</OvertimeWork>`
+          : "";
       return `      <Task>
         <UID>${t.uid}</UID>
         <ID>${rowIndex + 1}</ID>
@@ -1352,7 +1410,7 @@ ${days}
         }
         <PercentComplete>${Math.round(t.progress)}</PercentComplete>
         <Summary>${t.summary ? 1 : 0}</Summary>
-        <Milestone>${t.milestone ? 1 : 0}</Milestone>${notes}${cal}${constraint}${deadline}${cost}${actual}
+        <Milestone>${t.milestone ? 1 : 0}</Milestone>${notes}${cal}${constraint}${deadline}${cost}${overtimeWork}${actual}
 ${preds}${base}
       </Task>`;
     })
@@ -1419,6 +1477,10 @@ ${preds}${base}
         <Units>${a.units}</Units>${
           a.workHours != null && Number.isFinite(a.workHours)
             ? `\n        <Work>${mspWorkTag(a.workHours)}</Work>`
+            : ""
+        }${
+          a.overtimeHours != null && Number.isFinite(a.overtimeHours) && a.overtimeHours > 0
+            ? `\n        <OvertimeWork>${mspWorkTag(a.overtimeHours)}</OvertimeWork>`
             : ""
         }${
           a.days?.length || contourOf(a.contour) !== "flat"

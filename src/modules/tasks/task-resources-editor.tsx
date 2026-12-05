@@ -17,6 +17,7 @@ import {
   pickTaskCalendar,
   quantityDurationDays,
   seedEffortState,
+  totalOvertime,
   totalUnits,
   workingDurationDays,
   type EffortEdit,
@@ -256,6 +257,7 @@ export function TaskResourcesEditor({
             resource_id: a.resource_id,
             units: a.units,
             work_hours: a.work_hours,
+            overtime_hours: a.overtime_hours && a.overtime_hours > 0 ? a.overtime_hours : null,
           })),
           ...others.map((o) => ({ resource_id: o.resource_id, units: o.units, work_hours: null })),
         ],
@@ -323,6 +325,12 @@ export function TaskResourcesEditor({
             <th className="py-1 pr-2 font-medium">Resource</th>
             <th className="py-1 pr-2 text-right font-medium">Units %</th>
             <th className="py-1 pr-2 text-right font-medium">Hours</th>
+            <th
+              className="py-1 pr-2 text-right font-medium"
+              title="Overtime hours within the hours. Only regular hours need days, so overtime shortens the task."
+            >
+              Overtime
+            </th>
             <th className="w-6" />
           </tr>
         </thead>
@@ -358,6 +366,15 @@ export function TaskResourcesEditor({
                     onCommit={(h) => edit({ kind: "work", resourceId: a.resource_id, workHours: h })}
                   />
                 </td>
+                <td className="py-1 pr-2 text-right">
+                  <NumberCell
+                    value={fmtHours(a.overtime_hours ?? 0)}
+                    label={`Overtime hours for ${r?.name ?? "resource"}`}
+                    testId={`assignment-overtime-${a.resource_id}`}
+                    disabled={disabled || r?.type !== "work"}
+                    onCommit={(h) => edit({ kind: "overtime", resourceId: a.resource_id, overtimeHours: h })}
+                  />
+                </td>
                 <td className="py-1 text-right">
                   {canEdit ? (
                     <button
@@ -384,7 +401,7 @@ export function TaskResourcesEditor({
                     {r?.type === "material" ? "Material" : "Cost"}
                   </span>
                 </td>
-                <td className="py-1 pr-2 text-right" colSpan={2}>
+                <td className="py-1 pr-2 text-right" colSpan={3}>
                   {r?.type === "material" ? (
                     <span className="inline-flex items-center gap-1">
                       <NumberCell
@@ -419,7 +436,7 @@ export function TaskResourcesEditor({
           })}
           {!state.assignments.length && !others.length ? (
             <tr className="border-t">
-              <td colSpan={4} className="text-muted-foreground py-2">
+              <td colSpan={5} className="text-muted-foreground py-2">
                 Nobody assigned yet.
               </td>
             </tr>
@@ -439,6 +456,9 @@ export function TaskResourcesEditor({
                 disabled={disabled || Boolean(state.quantity)}
                 onCommit={(h) => edit({ kind: "totalWork", workHours: h })}
               />
+            </td>
+            <td className="py-1 pr-2 text-right tabular-nums" data-testid="assignment-total-overtime">
+              {fmtHours(totalOvertime(state.assignments))}
             </td>
             <td />
           </tr>

@@ -15,6 +15,21 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.21.0",
+    date: "2026-12-05",
+    title: "Overtime and Recover the finish",
+    highlights: [
+      "Plan overtime: in the task panel's resources table, type each person's or crew's overtime hours in the new Overtime column. Overtime is part of the hours, and only regular hours need days, so overtime shortens the task. For example, 80 hours with 16 of them overtime takes 8 working days instead of 10. You see the new finish and the reason before saving, and the change is in the task's date history and the audit log.",
+      "Task usage and Resource usage show an Overtime row under each assignment, with its hours and cost by day, week or month. Tick or untick Overtime above the grid to show or hide these rows; they show by themselves when the project has any overtime. Type the overtime total for an assignment in its Overtime row to change it. Hours typed on an assignment row are the day's total, overtime included.",
+      "Overtime hours cost the resource's overtime rate in force that day, or 1.5 times its standard rate when no overtime rate is set. Budgets, cash flow, earned value and reports all include it.",
+      "Overtime cap: give a resource the most overtime hours it may work in a week (Resources, Edit, Overtime cap). Overtime does not count against how much of the resource is available, but a week over the cap shows as over-allocated in red, in the usage grids, the resource load heatmap and the Resources list, with the reason, for example \"Overtime cap 10 h/week: 14 h planned\".",
+      "Recover the finish: on the Schedule, click Recover the finish and say how many working days the finish should come back. It puts overtime on critical tasks, the cheapest extra cost per day first, keeping each resource's weekly cap and a limit per day (4 hours unless you change it). You see each task with the overtime, how many days it saves, its new dates and the added cost in TT$, and the total. Tasks that follow move earlier with it.",
+      "The plan shows on the Gantt as a what-if overlay and nothing changes until you Apply. Apply saves each task's new dates and overtime with the reason, in the task's date history and the audit log. Discard leaves the schedule as it was. Tasks already under way or finished, locked dates, milestones, tasks with a set finish date and tasks whose duration comes from their quantity are never changed, and the dialog says which critical tasks could not take overtime and why.",
+      "Microsoft Project XML: overtime hours on assignments and tasks come in and go out (Project's overtime work), so they survive a round trip. Schedule backups (.pmtu) keep overtime hours and overtime caps too.",
+      "Schedules without overtime keep exactly the same dates, hours and costs as before.",
+    ],
+  },
+  {
     version: "1.20.0",
     date: "2026-12-05",
     title: "Task conversations in real time",

@@ -354,7 +354,13 @@ export function ResourcesDrawer({
                         <td className="p-2">
                           <span className="font-medium">{r.name}</span>
                           <span className="text-muted-foreground mt-0.5 block">
-                            {[RESOURCE_TYPE_LABEL[r.type] ?? r.type, person, r.type === "material" ? r.unit_label : null, rate]
+                            {[
+                              RESOURCE_TYPE_LABEL[r.type] ?? r.type,
+                              person,
+                              r.type === "material" ? r.unit_label : null,
+                              rate,
+                              r.type === "work" && r.max_overtime_week != null ? `overtime cap ${r.max_overtime_week} h/week` : null,
+                            ]
                               .filter(Boolean)
                               .join(" · ")}
                           </span>
@@ -386,6 +392,14 @@ export function ResourcesDrawer({
                               {peak.overDays ? (
                                 <span className="text-muted-foreground">
                                   over on {peak.overDays} day{peak.overDays === 1 ? "" : "s"}
+                                </span>
+                              ) : null}
+                              {peak.overtimeCap ? (
+                                <span
+                                  className="text-red-700 dark:text-red-400"
+                                  data-testid={`resource-overtime-cap-${r.id}`}
+                                >
+                                  {peak.overtimeCap}
                                 </span>
                               ) : null}
                             </span>

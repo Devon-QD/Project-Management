@@ -22,6 +22,7 @@ import {
 import {
   addDaysIso,
   spreadAssignment,
+  splitTypedHours,
   totalAfterEdits,
   type AssignmentSpread,
   type DayHours,
@@ -127,6 +128,11 @@ export type AssignmentCalc = {
   cost: number;
   /** Date → cost that day. */
   costByDay: Map<string, number>;
+  /** Date → the overtime part of that day's cost. */
+  overtimeCostByDay: Map<string, number>;
+  /** Planned overtime as shown, and what it costs. */
+  overtime: number;
+  overtimeCost: number;
   /** Does this resource work on this task on `date`? */
   works: (date: string) => boolean;
   /** Task dates as shown (the finish moves when hours are typed past it). */
@@ -143,8 +149,12 @@ export type AssignmentCalc = {
 
 export type UsageCalc = {
   byAssignment: Map<string, AssignmentCalc>;
-  /** `${resourceId}|${date}`: the resource is above its max units that day. */
+  /** `${resourceId}|${date}`: the resource is above its max units that day, or over its overtime cap that week. */
   over: Set<string>;
+  /** `${resourceId}|${date}` → why that day's overtime is over-allocated ("Overtime cap 10 h/week: 14 h planned"). */
+  overtimeCap: Map<string, string>;
+  /** Some assignment plans overtime. */
+  anyOvertime: boolean;
   /** Approved timesheet hours by task, then date. */
   actualByTask: Map<string, Map<string, number>>;
   /** Approved timesheet hours matched to an assignment (by the resource's name). */
@@ -229,6 +239,7 @@ export function computeUsage(input: {
       work_hours: a.work_hours,
       contour: a.contour,
       days: a.days,
+      overtime_hours: a.overtime_hours ?? null,
     };
     const pieces = data.segments?.[t.id] ?? null;
     const base = spreadAssignment(
@@ -247,9 +258,21 @@ export function computeUsage(input: {
     let spread = base;
     if (edits.size) {
       const typed = new Map<string, DayHours>((a.days ?? []).map((d) => [d.date, d]));
-      for (const [date, hours] of edits) typed.set(date, { date, hours, overtime_hours: typed.get(date)?.overtime_hours ?? null });
+      const regular = new Map<string, number>();
+      if (base.overtime > EPS) {
+        // The row shows overtime too: what was typed is the day's total.
+        for (const [date, s] of splitTypedHours(base, edits)) {
+          regular.set(date, s.hours);
+          typed.set(date, { date, hours: s.hours, overtime_hours: s.overtime || null });
+        }
+      } else {
+        for (const [date, hours] of edits) {
+          regular.set(date, hours);
+          typed.set(date, { date, hours, overtime_hours: typed.get(date)?.overtime_hours ?? null });
+        }
+      }
       spread = spreadAssignment(
-        { ...stored, work_hours: totalAfterEdits(base, edits), days: [...typed.values()] },
+        { ...stored, work_hours: totalAfterEdits(base, regular), days: [...typed.values()] },
         { start: ref.start_date, finish, segments: extendSegmentsTo(pieces, finish) },
         { hoursPerDay },
         { works }
@@ -257,9 +280,16 @@ export function computeUsage(input: {
     }
     const rows = ratesByRes.get(a.resource_id) ?? [];
     const costByDay = new Map<string, number>();
+    const overtimeCostByDay = new Map<string, number>();
     let cost = 0;
+    let overtimeCost = 0;
     for (const d of spread.days) {
-      const c = d.hours * standardRateOn(rows, d.date) + d.overtime * overtimeRateOn(rows, d.date);
+      const ot = d.overtime > 0 ? d.overtime * overtimeRateOn(rows, d.date) : 0;
+      const c = d.hours * standardRateOn(rows, d.date) + ot;
+      if (ot > 0) {
+        overtimeCostByDay.set(d.date, ot);
+        overtimeCost += ot;
+      }
       if (c > 0) {
         costByDay.set(d.date, c);
         cost += c;
@@ -275,6 +305,9 @@ export function computeUsage(input: {
       work: spread.work,
       cost,
       costByDay,
+      overtimeCostByDay,
+      overtime: spread.overtime,
+      overtimeCost,
       works,
       start: ref.start_date,
       finish,
@@ -294,6 +327,7 @@ export function computeUsage(input: {
       type: r.type,
       max_units: r.max_units,
       calendar_id: r.calendar_id,
+      max_overtime_week: r.max_overtime_week ?? null,
     })),
     assignments: work.map((a) => {
       const c = byAssignment.get(a.id)!;
@@ -304,6 +338,7 @@ export function computeUsage(input: {
             units: a.units,
             contour: a.contour,
             work_hours: c.spread.work,
+            overtime_hours: a.overtime_hours ?? null,
             days: c.spread.days.filter((d) => d.edited).map((d) => ({ date: d.date, hours: d.hours, overtime_hours: d.overtime })),
           }
         : { ...a, days: a.days };
@@ -311,6 +346,9 @@ export function computeUsage(input: {
     calendars,
   });
   const over = new Set(result.over.map((c) => `${c.resourceId}|${c.date}`));
+  const overtimeCap = new Map<string, string>();
+  for (const c of result.over) if (c.overtimeCap) overtimeCap.set(`${c.resourceId}|${c.date}`, c.overtimeCap);
+  const anyOvertime = [...byAssignment.values()].some((c) => c.overtime > EPS);
 
   // Actuals: approved timesheet hours by task; matched to a resource by name.
   const actualByTask = new Map<string, Map<string, number>>();
@@ -334,15 +372,19 @@ export function computeUsage(input: {
     }
   }
 
-  return { byAssignment, over, actualByTask, actualByAssignment, finishMoves, calendars };
+  return { byAssignment, over, overtimeCap, anyOvertime, actualByTask, actualByAssignment, finishMoves, calendars };
 }
 
 // -------------------------------------------------------------------- rows
 
 export type UsageRow = {
-  /** Unique: t:<task>, a:<assignment> (task mode), r:<resource>, ra:<assignment> (resource mode). */
+  /**
+   * Unique: t:<task>, a:<assignment>, o:<assignment> (task mode),
+   * r:<resource>, ra:<assignment>, ro:<assignment> (resource mode).
+   */
   id: string;
-  kind: "task" | "assignment" | "resource";
+  /** "overtime": an assignment's planned overtime (Project's Ovt. Work row). */
+  kind: "task" | "assignment" | "resource" | "overtime";
   label: string;
   depth: number;
   summary: boolean;
@@ -355,11 +397,40 @@ export type UsageRow = {
   actualTasks: string[];
 };
 
+/** The Overtime row under an assignment row. */
+function overtimeRow(of: UsageRow): UsageRow {
+  return {
+    id: `${of.id.startsWith("ra:") ? "ro" : "o"}:${of.assignmentId}`,
+    kind: "overtime",
+    label: "Overtime",
+    depth: of.depth + 1,
+    summary: false,
+    taskId: of.taskId,
+    resourceId: of.resourceId,
+    assignmentId: of.assignmentId,
+    contributors: of.contributors,
+    actualTasks: [],
+  };
+}
+
 export function usageRows(input: {
   mode: UsageMode;
   tasks: readonly UsageTask[];
   data: UsageData;
   /** Task mode: hide tasks with no resources below them. */
+  onlyWithResources?: boolean;
+  /** An Overtime row under every assignment. */
+  overtime?: boolean;
+}): UsageRow[] {
+  const rows = baseUsageRows(input);
+  if (!input.overtime) return rows;
+  return rows.flatMap((r) => (r.kind === "assignment" ? [r, overtimeRow(r)] : [r]));
+}
+
+function baseUsageRows(input: {
+  mode: UsageMode;
+  tasks: readonly UsageTask[];
+  data: UsageData;
   onlyWithResources?: boolean;
 }): UsageRow[] {
   const { data } = input;
@@ -486,8 +557,10 @@ export type UsageCell = {
   cost: number;
   /** Approved timesheet hours before the status date; null when there are none. */
   actual: number | null;
-  /** The resource is above its max units on a day in this cell. */
+  /** The resource is above its max units (or its overtime cap) on a day in this cell. */
   over: boolean;
+  /** Overtime rows: why the overtime is over-allocated. */
+  overReason?: string;
   /** Holds a typed day (saved). */
   typed: boolean;
   /** Holds unsaved typing. */
@@ -520,6 +593,33 @@ export class UsageCells {
     private readonly calc: UsageCalc,
     private readonly grain: UsageGrain
   ) {}
+
+  private readonly byOvertime = new Map<string, Map<string, Agg>>();
+
+  /** An assignment's planned overtime by column (its Overtime row). */
+  private overtimeCells(id: string): Map<string, Agg> {
+    let hit = this.byOvertime.get(id);
+    if (hit) return hit;
+    hit = new Map();
+    const c = this.calc.byAssignment.get(id);
+    if (c) {
+      for (const d of c.spread.days) {
+        if (!(d.overtime > EPS)) continue;
+        const k = grainKey(this.grain, d.date);
+        const cell = hit.get(k) ?? empty();
+        cell.hours += d.overtime;
+        cell.cost += c.overtimeCostByDay.get(d.date) ?? 0;
+        const reason = this.calc.overtimeCap.get(`${c.resourceId}|${d.date}`);
+        if (reason) {
+          cell.over = true;
+          cell.overReason = reason;
+        }
+        hit.set(k, cell);
+      }
+    }
+    this.byOvertime.set(id, hit);
+    return hit;
+  }
 
   private assignmentCells(id: string): Map<string, Agg> {
     let hit = this.byAssignment.get(id);
@@ -567,6 +667,8 @@ export class UsageCells {
     if (hit) return hit;
     if (row.kind === "assignment") {
       hit = this.assignmentCells(row.assignmentId!);
+    } else if (row.kind === "overtime") {
+      hit = this.overtimeCells(row.assignmentId!);
     } else {
       hit = new Map();
       for (const id of row.contributors) {
@@ -594,6 +696,10 @@ export class UsageCells {
 
   /** The row's total planned hours and cost. */
   totals(row: UsageRow): { hours: number; cost: number } {
+    if (row.kind === "overtime") {
+      const c = this.calc.byAssignment.get(row.assignmentId ?? "");
+      return { hours: c?.overtime ?? 0, cost: c?.overtimeCost ?? 0 };
+    }
     let hours = 0;
     let cost = 0;
     for (const id of row.contributors) {

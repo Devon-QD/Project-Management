@@ -19,6 +19,12 @@ export type OverallocResource = {
   user_id?: string | null;
   /** Resource's own working week (e.g. a 6-day crew). */
   calendar_id?: string | null;
+  /**
+   * Most planned overtime hours a week (labour rules, union agreements).
+   * Null = no cap. Overtime never counts against `max_units`; going over
+   * this cap is over-allocation instead.
+   */
+  max_overtime_week?: number | null;
 };
 
 /**
@@ -55,13 +61,58 @@ export type OverallocCell = {
   maxUnits: number;
   /** Regular hours booked that day. */
   hours: number;
+  /** Planned overtime hours that day (absent = none). Not load. */
+  overtime?: number;
+  /**
+   * Set when this day's overtime is in a week over the resource's overtime
+   * cap: why it is over-allocated ("Overtime cap 10 h/week: 14 h planned").
+   */
+  overtimeCap?: string;
 };
+
+/** A week with planned overtime on a resource that has an overtime cap. */
+export type OvertimeWeek = {
+  resourceId: string;
+  resourceName: string;
+  /** Monday, YYYY-MM-DD. */
+  week: string;
+  /** Planned overtime hours that week. */
+  hours: number;
+  /** The resource's cap, hours a week. */
+  cap: number;
+  over: boolean;
+  /** "Overtime cap 10 h/week: 14 h planned". */
+  reason: string;
+};
+
+const fmtH = (n: number) => String(Math.round(n * 10) / 10);
+
+/** "Overtime cap 10 h/week" (with what is planned when given). */
+export function overtimeCapReason(cap: number, planned?: number): string {
+  const base = `Overtime cap ${fmtH(cap)} h/week`;
+  return planned == null ? base : `${base}: ${fmtH(planned)} h planned`;
+}
+
+/** Over-allocated: above max units, or overtime in a week over the cap. */
+export function isOverCell(c: Pick<OverallocCell, "units" | "maxUnits" | "overtimeCap">): boolean {
+  return c.units > c.maxUnits + 1e-9 || Boolean(c.overtimeCap);
+}
+
+/** Monday of the week `iso` falls in (YYYY-MM-DD). */
+function mondayIso(iso: string): string {
+  const d = new Date(`${iso.slice(0, 10)}T12:00:00Z`);
+  const dow = d.getUTCDay();
+  d.setUTCDate(d.getUTCDate() + (dow === 0 ? -6 : 1 - dow));
+  return d.toISOString().slice(0, 10);
+}
 
 export type OverallocResult = {
   cells: OverallocCell[];
   over: OverallocCell[];
   /** Work resource id → assigned task ids (drives "show this resource's tasks"). */
   resourceTasks?: Record<string, string[]>;
+  /** Weeks with planned overtime on capped resources (absent when none). */
+  overtimeWeeks?: OvertimeWeek[];
 };
 
 /**
@@ -95,7 +146,10 @@ export function workingDayTest(
  * (`spreadAssignment`): a flat assignment loads its units on every day its
  * resource works on the task; a contoured or hand-edited one loads its
  * hours ÷ hours per day. Over-allocated when the sum exceeds `max_units`
- * (default 1.0 = 100%). Not levelling — display only.
+ * (default 1.0 = 100%). Planned overtime is not load: it is summed per
+ * week instead, and a week over the resource's `max_overtime_week` makes
+ * its overtime days over-allocated ("Overtime cap 10 h/week"). Not
+ * levelling — display only.
  */
 export function resourceOverallocation(input: {
   tasks: OverallocTask[];
@@ -161,6 +215,7 @@ function tally(
       if (row) {
         row.units += day.units;
         row.hours += day.hours;
+        if (day.overtime > 0) row.overtime = (row.overtime ?? 0) + day.overtime;
       } else {
         byKey.set(key, {
           resourceId: res.id,
@@ -169,6 +224,7 @@ function tally(
           units: day.units,
           maxUnits,
           hours: day.hours,
+          ...(day.overtime > 0 ? { overtime: day.overtime } : {}),
         });
       }
     }
@@ -179,8 +235,48 @@ function tally(
       a.resourceName.localeCompare(b.resourceName) ||
       a.date.localeCompare(b.date)
   );
-  const over = cells.filter((c) => c.units > c.maxUnits + 1e-9);
-  return { cells, over, resourceTasks };
+  const overtimeWeeks = capOvertime(cells, resById);
+  const over = cells.filter(isOverCell);
+  return overtimeWeeks.length
+    ? { cells, over, resourceTasks, overtimeWeeks }
+    : { cells, over, resourceTasks };
+}
+
+/**
+ * Weekly overtime against each capped resource's `max_overtime_week`:
+ * marks the overtime days of a week over the cap (`overtimeCap`) and
+ * returns every capped week that has overtime.
+ */
+function capOvertime(cells: OverallocCell[], resById: Map<string, OverallocResource>): OvertimeWeek[] {
+  const weeks = new Map<string, { cells: OverallocCell[]; hours: number }>();
+  for (const c of cells) {
+    if (!(c.overtime && c.overtime > 0)) continue;
+    const cap = resById.get(c.resourceId)?.max_overtime_week;
+    if (cap == null || !Number.isFinite(cap) || cap < 0) continue;
+    const key = `${c.resourceId}|${mondayIso(c.date)}`;
+    const w = weeks.get(key) ?? { cells: [], hours: 0 };
+    w.cells.push(c);
+    w.hours += c.overtime;
+    weeks.set(key, w);
+  }
+  const out: OvertimeWeek[] = [];
+  for (const [key, w] of weeks) {
+    const res = resById.get(w.cells[0]!.resourceId)!;
+    const cap = res.max_overtime_week!;
+    const over = w.hours > cap + 1e-6;
+    const reason = overtimeCapReason(cap, w.hours);
+    if (over) for (const c of w.cells) c.overtimeCap = reason;
+    out.push({
+      resourceId: res.id,
+      resourceName: w.cells[0]!.resourceName,
+      week: key.split("|")[1]!,
+      hours: w.hours,
+      cap,
+      over,
+      reason,
+    });
+  }
+  return out.sort((a, b) => a.resourceName.localeCompare(b.resourceName) || a.week.localeCompare(b.week));
 }
 
 /**
@@ -199,6 +295,7 @@ export function foldOrgResources(resources: OverallocResource[]): {
     remap.set(r.id, id);
     const maxUnits =
       r.max_units != null && r.max_units > 0 ? r.max_units : 1;
+    const cap = r.max_overtime_week != null && r.max_overtime_week >= 0 ? r.max_overtime_week : null;
     const prev = folded.get(id);
     if (!prev) {
       folded.set(id, {
@@ -207,9 +304,12 @@ export function foldOrgResources(resources: OverallocResource[]): {
         type: r.type ?? "work",
         max_units: maxUnits,
         user_id: r.user_id ?? null,
+        ...(cap != null ? { max_overtime_week: cap } : {}),
       });
     } else {
       prev.max_units = Math.max(prev.max_units ?? 1, maxUnits);
+      // One person, one cap: the strictest one set on any project.
+      if (cap != null) prev.max_overtime_week = Math.min(prev.max_overtime_week ?? cap, cap);
     }
   }
   return { resources: [...folded.values()], remap };
@@ -246,8 +346,10 @@ export type ResourcePeak = {
   /** Highest daily load as a fraction of max units (3 = 300%). */
   peak: number;
   maxUnits: number;
-  /** Days where assigned units exceed max units. */
+  /** Days where assigned units exceed max units, or overtime goes over the weekly cap. */
   overDays: number;
+  /** Why overtime makes it over-allocated ("Overtime cap 10 h/week: 14 h planned"); the worst week. */
+  overtimeCap?: string;
 };
 
 /** One row per resource, worst first. */
@@ -255,7 +357,7 @@ export function resourcePeaks(result: OverallocResult): ResourcePeak[] {
   const byRes = new Map<string, ResourcePeak>();
   for (const c of result.cells) {
     const load = c.maxUnits > 0 ? c.units / c.maxUnits : c.units;
-    const over = c.units > c.maxUnits + 1e-9 ? 1 : 0;
+    const over = isOverCell(c) ? 1 : 0;
     const prev = byRes.get(c.resourceId);
     if (!prev) {
       byRes.set(c.resourceId, {
@@ -264,11 +366,23 @@ export function resourcePeaks(result: OverallocResult): ResourcePeak[] {
         peak: load,
         maxUnits: c.maxUnits,
         overDays: over,
+        ...(c.overtimeCap ? { overtimeCap: c.overtimeCap } : {}),
       });
     } else {
       prev.peak = Math.max(prev.peak, load);
       prev.overDays += over;
+      if (c.overtimeCap && !prev.overtimeCap) prev.overtimeCap = c.overtimeCap;
     }
+  }
+  // The worst week's reason, when several weeks are over the cap.
+  const worst = new Map<string, OvertimeWeek>();
+  for (const w of result.overtimeWeeks ?? []) {
+    const prev = worst.get(w.resourceId);
+    if (w.over && (!prev || w.hours > prev.hours)) worst.set(w.resourceId, w);
+  }
+  for (const [id, w] of worst) {
+    const p = byRes.get(id);
+    if (p) p.overtimeCap = w.reason;
   }
   return [...byRes.values()].sort(
     (a, b) => b.peak - a.peak || b.overDays - a.overDays || a.name.localeCompare(b.name)
@@ -280,7 +394,15 @@ export function mondayOf(day: number) {
   return day - ((day + 3) % 7);
 }
 
-export type WeekLoad = { week: number; peak: number; overDays: number; units: number; maxUnits: number };
+export type WeekLoad = {
+  week: number;
+  peak: number;
+  overDays: number;
+  units: number;
+  maxUnits: number;
+  /** The week's overtime is over the resource's cap: why. */
+  overtimeCap?: string;
+};
 
 /** resourceId → (Monday day number → that week's worst day). */
 export function weeklyLoad(result: OverallocResult): Map<string, Map<number, WeekLoad>> {
@@ -292,14 +414,23 @@ export function weeklyLoad(result: OverallocResult): Map<string, Map<number, Wee
     let weeks = out.get(c.resourceId);
     if (!weeks) out.set(c.resourceId, (weeks = new Map()));
     const prev = weeks.get(week);
-    const over = c.units > c.maxUnits + 1e-9 ? 1 : 0;
-    if (!prev) weeks.set(week, { week, peak: load, overDays: over, units: c.units, maxUnits: c.maxUnits });
-    else {
+    const over = isOverCell(c) ? 1 : 0;
+    if (!prev) {
+      weeks.set(week, {
+        week,
+        peak: load,
+        overDays: over,
+        units: c.units,
+        maxUnits: c.maxUnits,
+        ...(c.overtimeCap ? { overtimeCap: c.overtimeCap } : {}),
+      });
+    } else {
       if (load > prev.peak) {
         prev.peak = load;
         prev.units = c.units;
       }
       prev.overDays += over;
+      if (c.overtimeCap) prev.overtimeCap = c.overtimeCap;
     }
   }
   return out;

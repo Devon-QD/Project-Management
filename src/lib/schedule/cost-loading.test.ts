@@ -330,3 +330,41 @@ describe("helpers", () => {
     ]);
   });
 });
+
+describe("costLoad: planned overtime", () => {
+  // 80 h over the two weeks, 16 of them overtime.
+  const ot = (over: Partial<CostAssignment> = {}): CostAssignment => ({ ...on("pour", "crew", 1, 80), overtime_hours: 16, ...over });
+
+  it("costs overtime at the overtime rate in force, regular hours at the standard rate", () => {
+    const rates: CostRate[] = [{ resource_id: "crew", effective_from: null, standard_rate: 100, overtime_rate: 160 }];
+    const r = costLoad({ tasks: [TWO_WEEKS], resources: [crew()], assignments: [ot()], rates });
+    // 64 × 100 + 16 × 160.
+    expect(r.total).toBe(8960);
+    expect(r.byAssignment[0]).toMatchObject({ hours: 80, cost: 8960 });
+    // Each day: 6.4 h × 100 + 1.6 h × 160.
+    expect(dayCost(r, "2026-03-02")).toBe(896);
+  });
+
+  it("falls back to 1.5 × the standard rate when there is no overtime rate, as timesheets do", () => {
+    const r = costLoad({ tasks: [TWO_WEEKS], resources: [crew()], assignments: [ot()] });
+    expect(r.total).toBe(64 * 100 + 16 * 150);
+  });
+
+  it("follows a rate change: each day's overtime at the rates in force that day", () => {
+    const rates: CostRate[] = [
+      { resource_id: "crew", effective_from: null, standard_rate: 100, overtime_rate: 160 },
+      { resource_id: "crew", effective_from: "2026-03-09", standard_rate: 120, overtime_rate: null },
+    ];
+    const r = costLoad({ tasks: [TWO_WEEKS], resources: [crew()], assignments: [ot()], rates });
+    // Week 1: 32 h × 100 + 8 h × 160; week 2: 32 h × 120 + 8 h × 180 (1.5 × 120).
+    expect(r.total).toBe(3200 + 1280 + 3840 + 1440);
+    expect(r.byWeek.map((w) => w.cost)).toEqual([4480, 5280]);
+  });
+
+  it("keeps the hours: overtime is part of the work, not extra", () => {
+    const plain = costLoad({ tasks: [TWO_WEEKS], resources: [crew()], assignments: [on("pour", "crew", 1, 80)] });
+    const withOt = costLoad({ tasks: [TWO_WEEKS], resources: [crew()], assignments: [ot()] });
+    expect(withOt.byAssignment[0]!.hours).toBe(plain.byAssignment[0]!.hours);
+    expect(withOt.total - plain.total).toBe(16 * 50);
+  });
+});

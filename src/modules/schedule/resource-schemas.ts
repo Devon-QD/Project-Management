@@ -50,6 +50,8 @@ export const resourceFieldsSchema = z.object({
   unit_label: z.string().trim().max(32).nullable().optional(),
   cost_per_use: money.nullable().optional(),
   cost_code_id: idOrNull,
+  /** Most planned overtime hours a week (work resources). Null = no cap. */
+  max_overtime_week: z.number().min(0, "The overtime cap can't be negative.").max(168).nullable().optional(),
   /**
    * The whole rate table. When given, it replaces the saved one and
    * `standard_rate` becomes the rate in force today.
@@ -71,6 +73,8 @@ export const assignmentRowSchema = z.object({
   resource_id: z.string().min(1),
   units: z.number().min(0).max(MAX_ASSIGNMENT_UNITS),
   work_hours: z.number().min(0).max(1_000_000).nullable().optional(),
+  /** Planned overtime within the hours (release D). Omitted = keep what is saved. */
+  overtime_hours: z.number().min(0).max(1_000_000).nullable().optional(),
 });
 
 /** The task-level effort settings saved with its assignments. */

@@ -134,7 +134,7 @@ export function ResourceLoadStrip({
                         active && "bg-primary/10 font-semibold"
                       )}
                       aria-pressed={active}
-                      title={`${p.name}: peak ${loadPercent(p.peak)}${p.overDays ? `, over capacity on ${p.overDays} day(s)` : ""}. Click to show its tasks.`}
+                      title={`${p.name}: peak ${loadPercent(p.peak)}${p.overDays ? `, over capacity on ${p.overDays} day(s)` : ""}${p.overtimeCap ? ` · ${p.overtimeCap}` : ""}. Click to show its tasks.`}
                       data-overalloc-resource={p.resourceId}
                       onClick={() => onResource(active ? null : p.resourceId, p.name)}
                     >
@@ -174,10 +174,11 @@ export function ResourceLoadStrip({
                           className={cn(
                             "absolute border-r border-b border-white/60 dark:border-black/40",
                             cellTone(w.peak),
+                            w.overtimeCap && "ring-2 ring-red-600 ring-inset",
                             activeResourceId && activeResourceId !== p.resourceId && "opacity-40"
                           )}
                           style={{ left, width: right - left, top: i * ROW, height: ROW }}
-                          title={`${p.name} · week of ${formatDay(w.week)} · worst day ${loadPercent(w.peak)} (${w.units} of ${w.maxUnits} units)${w.overDays ? ` · ${w.overDays} day(s) over` : ""}`}
+                          title={`${p.name} · week of ${formatDay(w.week)} · worst day ${loadPercent(w.peak)} (${w.units} of ${w.maxUnits} units)${w.overDays ? ` · ${w.overDays} day(s) over` : ""}${w.overtimeCap ? ` · ${w.overtimeCap}` : ""}`}
                           data-week-load={Math.round(w.peak * 100)}
                           onClick={() => onResource(p.resourceId, p.name)}
                         >

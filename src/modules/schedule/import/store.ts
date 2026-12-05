@@ -40,6 +40,8 @@ export type ScheduleResource = {
   cost_per_use?: number | null;
   /** Budget cost code this resource's cost rolls up to. Phase 3 cost loading. */
   cost_code_id?: string | null;
+  /** Most planned overtime hours a week (release D). Null = no cap. */
+  max_overtime_week?: number | null;
 };
 
 /** Fields a person can set on a resource (create or edit). */
@@ -55,6 +57,7 @@ export type ScheduleResourcePatch = Partial<
     | "unit_label"
     | "cost_per_use"
     | "cost_code_id"
+    | "max_overtime_week"
   >
 >;
 
@@ -71,7 +74,7 @@ export type ScheduleResourceRate = {
   effective_from: string | null;
   /** TT$ per hour (work) or per unit (material). */
   standard_rate: number;
-  /** Kept for Microsoft Project; schedule cost uses the standard rate. */
+  /** TT$ per planned overtime hour; null = 1.5 × the standard rate. */
   overtime_rate?: number | null;
 };
 
@@ -97,6 +100,11 @@ export type ScheduleAssignment = {
   work_hours?: number | null;
   /** Work contour; null = flat (lib/schedule/contours.ts). */
   contour?: Contour | null;
+  /**
+   * Planned overtime hours within `work_hours` (release D). Regular hours =
+   * work − overtime; the duration comes from regular hours only. Null = none.
+   */
+  overtime_hours?: number | null;
 };
 
 /** Hours a person typed for one day of an assignment (`schedule_assignment_days`). */
@@ -555,7 +563,7 @@ export function addAssignment(row: ScheduleAssignment) {
 export function setTaskAssignments(
   projectId: string,
   taskId: string,
-  rows: { resource_id: string; units: number; work_hours?: number | null }[]
+  rows: { resource_id: string; units: number; work_hours?: number | null; overtime_hours?: number | null }[]
 ) {
   const existing = new Map<string, ScheduleAssignment>();
   for (const a of assignments) {
@@ -568,6 +576,8 @@ export function setTaskAssignments(
     if (prev && !kept.has(prev)) {
       prev.units = r.units;
       prev.work_hours = r.work_hours ?? null;
+      // Overtime stays unless the row says otherwise (the drawer sends it).
+      if (r.overtime_hours !== undefined) prev.overtime_hours = r.overtime_hours || null;
       kept.add(prev);
       created.push(prev);
       continue;
@@ -579,6 +589,7 @@ export function setTaskAssignments(
       resource_id: r.resource_id,
       units: r.units,
       work_hours: r.work_hours ?? null,
+      ...(r.overtime_hours ? { overtime_hours: r.overtime_hours } : {}),
     };
     created.push(row);
   }
@@ -609,10 +620,10 @@ export function getAssignment(id: string) {
   return assignments.find((a) => a.id === id) ?? null;
 }
 
-/** Change an assignment's hours and/or contour in place. */
+/** Change an assignment's hours, contour, units or overtime in place. */
 export function updateAssignment(
   id: string,
-  patch: Partial<Pick<ScheduleAssignment, "work_hours" | "contour" | "units">>
+  patch: Partial<Pick<ScheduleAssignment, "work_hours" | "contour" | "units" | "overtime_hours">>
 ) {
   const row = getAssignment(id);
   if (!row) return null;

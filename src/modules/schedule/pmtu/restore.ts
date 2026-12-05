@@ -342,6 +342,7 @@ export function restorePmtuPackage(input: {
         r.cost_code_id && getCostCode(r.cost_code_id)?.org_id === org_id
           ? r.cost_code_id
           : null,
+      ...(r.type === "work" && r.max_overtime_week != null ? { max_overtime_week: r.max_overtime_week } : {}),
     };
     addResource(row);
     // Packages from before 1.7.0 have no table: the standard rate is the first row.
@@ -475,6 +476,7 @@ export function restorePmtuPackage(input: {
       resource_id: resourceId,
       units: a.units,
       work_hours: a.work_hours ?? null,
+      ...(a.overtime_hours && a.overtime_hours > 0 ? { overtime_hours: a.overtime_hours } : {}),
       ...(isContour(a.contour) && a.contour !== "flat" ? { contour: a.contour } : {}),
     });
     if (a.days?.length) setAssignmentDays(row, a.days);

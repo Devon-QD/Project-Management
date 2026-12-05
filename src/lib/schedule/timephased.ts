@@ -298,13 +298,20 @@ export function spreadAssignment(
 export function contourDuration(input: {
   type: EffortType | string | null | undefined;
   hoursPerDay?: number | null;
-  assignments: readonly { units: number; work_hours?: number | null; contour?: Contour | string | null }[];
+  assignments: readonly {
+    units: number;
+    work_hours?: number | null;
+    contour?: Contour | string | null;
+    /** Planned overtime: only regular hours need days. */
+    overtime_hours?: number | null;
+  }[];
 }): number | null {
   if (effortTypeOf(input.type) === "fixed_duration") return null;
   const hpd = positive(input.hoursPerDay) || DEFAULT_HOURS_PER_DAY;
   let days: number | null = null;
   for (const a of input.assignments) {
-    const need = contourDays(positive(a.work_hours), positive(a.units), hpd, a.contour);
+    const regular = Math.max(0, positive(a.work_hours) - positive(a.overtime_hours));
+    const need = contourDays(regular, positive(a.units), hpd, a.contour);
     if (need != null && positive(a.work_hours) > 0) days = Math.max(days ?? 0, need);
   }
   return days;
@@ -332,6 +339,27 @@ export function totalAfterEdits(spread: AssignmentSpread, edits: ReadonlyMap<str
   }
   for (const [date, h] of edits) if (!seen.has(date)) total += positive(h);
   return roundHours(total);
+}
+
+/**
+ * Hours typed on an assignment row are the day's total, overtime included
+ * (the row shows both). The day keeps its overtime, up to what was typed,
+ * and the rest is regular hours. Date → { hours (regular), overtime }.
+ * With no overtime planned this is the typed hours as they are.
+ */
+export function splitTypedHours(
+  spread: AssignmentSpread,
+  edits: ReadonlyMap<string, number>
+): Map<string, { hours: number; overtime: number }> {
+  const ot = new Map<string, number>();
+  for (const d of spread.days) if (d.overtime > EPS) ot.set(d.date, d.overtime);
+  const out = new Map<string, { hours: number; overtime: number }>();
+  for (const [date, h] of edits) {
+    const typed = positive(h);
+    const overtime = roundHours(Math.min(typed, ot.get(date) ?? 0));
+    out.set(date, { hours: roundHours(typed - overtime), overtime });
+  }
+  return out;
 }
 
 /**

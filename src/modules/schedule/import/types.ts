@@ -207,6 +207,8 @@ export type CanonicalTask = {
   effortDriven?: boolean | null;
   /** `<Work>` in hours. */
   workHours?: number | null;
+  /** `<OvertimeWork>` in hours (part of the work). */
+  overtimeHours?: number | null;
   /**
    * Microsoft Project `<Recurring>1</Recurring>` on a summary: its subtasks
    * are the occurrences of a recurring task. The pattern comes from
@@ -260,13 +262,20 @@ export type CanonicalAssignment = {
   units: number;
   /** `<Work>` in hours; null/absent = units × duration. */
   workHours?: number | null;
+  /**
+   * `<OvertimeWork>` in hours: the part of the work planned as overtime.
+   * Only regular hours need days, so it shortens the task.
+   */
+  overtimeHours?: number | null;
   /** `<WorkContour>`; null/absent = flat (or contoured by hand: see `days`). */
   contour?: Contour | null;
   /**
    * Days whose hours in `<TimephasedData>` differ from the contour (only
-   * those: lib/schedule/timephased.ts `typedDaysFromTimephased`).
+   * those: lib/schedule/timephased.ts `typedDaysFromTimephased`). With
+   * overtime, each day's hours are split into regular and overtime in
+   * the assignment's proportion.
    */
-  days?: { date: string; hours: number }[];
+  days?: { date: string; hours: number; overtime_hours?: number | null }[];
 };
 
 export type CanonicalSchedule = {
@@ -482,6 +491,12 @@ export const MSP_FIELD_MAP: FieldMapRow[] = [
   {
     source: "Type / EffortDriven / Work",
     target: "Keep duration, crew size or hours + work hours",
+    required: false,
+    remappable: false,
+  },
+  {
+    source: "OvertimeWork",
+    target: "Overtime hours on each assignment (shorten the task)",
     required: false,
     remappable: false,
   },

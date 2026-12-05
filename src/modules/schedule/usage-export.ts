@@ -12,6 +12,7 @@ const KIND: Record<UsageRow["kind"], string> = {
   task: "Task",
   assignment: "Assignment",
   resource: "Resource",
+  overtime: "Overtime",
 };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;

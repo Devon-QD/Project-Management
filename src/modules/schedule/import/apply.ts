@@ -499,6 +499,7 @@ export function applyCanonical(input: {
       resource_id: resourceId,
       units: a.units,
       work_hours: a.workHours ?? null,
+      ...(a.overtimeHours && a.overtimeHours > 0 ? { overtime_hours: a.overtimeHours } : {}),
       ...(a.contour && a.contour !== "flat" ? { contour: a.contour } : {}),
     });
     if (a.days?.length) setAssignmentDays({ ...row, org_id }, a.days);

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { ChevronDown, FlaskConical, Monitor, Repeat } from "lucide-react";
+import { ChevronDown, FlaskConical, Monitor, Repeat, Rewind } from "lucide-react";
 import {
   Fragment,
   useCallback,
@@ -223,6 +223,12 @@ import type { DependencyType, Task, TaskPriority } from "@/modules/tasks/store";
 /** Loaded when first opened: most visits never make a recurring task. */
 const NewRecurringTaskDialog = dynamic(
   () => import("@/modules/schedule/new-recurring-task-dialog").then((m) => m.NewRecurringTaskDialog),
+  { ssr: false, loading: () => null }
+);
+
+/** Loaded when first opened: Recover the finish (overtime on the critical path). */
+const RecoverFinishDialog = dynamic(
+  () => import("@/modules/schedule/recover-finish-dialog").then((m) => m.RecoverFinishDialog),
   { ssr: false, loading: () => null }
 );
 
@@ -630,6 +636,9 @@ function GanttViewInner({
   const [moveReason, setMoveReason] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [newRecurringOpen, setNewRecurringOpen] = useState(false);
+  const [recoverOpen, setRecoverOpen] = useState(false);
+  // Kept mounted once opened, so its plan survives "Look at the Gantt".
+  const [recoverLoaded, setRecoverLoaded] = useState(false);
   const [conflictOpen, setConflictOpen] = useState(false);
   const [conflictLabel, setConflictLabel] = useState<string | undefined>();
   const [pending, start] = useTransition();
@@ -3729,6 +3738,25 @@ function GanttViewInner({
                   size="sm"
                   variant="outline"
                   className="rounded-sm"
+                  data-testid="gantt-recover-finish"
+                  disabled={pending}
+                  title="Bring the finish back with overtime on the critical path, cheapest first, and see what it costs"
+                  onClick={() => {
+                    setRecoverLoaded(true);
+                    setRecoverOpen(true);
+                  }}
+                >
+                  <Rewind className="size-3.5" aria-hidden />
+                  <span className="hidden lg:inline">Recover the finish</span>
+                  <span className="lg:hidden">Recover</span>
+                </Button>
+              ) : null}
+              {canEdit && !isMaster && !dockedToPopout ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="rounded-sm"
                   data-testid="gantt-new-recurring"
                   title="A meeting, walk or inspection that repeats: one summary task with an occurrence for each date"
                   onClick={() => setNewRecurringOpen(true)}
@@ -4487,6 +4515,9 @@ function GanttViewInner({
             setNotice(`Made ${res.tasks[0]?.title ?? "the recurring task"}: ${n} occurrence${n === 1 ? "" : "s"}`);
           }}
         />
+      ) : null}
+      {recoverLoaded ? (
+        <RecoverFinishDialog projectId={projectId} open={recoverOpen} onOpenChange={setRecoverOpen} />
       ) : null}
     </div>
   );

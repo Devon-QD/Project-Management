@@ -5,7 +5,7 @@ import {
   segmentDayTest,
   type TaskSegment,
 } from "@/lib/schedule/segments";
-import { memoTaskWorkCalendar } from "@/modules/schedule/import/store";
+import { getAssignment, memoTaskWorkCalendar } from "@/modules/schedule/import/store";
 import {
   clearScenarioSegments,
   listTaskSegments,
@@ -33,6 +33,19 @@ export type ScheduleScenarioDate = {
   end_date: string | null;
 };
 
+/** Overtime a draft proposes for one assignment ("Recover the finish"). */
+export type ScheduleScenarioOvertime = {
+  id: string;
+  org_id?: string | null;
+  project_id: string;
+  scenario_id: string;
+  task_id: string;
+  assignment_id: string;
+  overtime_hours: number;
+  /** Hours to save with it when the assignment has none stored. */
+  work_hours?: number | null;
+};
+
 export type ScenarioOverlay = {
   task_id: string;
   start: string;
@@ -47,6 +60,14 @@ export type ScenarioOverlay = {
   segments?: TaskSegment[];
   /** The draft splits the task (or changes its pauses): Apply sets these pieces. */
   draftSegments?: boolean;
+  /** Overtime the draft plans on this task's assignments (Apply sets it). */
+  overtime?: {
+    assignment_id: string;
+    resource_id: string;
+    before: number;
+    after: number;
+    work_hours: number | null;
+  }[];
 };
 
 const scenarios: ScheduleScenario[] = persistentArray<ScheduleScenario>(
@@ -57,10 +78,15 @@ const dates: ScheduleScenarioDate[] = persistentArray<ScheduleScenarioDate>(
   "schedule_scenario_dates",
   () => []
 );
+const overtimeRows: ScheduleScenarioOvertime[] = persistentArray<ScheduleScenarioOvertime>(
+  "schedule_scenario_overtime",
+  () => []
+);
 
 function kick() {
   touch("schedule_scenarios");
   touch("schedule_scenario_dates");
+  touch("schedule_scenario_overtime");
   persistGlobal().kick?.();
 }
 
@@ -156,9 +182,56 @@ export function setScenarioDate(input: {
   return listScenarioDates(input.scenario_id);
 }
 
+/** Overtime rows a draft holds. */
+export function listScenarioOvertime(scenarioId: string) {
+  return overtimeRows.filter((r) => r.scenario_id === scenarioId);
+}
+
+/** Set the overtime a draft plans for one assignment (one row per assignment). */
+export function setScenarioOvertime(input: {
+  scenario_id: string;
+  project_id: string;
+  task_id: string;
+  assignment_id: string;
+  overtime_hours: number;
+  work_hours?: number | null;
+}) {
+  const scenario = scenarios.find((s) => s.id === input.scenario_id);
+  if (!scenario) return null;
+  const hours = Number.isFinite(input.overtime_hours) && input.overtime_hours > 0 ? input.overtime_hours : 0;
+  const existing = overtimeRows.find(
+    (r) => r.scenario_id === input.scenario_id && r.assignment_id === input.assignment_id
+  );
+  if (existing) {
+    existing.overtime_hours = hours;
+    existing.work_hours = input.work_hours ?? null;
+    existing.task_id = input.task_id;
+  } else {
+    overtimeRows.push({
+      id: crypto.randomUUID(),
+      org_id: scenario.org_id,
+      project_id: input.project_id,
+      scenario_id: input.scenario_id,
+      task_id: input.task_id,
+      assignment_id: input.assignment_id,
+      overtime_hours: hours,
+      work_hours: input.work_hours ?? null,
+    });
+  }
+  scenario.updated_at = nowIso();
+  kick();
+  return listScenarioOvertime(input.scenario_id);
+}
+
 export function overlayForScenario(scenarioId: string): ScenarioOverlay[] {
   const list = listScenarioDates(scenarioId);
   const drafts = list.length ? segmentsByTask(null, scenarioId) : new Map<string, TaskSegment[]>();
+  const otByTask = new Map<string, ScheduleScenarioOvertime[]>();
+  for (const r of listScenarioOvertime(scenarioId)) {
+    const rows = otByTask.get(r.task_id) ?? [];
+    rows.push(r);
+    otByTask.set(r.task_id, rows);
+  }
   const calFor = new Map<string, ReturnType<typeof memoTaskWorkCalendar>>();
   return list.map((d) => {
     const task = getTask(d.task_id);
@@ -191,6 +264,24 @@ export function overlayForScenario(scenarioId: string): ScenarioOverlay[] {
       );
       if (fit?.segments.length) row.segments = fit.segments;
     }
+    const ot = otByTask.get(d.task_id);
+    if (ot?.length) {
+      row.overtime = ot.flatMap((r) => {
+        const a = getAssignment(r.assignment_id);
+        if (!a) return [];
+        const before = a.overtime_hours ?? 0;
+        if (Math.abs(before - r.overtime_hours) > 1e-9) row.wouldMove = true;
+        return [
+          {
+            assignment_id: r.assignment_id,
+            resource_id: a.resource_id,
+            before,
+            after: r.overtime_hours,
+            work_hours: a.work_hours == null ? (r.work_hours ?? null) : null,
+          },
+        ];
+      });
+    }
     return row;
   });
 }
@@ -200,6 +291,9 @@ export function discardScenario(scenarioId: string) {
   if (si < 0) return false;
   for (let i = dates.length - 1; i >= 0; i--) {
     if (dates[i]!.scenario_id === scenarioId) dates.splice(i, 1);
+  }
+  for (let i = overtimeRows.length - 1; i >= 0; i--) {
+    if (overtimeRows[i]!.scenario_id === scenarioId) overtimeRows.splice(i, 1);
   }
   clearScenarioSegments(scenarioId);
   scenarios.splice(si, 1);

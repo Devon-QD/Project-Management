@@ -211,3 +211,84 @@ describe("usage export", () => {
     expect(strFromU8(files["xl/workbook.xml"]!)).toContain('name="Usage"');
   });
 });
+
+describe("usage overtime (release D)", () => {
+  /** Ann plans 16 of her 80 hours on T1 as overtime (1.6 h a day over 10 days). */
+  function withOvertime(cap: number | null = null): UsageData {
+    const d = data();
+    d.assignments[0] = { ...d.assignments[0]!, overtime_hours: 16 };
+    d.resources[0] = { ...d.resources[0]!, max_overtime_week: cap };
+    return d;
+  }
+
+  it("adds an Overtime row under each assignment when asked", () => {
+    const d = withOvertime();
+    expect(usageRows({ mode: "task", tasks: TASKS, data: d }).some((r) => r.kind === "overtime")).toBe(false);
+    const rows = usageRows({ mode: "task", tasks: TASKS, data: d, overtime: true });
+    expect(rows.map((r) => r.id)).toEqual(["t:phase", "t:t1", "a:a1", "o:a1", "a:a2", "o:a2", "t:t2", "a:a3", "o:a3"]);
+    expect(rows.find((r) => r.id === "o:a1")).toMatchObject({ label: "Overtime", depth: 3, assignmentId: "a1" });
+    const byResource = usageRows({ mode: "resource", tasks: TASKS, data: d, overtime: true });
+    expect(byResource.find((r) => r.id === "ro:a1")).toMatchObject({ kind: "overtime", depth: 2 });
+  });
+
+  it("shows overtime hours and their cost at 1.5 × the standard rate when no overtime rate is set", () => {
+    const d = withOvertime();
+    const calc = computeUsage({ tasks: TASKS, data: d });
+    expect(calc.anyOvertime).toBe(true);
+    const a1 = calc.byAssignment.get("a1")!;
+    expect(a1.work).toBeCloseTo(80, 6);
+    expect(a1.overtime).toBeCloseTo(16, 6);
+    expect(a1.overtimeCost).toBeCloseTo(16 * 75, 6);
+    expect(a1.cost).toBeCloseTo(64 * 50 + 16 * 75, 6);
+    const rows = usageRows({ mode: "task", tasks: TASKS, data: d, overtime: true });
+    const cells = new UsageCells(calc, "week");
+    const row = (id: string) => rows.find((r) => r.id === id)!;
+    expect(cells.totals(row("o:a1")).hours).toBeCloseTo(16, 6);
+    expect(cells.totals(row("o:a1")).cost).toBeCloseTo(1200, 6);
+    expect(cells.cell(row("o:a1"), "2027-03-01").hours).toBeCloseTo(8, 6);
+    // The assignment row shows each day's total, overtime included.
+    expect(cells.cell(row("a:a1"), "2027-03-01").hours).toBeCloseTo(40, 6);
+    // The task row is not counted twice.
+    expect(cells.totals(row("t:t1")).hours).toBeCloseTo(120, 6);
+    // Without overtime nothing says there is any.
+    expect(computeUsage({ tasks: TASKS, data: data() }).anyOvertime).toBe(false);
+  });
+
+  it("marks a week over the overtime cap with the reason", () => {
+    const d = withOvertime(5);
+    const calc = computeUsage({ tasks: TASKS, data: d });
+    expect(calc.overtimeCap.get("ann|2027-03-03")).toBe("Overtime cap 5 h/week: 8 h planned");
+    expect(calc.over.has("ann|2027-03-03")).toBe(true);
+    const rows = usageRows({ mode: "task", tasks: TASKS, data: d, overtime: true });
+    const cells = new UsageCells(calc, "day");
+    expect(cells.cell(rows.find((r) => r.id === "o:a1")!, "2027-03-03")).toMatchObject({
+      over: true,
+      overReason: "Overtime cap 5 h/week: 8 h planned",
+    });
+    // Under the cap: nothing over for overtime.
+    expect(computeUsage({ tasks: TASKS, data: withOvertime(10) }).overtimeCap.size).toBe(0);
+  });
+
+  it("hours typed on an assignment row are the day's total; the day keeps its overtime", () => {
+    const pending = new Map([["a1", new Map([["2027-03-03", 10]])]]);
+    const calc = computeUsage({ tasks: TASKS, data: withOvertime(), pending });
+    const a1 = calc.byAssignment.get("a1")!;
+    const day = a1.spread.days.find((x) => x.date === "2027-03-03")!;
+    expect(day.hours + day.overtime).toBeCloseTo(10, 6);
+    expect(day.overtime).toBeCloseTo(1.6, 6);
+    expect(a1.overtime).toBeCloseTo(16, 6);
+    expect(a1.work).toBeCloseTo(82, 6);
+  });
+
+  it("exports the Overtime rows", () => {
+    const d = withOvertime();
+    const calc = computeUsage({ tasks: TASKS, data: d });
+    const rows = usageRows({ mode: "task", tasks: TASKS, data: d, overtime: true });
+    const table = usageTable({
+      rows,
+      columns: usageColumns("2027-03-01", "2027-03-12", "week"),
+      cells: new UsageCells(calc, "week"),
+    });
+    expect(table.rows[3]).toEqual(["      Overtime", "Overtime", "", 16, 1200, 8, 8]);
+  });
+});

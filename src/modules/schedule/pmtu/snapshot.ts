@@ -449,6 +449,7 @@ export function collectScheduleSnapshot(project: Project): PmtuScheduleSnapshot 
       unit_label: r.unit_label ?? null,
       cost_per_use: r.cost_per_use ?? null,
       cost_code_id: r.cost_code_id ?? null,
+      ...(r.max_overtime_week != null ? { max_overtime_week: r.max_overtime_week } : {}),
       rates: listResourceRates(r.id).map((x) => ({
         effective_from: x.effective_from,
         standard_rate: x.standard_rate,
@@ -464,6 +465,7 @@ export function collectScheduleSnapshot(project: Project): PmtuScheduleSnapshot 
         resource_id: a.resource_id,
         units: a.units,
         work_hours: a.work_hours ?? null,
+        ...(a.overtime_hours && a.overtime_hours > 0 ? { overtime_hours: a.overtime_hours } : {}),
         ...(a.contour && a.contour !== "flat" ? { contour: a.contour } : {}),
         ...(typed.get(a.id)?.length
           ? {

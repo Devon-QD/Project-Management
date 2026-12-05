@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  isOverCell,
   loadPercent,
+  overtimeCapReason,
   mondayOf,
   orgResourceOverallocation,
   resourceOverallocation,
@@ -207,5 +209,93 @@ describe("load summaries", () => {
 
   it("maps each resource to the tasks it works on", () => {
     expect(result.resourceTasks).toEqual({ r1: ["a", "b", "c"], r2: ["d"] });
+  });
+});
+
+describe("planned overtime and the weekly overtime cap", () => {
+  // Mon 1 – Fri 5 Mar 2027: 40 h, 10 of them overtime, at 100%.
+  const tasks = [{ id: "pour", start_date: "2027-03-01", end_date: "2027-03-05" }];
+  const assignment = { task_id: "pour", resource_id: "crew", units: 1, work_hours: 40, overtime_hours: 10 };
+
+  it("does not count overtime against max units", () => {
+    const result = resourceOverallocation({
+      tasks,
+      resources: [{ id: "crew", name: "Crew", type: "work", max_units: 1 }],
+      assignments: [assignment],
+    });
+    expect(result.cells).toHaveLength(5);
+    expect(result.cells.every((c) => c.hours === 6 && c.overtime === 2)).toBe(true);
+    expect(result.cells.every((c) => c.units === 0.75)).toBe(true);
+    expect(result.over).toEqual([]);
+    expect(result.overtimeWeeks).toBeUndefined();
+  });
+
+  it("flags the overtime days of a week over the resource's cap, with the reason", () => {
+    const result = resourceOverallocation({
+      tasks,
+      resources: [{ id: "crew", name: "Crew", type: "work", max_units: 1, max_overtime_week: 8 }],
+      assignments: [assignment],
+    });
+    expect(result.over).toHaveLength(5);
+    expect(result.over[0]!.overtimeCap).toBe("Overtime cap 8 h/week: 10 h planned");
+    expect(result.overtimeWeeks).toEqual([
+      {
+        resourceId: "crew",
+        resourceName: "Crew",
+        week: "2027-03-01",
+        hours: 10,
+        cap: 8,
+        over: true,
+        reason: "Overtime cap 8 h/week: 10 h planned",
+      },
+    ]);
+    const peak = resourcePeaks(result)[0]!;
+    expect(peak.overDays).toBe(5);
+    expect(peak.overtimeCap).toBe("Overtime cap 8 h/week: 10 h planned");
+    expect([...weeklyLoad(result).get("crew")!.values()][0]!.overtimeCap).toBe(peak.overtimeCap);
+  });
+
+  it("counts every task's overtime in the week, and leaves weeks within the cap alone", () => {
+    const within = resourceOverallocation({
+      tasks,
+      resources: [{ id: "crew", name: "Crew", type: "work", max_overtime_week: 10 }],
+      assignments: [assignment],
+    });
+    expect(within.over).toEqual([]);
+    expect(within.overtimeWeeks?.[0]).toMatchObject({ hours: 10, cap: 10, over: false });
+
+    const two = resourceOverallocation({
+      tasks: [...tasks, { id: "strip", start_date: "2027-03-04", end_date: "2027-03-08" }],
+      resources: [{ id: "crew", name: "Crew", type: "work", max_units: 3, max_overtime_week: 10 }],
+      assignments: [
+        assignment,
+        { task_id: "strip", resource_id: "crew", units: 1, work_hours: 24, overtime_hours: 3 },
+      ],
+    });
+    // Strip puts 1 h a day on Thu 4 and Fri 5 (this week) and Mon 8 (next week).
+    expect(two.overtimeWeeks?.map((w) => [w.week, w.hours, w.over])).toEqual([
+      ["2027-03-01", 12, true],
+      ["2027-03-08", 1, false],
+    ]);
+    expect(two.over.map((c) => c.date)).toEqual(["2027-03-01", "2027-03-02", "2027-03-03", "2027-03-04", "2027-03-05"]);
+  });
+
+  it("caps one person across projects at the strictest cap", () => {
+    const result = orgResourceOverallocation({
+      tasks,
+      resources: [
+        { id: "r-a", name: "Asha", type: "work", user_id: "u", max_overtime_week: 12 },
+        { id: "r-b", name: "Asha", type: "work", user_id: "u", max_overtime_week: 6 },
+      ],
+      assignments: [{ ...assignment, resource_id: "r-a" }],
+    });
+    expect(result.overtimeWeeks?.[0]).toMatchObject({ cap: 6, over: true });
+  });
+
+  it("says the cap in plain words", () => {
+    expect(overtimeCapReason(10)).toBe("Overtime cap 10 h/week");
+    expect(overtimeCapReason(7.5, 9.25)).toBe("Overtime cap 7.5 h/week: 9.3 h planned");
+    expect(isOverCell({ units: 1, maxUnits: 1 })).toBe(false);
+    expect(isOverCell({ units: 1, maxUnits: 1, overtimeCap: "Overtime cap 10 h/week" })).toBe(true);
   });
 });

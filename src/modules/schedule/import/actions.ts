@@ -741,12 +741,13 @@ export async function exportScheduleXmlAction(projectId: string) {
       project_id: task.project_id,
     };
     const spread = spreadAssignment(
-      { units: a.units, work_hours: a.work_hours, contour: a.contour, days: typed },
+      { units: a.units, work_hours: a.work_hours, contour: a.contour, days: typed, overtime_hours: a.overtime_hours },
       { start: ref.start_date, finish: ref.end_date, segments: spreadCalendars.segments?.(ref) ?? null },
       { hoursPerDay: spreadCalendars.hoursPerDay?.(ref) ?? null },
       { works: workingDayTest(ref, res, spreadCalendars) }
     );
-    return spread.days.map((d) => ({ date: d.date, hours: d.hours }));
+    // Project's hours by day are the day's work, overtime included.
+    return spread.days.map((d) => ({ date: d.date, hours: d.overtime > 0 ? d.hours + d.overtime : d.hours }));
   };
   // Split tasks: their hours by day go out with the pauses (no hours in them).
   const pieces = segmentsByTask([projectId]);
@@ -763,12 +764,12 @@ export async function exportScheduleXmlAction(projectId: string) {
       project_id: task.project_id,
     };
     const spread = spreadAssignment(
-      { units: a.units, work_hours: a.work_hours, contour: a.contour },
+      { units: a.units, work_hours: a.work_hours, contour: a.contour, overtime_hours: a.overtime_hours },
       { start: ref.start_date, finish: ref.end_date, segments: segs },
       { hoursPerDay: spreadCalendars.hoursPerDay?.(ref) ?? null },
       { works: workingDayTest(ref, res, spreadCalendars) }
     );
-    return spread.days.map((d) => ({ date: d.date, hours: d.hours }));
+    return spread.days.map((d) => ({ date: d.date, hours: d.overtime > 0 ? d.hours + d.overtime : d.hours }));
   };
   const assignmentRows = listAssignments(projectId);
   const assignments = assignmentRows.flatMap((a) => {
@@ -784,6 +785,7 @@ export async function exportScheduleXmlAction(projectId: string) {
         workHours:
           a.work_hours ??
           (days ? Math.round(days.reduce((s, d) => s + d.hours, 0) * 100) / 100 : null),
+        ...(a.overtime_hours && a.overtime_hours > 0 ? { overtimeHours: a.overtime_hours } : {}),
         cost: costByAssignment.get(`${a.task_id}:${a.resource_id}`) ?? null,
         contour: a.contour ?? null,
         days,
@@ -791,6 +793,13 @@ export async function exportScheduleXmlAction(projectId: string) {
       },
     ];
   });
+  // A task's overtime is its assignments' total (Project's task OvertimeWork).
+  const overtimeByTask = new Map<string, number>();
+  for (const a of assignmentRows) {
+    if (a.overtime_hours && a.overtime_hours > 0 && resourceById.get(a.resource_id)?.type === "work") {
+      overtimeByTask.set(a.task_id, Math.round(((overtimeByTask.get(a.task_id) ?? 0) + a.overtime_hours) * 100) / 100);
+    }
+  }
   // Contract-generated tasks export their contract deadline, as the Gantt shows it.
   const contractDeadlines = contractDeadlineDates(tasks);
   const exportTasks = tasksToExportShape(tasks, idToUid).map((t) => {
@@ -807,6 +816,7 @@ export async function exportScheduleXmlAction(projectId: string) {
       fixed_cost: fixed,
       deadline: deadlineDate(taskById.get(t.id) ?? t, contractDeadlines),
       segments: t.summary ? null : (pieces.get(t.id) ?? null),
+      overtime_hours: t.summary ? null : (overtimeByTask.get(t.id) ?? null),
     };
   });
   const xml = exportMspXml({
@@ -903,6 +913,7 @@ const RESOURCE_FIELDS = [
   "unit_label",
   "cost_per_use",
   "cost_code_id",
+  "max_overtime_week",
 ] as const;
 
 /**
@@ -944,6 +955,7 @@ function normalizeResourcePatch(
   if (type !== "work") {
     if ("user_id" in out || patch.type) out.user_id = null;
     if ("max_units" in out || patch.type) out.max_units = null;
+    if ("max_overtime_week" in out || patch.type) out.max_overtime_week = null;
   }
   if (type !== "material" && ("unit_label" in out || patch.type)) {
     out.unit_label = null;
@@ -1044,6 +1056,7 @@ export async function createScheduleResourceAction(
     unit_label: patch.unit_label ?? null,
     cost_per_use: patch.cost_per_use ?? null,
     cost_code_id: patch.cost_code_id ?? null,
+    ...(patch.max_overtime_week != null ? { max_overtime_week: patch.max_overtime_week } : {}),
   });
   const saved = rates.length ? setResourceRates(row, rates, today).after : [];
   await logAudit({
@@ -1155,7 +1168,7 @@ const EFFORT_FIELDS = [
  */
 export async function setTaskAssignmentsAction(input: {
   taskId: string;
-  rows: { resource_id: string; units: number; work_hours?: number | null }[];
+  rows: { resource_id: string; units: number; work_hours?: number | null; overtime_hours?: number | null }[];
   effort?: TaskEffortFields;
   /** When given, refuse if the task changed since the editor loaded it. */
   version?: number;
@@ -1195,10 +1208,14 @@ export async function setTaskAssignmentsAction(input: {
       error: "That resource is not on this project.",
     };
   }
+  // Overtime shows in the audit only when there is some, so rows stay as they were without it.
+  const withOt = (a: { overtime_hours?: number | null }) =>
+    a.overtime_hours ? { overtime_hours: a.overtime_hours } : {};
   const beforeRows = listAssignments(task.project_id, task.id).map((a) => ({
     resource_id: a.resource_id,
     units: a.units,
     work_hours: a.work_hours ?? null,
+    ...withOt(a),
   }));
   const beforeEffort = Object.fromEntries(
     EFFORT_FIELDS.map((k) => [k, task[k] ?? null])
@@ -1235,6 +1252,7 @@ export async function setTaskAssignmentsAction(input: {
         resource_id: a.resource_id,
         units: a.units,
         work_hours: a.work_hours ?? null,
+        ...withOt(a),
       }))
     )
       ? ["assignments"]
@@ -1256,6 +1274,7 @@ export async function setTaskAssignmentsAction(input: {
         resource_name: byId.get(a.resource_id)?.name ?? null,
         units: a.units,
         work_hours: a.work_hours ?? null,
+        ...withOt(a),
       })),
       ...afterEffort,
     },

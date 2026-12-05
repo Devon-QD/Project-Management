@@ -1006,6 +1006,11 @@ export const ENTITY_SPECS: EntitySpec[] = [
       /** Phase 3 cost loading: charge per use and the cost code it rolls up to. */
       cost_per_use: "float",
       cost_code_id: "text",
+      /**
+       * Most planned overtime hours a week (labour rules, union agreements;
+       * release D). Null = no cap. Going over shows as over-allocation.
+       */
+      max_overtime_week: "float",
     },
     fks: [
       { column: "project_id", ref: "projects", onDelete: "cascade" },
@@ -1042,7 +1047,10 @@ export const ENTITY_SPECS: EntitySpec[] = [
       effective_from: "date",
       /** TT$ per hour (work) or per unit (material). */
       standard_rate: "float",
-      /** Kept for Microsoft Project; schedule cost uses the standard rate. */
+      /**
+       * TT$ per planned overtime hour from `effective_from`. Null = 1.5 ×
+       * the standard rate (the timesheet multiplier).
+       */
       overtime_rate: "float",
     },
     fks: [
@@ -1074,6 +1082,12 @@ export const ENTITY_SPECS: EntitySpec[] = [
        * Null reads as flat.
        */
       contour: "text",
+      /**
+       * Planned overtime hours within `work_hours` (Microsoft Project's
+       * Overtime Work; release D). Regular hours = work − overtime, and the
+       * duration comes from regular hours only. Null = none.
+       */
+      overtime_hours: "float",
     },
     fks: [
       { column: "project_id", ref: "projects", onDelete: "cascade" },
@@ -1271,6 +1285,43 @@ export const ENTITY_SPECS: EntitySpec[] = [
     ],
     uniques: [["scenario_id", "task_id"]],
     source: "src/modules/schedule/scenario-store.ts (dates)",
+  },
+  {
+    /**
+     * Planned overtime a what-if draft proposes ("Recover the finish"):
+     * one row per assignment. Apply sets each assignment's
+     * `overtime_hours`; Discard drops the rows with the draft.
+     */
+    key: "schedule_scenario_overtime",
+    table: "schedule_scenario_overtime",
+    module: "schedule",
+    entityType: "schedule_scenario_overtime",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      scenario_id: "text",
+      task_id: "text",
+      assignment_id: "text",
+      /** The assignment's overtime hours when the draft is applied. */
+      overtime_hours: "float",
+      /**
+       * Hours to save with the overtime when the assignment has none stored
+       * (they followed the duration, which the draft changes). Null = keep.
+       */
+      work_hours: "float",
+    },
+    fks: [
+      { column: "project_id", ref: "projects", onDelete: "cascade" },
+      { column: "scenario_id", ref: "schedule_scenarios", onDelete: "cascade" },
+      { column: "task_id", ref: "tasks", onDelete: "cascade" },
+      { column: "assignment_id", ref: "schedule_assignments", onDelete: "cascade" },
+    ],
+    uniques: [["scenario_id", "assignment_id"]],
+    projectField: "project_id",
+    source: "src/modules/schedule/scenario-store.ts (overtime)",
   },
   {
     /**

@@ -8,8 +8,12 @@ import {
   effortTypeOf,
   effortTypeToMsp,
   finishFromDuration,
+  overtimeDuration,
+  overtimeToFit,
   pickTaskCalendar,
   quantityDurationDays,
+  regularDaysNeeded,
+  regularHours,
   seedEffortState,
   wholeWorkingDays,
   workHoursFor,
@@ -319,5 +323,129 @@ describe("names and codes", () => {
     expect(effortChangeReason(before, rated)).toBe(
       "Resources changed (duration from quantity): 10 working days → 4 working days"
     );
+  });
+});
+
+describe("overtime: regular hours decide the duration", () => {
+  it("splits work into regular hours and overtime", () => {
+    expect(regularHours({ work_hours: 80, overtime_hours: 16 })).toBe(64);
+    expect(regularHours({ work_hours: 80 })).toBe(80);
+    expect(regularHours({ work_hours: 10, overtime_hours: 30 })).toBe(0);
+  });
+
+  it("shortens the task by the days its regular hours no longer need, whatever the type", () => {
+    for (const type of ["fixed_duration", "fixed_units", "fixed_work"] as const) {
+      const s = applyEffortEdit(crewTask(type), { kind: "overtime", resourceId: "crew", overtimeHours: 16 });
+      // 80 h, 16 of them overtime: 64 regular hours at 8 h a day = 8 days.
+      expect(s.durationDays, type).toBe(8);
+      expect(hoursOf(s, "crew"), type).toBe(80);
+      expect(s.assignments[0]!.overtime_hours, type).toBe(16);
+      expect(unitsOf(s, "crew"), type).toBe(1);
+      expect(s.workHours, type).toBe(80);
+    }
+  });
+
+  it("rounds up to whole working days and gives the days back when overtime goes", () => {
+    const some = applyEffortEdit(crewTask("fixed_units"), { kind: "overtime", resourceId: "crew", overtimeHours: 10 });
+    // 70 regular hours need 9 days (8.75 rounded up).
+    expect(some.durationDays).toBe(9);
+    const none = applyEffortEdit(some, { kind: "overtime", resourceId: "crew", overtimeHours: 0 });
+    expect(none.durationDays).toBe(10);
+    expect(none.assignments[0]!.overtime_hours).toBeUndefined();
+    expect(effortChanged(crewTask("fixed_units"), none)).toBe(false);
+  });
+
+  it("is never more than the hours", () => {
+    const s = applyEffortEdit(crewTask("fixed_units"), { kind: "overtime", resourceId: "crew", overtimeHours: 500 });
+    expect(s.assignments[0]!.overtime_hours).toBe(80);
+    expect(s.durationDays).toBe(1);
+  });
+
+  it("waits for the longest assignment: overtime on one of two full crews saves nothing", () => {
+    const two = seedEffortState({
+      type: "fixed_duration",
+      durationDays: 10,
+      hoursPerDay: 8,
+      assignments: [
+        { resource_id: "a", units: 1, work_hours: 80 },
+        { resource_id: "b", units: 1, work_hours: 80 },
+      ],
+    });
+    const one = applyEffortEdit(two, { kind: "overtime", resourceId: "a", overtimeHours: 16 });
+    expect(one.durationDays).toBe(10);
+    const both = applyEffortEdit(one, { kind: "overtime", resourceId: "b", overtimeHours: 16 });
+    expect(both.durationDays).toBe(8);
+  });
+
+  it("keeps a crew's spare time: a half-busy crew still saves only what overtime frees", () => {
+    // 10 days, but the crew's 40 h only need 5 at 100%: 8 h overtime frees one day.
+    const loose = seedEffortState({
+      type: "fixed_duration",
+      durationDays: 10,
+      hoursPerDay: 8,
+      assignments: [{ resource_id: "crew", units: 1, work_hours: 40 }],
+    });
+    const s = applyEffortEdit(loose, { kind: "overtime", resourceId: "crew", overtimeHours: 8 });
+    expect(s.durationDays).toBe(9);
+  });
+
+  it("works out the overtime a contoured assignment needs to fit fewer days", () => {
+    const bell = { units: 1, work_hours: 80, contour: "bell" };
+    const days = regularDaysNeeded([bell], 8);
+    expect(days).toBeGreaterThan(10);
+    const ot = overtimeToFit(bell, days - 2, 8);
+    expect(ot).toBeGreaterThan(0);
+    expect(regularDaysNeeded([{ ...bell, overtime_hours: ot }], 8)).toBe(days - 2);
+    expect(overtimeToFit({ units: 1, work_hours: 40 }, 10, 8)).toBe(0);
+  });
+
+  it("keeps the overtime on top when the duration or units change", () => {
+    const ot = applyEffortEdit(crewTask("fixed_duration"), { kind: "overtime", resourceId: "crew", overtimeHours: 16 });
+    // Keep the units: 6 days × 8 h regular, plus the 16 h overtime.
+    const shorter = applyEffortEdit(ot, { kind: "duration", durationDays: 6 });
+    expect(hoursOf(shorter, "crew")).toBe(64);
+    const half = applyEffortEdit(ot, { kind: "units", resourceId: "crew", units: 0.5 });
+    expect(hoursOf(half, "crew")).toBe(8 * 4 + 16);
+    // Fixed duration, more hours: regular hours set the units.
+    const more = applyEffortEdit(ot, { kind: "work", resourceId: "crew", workHours: 96 });
+    expect(more.durationDays).toBe(8);
+    expect(unitsOf(more, "crew")).toBe(1.25);
+    // Fixed units, more hours: regular hours set the duration.
+    const units = applyEffortEdit(
+      applyEffortEdit(crewTask("fixed_units"), { kind: "overtime", resourceId: "crew", overtimeHours: 16 }),
+      { kind: "work", resourceId: "crew", workHours: 96 }
+    );
+    expect(units.durationDays).toBe(10);
+  });
+
+  it("shares hours by units and lets the regular hours set the duration (effort-driven)", () => {
+    const ot = applyEffortEdit(crewTask("fixed_units", true), { kind: "overtime", resourceId: "crew", overtimeHours: 16 });
+    const two = applyEffortEdit(ot, { kind: "add", resourceId: "crew-2" });
+    // 80 h shared: 40 h each; the first keeps 16 h overtime, so 24 regular = 3 days; the second needs 5.
+    expect(hoursOf(two, "crew")).toBe(40);
+    expect(hoursOf(two, "crew-2")).toBe(40);
+    expect(two.durationDays).toBe(5);
+  });
+
+  it("leaves a quantity-driven duration with the quantity", () => {
+    const rated = applyEffortEdit(crewTask("fixed_units"), { kind: "quantity", planned: 200, ratePerDay: 50 });
+    const s = applyEffortEdit(rated, { kind: "overtime", resourceId: "crew", overtimeHours: 8 });
+    expect(s.durationDays).toBe(4);
+    expect(hoursOf(s, "crew")).toBe(40);
+  });
+
+  it("says why the finish moved", () => {
+    const before = crewTask("fixed_duration");
+    const after = applyEffortEdit(before, { kind: "overtime", resourceId: "crew", overtimeHours: 16 });
+    expect(effortChangeReason(before, after)).toBe(
+      "Overtime 0 h → 16 h (regular hours decide the duration): 10 working days → 8 working days"
+    );
+  });
+
+  it("moves the duration by the longest assignment's change in regular days", () => {
+    const before = [{ units: 1, work_hours: 80 }];
+    expect(overtimeDuration({ durationDays: 10, hoursPerDay: 8, before, after: [{ ...before[0]!, overtime_hours: 24 }] })).toBe(7);
+    expect(overtimeDuration({ durationDays: 10, hoursPerDay: 8, before, after: before })).toBe(10);
+    expect(overtimeDuration({ durationDays: 10, hoursPerDay: 8, before: [], after: [] })).toBe(10);
   });
 });

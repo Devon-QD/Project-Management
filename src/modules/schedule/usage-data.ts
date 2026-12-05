@@ -30,6 +30,8 @@ export type UsageData = {
     calendar_id: string | null;
     max_units: number | null;
     user_id: string | null;
+    /** Most planned overtime hours a week; null = no cap. */
+    max_overtime_week?: number | null;
   }[];
   rates: {
     resource_id: string;
@@ -45,6 +47,8 @@ export type UsageData = {
     work_hours: number | null;
     contour: Contour;
     days: DayHours[] | null;
+    /** Planned overtime within the work (release D); null = none. */
+    overtime_hours?: number | null;
   }[];
   /** Approved timesheet hours booked to a task, by day. */
   actuals: { task_id: string; date: string; hours: number; overtime_hours: number; name: string }[];
@@ -78,6 +82,7 @@ export function usageDataFor(
       calendar_id: r.calendar_id,
       max_units: r.max_units ?? null,
       user_id: r.user_id,
+      max_overtime_week: r.max_overtime_week ?? null,
     })),
     rates: listProjectResourceRates(projectId).map((r) => ({
       resource_id: r.resource_id,
@@ -93,6 +98,7 @@ export function usageDataFor(
       work_hours: a.work_hours ?? null,
       contour: contourOf(a.contour),
       days: a.days,
+      overtime_hours: a.overtime_hours ?? null,
     })),
     segments: Object.fromEntries(segmentsByTask([projectId])),
     actuals: listTimesheetEntries(projectId)

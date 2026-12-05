@@ -5,7 +5,12 @@ import { z } from "zod";
 
 import { logAudit } from "@/lib/audit/log";
 import { CONTOURS, CONTOUR_LABEL, contourOf, type Contour } from "@/lib/schedule/contours";
-import { finishFromDuration, workingDurationDays } from "@/lib/schedule/effort";
+import {
+  DEFAULT_HOURS_PER_DAY,
+  finishFromDuration,
+  overtimeDuration,
+  workingDurationDays,
+} from "@/lib/schedule/effort";
 import { workingDayTest } from "@/lib/schedule/overallocation";
 import { tzDateIso } from "@/lib/schedule/progress";
 import { extendSegmentsTo } from "@/lib/schedule/segments";
@@ -14,6 +19,7 @@ import {
   contourDuration,
   roundHours,
   spreadAssignment,
+  splitTypedHours,
   totalAfterEdits,
   type DayHours,
 } from "@/lib/schedule/timephased";
@@ -194,7 +200,7 @@ export async function setAssignmentDaysAction(input: SetAssignmentDaysInput): Pr
     const { cal, opts } = calOf(task, a, finish);
     const d = dates(task);
     return spreadAssignment(
-      { units: a.units, work_hours: a.work_hours, contour: a.contour, days: typed },
+      { units: a.units, work_hours: a.work_hours, contour: a.contour, days: typed, overtime_hours: a.overtime_hours },
       {
         start: d.start,
         finish: finish ?? d.finish,
@@ -257,6 +263,7 @@ export async function setAssignmentDaysAction(input: SetAssignmentDaysInput): Pr
       units: x.units,
       work_hours: x.work_hours ?? spreadOf(task, x, null).work,
       contour: x.id === aid ? c.contour : x.contour,
+      overtime_hours: x.overtime_hours,
     }));
     const calRow = taskCalendarRow(task.project_id, task.calendar_id);
     const need = contourDuration({ type: task.effort_type, hoursPerDay: calRow?.hours_per_day, assignments: others });
@@ -296,12 +303,24 @@ export async function setAssignmentDaysAction(input: SetAssignmentDaysInput): Pr
     }
     const base = edits.size ? spreadOf(task, { ...a, contour: c?.contour ?? a.contour }, stored) : null;
     const typed = new Map(stored.map((d) => [d.date, d]));
-    for (const [date, hours] of edits) typed.set(date, { date, hours, overtime_hours: typed.get(date)?.overtime_hours ?? null });
+    const regular = new Map<string, number>();
+    if (base && base.overtime > 1e-9) {
+      // The row shows overtime too: what was typed is the day's total.
+      for (const [date, s] of splitTypedHours(base, edits)) {
+        regular.set(date, s.hours);
+        typed.set(date, { date, hours: s.hours, overtime_hours: s.overtime || null });
+      }
+    } else {
+      for (const [date, hours] of edits) {
+        regular.set(date, hours);
+        typed.set(date, { date, hours, overtime_hours: typed.get(date)?.overtime_hours ?? null });
+      }
+    }
     next.set(aid, {
       a,
       task,
       typed: c?.reset || edits.size ? [...typed.values()] : null,
-      work: base ? totalAfterEdits(base, edits) : null,
+      work: base ? totalAfterEdits(base, regular) : null,
       contour: c?.contour,
     });
   }
@@ -412,6 +431,200 @@ export async function setAssignmentDaysAction(input: SetAssignmentDaysInput): Pr
     work_hours: a.work_hours ?? null,
     contour: contourOf(a.contour),
     days: a.days,
+    overtime_hours: a.overtime_hours ?? null,
   }));
   return { ok: true, assignments: out, tasks: tasksOut, dateChanges };
+}
+
+const setOvertimeSchema = z.object({
+  projectId: z.string().min(1),
+  assignmentId: z.string().min(1),
+  overtimeHours: z
+    .number()
+    .min(0, "Overtime can't be negative")
+    .max(1_000_000, "That is more overtime than a task can hold"),
+  /** The task version the grid showed: refuse if the task changed since. */
+  taskVersion: z.number().int().optional(),
+});
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/**
+ * Set an assignment's planned overtime (the Overtime row's total in the
+ * usage grid). Overtime is part of the work; only regular hours need days,
+ * so more overtime shortens the task (`overtimeDuration`) and the finish
+ * moves through the audited `changeTaskDatesAction`. Overtime pinned to
+ * typed days is spread again. One `overtime_changed` audit row.
+ */
+export async function setAssignmentOvertimeAction(
+  input: z.input<typeof setOvertimeSchema>
+): Promise<SetAssignmentDaysResult> {
+  const session = await requireSession();
+  const parsed = setOvertimeSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the hours." };
+  }
+  const { projectId, assignmentId, taskVersion } = parsed.data;
+  const project = getProject(projectId);
+  if (!project || project.org_id !== session.org_id) return { ok: false, error: "Project not found." };
+  await requirePermission(session, "schedule.edit", {
+    projectId,
+    entityType: "project",
+    entityId: projectId,
+  });
+  if (!canWriteProject(session, projectId)) {
+    return { ok: false, error: "You can view this project but not change its schedule." };
+  }
+  await reloadSqlCollections(new Set(USAGE_COLLECTIONS), { force: true });
+
+  const a = getAssignment(assignmentId);
+  if (!a || a.project_id !== projectId) return { ok: false, error: "That resource assignment is not on this project." };
+  const resources = new Map(listResources(projectId).map((r) => [r.id, r]));
+  const res = resources.get(a.resource_id);
+  if (res?.type !== "work") return { ok: false, error: "Only work resources take overtime." };
+  let task = getTask(a.task_id);
+  if (!task || task.project_id !== projectId) return { ok: false, error: "Task not found." };
+  if (taskVersion != null && taskVersion !== task.version) {
+    return { ok: false, error: `Someone else changed “${task.title}”. Reload the grid and try again.` };
+  }
+
+  const calendars = overallocCalendars();
+  const pieces = segmentsByTask([projectId]);
+  const start = task.start_date?.slice(0, 10) ?? null;
+  const finish = (task.end_date ?? task.start_date)?.slice(0, 10) ?? null;
+  const spreadOf = (x: Assignment) => {
+    const ref = {
+      id: task!.id,
+      start_date: start,
+      end_date: finish,
+      calendar_id: task!.calendar_id,
+      project_id: task!.project_id,
+    };
+    const r = resources.get(x.resource_id);
+    return spreadAssignment(
+      { units: x.units, work_hours: x.work_hours, contour: x.contour, days: listAssignmentDays(x.id) },
+      { start, finish, segments: pieces.get(task!.id) ?? null },
+      { hoursPerDay: calendars.hoursPerDay?.(ref) ?? null },
+      r ? { works: workingDayTest(ref, r, calendars) } : undefined
+    );
+  };
+
+  const work = a.work_hours ?? roundHours(spreadOf(a).work);
+  const hours = roundHours(parsed.data.overtimeHours);
+  if (hours > work + 1e-9) {
+    return { ok: false, error: `Overtime can't be more than the work (${work} h).` };
+  }
+  const before = a.overtime_hours ?? 0;
+  const out = () =>
+    withTypedDays(listAssignments(projectId, task!.id), [projectId]).map((x) => ({
+      id: x.id,
+      task_id: x.task_id,
+      resource_id: x.resource_id,
+      units: x.units,
+      work_hours: x.work_hours ?? null,
+      contour: contourOf(x.contour),
+      days: x.days,
+      overtime_hours: x.overtime_hours ?? null,
+    }));
+  const taskOut = () => [
+    { id: task!.id, version: task!.version, work_hours: task!.work_hours ?? null, end_date: task!.end_date ?? null },
+  ];
+  if (Math.abs(before - hours) < 1e-9) return { ok: true, assignments: out(), tasks: taskOut(), dateChanges: [] };
+
+  // ---- the duration regular hours need (quantity-driven tasks and milestones keep theirs)
+  const dateChanges: UsageDateChange[] = [];
+  const quantityDriven = (task.qty_planned ?? 0) > 0 && (task.production_rate ?? 0) > 0;
+  const fmt = (n: number) => String(roundHours(n));
+  let reason = `Overtime ${fmt(before)} h → ${fmt(hours)} h for ${res.name}`;
+  if (start && finish && !quantityDriven && !task.milestone) {
+    const calRow = taskCalendarRow(task.project_id, task.calendar_id);
+    const taskCal = calRow ? toWorkCalendar(calRow) : null;
+    const segs = pieces.get(task.id) ?? null;
+    const days = workingDurationDays(start, finish, taskCal, segs);
+    const crew = listAssignments(projectId, task.id).filter((x) => resources.get(x.resource_id)?.type === "work");
+    const row = (x: Assignment, ot: number | null | undefined) => ({
+      units: x.units,
+      work_hours: x.id === a.id ? work : (x.work_hours ?? spreadOf(x).work),
+      contour: x.contour,
+      overtime_hours: ot ?? null,
+    });
+    const need = overtimeDuration({
+      durationDays: days,
+      hoursPerDay: calRow?.hours_per_day ?? DEFAULT_HOURS_PER_DAY,
+      before: crew.map((x) => row(x, x.overtime_hours)),
+      after: crew.map((x) => row(x, x.id === a.id ? hours : x.overtime_hours)),
+    });
+    if (need !== days) {
+      reason = `Overtime ${fmt(before)} h → ${fmt(hours)} h for ${res.name} (regular hours decide the duration): ${plural(days, "working day")} → ${plural(need, "working day")}`;
+      if (task.date_locked) {
+        return { ok: false, error: `“${task.title}” has locked dates, so its duration can't change. Unlock them first.` };
+      }
+      const to = finishFromDuration(start, need, taskCal, segs);
+      const moved = await changeTaskDatesAction({
+        taskId: task.id,
+        version: task.version,
+        start_date: start,
+        end_date: to,
+        reason,
+        source: "usage",
+      });
+      if (!moved.ok) return { ok: false, error: moved.message ?? "Could not move the finish." };
+      dateChanges.push({
+        taskId: task.id,
+        title: task.title,
+        from: finish,
+        to,
+        reason,
+        successorShifts: moved.successorShifts ?? [],
+      });
+    }
+  }
+
+  // ---- apply: the total is spread again, so overtime pinned to typed days is let go
+  const auditRow = () => ({
+    resource_name: res.name,
+    overtime_hours: getAssignment(a.id)?.overtime_hours ?? null,
+    work_hours: getAssignment(a.id)?.work_hours ?? null,
+  });
+  const rowBefore = auditRow();
+  const typed = listAssignmentDays(a.id);
+  if (typed.some((d) => (d.overtime_hours ?? 0) > 0)) {
+    setAssignmentDays(
+      a,
+      typed.map((d) => ({ date: d.date, hours: d.hours, overtime_hours: null }))
+    );
+  }
+  updateAssignment(a.id, {
+    overtime_hours: hours > 0 ? hours : null,
+    ...(a.work_hours == null ? { work_hours: work } : {}),
+  });
+  task = getTask(task.id)!;
+  if (task.work_hours == null || rowBefore.work_hours == null) {
+    const total = roundHours(
+      listAssignments(projectId, task.id)
+        .filter((x) => resources.get(x.resource_id)?.type === "work")
+        .reduce((sum, x) => sum + (x.work_hours ?? spreadOf(x).work), 0)
+    );
+    if ((task.work_hours ?? null) !== total) {
+      const up = updateTask(task.id, { work_hours: total }, undefined, {
+        actor: { id: session.sub, name: session.full_name },
+      });
+      if (up.ok) task = up.task;
+    }
+  }
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "overtime_changed",
+    entity_type: "task",
+    entity_id: task.id,
+    entity_label: task.title,
+    project_id: projectId,
+    before_data: { assignments: [rowBefore] },
+    after_data: { assignments: [auditRow()], reason },
+    changed_fields: ["overtime_hours", ...(rowBefore.work_hours == null ? ["work_hours"] : [])],
+  });
+  await flushPersistence(null);
+  revalidatePath(`/projects/${projectId}/schedule`);
+  return { ok: true, assignments: out(), tasks: taskOut(), dateChanges };
 }

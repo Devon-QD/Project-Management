@@ -184,6 +184,8 @@ export const REPORT_COVERAGE: CoverageRow[] = [
       "master_interface_links",
       "schedule_scenarios",
       "schedule_scenario_dates",
+      // Overtime a what-if draft proposes (1.21, Recover the finish): shown with the draft.
+      "schedule_scenario_overtime",
     ],
     csv: "tasks",
     csvLabel: "Schedule (tasks)",
@@ -427,6 +429,11 @@ export type ReleaseReporting =
   | { version: string; notReported: string };
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
+  {
+    version: "1.21.0",
+    blocks: ["schedule", "cost"],
+    shows: "Overtime: hours this period and schedule cost include planned overtime at the overtime rate in force that day (1.5 × standard when none), over-allocation counts weeks over a resource's overtime cap, and a Recover the finish plan not yet applied shows as the what-if overlay “Recover the finish”.",
+  },
   {
     version: "1.20.0",
     notReported: "How quickly comments, mentions and input requests reach people. That is delivery speed, not project status; the conversations stay on the task and in the Inbox.",

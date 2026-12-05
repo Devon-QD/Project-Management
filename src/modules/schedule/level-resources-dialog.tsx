@@ -340,6 +340,7 @@ export function LevelResourcesDialog({
                               >
                                 peak {loadPercent(peak.peak)}
                                 {peak.overDays ? ` · over on ${plural(peak.overDays, "day")}` : ""}
+                                {peak.overtimeCap ? ` · ${peak.overtimeCap}` : ""}
                               </span>
                             ) : null}
                           </label>

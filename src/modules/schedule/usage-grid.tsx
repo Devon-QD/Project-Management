@@ -28,7 +28,9 @@ import type { GanttZoom } from "@/modules/schedule/gantt-model";
 import {
   getUsageAction,
   setAssignmentDaysAction,
+  setAssignmentOvertimeAction,
   type SetAssignmentDaysInput,
+  type SetAssignmentDaysResult,
   type UsageData,
   type UsageDateChange,
 } from "@/modules/schedule/usage-actions";
@@ -103,6 +105,9 @@ export function UsageGrid({
   const [draft, setDraft] = useState("");
   const [onlyWithResources, setOnlyWithResources] = useState(true);
   const [showCost, setShowCost] = useState(true);
+  /** Overtime rows: null = shown when some assignment plans overtime. */
+  const [overtimeChoice, setOvertimeChoice] = useState<boolean | null>(null);
+  const [otEdit, setOtEdit] = useState<{ assignmentId: string; text: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [moves, setMoves] = useState<UsageDateChange[]>([]);
@@ -152,9 +157,10 @@ export function UsageGrid({
     () => (data ? computeUsage({ tasks, data, pending }) : null),
     [data, tasks, pending]
   );
+  const showOvertime = overtimeChoice ?? Boolean(calc?.anyOvertime);
   const rows = useMemo(
-    () => (data ? usageRows({ mode, tasks, data, onlyWithResources }) : []),
-    [data, tasks, mode, onlyWithResources]
+    () => (data ? usageRows({ mode, tasks, data, onlyWithResources, overtime: showOvertime }) : []),
+    [data, tasks, mode, onlyWithResources, showOvertime]
   );
   const columns = useMemo(() => {
     if (!calc || !data) return [] as UsageColumn[];
@@ -227,7 +233,8 @@ export function UsageGrid({
     }
     const current = cells?.cell(row, col.key).hours ?? 0;
     if (Math.abs(current - value) < 0.005) return;
-    const byDate = new Map(c.spread.days.map((d) => [d.date, d.hours]));
+    // The row shows each day's total, overtime included.
+    const byDate = new Map(c.spread.days.map((d) => [d.date, d.hours + d.overtime]));
     const days = col.days.filter((d) => d >= c.start!);
     if (!days.length) {
       setError(`That is before the task starts (${c.start}). Move its start first.`);
@@ -250,7 +257,7 @@ export function UsageGrid({
       for (const [d, h] of edits) {
         // Typing a day back to what it was before is no change.
         const before = c.base.days.find((x) => x.date === d);
-        if (before && Math.abs(before.hours - h) < 0.005 && !before.edited) mine.delete(d);
+        if (before && Math.abs(before.hours + before.overtime - h) < 0.005 && !before.edited) mine.delete(d);
         else if (!before && h === 0) mine.delete(d);
         else mine.set(d, h);
       }
@@ -290,31 +297,62 @@ export function UsageGrid({
       if (typeof v === "number") taskVersions[id] = v;
     }
     startSaving(async () => {
-      const res = await setAssignmentDaysAction({ projectId, changes, taskVersions });
-      if (!res.ok) {
-        setError(res.error);
-        return;
-      }
-      setData((d) =>
-        d
-          ? {
-              ...d,
-              assignments: d.assignments.map(
-                (a) => res.assignments.find((x) => x.id === a.id) ?? a
-              ),
-            }
-          : d
+      afterSave(await setAssignmentDaysAction({ projectId, changes, taskVersions }), done);
+    });
+  };
+
+  const afterSave = (res: SetAssignmentDaysResult, done?: () => void) => {
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+    setData((d) =>
+      d
+        ? {
+            ...d,
+            assignments: d.assignments.map((a) => res.assignments.find((x) => x.id === a.id) ?? a),
+          }
+        : d
+    );
+    done?.();
+    const shifting = res.dateChanges.filter((m) => m.successorShifts.some((s) => !s.locked));
+    setMoves(shifting);
+    setNotice(
+      res.dateChanges.length
+        ? res.dateChanges.map((m) => `“${m.title}” now finishes ${m.to}.`).join(" ")
+        : "Saved."
+    );
+    onChanged();
+    void load();
+  };
+
+  /** The Overtime row's total: the assignment's planned overtime (it can shorten the task). */
+  const commitOvertime = (assignmentId: string, raw: string) => {
+    setOtEdit(null);
+    const c = calc?.byAssignment.get(assignmentId);
+    if (!c) return;
+    const text = raw.trim().replace(/h$/i, "").trim();
+    const value = text === "" ? 0 : Number(text);
+    if (!Number.isFinite(value) || value < 0) {
+      setError("Type overtime as a number of hours, like 8 or 12.5.");
+      return;
+    }
+    if (Math.abs(value - c.overtime) < 0.005) return;
+    if (pending.has(assignmentId)) {
+      setError("Save or discard the hours you typed for this row first.");
+      return;
+    }
+    setError(null);
+    const version = taskById.get(c.taskId)?.version;
+    startSaving(async () => {
+      afterSave(
+        await setAssignmentOvertimeAction({
+          projectId,
+          assignmentId,
+          overtimeHours: roundHours(value),
+          ...(typeof version === "number" ? { taskVersion: version } : {}),
+        })
       );
-      done?.();
-      const shifting = res.dateChanges.filter((m) => m.successorShifts.some((s) => !s.locked));
-      setMoves(shifting);
-      setNotice(
-        res.dateChanges.length
-          ? res.dateChanges.map((m) => `“${m.title}” now finishes ${m.to}.`).join(" ")
-          : "Saved."
-      );
-      onChanged();
-      void load();
     });
   };
 
@@ -404,6 +442,18 @@ export function UsageGrid({
             Only tasks with resources
           </label>
         ) : null}
+        <label
+          className="flex items-center gap-1"
+          title="An Overtime row under each assignment: planned overtime hours and what they cost"
+        >
+          <input
+            type="checkbox"
+            checked={showOvertime}
+            onChange={(e) => setOvertimeChoice(e.target.checked)}
+            data-testid="usage-show-overtime"
+          />
+          Overtime
+        </label>
         <label className="flex items-center gap-1">
           <input
             type="checkbox"
@@ -533,7 +583,8 @@ export function UsageGrid({
             const totals = cells.totals(row);
             const a = row.assignmentId ? calc.byAssignment.get(row.assignmentId) : null;
             const stored = row.assignmentId ? data.assignments.find((x) => x.id === row.assignmentId) : null;
-            const bold = row.kind !== "assignment";
+            const bold = row.kind === "task" || row.kind === "resource";
+            const overtimeRow = row.kind === "overtime";
             return (
               <div
                 key={row.id}
@@ -551,24 +602,71 @@ export function UsageGrid({
                     style={{ width: NAME_W, paddingLeft: 8 + row.depth * 14 }}
                     title={row.label}
                   >
-                    <span className="truncate">{row.label}</span>
+                    <span className={cn("truncate", overtimeRow && "text-muted-foreground")}>{row.label}</span>
                     {a?.typedDays ? (
                       <span className="text-muted-foreground shrink-0 text-[10px] font-normal italic">contoured</span>
                     ) : null}
                   </div>
-                  <div
-                    className="flex items-center justify-end px-2 tabular-nums"
-                    style={{ width: WORK_W }}
-                    data-testid={row.assignmentId ? `usage-work-${row.assignmentId}` : `usage-work-${row.id}`}
-                    data-hours={roundHours(totals.hours)}
-                  >
-                    {fmtH(totals.hours)} h
-                  </div>
+                  {overtimeRow && row.assignmentId ? (
+                    <div
+                      className="flex items-center justify-end px-1 tabular-nums"
+                      style={{ width: WORK_W }}
+                      data-testid={`usage-overtime-${row.assignmentId}`}
+                      data-hours={roundHours(totals.hours)}
+                    >
+                      {editable ? (
+                        <input
+                          inputMode="decimal"
+                          className="bg-background h-6 w-full border px-1 text-right text-xs"
+                          value={otEdit?.assignmentId === row.assignmentId ? otEdit.text : fmtH(totals.hours)}
+                          disabled={saving}
+                          onFocus={(e) => {
+                            setOtEdit({ assignmentId: row.assignmentId!, text: fmtH(totals.hours) });
+                            e.currentTarget.select();
+                          }}
+                          onChange={(e) => setOtEdit({ assignmentId: row.assignmentId!, text: e.target.value })}
+                          onBlur={(e) => {
+                            if (otEdit?.assignmentId === row.assignmentId) commitOvertime(row.assignmentId!, e.currentTarget.value);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              commitOvertime(row.assignmentId!, e.currentTarget.value);
+                            } else if (e.key === "Escape") {
+                              e.preventDefault();
+                              setOtEdit(null);
+                              e.currentTarget.blur();
+                            }
+                          }}
+                          aria-label={`Overtime hours for ${resourceName.get(row.resourceId ?? "") ?? "resource"} on ${taskById.get(row.taskId ?? "")?.title ?? "task"}`}
+                          title="Planned overtime hours. Only regular hours need days, so overtime shortens the task."
+                          data-testid={`usage-overtime-input-${row.assignmentId}`}
+                        />
+                      ) : (
+                        <>{fmtH(totals.hours)} h</>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      className="flex items-center justify-end px-2 tabular-nums"
+                      style={{ width: WORK_W }}
+                      data-testid={row.assignmentId ? `usage-work-${row.assignmentId}` : `usage-work-${row.id}`}
+                      data-hours={roundHours(totals.hours)}
+                    >
+                      {fmtH(totals.hours)} h
+                    </div>
+                  )}
                   {showCost ? (
                     <div
                       className="flex items-center justify-end px-2 tabular-nums"
                       style={{ width: COST_W }}
-                      data-testid={row.assignmentId ? `usage-cost-${row.assignmentId}` : `usage-cost-${row.id}`}
+                      data-testid={
+                        overtimeRow
+                          ? `usage-overtime-cost-${row.assignmentId}`
+                          : row.assignmentId
+                            ? `usage-cost-${row.assignmentId}`
+                            : `usage-cost-${row.id}`
+                      }
                       data-cost={Math.round(totals.cost * 100) / 100}
                     >
                       {totals.cost > 0 ? formatMoney(totals.cost, undefined, { compact: totals.cost >= 100_000 }) : "—"}
@@ -637,7 +735,8 @@ export function UsageGrid({
                       data-testid={`usage-cell-${row.id}-${col.key}`}
                       data-hours={roundHours(cell.hours)}
                       data-over={cell.over ? "1" : undefined}
-                      title={`${col.title}: ${fmtH(cell.hours)} h planned${cell.cost > 0 ? ` · ${formatMoney(cell.cost)}` : ""}${cell.actual != null ? ` · ${fmtH(cell.actual)} h actual` : ""}${cell.over ? " · over-allocated" : ""}`}
+                      data-over-reason={cell.overReason}
+                      title={`${col.title}: ${fmtH(cell.hours)} h ${overtimeRow ? "overtime" : "planned"}${cell.cost > 0 ? ` · ${formatMoney(cell.cost)}` : ""}${cell.actual != null ? ` · ${fmtH(cell.actual)} h actual` : ""}${cell.over ? ` · ${cell.overReason ?? "over-allocated"}` : ""}`}
                       onClick={() => startEdit(row, col)}
                     >
                       {isEditing ? (

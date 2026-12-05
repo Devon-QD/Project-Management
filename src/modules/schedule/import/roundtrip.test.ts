@@ -11,7 +11,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { convertMspdiToFormat } from "@/modules/schedule/import/mpp-sidecar";
-import { exportMspXml, parseMspProject } from "@/modules/schedule/import/msp-xml";
+import { exportMspXml, parseMspProject, shareMspOvertime } from "@/modules/schedule/import/msp-xml";
 import { parseSchedule } from "@/modules/schedule/import/parse";
 import { parseP6Xer } from "@/modules/schedule/import/p6-xer";
 import type { CanonicalSchedule } from "@/modules/schedule/import/types";
@@ -66,6 +66,7 @@ function toExport(parsed: CanonicalSchedule): Parameters<typeof exportMspXml>[0]
       effort_type: t.effortType ?? null,
       effort_driven: t.effortDriven ?? null,
       work_hours: t.workHours ?? null,
+      overtime_hours: t.overtimeHours ?? null,
     })),
   };
 }
@@ -159,6 +160,72 @@ describe("export → re-import keeps what the Gantt shows", () => {
     ]);
     // A task with no work hours writes no <Work> and reads back as none.
     expect(again.tasks.find((t) => t.uid === input.tasks[3]!.uid)?.workHours ?? null).toBeNull();
+  });
+
+  it("keeps overtime both ways (<OvertimeWork> on assignments and tasks)", () => {
+    const base = load("mpxj/task-links-project2019-mspdi.xml");
+    const input = toExport(base);
+    const [a, b] = input.tasks;
+    const res = input.resources[0]!.uid;
+    Object.assign(a!, { work_hours: 80, overtime_hours: 16 });
+    Object.assign(b!, { work_hours: 40, overtime_hours: null });
+    input.assignments = [
+      { taskUid: a!.uid, resourceUid: res, units: 1, workHours: 80, overtimeHours: 16 },
+      { taskUid: b!.uid, resourceUid: res, units: 1, workHours: 40 },
+    ];
+    const xml = exportMspXml(input);
+    expect(xml.match(/<OvertimeWork>PT16H0M0S<\/OvertimeWork>/g)).toHaveLength(2);
+    const again = parseMspProject(xml);
+    const byUid = new Map(again.tasks.map((t) => [t.uid, t]));
+    expect(byUid.get(a!.uid)?.overtimeHours).toBe(16);
+    expect(byUid.get(b!.uid)?.overtimeHours ?? null).toBeNull();
+    expect(again.assignments.map((x) => [x.taskUid, x.workHours, x.overtimeHours ?? null])).toEqual([
+      [a!.uid, 80, 16],
+      [b!.uid, 40, null],
+    ]);
+    // And out again the same.
+    expect(exportMspXml(toExport(again))).toContain("<OvertimeWork>PT16H0M0S</OvertimeWork>");
+    // Nothing planned as overtime writes no <OvertimeWork>.
+    expect(exportMspXml(toExport(base))).not.toContain("<OvertimeWork>");
+  });
+
+  it("shares a task's <OvertimeWork> over its assignments when they carry none", () => {
+    const base = load("mpxj/task-links-project2019-mspdi.xml");
+    const input = toExport(base);
+    const [a] = input.tasks;
+    const res = input.resources[0]!.uid;
+    input.resources.push({ uid: 9001, name: "Second crew", type: "work", standardRate: 50 });
+    Object.assign(a!, { work_hours: 80, overtime_hours: 8 });
+    input.assignments = [
+      { taskUid: a!.uid, resourceUid: res, units: 1, workHours: 60 },
+      { taskUid: a!.uid, resourceUid: 9001, units: 1, workHours: 20 },
+    ];
+    const again = parseMspProject(exportMspXml(input));
+    expect(again.assignments.map((x) => [x.resourceUid, x.overtimeHours ?? null])).toEqual([
+      [res, 6],
+      [9001, 2],
+    ]);
+  });
+
+  it("splits hours by day into regular and overtime in the assignment's proportion", () => {
+    const assignments = [
+      {
+        taskUid: 1,
+        resourceUid: 1,
+        units: 1,
+        workHours: 50,
+        overtimeHours: 10,
+        days: [
+          { date: "2027-02-01", hours: 10 },
+          { date: "2027-02-02", hours: 0 },
+        ],
+      },
+    ];
+    shareMspOvertime([{ uid: 1 }], [{ uid: 1, type: "work" }], assignments);
+    expect(assignments[0]!.days).toEqual([
+      { date: "2027-02-01", hours: 8, overtime_hours: 2 },
+      { date: "2027-02-02", hours: 0, overtime_hours: null },
+    ]);
   });
 
   it("keeps deadlines both ways (Project XML <Deadline>)", () => {

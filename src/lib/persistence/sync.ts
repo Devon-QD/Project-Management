@@ -393,6 +393,10 @@ const DATA_FIXUPS: { name: string; sql: string }[] = [
     sql: `UPDATE task_segments t SET org_id = p.org_id FROM projects p WHERE t.project_id = p.id AND t.org_id IS NULL AND p.org_id IS NOT NULL`,
   },
   {
+    name: "org_id schedule_scenario_overtime from projects",
+    sql: `UPDATE schedule_scenario_overtime t SET org_id = p.org_id FROM projects p WHERE t.project_id = p.id AND t.org_id IS NULL AND p.org_id IS NOT NULL`,
+  },
+  {
     name: "org_id master_schedule_members from projects",
     sql: `UPDATE master_schedule_members t SET org_id = p.org_id FROM projects p WHERE t.project_id = p.id AND t.org_id IS NULL AND p.org_id IS NOT NULL`,
   },

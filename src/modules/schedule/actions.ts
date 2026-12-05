@@ -315,7 +315,7 @@ function otherProjectBookings(
     const visible = project && canViewProject(session, project.id);
     const taskRef = { id: t.id, start_date: start, end_date: end, calendar_id: t.calendar_id, project_id: t.project_id };
     const spread = spreadAssignment(
-      { units: a.units, work_hours: a.work_hours, contour: a.contour, days: a.days },
+      { units: a.units, work_hours: a.work_hours, contour: a.contour, days: a.days, overtime_hours: a.overtime_hours },
       { start, finish: end, segments: calendars.segments?.(taskRef) ?? null },
       { hoursPerDay: calendars.hoursPerDay?.(taskRef) ?? null },
       { works: workingDayTest(taskRef, res, calendars) }
@@ -433,6 +433,7 @@ export async function levelProjectAction(input: {
       work_hours: a.work_hours,
       contour: a.contour,
       days: a.days,
+      overtime_hours: a.overtime_hours,
     })),
     bookings: otherProjectBookings(session, projectId, userIds, earliest),
     projectCalendar: projectWorkCalendar(projectId),

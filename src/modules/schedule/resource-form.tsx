@@ -219,7 +219,7 @@ function RateTable({
       </div>
       <span className="text-muted-foreground text-[11px]">
         A new rate applies from its date{today ? ` (today is ${formatIsoDate(today)})` : ""}. Schedule cost uses the rate in force on each working day.
-        {showOvertime ? " Overtime is kept for Microsoft Project; the schedule does not plan overtime hours." : ""}
+        {showOvertime ? " Overtime hours cost the overtime rate in force that day; with none set, 1.5 × the standard rate." : ""}
       </span>
     </div>
   );
@@ -259,6 +259,7 @@ export function ResourceForm({
   );
   const [today, setToday] = useState<string | null>(null);
   const [calendarId, setCalendarId] = useState(resource?.calendar_id ?? "");
+  const [otCap, setOtCap] = useState(resource?.max_overtime_week != null ? String(resource.max_overtime_week) : "");
   const [unit, setUnit] = useState(resource?.unit_label ?? "");
   const [perUse, setPerUse] = useState(resource?.cost_per_use != null ? String(resource.cost_per_use) : "");
   const [costCodeId, setCostCodeId] = useState(resource?.cost_code_id ?? "");
@@ -297,11 +298,12 @@ export function ResourceForm({
   function save() {
     const max = numberOrNull(maxPct);
     const perUseN = numberOrNull(perUse);
+    const otCapN = numberOrNull(otCap);
     if (!name.trim()) {
       setError("Give the resource a name.");
       return;
     }
-    if ([max, perUseN].some((n) => n != null && (!Number.isFinite(n) || n < 0))) {
+    if ([max, perUseN, otCapN].some((n) => n != null && (!Number.isFinite(n) || n < 0))) {
       setError("Numbers must be zero or more.");
       return;
     }
@@ -317,6 +319,7 @@ export function ResourceForm({
       user_id: isWork ? userId || null : null,
       calendar_id: isWork ? calendarId || null : null,
       max_units: isWork ? (max == null ? 1 : max / 100) : null,
+      max_overtime_week: isWork ? otCapN : null,
       // The server keeps standard_rate as the rate in force today.
       rates: parsedRates.rows.map((r) => ({
         ...r,
@@ -404,6 +407,23 @@ export function ResourceForm({
               onChange={(e) => setMaxPct(e.target.value)}
               aria-label="Available percent"
               className="h-8 rounded-md text-xs"
+            />
+          </Field>
+          <Field
+            label="Overtime cap (h/week)"
+            hint="Most overtime hours a week. Above it the resource shows as over-allocated. Empty = no cap."
+          >
+            <Input
+              type="number"
+              min={0}
+              max={168}
+              step="any"
+              inputMode="decimal"
+              value={otCap}
+              onChange={(e) => setOtCap(e.target.value)}
+              aria-label="Overtime cap hours per week"
+              className="h-8 rounded-md text-xs"
+              data-testid="resource-overtime-cap"
             />
           </Field>
           <Field label="Working days">
