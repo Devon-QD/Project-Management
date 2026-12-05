@@ -29,11 +29,12 @@
   -webkit-backdrop-filter: none;
 }
 
+/* 94% keeps white labels above 4.5:1 on light pages (78% was ~3.4:1). */
 html:not(.dark) .pm-btn.bg-primary {
-  background-color: color-mix(in srgb, var(--primary) 78%, transparent);
+  background-color: color-mix(in srgb, var(--primary) 94%, transparent);
 }
 html:not(.dark) .pm-btn.bg-primary:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--primary) 86%, transparent);
+  background-color: var(--primary);
 }
 .dark .pm-btn.bg-primary {
   background-color: color-mix(in srgb, var(--primary) 76%, transparent);
@@ -50,10 +51,10 @@ html:not(.dark) .pm-btn.bg-secondary {
 }
 
 html:not(.dark) .pm-btn.bg-destructive {
-  background-color: color-mix(in srgb, var(--destructive) 78%, transparent);
+  background-color: color-mix(in srgb, var(--destructive) 94%, transparent);
 }
 html:not(.dark) .pm-btn.bg-destructive:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--destructive) 86%, transparent);
+  background-color: var(--destructive);
 }
 .dark .pm-btn.bg-destructive {
   background-color: color-mix(in srgb, var(--destructive) 76%, transparent);

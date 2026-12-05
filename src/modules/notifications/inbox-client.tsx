@@ -55,7 +55,7 @@ export function InboxClient({ initial, initialUnread }: Props) {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center gap-2">
-        <span className="bg-primary text-primary-foreground inline-flex min-w-6 justify-center rounded-md px-2 py-0.5 text-xs font-semibold">
+        <span className="bg-primary text-primary-foreground inline-flex min-w-6 justify-center rounded-none px-2 py-0.5 text-xs font-semibold">
           {unread}
         </span>
         <Button
@@ -80,7 +80,7 @@ export function InboxClient({ initial, initialUnread }: Props) {
           Mark all read
         </Button>
       </div>
-      <ul className="divide-y rounded-md border">
+      <ul className="divide-y rounded-none border">
         {items.length === 0 ? (
           <li className="text-muted-foreground p-4 text-sm">Inbox empty.</li>
         ) : (

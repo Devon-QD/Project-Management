@@ -197,7 +197,7 @@ export function FieldControlClient({
           ) : null}
           <ul className="space-y-3 text-sm">
             {data.rfis.map((r) => (
-              <li key={r.id} id={`rfi-${r.id}`} className="rounded-md border p-3">
+              <li key={r.id} id={`rfi-${r.id}`} className="rounded-none border p-3">
                 <div className="font-medium">
                   {r.number} · {r.subject} · {r.status}
                 </div>
@@ -1198,7 +1198,7 @@ function MarkupsPanel({
             setDocId(e.target.value);
             setPendingXY(null);
           }}
-          className="border-input bg-background h-9 max-w-sm rounded-md border px-3 text-sm"
+          className="border-input bg-background h-9 max-w-sm rounded-none border px-3 text-sm"
         >
           {drawings.map((d) => (
             <option key={d.id} value={d.id}>
@@ -1228,8 +1228,8 @@ function MarkupsPanel({
       <div
         className={
           drawing?.is_image
-            ? "relative mb-4 block w-full max-w-3xl cursor-crosshair overflow-hidden rounded-md border"
-            : "bg-muted/30 relative mb-4 h-56 cursor-crosshair overflow-hidden rounded-md border bg-[linear-gradient(45deg,transparent_48%,#ccc_49%,#ccc_51%,transparent_52%),linear-gradient(-45deg,transparent_48%,#ccc_49%,#ccc_51%,transparent_52%)] bg-[length:24px_24px]"
+            ? "relative mb-4 block w-full max-w-3xl cursor-crosshair overflow-hidden rounded-none border"
+            : "bg-muted/30 relative mb-4 h-56 cursor-crosshair overflow-hidden rounded-none border bg-[linear-gradient(45deg,transparent_48%,#ccc_49%,#ccc_51%,transparent_52%),linear-gradient(-45deg,transparent_48%,#ccc_49%,#ccc_51%,transparent_52%)] bg-[length:24px_24px]"
         }
 
         role="img"

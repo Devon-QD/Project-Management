@@ -6,6 +6,7 @@ import { Can } from "@/components/can";
 import { micaLaneClass } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { isStaleBuildError } from "@/components/update/stale-build";
 import { updateTaskAction } from "@/modules/tasks/actions";
 import { BallInCourtText } from "@/modules/tasks/ball-in-court";
 import { isAtRisk } from "@/modules/tasks/at-risk";
@@ -108,23 +109,36 @@ function TaskBoardInner({
   }, [tasks]);
 
   function move(task: Task, status: TaskStatus, override_reason?: string) {
+    // Show the move at once; the server reply confirms or puts it back.
+    const progress = status === "done" ? 100 : task.progress;
+    setTasks((list) => list.map((t) => (t.id === task.id ? { ...t, status, progress } : t)));
     start(async () => {
-      const res = await updateTaskAction({
-        taskId: task.id,
-        version: task.version,
-        status,
-        progress: status === "done" ? 100 : task.progress,
-        override_reason,
-      });
+      let res: Awaited<ReturnType<typeof updateTaskAction>>;
+      try {
+        res = await updateTaskAction({
+          taskId: task.id,
+          version: task.version,
+          status,
+          progress,
+          override_reason,
+        });
+      } catch (err) {
+        setTasks((list) => list.map((t) => (t.id === task.id ? task : t)));
+        setMessage(
+          isStaleBuildError(err)
+            ? "A new version is available. Refresh the page, then try again."
+            : "Couldn't save that move. Check your connection and try again."
+        );
+        return;
+      }
       if (!res.ok) {
         if (res.error === "waiting" || res.error === "override_denied") {
           setHeld({ taskId: task.id, status, message: res.message ?? "Waiting on predecessors" });
         } else {
           setMessage(res.message ?? res.error);
         }
-        if (res.task) {
-          setTasks((list) => list.map((t) => (t.id === res.task!.id ? res.task! : t)));
-        }
+        const back = res.task ?? task;
+        setTasks((list) => list.map((t) => (t.id === back.id ? back : t)));
         return;
       }
       setHeld(null);

@@ -1,11 +1,11 @@
 "use client";
 
-import * as Sentry from "@sentry/nextjs";
 import { useEffect } from "react";
 import { HardHat } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { APP_NAME } from "@/lib/constants";
+import { reportError } from "@/lib/report-error";
 
 export default function ErrorPage({
   error,
@@ -15,7 +15,7 @@ export default function ErrorPage({
   reset: () => void;
 }) {
   useEffect(() => {
-    Sentry.captureException(error);
+    reportError(error);
   }, [error]);
 
   return (
@@ -25,7 +25,7 @@ export default function ErrorPage({
         className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_bottom,_rgba(220,38,38,0.12),_transparent_55%)]"
       />
       <div className="relative z-10 max-w-md">
-        <div className="bg-secondary text-primary mx-auto mb-6 flex size-14 items-center justify-center rounded-2xl">
+        <div className="bg-secondary text-primary mx-auto mb-6 flex size-14 items-center justify-center rounded-none">
           <HardHat className="size-7" aria-hidden />
         </div>
         <h1 className="font-heading text-foreground text-2xl font-semibold">

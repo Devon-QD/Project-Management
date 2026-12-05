@@ -17,7 +17,7 @@ export function DifferencesPanel({ items }: { items: DifferenceItem[] }) {
   const ignoredCount = ignored.reduce((n, i) => n + i.fields.length, 0);
 
   return (
-    <section className="space-y-2 rounded-md border p-3 text-sm" data-import-differences>
+    <section className="space-y-2 rounded-none border p-3 text-sm" data-import-differences>
       <h3 className="font-medium">What will look different from the file</h3>
       {visible.length === 0 ? (
         <p className="text-muted-foreground text-xs" data-import-differences-none>

@@ -93,7 +93,7 @@ export function PresenceAvatars({ viewers, className }: { viewers: Viewer[]; cla
     <div className={cn("flex items-center gap-1.5 text-xs", className)} data-testid="presence" title={label}>
       <span className="flex -space-x-1.5">
         {viewers.slice(0, 4).map((v) => (
-          <span key={v.userId} className={cn("rounded-md", v.editing && "ring-2 ring-amber-500")}>
+          <span key={v.userId} className={cn("rounded-none", v.editing && "ring-2 ring-amber-500")}>
             <RoleAvatar name={v.name} role={v.role} size="xs" />
           </span>
         ))}

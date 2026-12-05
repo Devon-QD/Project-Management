@@ -21,7 +21,7 @@ export function AddCostEntryForm({
   return (
     <form
       key={formKey}
-      className="flex max-w-3xl flex-wrap gap-2 rounded-md border p-3"
+      className="flex max-w-3xl flex-wrap gap-2 rounded-none border p-3"
       action={(fd) =>
         start(async () => {
           const res = await addCostEntryAction(fd);
@@ -40,7 +40,7 @@ export function AddCostEntryForm({
         required
         defaultValue=""
         aria-label="Cost code"
-        className="border-input bg-background h-9 rounded-md border px-3 text-sm"
+        className="border-input bg-background h-9 rounded-none border px-3 text-sm"
       >
         <option value="" disabled>
           Cost code

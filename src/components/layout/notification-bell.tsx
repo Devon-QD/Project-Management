@@ -336,7 +336,7 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
                           size="sm"
                         />
                       ) : (
-                        <span className="bg-muted text-muted-foreground inline-flex size-7 shrink-0 items-center justify-center rounded-md">
+                        <span className="bg-muted text-muted-foreground inline-flex size-7 shrink-0 items-center justify-center rounded-none">
                           <Bell className="size-3.5" />
                         </span>
                       )}

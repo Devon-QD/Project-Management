@@ -209,7 +209,7 @@ export default async function SettingsAuditPage({ searchParams }: Props) {
           </span>
           <span
             className={cn(
-              "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium",
+              "inline-flex items-center gap-1 rounded-none px-2 py-0.5 text-xs font-medium",
               chain.ok
                 ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
                 : "bg-destructive/10 text-destructive"

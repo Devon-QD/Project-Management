@@ -1938,8 +1938,10 @@ export const SQL_SOT_RESIDENT_KEYS = new Set(["users", "user_sessions"]);
 const IDLE_SQL_SOT_MS = (() => {
   // With generation-checked reloads an idle worker keeping RAM is cheap to
   // revalidate; evicting forces a full SELECT * on the next request.
+  // 30 min default: the first click after a short pause should not wait on a
+  // full reload of every table.
   const n = Number(process.env.PM_TU_SOT_IDLE_MS);
-  return Number.isFinite(n) && n >= 1000 ? n : 60_000;
+  return Number.isFinite(n) && n >= 1000 ? n : 30 * 60_000;
 })();
 
 export function shouldDiffCollection(key: string) {

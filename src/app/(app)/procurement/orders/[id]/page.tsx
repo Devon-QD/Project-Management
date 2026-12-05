@@ -36,7 +36,7 @@ export default async function PODetailPage({ params }: Props) {
           {alerts.map((a) => (
             <li
               key={a.id}
-              className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm"
+              className="rounded-none border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm"
             >
               {a.message}
             </li>
@@ -89,7 +89,7 @@ export default async function PODetailPage({ params }: Props) {
           <iframe
             title={pdf.number}
             srcDoc={pdf.html}
-            className="h-80 w-full rounded-md border bg-white"
+            className="h-80 w-full rounded-none border bg-white"
           />
         </section>
       ) : null}

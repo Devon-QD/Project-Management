@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="2.2 2.2 28.6 28.6" fill="none">
+  <style>
+    .m { stroke: #5b3cf0; } .d { fill: #5b3cf0; }
+    @media (prefers-color-scheme: dark) { .m { stroke: #8b74ff; } .d { fill: #8b74ff; } }
+  </style>
+  <path class="m" d="M21 4H9a5 5 0 0 0-5 5v14a5 5 0 0 0 5 5h14a5 5 0 0 0 5-5V12" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle class="d" cx="27" cy="5.5" r="2.5"/>
+  <path class="m" d="M14.5 11v10" stroke-width="2.8" stroke-linecap="round"/>
+</svg>

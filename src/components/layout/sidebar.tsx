@@ -172,7 +172,7 @@ export function Sidebar({
             />
             <TooltipContent side="right" sideOffset={8}>
               {collapsed ? "Expand sidebar" : "Collapse sidebar"}
-              <kbd className="text-muted-foreground ml-1.5 rounded-sm border px-1 text-[10px]">
+              <kbd className="text-muted-foreground ml-1.5 rounded-none border px-1 text-[10px]">
                 Ctrl+[
               </kbd>
             </TooltipContent>

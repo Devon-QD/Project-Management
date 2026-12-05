@@ -7,6 +7,7 @@ type ErrorStateProps = {
   title?: string;
   description?: string;
   onRetry?: () => void;
+  retryLabel?: string;
   className?: string;
 };
 
@@ -14,6 +15,7 @@ export function ErrorState({
   title = "Something went wrong",
   description = "Couldn't load this — check your connection and try again.",
   onRetry,
+  retryLabel = "Try again",
   className,
 }: ErrorStateProps) {
   return (
@@ -35,7 +37,7 @@ export function ErrorState({
       </p>
       {onRetry ? (
         <Button type="button" className="mt-6" onClick={onRetry}>
-          Try again
+          {retryLabel}
         </Button>
       ) : null}
     </div>

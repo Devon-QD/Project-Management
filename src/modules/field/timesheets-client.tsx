@@ -44,7 +44,7 @@ const STATUS_CLASS: Record<string, string> = {
   rejected: "text-destructive",
 };
 
-const field = "border-input bg-background h-8 rounded-md border px-2 text-sm";
+const field = "border-input bg-background h-8 rounded-none border px-2 text-sm";
 
 function blank(date: string, kind: TimesheetKind = "labour"): TimesheetInput {
   return { work_date: date, kind, name: "", trade: "", task_id: null, hours: 8, overtime_hours: 0, rate: null, notes: "" };
@@ -253,20 +253,20 @@ export function TimesheetsClient(props: {
       </div>
 
       <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4" data-testid="timesheet-totals">
-        <div className="rounded-md border p-2">
+        <div className="rounded-none border p-2">
           <dt className="text-muted-foreground text-xs">Labour hours</dt>
           <dd className="font-semibold tabular-nums">{totals.labourHours}{totals.overtimeHours ? <span className="text-muted-foreground text-xs font-normal"> + {totals.overtimeHours} OT</span> : null}</dd>
         </div>
-        <div className="rounded-md border p-2">
+        <div className="rounded-none border p-2">
           <dt className="text-muted-foreground text-xs">Plant hours</dt>
           <dd className="font-semibold tabular-nums">{totals.equipmentHours}</dd>
         </div>
-        <div className="rounded-md border p-2">
+        <div className="rounded-none border p-2">
           <dt className="text-muted-foreground text-xs">Cost</dt>
           <dd className="font-semibold tabular-nums">{money(totals.cost)}</dd>
           {totals.unpriced ? <dd className="text-muted-foreground text-xs">{totals.unpriced} without a rate</dd> : null}
         </div>
-        <div className="rounded-md border p-2">
+        <div className="rounded-none border p-2">
           <dt className="text-muted-foreground text-xs">Peak headcount</dt>
           <dd className="font-semibold tabular-nums">{Math.max(0, ...Object.values(totals.headcountByDay))}</dd>
         </div>
@@ -274,7 +274,7 @@ export function TimesheetsClient(props: {
 
       {canCreate ? (
         <form
-          className="bg-muted/40 grid grid-cols-2 gap-2 rounded-md border p-2 sm:grid-cols-[8rem_7rem_1fr_9rem_1fr_4.5rem_4.5rem_6rem_auto]"
+          className="bg-muted/40 grid grid-cols-2 gap-2 rounded-none border p-2 sm:grid-cols-[8rem_7rem_1fr_9rem_1fr_4.5rem_4.5rem_6rem_auto]"
           data-testid="timesheet-add"
           onSubmit={(e) => {
             e.preventDefault();
@@ -312,7 +312,7 @@ export function TimesheetsClient(props: {
         {days.map((day) => {
           const list = byDay.get(day) ?? [];
           return (
-            <section key={day} className="rounded-md border" data-timesheet-day={day}>
+            <section key={day} className="rounded-none border" data-timesheet-day={day}>
               <header className="flex items-center gap-2 border-b px-3 py-1.5 text-sm">
                 <span className="font-medium">{dayLabel(day)}</span>
                 <span className="text-muted-foreground text-xs">
@@ -387,7 +387,7 @@ export function TimesheetsClient(props: {
       </div>
 
       {selected.size ? (
-        <div className="bg-background/95 sticky bottom-2 flex flex-wrap items-center gap-2 rounded-md border p-2 shadow-sm backdrop-blur" data-testid="timesheet-bulk">
+        <div className="bg-background/95 sticky bottom-2 flex flex-wrap items-center gap-2 rounded-none border p-2 shadow-sm backdrop-blur" data-testid="timesheet-bulk">
           <span className="text-sm">{selected.size} selected</span>
           <Button size="sm" variant="outline" disabled={pending} onClick={() => status([...selected], "submit")}>Submit</Button>
           {canApprove ? (
@@ -403,7 +403,7 @@ export function TimesheetsClient(props: {
 
       {totals.byTrade.length ? (
         <div className="grid gap-3 sm:grid-cols-2">
-          <section className="rounded-md border p-3 text-sm">
+          <section className="rounded-none border p-3 text-sm">
             <h3 className="mb-2 font-medium">By trade / plant</h3>
             <ul className="space-y-1">
               {totals.byTrade.map((t) => (
@@ -411,7 +411,7 @@ export function TimesheetsClient(props: {
               ))}
             </ul>
           </section>
-          <section className="rounded-md border p-3 text-sm">
+          <section className="rounded-none border p-3 text-sm">
             <h3 className="mb-2 font-medium">By task</h3>
             <ul className="space-y-1">
               {totals.byTask.map((t) => (
