@@ -188,6 +188,46 @@ export function resourceOverallocation(input: {
 }
 
 /**
+ * One assignment's days, hours and load, as over-allocation counts them
+ * (`calRes` is the resource whose calendar applies). The interval engine
+ * (load-intervals.ts) calls this too, so both read the same numbers.
+ */
+export function assignmentLoad(
+  a: OverallocAssignment,
+  task: OverallocTask,
+  calRes: OverallocResource,
+  calendars: OverallocCalendars | undefined
+) {
+  return spreadAssignment(
+    {
+      units: a.units,
+      work_hours: a.work_hours,
+      contour: a.contour,
+      days: a.days,
+      overtime_hours: a.overtime_hours,
+    },
+    {
+      start: task.start_date,
+      finish: task.end_date ?? task.start_date,
+      segments: calendars?.segments?.(task) ?? null,
+      start_time: task.start_time ?? null,
+      end_time: task.end_date ? (task.end_time ?? null) : null,
+    },
+    { hoursPerDay: calendars?.hoursPerDay?.(task) ?? null },
+    {
+      works: workingDayTest(task, calRes, calendars),
+      hoursOn: workingHoursTest(task, calRes, calendars),
+      timesCalendar:
+        task.start_time || task.end_time
+          ? ((task.calendar_id ? calendars?.byId(task.calendar_id) : null) ??
+            calendars?.projectDefault(task) ??
+            null)
+          : null,
+    }
+  );
+}
+
+/**
  * `calendarResource` names the resource whose calendar applies to an
  * assignment. It differs from `resource_id` only when resources were folded
  * across projects (`orgResourceOverallocation`).
@@ -218,33 +258,7 @@ function tally(
     if (!list.includes(task.id)) list.push(task.id);
     const calRes =
       calendarResources?.get(calendarResource(a)) ?? res;
-    const spread = spreadAssignment(
-      {
-        units: a.units,
-        work_hours: a.work_hours,
-        contour: a.contour,
-        days: a.days,
-        overtime_hours: a.overtime_hours,
-      },
-      {
-        start: task.start_date,
-        finish: task.end_date ?? task.start_date,
-        segments: input.calendars?.segments?.(task) ?? null,
-        start_time: task.start_time ?? null,
-        end_time: task.end_date ? (task.end_time ?? null) : null,
-      },
-      { hoursPerDay: input.calendars?.hoursPerDay?.(task) ?? null },
-      {
-        works: workingDayTest(task, calRes, input.calendars),
-        hoursOn: workingHoursTest(task, calRes, input.calendars),
-        timesCalendar:
-          task.start_time || task.end_time
-            ? ((task.calendar_id ? input.calendars?.byId(task.calendar_id) : null) ??
-              input.calendars?.projectDefault(task) ??
-              null)
-            : null,
-      }
-    );
+    const spread = assignmentLoad(a, task, calRes, input.calendars);
     for (const day of spread.days) {
       // Days off this resource's calendar are never load (the task sits wholly on them).
       if (day.offCalendar) continue;

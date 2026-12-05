@@ -1,0 +1,636 @@
+/**
+ * Critical path on a compact dependency graph, full and incremental.
+ *
+ * `computeCpm` (cpm.ts) defines the mathematics: forward and backward
+ * passes over FS / SS / FF / SF links with lag, constraints, deadlines,
+ * As Late As Possible, total and free float, and what happens to tasks in
+ * or after a loop of links. This module gives the same answers, value for
+ * value (the equivalence tests compare every field on random schedules),
+ * with a better shape for large projects:
+ *
+ * - The graph is built once into flat arrays (predecessors and successors
+ *   by node number) and ordered with Kahn's algorithm, so a full pass is
+ *   linear in tasks plus links instead of repeated sweeps over every task.
+ * - `updateCpm` takes the previous state and the tasks that changed, and
+ *   recalculates only what those changes can reach: the changed tasks'
+ *   successors (early dates), their predecessors (late dates), and the
+ *   float of the tasks around them. When a change can move the project
+ *   finish, which every late date depends on, it runs the full backward
+ *   pass, so the result is always the full result. A change to the set of
+ *   tasks or to any link rebuilds the graph first.
+ *
+ * Pure: no stores, no I/O.
+ */
+import type { CpmLink, CpmResult, CpmTask } from "@/lib/schedule/cpm";
+
+type LinkCode = 0 | 1 | 2 | 3; // FS, SS, FF, SF
+
+const CODE: Record<string, LinkCode> = { FS: 0, SS: 1, FF: 2, SF: 3 };
+
+// --- the rules (as computeCpm) ----------------------------------------------
+
+function durOf(t: CpmTask): number {
+  return t.milestone ? 0 : Math.max(1, t.duration_days);
+}
+
+function constraintOf(t: CpmTask) {
+  const type = (t.constraint?.type ?? "ASAP").toUpperCase();
+  const offset = t.constraint?.offset;
+  const hasOffset = offset != null && Number.isFinite(offset);
+  return { type, offset: hasOffset ? Number(offset) : null };
+}
+
+function clampEarlyStart(t: CpmTask, start: number, d: number) {
+  const { type, offset } = constraintOf(t);
+  if (offset == null) return start;
+  if (type === "SNET") return Math.max(start, offset);
+  if (type === "MSO") return offset;
+  if (type === "FNET") return Math.max(start, offset - d);
+  if (type === "MFO") return offset - d;
+  return start;
+}
+
+function clampLateFinish(t: CpmTask, finish: number, d: number) {
+  const { type, offset } = constraintOf(t);
+  if (offset == null) return finish;
+  if (type === "SNLT") return Math.min(finish, offset + d);
+  if (type === "FNLT") return Math.min(finish, offset);
+  return finish;
+}
+
+function rawLinks(t: CpmTask): CpmLink[] {
+  return t.links ?? (t.depends_on ?? []).map((id) => ({ id }));
+}
+
+function lagOf(l: CpmLink): number {
+  return Number.isFinite(l.lag) ? Number(l.lag) : 0;
+}
+
+// --- graph ------------------------------------------------------------------
+
+export type CpmGraph = {
+  /** Node number → task id (each id once; the last row with an id wins, as in computeCpm). */
+  ids: string[];
+  node: Map<string, number>;
+  task: CpmTask[];
+  dur: Float64Array;
+  /** Predecessor links by node: predNode[predStart[n] .. predStart[n + 1]). */
+  predStart: Int32Array;
+  predNode: Int32Array;
+  predType: Uint8Array;
+  predLag: Float64Array;
+  succStart: Int32Array;
+  succNode: Int32Array;
+  succType: Uint8Array;
+  succLag: Float64Array;
+  /** Forward order (Kahn); nodes in or after a loop are not in it. */
+  order: Int32Array;
+  /** Position in `order`, −1 when not scheduled forward. */
+  rank: Int32Array;
+  /** Backward order (Kahn on successors); nodes in or before a loop are not in it. */
+  backOrder: Int32Array;
+  backRank: Int32Array;
+  /** ALAP nodes, in task-row order. */
+  alap: Int32Array;
+  /** Input rows → node, so results come back in input order (duplicates included). */
+  rows: Int32Array;
+};
+
+/** The graph for these tasks (see the file comment). */
+export function buildCpmGraph(tasks: readonly CpmTask[]): CpmGraph {
+  const node = new Map<string, number>();
+  const ids: string[] = [];
+  const task: CpmTask[] = [];
+  for (const t of tasks) {
+    let n = node.get(t.id);
+    if (n == null) {
+      n = ids.length;
+      node.set(t.id, n);
+      ids.push(t.id);
+      task.push(t);
+    } else {
+      task[n] = t;
+    }
+  }
+  const count = ids.length;
+  const dur = new Float64Array(count);
+  for (let n = 0; n < count; n++) dur[n] = durOf(task[n]!);
+
+  // Predecessors (links to unknown tasks and to itself are dropped).
+  const predCount = new Int32Array(count + 1);
+  const linkLists: CpmLink[][] = new Array(count);
+  for (let n = 0; n < count; n++) {
+    const own = rawLinks(task[n]!).filter((l) => node.has(l.id) && l.id !== ids[n]);
+    linkLists[n] = own;
+    predCount[n + 1] = own.length;
+  }
+  const predStart = new Int32Array(count + 1);
+  for (let n = 0; n < count; n++) predStart[n + 1] = predStart[n]! + predCount[n + 1]!;
+  const links = predStart[count]!;
+  const predNode = new Int32Array(links);
+  const predType = new Uint8Array(links);
+  const predLag = new Float64Array(links);
+  const succCount = new Int32Array(count + 1);
+  for (let n = 0; n < count; n++) {
+    let k = predStart[n]!;
+    for (const l of linkLists[n]!) {
+      const p = node.get(l.id)!;
+      predNode[k] = p;
+      predType[k] = CODE[l.type ?? "FS"] ?? 0;
+      predLag[k] = lagOf(l);
+      succCount[p + 1]! += 1;
+      k += 1;
+    }
+  }
+  const succStart = new Int32Array(count + 1);
+  for (let n = 0; n < count; n++) succStart[n + 1] = succStart[n]! + succCount[n + 1]!;
+  const succNode = new Int32Array(links);
+  const succType = new Uint8Array(links);
+  const succLag = new Float64Array(links);
+  const fill = succStart.slice(0, count);
+  for (let n = 0; n < count; n++) {
+    for (let k = predStart[n]!; k < predStart[n + 1]!; k++) {
+      const p = predNode[k]!;
+      const at = fill[p]!++;
+      succNode[at] = n;
+      succType[at] = predType[k]!;
+      succLag[at] = predLag[k]!;
+    }
+  }
+
+  // Kahn forward (a node is ready when every predecessor link is), then backward.
+  const order = kahn(count, predStart, succStart, succNode);
+  const rank = new Int32Array(count).fill(-1);
+  order.forEach((n, i) => (rank[n] = i));
+  const backOrder = kahn(count, succStart, predStart, predNode);
+  const backRank = new Int32Array(count).fill(-1);
+  backOrder.forEach((n, i) => (backRank[n] = i));
+
+  const alap: number[] = [];
+  const seenAlap = new Set<number>();
+  for (const t of tasks) {
+    const n = node.get(t.id)!;
+    // computeCpm reads ALAP off each row (and the late dates off the id).
+    if (constraintOf(t).type === "ALAP" && !seenAlap.has(n)) {
+      seenAlap.add(n);
+      alap.push(n);
+    }
+  }
+  return {
+    ids,
+    node,
+    task,
+    dur,
+    predStart,
+    predNode,
+    predType,
+    predLag,
+    succStart,
+    succNode,
+    succType,
+    succLag,
+    order,
+    rank,
+    backOrder,
+    backRank,
+    alap: Int32Array.from(alap),
+    rows: Int32Array.from(tasks.map((t) => node.get(t.id)!)),
+  };
+}
+
+/** Kahn's algorithm: `inStart` gives each node's in-degree, `outStart/outNode` its out-links. */
+function kahn(count: number, inStart: Int32Array, outStart: Int32Array, outNode: Int32Array): Int32Array {
+  const indeg = new Int32Array(count);
+  for (let n = 0; n < count; n++) indeg[n] = inStart[n + 1]! - inStart[n]!;
+  const out = new Int32Array(count);
+  let head = 0;
+  let tail = 0;
+  for (let n = 0; n < count; n++) if (indeg[n] === 0) out[tail++] = n;
+  while (head < tail) {
+    const n = out[head++]!;
+    for (let k = outStart[n]!; k < outStart[n + 1]!; k++) {
+      const s = outNode[k]!;
+      if (--indeg[s]! === 0) out[tail++] = s;
+    }
+  }
+  return out.slice(0, tail);
+}
+
+// --- state ------------------------------------------------------------------
+
+export type CpmState = {
+  graph: CpmGraph;
+  /** Forward pass, before ALAP (NaN = not scheduled forward). */
+  es0: Float64Array;
+  ef0: Float64Array;
+  /** Backward pass (NaN = not scheduled backward). */
+  ls: Float64Array;
+  lf: Float64Array;
+  /** After ALAP. */
+  es: Float64Array;
+  ef: Float64Array;
+  hasEs: Uint8Array;
+  hasLs: Uint8Array;
+  projectEnd: number;
+  projectEndFinal: number;
+  /** Results by node. */
+  byNode: CpmResult[];
+  /** Results in input-row order (what computeCpm returns). */
+  results: CpmResult[];
+  /** How the last calculation ran (for tests and benchmarks). */
+  stats: { mode: "full" | "incremental" | "rebuild"; forward: number; backward: number; results: number };
+};
+
+function forwardAt(g: CpmGraph, st: CpmState, n: number): number {
+  const d = g.dur[n]!;
+  let start = 0;
+  for (let k = g.predStart[n]!; k < g.predStart[n + 1]!; k++) {
+    const p = g.predNode[k]!;
+    const pS = st.es0[p]!;
+    const pF = st.ef0[p]!;
+    const lag = g.predLag[k]!;
+    const type = g.predType[k]!;
+    const req = type === 1 ? pS + lag : type === 2 ? pF + lag - d : type === 3 ? pS + lag - d : pF + lag;
+    start = Math.max(start, req);
+  }
+  return clampEarlyStart(g.task[n]!, start, d);
+}
+
+function backwardAt(g: CpmGraph, st: CpmState, n: number): number {
+  const d = g.dur[n]!;
+  let finish = st.projectEnd;
+  for (let k = g.succStart[n]!; k < g.succStart[n + 1]!; k++) {
+    const s = g.succNode[k]!;
+    const sS = st.ls[s]!;
+    const sF = st.lf[s]!;
+    const lag = g.succLag[k]!;
+    const type = g.succType[k]!;
+    const req = type === 1 ? sS - lag + d : type === 2 ? sF - lag : type === 3 ? sF - lag + d : sS - lag;
+    finish = Math.min(finish, req);
+  }
+  const t = g.task[n]!;
+  finish = clampLateFinish(t, finish, d);
+  if (t.deadline != null && Number.isFinite(t.deadline)) finish = Math.min(finish, Number(t.deadline));
+  return finish;
+}
+
+function maxEf(values: Float64Array, has: Uint8Array): number {
+  // computeCpm: Math.max(0, ...ef) over scheduled tasks (NaN wins, as in Math.max).
+  let m = 0;
+  for (let n = 0; n < values.length; n++) {
+    if (!has[n]) continue;
+    const v = values[n]!;
+    if (Number.isNaN(v)) return NaN;
+    if (v > m) m = v;
+  }
+  return m;
+}
+
+function applyAlap(g: CpmGraph, st: CpmState) {
+  st.es.set(st.es0);
+  st.ef.set(st.ef0);
+  for (let n = 0; n < st.hasEs.length; n++) st.hasEs[n] = g.rank[n]! >= 0 ? 1 : 0;
+  for (const n of g.alap) {
+    if (!st.hasLs[n]) continue;
+    const lateS = st.ls[n]!;
+    const lateF = st.lf[n]!;
+    if (lateS < (st.hasEs[n] ? st.es[n]! : 0)) continue;
+    st.es[n] = lateS;
+    st.ef[n] = lateF;
+    st.hasEs[n] = 1;
+  }
+}
+
+function resultAt(g: CpmGraph, st: CpmState, n: number): CpmResult {
+  const earlyS = st.hasEs[n] ? st.es[n]! : 0;
+  const earlyF = st.hasEs[n] ? st.ef[n]! : earlyS + 1;
+  const lateS = st.hasLs[n] ? st.ls[n]! : earlyS;
+  const lateF = st.hasLs[n] ? st.lf[n]! : earlyF;
+  const slack = lateS - earlyS;
+  const first = g.succStart[n]!;
+  const last = g.succStart[n + 1]!;
+  let free = last > first ? Number.POSITIVE_INFINITY : st.projectEndFinal - earlyF;
+  for (let k = first; k < last; k++) {
+    const s = g.succNode[k]!;
+    const sS = st.hasEs[s] ? st.es[s]! : earlyS;
+    const sF = st.hasEs[s] ? st.ef[s]! : earlyF;
+    const lag = g.succLag[k]!;
+    const type = g.succType[k]!;
+    const gap =
+      type === 1 ? sS - lag - earlyS : type === 2 ? sF - lag - earlyF : type === 3 ? sF - lag - earlyS : sS - lag - earlyF;
+    free = Math.min(free, gap);
+  }
+  const freeFloat = Number.isFinite(free) ? Math.max(0, free) : 0;
+  return { id: g.ids[n]!, es: earlyS, ef: earlyF, ls: lateS, lf: lateF, slack, freeFloat, critical: slack <= 0 };
+}
+
+function sameResult(a: CpmResult | undefined, b: CpmResult): boolean {
+  return (
+    !!a &&
+    Object.is(a.es, b.es) &&
+    Object.is(a.ef, b.ef) &&
+    Object.is(a.ls, b.ls) &&
+    Object.is(a.lf, b.lf) &&
+    Object.is(a.slack, b.slack) &&
+    Object.is(a.freeFloat, b.freeFloat) &&
+    a.critical === b.critical
+  );
+}
+
+function rowsOf(g: CpmGraph, byNode: CpmResult[]): CpmResult[] {
+  const out = new Array<CpmResult>(g.rows.length);
+  for (let i = 0; i < g.rows.length; i++) out[i] = byNode[g.rows[i]!]!;
+  return out;
+}
+
+function emptyState(g: CpmGraph): CpmState {
+  const n = g.ids.length;
+  return {
+    graph: g,
+    es0: new Float64Array(n).fill(NaN),
+    ef0: new Float64Array(n).fill(NaN),
+    ls: new Float64Array(n).fill(NaN),
+    lf: new Float64Array(n).fill(NaN),
+    es: new Float64Array(n),
+    ef: new Float64Array(n),
+    hasEs: new Uint8Array(n),
+    hasLs: new Uint8Array(n),
+    projectEnd: 0,
+    projectEndFinal: 0,
+    byNode: new Array<CpmResult>(n),
+    results: [],
+    stats: { mode: "full", forward: 0, backward: 0, results: 0 },
+  };
+}
+
+function fullBackward(g: CpmGraph, st: CpmState) {
+  for (const n of g.backOrder) {
+    const finish = backwardAt(g, st, n);
+    st.lf[n] = finish;
+    st.ls[n] = finish - g.dur[n]!;
+    st.hasLs[n] = 1;
+  }
+  st.stats.backward += g.backOrder.length;
+}
+
+/** Full CPM: the same results as `computeCpm(tasks)`, in the same order. */
+export function cpmFull(tasks: readonly CpmTask[], graph?: CpmGraph): CpmState {
+  const g = graph ?? buildCpmGraph(tasks);
+  const st = emptyState(g);
+  for (const n of g.order) {
+    const start = forwardAt(g, st, n);
+    st.es0[n] = start;
+    st.ef0[n] = start + g.dur[n]!;
+  }
+  st.stats.forward = g.order.length;
+  const fwd = new Uint8Array(g.ids.length);
+  for (const n of g.order) fwd[n] = 1;
+  st.projectEnd = maxEf(st.ef0, fwd);
+  fullBackward(g, st);
+  applyAlap(g, st);
+  st.projectEndFinal = maxEf(st.ef, st.hasEs);
+  for (let n = 0; n < g.ids.length; n++) st.byNode[n] = resultAt(g, st, n);
+  st.stats.results = g.ids.length;
+  st.results = rowsOf(g, st.byNode);
+  return st;
+}
+
+/** `computeCpm` on the graph engine. */
+export function computeCpmFast(tasks: readonly CpmTask[]): CpmResult[] {
+  return cpmFull(tasks).results;
+}
+
+// --- change detection ---------------------------------------------------------
+
+function sameLinks(a: CpmTask, b: CpmTask): boolean {
+  const la = rawLinks(a);
+  const lb = rawLinks(b);
+  if (la.length !== lb.length) return false;
+  for (let i = 0; i < la.length; i++) {
+    const x = la[i]!;
+    const y = lb[i]!;
+    if (x.id !== y.id || (x.type ?? "FS") !== (y.type ?? "FS") || !Object.is(lagOf(x), lagOf(y))) return false;
+  }
+  return true;
+}
+
+function sameInputs(a: CpmTask, b: CpmTask): boolean {
+  const ca = constraintOf(a);
+  const cb = constraintOf(b);
+  return (
+    Object.is(durOf(a), durOf(b)) &&
+    ca.type === cb.type &&
+    Object.is(ca.offset, cb.offset) &&
+    Object.is(a.deadline ?? null, b.deadline ?? null)
+  );
+}
+
+/**
+ * What changed between two task lists, for `updateCpm`: the ids whose
+ * duration, constraint or deadline changed, and whether the graph itself
+ * changed (tasks added, removed or reordered, or any link changed).
+ */
+export function diffCpmTasks(
+  prev: readonly CpmTask[],
+  next: readonly CpmTask[]
+): { changed: string[]; structural: boolean } {
+  if (prev.length !== next.length) return { changed: next.map((t) => t.id), structural: true };
+  const changed: string[] = [];
+  let structural = false;
+  for (let i = 0; i < next.length; i++) {
+    const a = prev[i]!;
+    const b = next[i]!;
+    if (a.id !== b.id) return { changed: next.map((t) => t.id), structural: true };
+    if (a === b) continue;
+    if (!sameLinks(a, b)) structural = true;
+    if (!sameInputs(a, b) || !sameLinks(a, b)) changed.push(b.id);
+  }
+  return { changed, structural };
+}
+
+// --- incremental ----------------------------------------------------------------
+
+/** A binary heap of node numbers ordered by a key array. */
+function heap(key: Int32Array, max: boolean) {
+  const items: number[] = [];
+  const queued = new Uint8Array(key.length);
+  const less = (a: number, b: number) => (max ? key[a]! > key[b]! : key[a]! < key[b]!);
+  return {
+    get size() {
+      return items.length;
+    },
+    push(n: number) {
+      if (queued[n]) return;
+      queued[n] = 1;
+      items.push(n);
+      let i = items.length - 1;
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (!less(items[i]!, items[p]!)) break;
+        [items[i], items[p]] = [items[p]!, items[i]!];
+        i = p;
+      }
+    },
+    pop(): number {
+      const top = items[0]!;
+      const last = items.pop()!;
+      if (items.length) {
+        items[0] = last;
+        let i = 0;
+        for (;;) {
+          const l = 2 * i + 1;
+          const r = l + 1;
+          let m = i;
+          if (l < items.length && less(items[l]!, items[m]!)) m = l;
+          if (r < items.length && less(items[r]!, items[m]!)) m = r;
+          if (m === i) break;
+          [items[i], items[m]] = [items[m]!, items[i]!];
+          i = m;
+        }
+      }
+      queued[top] = 0;
+      return top;
+    },
+  };
+}
+
+/**
+ * The CPM after some tasks changed. `next` is the whole new task list; what
+ * changed is worked out by `diffCpmTasks`. Returns a new state (`prev` when
+ * nothing changed); `prev` itself is never modified.
+ * Results for tasks the change does not reach are the same objects as
+ * before, so a client can skip re-rendering them.
+ */
+export function updateCpm(prev: CpmState, next: readonly CpmTask[]): CpmState {
+  const old = prev.graph;
+  // Repeated ids (never written by the app) take the full path.
+  const duplicates = old.rows.length !== old.ids.length;
+  // Always worked out here (one cheap comparison per task and link), so a
+  // caller can never leave a change out.
+  const diff = diffCpmTasks(rowsTasks(old), next);
+  if (diff.structural || duplicates) {
+    if (!diff.structural && !diff.changed.length) return prev;
+    const st = cpmFull(next);
+    st.stats.mode = "rebuild";
+    return st;
+  }
+  if (!diff.changed.length) return prev;
+
+  // Same graph (no duplicates, same order: row i is node i), new inputs on some nodes.
+  const g: CpmGraph = { ...old, task: [...next], dur: Float64Array.from(old.dur) };
+  const isSeed = new Uint8Array(g.ids.length);
+  const seeds: number[] = [];
+  for (const id of diff.changed) {
+    const n = g.node.get(id);
+    if (n == null || isSeed[n]) continue;
+    isSeed[n] = 1;
+    g.dur[n] = durOf(g.task[n]!);
+    seeds.push(n);
+    // ALAP on or off changes which tasks the ALAP step looks at.
+    if ((constraintOf(old.task[n]!).type === "ALAP") !== (constraintOf(g.task[n]!).type === "ALAP")) {
+      const st = cpmFull(next);
+      st.stats.mode = "rebuild";
+      return st;
+    }
+  }
+
+  const st: CpmState = {
+    graph: g,
+    es0: Float64Array.from(prev.es0),
+    ef0: Float64Array.from(prev.ef0),
+    ls: Float64Array.from(prev.ls),
+    lf: Float64Array.from(prev.lf),
+    es: new Float64Array(prev.es.length),
+    ef: new Float64Array(prev.ef.length),
+    hasEs: new Uint8Array(prev.hasEs.length),
+    hasLs: Uint8Array.from(prev.hasLs),
+    projectEnd: prev.projectEnd,
+    projectEndFinal: prev.projectEndFinal,
+    byNode: [...prev.byNode],
+    results: [],
+    stats: { mode: "incremental", forward: 0, backward: 0, results: 0 },
+  };
+  const dirty = new Set<number>(seeds);
+
+  // Forward: from the changed tasks along their successors, in order, while
+  // dates move. Tasks in or after a loop of links are never scheduled forward.
+  const fq = heap(g.rank, false);
+  for (const n of seeds) if (g.rank[n]! >= 0) fq.push(n);
+  let efMoved = false;
+  while (fq.size) {
+    const n = fq.pop();
+    const start = forwardAt(g, st, n);
+    const finish = start + g.dur[n]!;
+    st.stats.forward += 1;
+    const startMoved = !Object.is(start, st.es0[n]);
+    const finishMoved = !Object.is(finish, st.ef0[n]);
+    if (!startMoved && !finishMoved) continue;
+    if (finishMoved) efMoved = true;
+    st.es0[n] = start;
+    st.ef0[n] = finish;
+    dirty.add(n);
+    for (let k = g.succStart[n]!; k < g.succStart[n + 1]!; k++) {
+      const s = g.succNode[k]!;
+      if (g.rank[s]! >= 0) fq.push(s);
+    }
+  }
+  if (efMoved) {
+    const fwd = new Uint8Array(g.ids.length);
+    for (const n of g.order) fwd[n] = 1;
+    st.projectEnd = maxEf(st.ef0, fwd);
+  }
+
+  // Backward: every late date hangs off the project finish, so when it moved
+  // the whole backward pass runs; otherwise only the changed tasks and their
+  // predecessors can move.
+  if (!Object.is(st.projectEnd, prev.projectEnd)) {
+    fullBackward(g, st);
+    for (const n of g.backOrder) dirty.add(n);
+  } else {
+    const bq = heap(g.backRank, false);
+    for (const n of seeds) if (g.backRank[n]! >= 0) bq.push(n);
+    while (bq.size) {
+      const n = bq.pop();
+      const finish = backwardAt(g, st, n);
+      const start = finish - g.dur[n]!;
+      st.stats.backward += 1;
+      if (Object.is(finish, st.lf[n]) && Object.is(start, st.ls[n])) continue;
+      st.lf[n] = finish;
+      st.ls[n] = start;
+      dirty.add(n);
+      for (let k = g.predStart[n]!; k < g.predStart[n + 1]!; k++) {
+        const p = g.predNode[k]!;
+        if (g.backRank[p]! >= 0) bq.push(p);
+      }
+    }
+  }
+
+  applyAlap(g, st);
+  for (const n of g.alap) dirty.add(n);
+  st.projectEndFinal = maxEf(st.ef, st.hasEs);
+
+  // Results: all of them when the final finish moved (the last tasks' free
+  // float hangs off it); otherwise the moved tasks and their predecessors,
+  // whose free float reads their successors' dates.
+  const recompute = (n: number) => {
+    const r = resultAt(g, st, n);
+    st.stats.results += 1;
+    if (!sameResult(st.byNode[n], r)) st.byNode[n] = r;
+  };
+  if (!Object.is(st.projectEndFinal, prev.projectEndFinal)) {
+    for (let n = 0; n < g.ids.length; n++) recompute(n);
+  } else {
+    const touch = new Set<number>();
+    for (const n of dirty) {
+      touch.add(n);
+      for (let k = g.predStart[n]!; k < g.predStart[n + 1]!; k++) touch.add(g.predNode[k]!);
+    }
+    for (const n of touch) recompute(n);
+  }
+  st.results = rowsOf(g, st.byNode);
+  return st;
+}
+
+function rowsTasks(g: CpmGraph): CpmTask[] {
+  return Array.from(g.rows, (n) => g.task[n]!);
+}

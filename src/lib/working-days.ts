@@ -46,6 +46,193 @@ export function toWorkCalendar(row: {
   };
 }
 
+// ------------------------------------------------------------------ index
+//
+// Each calendar gets an index the first time it is used: its exceptions by
+// day number and, on demand, a running count of working days. Answers are
+// exactly the rule above (first matching exception wins, else the weekday;
+// the built-in week less fixed holidays without a calendar); only the cost
+// changes, from a scan of every exception per day to a lookup, and from a
+// walk over every day to a subtraction. Anything that is not a real
+// YYYY-MM-DD date takes the original path, so odd input behaves as before.
+
+type CalendarIndex = {
+  /** Null = the built-in Monday–Friday less fixed holidays. */
+  weekdays: boolean[] | null;
+  weekdayKey: string;
+  exceptionsRef: readonly unknown[] | null;
+  exceptionsLength: number;
+  /** Day number → `working` of the first exception on that date. */
+  exceptions: Map<number, unknown>;
+  /** prefix[i] = working days in [base, base + i). */
+  base: number;
+  prefix: Int32Array | null;
+};
+
+const BUILTIN_INDEX: CalendarIndex = {
+  weekdays: null,
+  weekdayKey: "builtin",
+  exceptionsRef: null,
+  exceptionsLength: 0,
+  exceptions: new Map(),
+  base: 0,
+  prefix: null,
+};
+const calendarIndexes = new WeakMap<object, CalendarIndex>();
+/** Longest stretch one running count covers (about 160 years). */
+const PREFIX_MAX_DAYS = 60_000;
+const PREFIX_SLACK_DAYS = 366;
+
+/** Days since 1970-01-01 for a real YYYY-MM-DD date; null otherwise (Feb 30, 2027-1-5, …). */
+function epochDay(iso: string): number | null {
+  if (iso.length !== 10 || iso.charCodeAt(4) !== 45 || iso.charCodeAt(7) !== 45) return null;
+  let y = 0;
+  for (let i = 0; i < 4; i++) {
+    const c = iso.charCodeAt(i) - 48;
+    if (c < 0 || c > 9) return null;
+    y = y * 10 + c;
+  }
+  const m0 = iso.charCodeAt(5) - 48;
+  const m1 = iso.charCodeAt(6) - 48;
+  const d0 = iso.charCodeAt(8) - 48;
+  const d1 = iso.charCodeAt(9) - 48;
+  if (m0 < 0 || m0 > 9 || m1 < 0 || m1 > 9 || d0 < 0 || d0 > 9 || d1 < 0 || d1 > 9) return null;
+  const m = m0 * 10 + m1;
+  const d = d0 * 10 + d1;
+  if (m < 1 || m > 12 || d < 1) return null;
+  const leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+  const dim = m === 2 ? (leap ? 29 : 28) : m === 4 || m === 6 || m === 9 || m === 11 ? 30 : 31;
+  if (d > dim) return null;
+  // Days from civil (proleptic Gregorian), exact for every year 0000–9999.
+  const yy = m <= 2 ? y - 1 : y;
+  const era = Math.floor(yy / 400);
+  const yoe = yy - era * 400;
+  const doy = Math.floor((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1;
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return era * 146_097 + doe - 719_468;
+}
+
+/** Sunday = 0 for a day number (1970-01-01 was a Thursday). */
+function weekdayOf(k: number): number {
+  return (((k + 4) % 7) + 7) % 7;
+}
+
+/**
+ * The calendar's index, rebuilt when its weekdays or its exceptions list
+ * (a new array or a different length) change. Calendars are built whole
+ * and not edited in place, so that is enough to keep it current.
+ */
+function indexOf(calendar: WorkCalendar | null | undefined): CalendarIndex {
+  if (!calendar || calendar.weekdays.length !== 7) return BUILTIN_INDEX;
+  const ex = calendar.exceptions;
+  const hit = calendarIndexes.get(calendar);
+  if (hit && hit.exceptionsRef === ex && hit.exceptionsLength === ex.length && sameWeek(hit.weekdays!, calendar.weekdays)) {
+    return hit;
+  }
+  const weekdayKey = calendar.weekdays.map((w) => (w ? "1" : "0")).join("");
+  const exceptions = new Map<number, unknown>();
+  for (const e of ex) {
+    // Only an exact YYYY-MM-DD can equal a date the rule looks up.
+    const k = typeof e.date === "string" ? epochDay(e.date) : null;
+    if (k != null && !exceptions.has(k)) exceptions.set(k, e.working);
+  }
+  const index: CalendarIndex = {
+    weekdays: calendar.weekdays.map(Boolean),
+    weekdayKey,
+    exceptionsRef: ex,
+    exceptionsLength: ex.length,
+    exceptions,
+    base: 0,
+    prefix: null,
+  };
+  calendarIndexes.set(calendar, index);
+  return index;
+}
+
+function sameWeek(a: readonly boolean[], b: readonly boolean[]): boolean {
+  for (let i = 0; i < 7; i++) if (a[i] !== Boolean(b[i])) return false;
+  return true;
+}
+
+function dayWorks(index: CalendarIndex, k: number, iso: string): boolean {
+  if (index.weekdays) {
+    if (index.exceptions.has(k)) return index.exceptions.get(k) as boolean;
+    return index.weekdays[weekdayOf(k)]!;
+  }
+  const day = weekdayOf(k);
+  if (day === 0 || day === 6) return false;
+  return !FIXED_HOLIDAYS.has(iso.slice(5));
+}
+
+function isoOfEpochDay(k: number): string {
+  return new Date(k * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** Working days in [a, b] (day numbers, a ≤ b); null when too wide to index. */
+function countIndexed(index: CalendarIndex, a: number, b: number): number | null {
+  const covered = index.prefix && a >= index.base && b + 1 <= index.base + index.prefix.length - 1;
+  if (!covered) {
+    const lo = Math.min(a, index.prefix ? index.base : a) - PREFIX_SLACK_DAYS;
+    const hi = Math.max(b, index.prefix ? index.base + index.prefix.length - 2 : b) + PREFIX_SLACK_DAYS;
+    if (hi - lo + 1 > PREFIX_MAX_DAYS) {
+      // Bad or far-flung dates: count the span on its own (exact, no cache).
+      if (b - a + 1 > PREFIX_MAX_DAYS) return null;
+      let n = 0;
+      for (let k = a; k <= b; k++) if (workingOn(index, k)) n += 1;
+      return n;
+    }
+    const prefix = new Int32Array(hi - lo + 2);
+    for (let k = lo; k <= hi; k++) prefix[k - lo + 1] = prefix[k - lo]! + (workingOn(index, k) ? 1 : 0);
+    index.base = lo;
+    index.prefix = prefix;
+  }
+  const p = index.prefix!;
+  return p[b + 1 - index.base]! - p[a - index.base]!;
+}
+
+function workingOn(index: CalendarIndex, k: number): boolean {
+  if (index.weekdays) {
+    if (index.exceptions.has(k)) return Boolean(index.exceptions.get(k));
+    return index.weekdays[weekdayOf(k)]!;
+  }
+  const day = weekdayOf(k);
+  if (day === 0 || day === 6) return false;
+  return !FIXED_HOLIDAYS.has(isoOfEpochDay(k).slice(5));
+}
+
+/** Days since 1970-01-01 for a real YYYY-MM-DD date, else null (for interval maths). */
+export function isoDayNumber(iso: string): number | null {
+  return epochDay(iso);
+}
+
+/** YYYY-MM-DD for a day number from `isoDayNumber`. */
+export function dayNumberIso(k: number): string {
+  return isoOfEpochDay(k);
+}
+
+/**
+ * `isWorkingDay` by day number, for loops over many days: answers from the
+ * calendar's running count, so each day costs a subtraction.
+ */
+export function workingDayNumberTest(calendar?: WorkCalendar | null): (k: number) => boolean {
+  const index = indexOf(calendar);
+  return (k) => {
+    const n = countIndexed(index, k, k);
+    return n == null ? workingOn(index, k) : n === 1;
+  };
+}
+
+/** Working days in [a, b] by day number (0 when b < a); same answer as `countWorkingDays`. */
+export function countWorkingDayNumbers(a: number, b: number, calendar?: WorkCalendar | null): number {
+  if (b < a) return 0;
+  const index = indexOf(calendar);
+  const n = countIndexed(index, a, b);
+  if (n != null) return n;
+  let c = 0;
+  for (let k = a; k <= b; k++) if (workingOn(index, k)) c += 1;
+  return c;
+}
+
 function ymd(d: Date): string {
   return d.toISOString().slice(0, 10);
 }
@@ -59,6 +246,17 @@ export function isWorkingDay(
   calendar?: WorkCalendar | null
 ): boolean {
   const iso = typeof date === "string" ? date.slice(0, 10) : ymd(date);
+  const k = epochDay(iso);
+  if (k != null) return dayWorks(indexOf(calendar), k, iso);
+  return isWorkingDaySlow(date, iso, calendar);
+}
+
+/** The original rule, for dates the index does not cover (not a real YYYY-MM-DD). */
+function isWorkingDaySlow(
+  date: Date | string,
+  iso: string,
+  calendar?: WorkCalendar | null
+): boolean {
   if (calendar && calendar.weekdays.length === 7) {
     const ex = calendar.exceptions.find((e) => e.date === iso);
     if (ex) return ex.working;
@@ -134,6 +332,12 @@ export function countWorkingDays(
   calendar?: WorkCalendar | null
 ): number {
   if (to < from) return 0;
+  const a = from.length === 10 ? epochDay(from) : null;
+  const b = a != null && to.length === 10 ? epochDay(to) : null;
+  if (a != null && b != null) {
+    const fast = countIndexed(indexOf(calendar), a, b);
+    if (fast != null) return fast;
+  }
   let n = 0;
   const d = new Date(`${from}T12:00:00Z`);
   const end = new Date(`${to}T12:00:00Z`);
