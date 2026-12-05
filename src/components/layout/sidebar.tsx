@@ -19,7 +19,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { EdgeLogoTile } from "@/components/brand/edge-logo";
+import { EdgeLogo } from "@/components/brand/edge-logo";
 import {
   APP_NAME,
   APP_TAGLINE,
@@ -139,7 +139,7 @@ export function Sidebar({
             : "h-16 border-b"
         )}
       >
-        <EdgeLogoTile size="sm" className="pm-sidebar-mark" title={APP_NAME} />
+        <EdgeLogo className="pm-sidebar-mark size-7" title={APP_NAME} />
         {!collapsed && (
           <span
             className="min-w-0 flex-1 truncate font-heading text-lg font-bold tracking-tight"

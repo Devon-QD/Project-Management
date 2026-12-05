@@ -256,8 +256,9 @@ html:not(.dark) .pm-sidebar-footer {
   }
 }
 
-/* Brand mark: violet on a white tile, as on the login card. Bare violet is
- * too dark to read on the teal glass. */
+/* Brand mark: bare violet, no tile. A lighter tint of the brand violet
+ * (#5b3cf0) so it stands out on the dark teal / dark glass. */
 .pm-sidebar-mark {
-  box-shadow: 0 1px 3px rgba(4, 47, 46, 0.3);
+  color: #a996ff;
+  filter: drop-shadow(0 1px 1px rgba(4, 47, 46, 0.35));
 }
