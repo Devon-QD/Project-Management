@@ -1822,6 +1822,8 @@ export const SQL_SOT_KEYS = new Set([
   "task_status_updates",
   // Flag blocker / Request input (1.12.0): a task child, like pulses.
   "input_requests",
+  // Recurring task patterns (release E): edited beside their tasks.
+  "task_recurrences",
   "purchase_requests",
   "purchase_request_items",
   "purchase_orders",

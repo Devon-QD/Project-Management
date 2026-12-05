@@ -65,6 +65,7 @@ export async function prepareProjectReportAction(
       "rfis",
       "submittals",
       "tasks",
+      "task_recurrences",
       "budget_lines",
       "cost_entries",
       "purchase_orders",

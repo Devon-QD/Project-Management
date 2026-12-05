@@ -39,6 +39,7 @@ const COLLECTION_TOPIC: Record<string, LiveTopic> = {
   task_status_events: "schedule",
   task_status_updates: "schedule",
   input_requests: "schedule",
+  task_recurrences: "schedule",
   procurement_packages: "procurement",
   purchase_requests: "procurement",
   purchase_request_items: "procurement",
@@ -83,6 +84,7 @@ export const TOPIC_COLLECTION_KEYS: Record<LiveTopic, readonly string[]> = {
     "task_status_events",
     "task_status_updates",
     "input_requests",
+    "task_recurrences",
     "projects",
   ],
   procurement: [

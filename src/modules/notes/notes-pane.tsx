@@ -98,10 +98,23 @@ export function NotesPane({
     };
   }, [load, projectId]);
 
+  // A note made a moment ago elsewhere (e.g. a recurring meeting's notes)
+  // is not in the loaded list yet: load again before deciding it is gone.
+  const [awaiting, setAwaiting] = useState<string | null>(null);
   useEffect(() => {
     if (!focus) return;
     setNoteId(focus.id);
-  }, [focus]);
+    const id = focus.id;
+    if (!id || known.current.has(id)) return;
+    let live = true;
+    setAwaiting(id);
+    void load().finally(() => {
+      if (live) setAwaiting((cur) => (cur === id ? null : cur));
+    });
+    return () => {
+      live = false;
+    };
+  }, [focus, load]);
 
   useEffect(() => {
     onOpenNote?.(noteId);
@@ -164,8 +177,8 @@ export function NotesPane({
 
   // A note id from a link that is not in this project (or is gone) → list.
   useEffect(() => {
-    if (data && noteId && !editorNote) setNoteId(null);
-  }, [data, noteId, editorNote]);
+    if (data && noteId && !editorNote && awaiting !== noteId) setNoteId(null);
+  }, [data, noteId, editorNote, awaiting]);
 
   const showPreview = tab === "preview" && preview;
 

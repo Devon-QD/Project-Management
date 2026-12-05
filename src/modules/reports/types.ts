@@ -226,6 +226,12 @@ export type ProjectReportData = {
      * Absent when no resource has hours in the period, and on older runs.
      */
     hours?: HoursInPeriodSnap | null;
+    /**
+     * Recurring tasks (1.18): each series with occurrences due in the
+     * period, overdue, or coming up in the next three weeks. Absent when
+     * there are none, and on older runs.
+     */
+    recurring?: RecurringSeriesSnap[];
   };
   cost: {
     lines: LedgerLine[];
@@ -465,6 +471,28 @@ export type DeadlineSnap = {
   /** "Finishes 3 working days after its deadline". */
   text: string;
   critical?: boolean;
+};
+
+/** A recurring task's occurrences against the report period (1.18). */
+export type RecurringSeriesSnap = {
+  title: string;
+  wbs?: string | null;
+  /** "Every week on Mon, 6 times". */
+  pattern: string;
+  /** Occurrences in the series (cancelled ones included). */
+  total: number;
+  done: number;
+  /** Occurrences dated in the period (not cancelled), and how many are done. */
+  dueInPeriod: number;
+  doneInPeriod: number;
+  /** Open occurrences whose finish is before the status date. */
+  overdue: number;
+  /** Their titles, oldest first (at most five). */
+  overdueTitles: string[];
+  /** Open occurrences starting in the next three weeks. */
+  upcoming: number;
+  /** The next open occurrence on or after the status date. */
+  next: { title: string; date: string } | null;
 };
 
 /** Planned against actual hours for the report period (1.16). */

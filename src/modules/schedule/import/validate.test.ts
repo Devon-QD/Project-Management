@@ -96,7 +96,7 @@ describe("severityForUnsupported", () => {
     expect(severityForUnsupported("truncated", "task")).toBe("warning");
     // Cost/work fields never change the Gantt → info, no acknowledgement.
     expect(severityForUnsupported("Work", "task")).toBe("info");
-    expect(severityForUnsupported("Recurring tasks (imported as one task)", "task")).toBe("warning");
+    expect(severityForUnsupported("Recurring tasks without occurrences (imported as one task)", "task")).toBe("warning");
     expect(severityForUnsupported("duplicate_task_id", "task")).toBe("warning");
   });
 });

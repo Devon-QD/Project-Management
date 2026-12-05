@@ -15,6 +15,8 @@ import {
 import type { Project } from "@/modules/projects/store";
 import type { GanttViewSettings } from "@/modules/schedule/view-settings";
 import { listProjectViews } from "@/modules/schedule/views-store";
+import { patternFromRow, rowFromPattern, type RecurrenceRow } from "@/lib/schedule/recurrence";
+import { listProjectRecurrences, type TaskRecurrence } from "@/modules/schedule/recurrence-store";
 import { mentionsToPlain } from "@/lib/mentions/tokens";
 import { listProjectHandoverNotes } from "@/modules/handover/store";
 import { listMeetingNotes, listNoteTaskLinks } from "@/modules/notes/store";
@@ -80,7 +82,15 @@ export type PmtuTaskRow = {
   cost_code_id: string | null;
   custom_fields: Record<string, string>;
   dependencies: TaskDependency[];
+  /** Recurring tasks (1.18+): the pattern, on the series' summary task. */
+  recurrence?: PmtuRecurrence | null;
+  /** On an occurrence: its series' summary task (package id) and its number. */
+  occurrence_of?: string | null;
+  occurrence_index?: number | null;
 };
+
+/** A recurring task's pattern; `resource_ids` are package resource ids. */
+export type PmtuRecurrence = RecurrenceRow & { resource_ids: string[] };
 
 export type PmtuCalendarRow = Omit<ScheduleCalendar, "org_id">;
 export type PmtuResourceRow = Omit<ScheduleResource, "org_id" | "user_id"> & {
@@ -230,7 +240,18 @@ function projectMeta(project: Project): PmtuProjectMeta {
   };
 }
 
-function taskRow(t: Task): PmtuTaskRow {
+/** The series fields of a task row; none on a task that is not recurring. */
+function recurrenceFields(t: Task, series: Map<string, TaskRecurrence>): Partial<PmtuTaskRow> {
+  const rec = t.recurrence_id ? series.get(t.recurrence_id) : undefined;
+  if (!rec) return {};
+  if (t.occurrence_index == null) {
+    if (rec.summary_task_id !== t.id) return {};
+    return { recurrence: { ...rowFromPattern(patternFromRow(rec)), resource_ids: [...rec.resource_ids] } };
+  }
+  return { occurrence_of: rec.summary_task_id, occurrence_index: t.occurrence_index };
+}
+
+function taskRow(t: Task, series: Map<string, TaskRecurrence> = new Map()): PmtuTaskRow {
   return {
     id: t.id,
     title: t.title,
@@ -266,6 +287,7 @@ function taskRow(t: Task): PmtuTaskRow {
       type: d.type,
       lag_days: d.lag_days ?? 0,
     })),
+    ...recurrenceFields(t, series),
   };
 }
 
@@ -385,9 +407,10 @@ function meetingNoteRows(taskIds: Set<string>, projectId: string): PmtuMeetingNo
 export function collectScheduleSnapshot(project: Project): PmtuScheduleSnapshot {
   const projectId = project.id;
   const tasks = listTasks(projectId);
+  const series = new Map(listProjectRecurrences(projectId).map((r) => [r.id, r]));
   return {
     project: projectMeta(project),
-    tasks: tasks.map(taskRow),
+    tasks: tasks.map((t) => taskRow(t, series)),
     calendars: listCalendars(projectId).map((c) => ({
       id: c.id,
       project_id: c.project_id,

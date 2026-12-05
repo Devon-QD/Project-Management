@@ -13,6 +13,7 @@ import {
   assignmentDays,
   typedDaysFromTimephased,
 } from "@/lib/schedule/timephased";
+import type { MspRecurringData } from "@/lib/schedule/recurrence";
 import { isWorkingDay } from "@/lib/working-days";
 import { lagFromMspdi, resolveLagNotes } from "@/modules/schedule/import/lag";
 import {
@@ -101,7 +102,9 @@ const MAPPED_TASK = new Set([
   "Deadline",
   // Reported in plain language by noteMspTaskQuirks instead of as raw tags.
   "DurationFormat",
+  // A recurring series: the summary becomes a recurring task over its subtasks.
   "Recurring",
+  "RecurringData",
 ]);
 
 const MAPPED_RESOURCE = new Set([
@@ -355,7 +358,7 @@ function num(raw: string | null, fallback = 0) {
 /** A block without its nested records, whose tags (Type, Work…) would shadow the row's own. */
 function ownTags(block: string) {
   return block.replace(
-    /<(PredecessorLink|Baseline|ExtendedAttribute|TimephasedData)(?:\s[^>]*)?>[\s\S]*?<\/\1>/g,
+    /<(PredecessorLink|Baseline|ExtendedAttribute|TimephasedData|RecurringData)(?:\s[^>]*)?>[\s\S]*?<\/\1>/g,
     ""
   );
 }
@@ -558,9 +561,6 @@ function noteMspTaskQuirks(
   if (tag(block, "Manual") === "1") {
     bump(into, "task", "Manually scheduled tasks (file dates kept; our schedule may move them)", name);
   }
-  if (tag(block, "Recurring") === "1") {
-    bump(into, "task", "Recurring tasks (imported as one task)", name);
-  }
   const fmt = Number(tag(block, "DurationFormat"));
   if (ELAPSED_FORMATS.has(fmt)) {
     bump(into, "task", "Elapsed (24h) durations (shown on working days)", name);
@@ -719,6 +719,31 @@ function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
     effortDriven:
       effortDrivenRaw === "1" ? true : effortDrivenRaw === "0" ? false : null,
     workHours: work != null && work > 0 ? work : null,
+    ...(tag(own, "Recurring") === "1"
+      ? { recurring: true, recurringData: recurringDataOf(blocks(block, "RecurringData")[0]) }
+      : {}),
+  };
+}
+
+/** `<RecurringData>` when a file has one (calendar exception encoding). */
+function recurringDataOf(block: string | undefined): MspRecurringData | null {
+  if (!block) return null;
+  const n = (name: string) => {
+    const v = tag(block, name);
+    if (v == null || v === "") return null;
+    const x = Number(v);
+    return Number.isFinite(x) ? x : null;
+  };
+  return {
+    type: n("Type"),
+    period: n("Period"),
+    daysOfWeek: n("DaysOfWeek"),
+    monthDay: n("MonthDay"),
+    monthItem: n("MonthItem"),
+    monthPosition: n("MonthPosition"),
+    occurrences: n("Occurrences"),
+    fromDate: toIsoDate(tag(block, "FromDate")),
+    toDate: toIsoDate(tag(block, "ToDate")),
   };
 }
 
@@ -807,6 +832,21 @@ export function parseMspProject(text: string): CanonicalSchedule {
     }
     tasks.push(t);
   }
+  // A recurring task is a summary over its occurrences. Project (and MPXJ)
+  // also flag the occurrences themselves; those are normal tasks here. A
+  // recurring row with no occurrences under it imports as a normal task.
+  const flagged = tasks.map((t) => Boolean(t.recurring));
+  tasks.forEach((t, i) => {
+    if (!t.recurring) return;
+    const next = tasks[i + 1];
+    if (next && next.outlineLevel > t.outlineLevel) return;
+    t.recurring = false;
+    delete t.recurringData;
+    let parent = i - 1;
+    while (parent >= 0 && tasks[parent]!.outlineLevel >= t.outlineLevel) parent -= 1;
+    if (parent >= 0 && flagged[parent]) return;
+    bump(unsupported, "task", "Recurring tasks without occurrences (imported as one task)", t.name);
+  });
   if (truncated) {
     warnings.push(`Stopped at ${MAX_IMPORT_TASKS} tasks.`);
     bump(
@@ -1081,6 +1121,11 @@ export type ExportInput = {
     effort_type?: EffortType | null;
     effort_driven?: boolean | null;
     work_hours?: number | null;
+    /**
+     * A recurring task's summary: written as `<Recurring>1</Recurring>`,
+     * with its occurrences as its subtasks (what Project itself writes).
+     */
+    recurring?: boolean;
     uid: number;
   }[];
   calendars: CanonicalCalendar[];
@@ -1228,7 +1273,9 @@ ${days}
             : ""
         }
         <Duration>${durationTag(t.start_date, t.end_date, hours)}</Duration>${work}
-        <EffortDriven>${t.effort_driven || effortType === "fixed_work" ? 1 : 0}</EffortDriven>
+        <EffortDriven>${t.effort_driven || effortType === "fixed_work" ? 1 : 0}</EffortDriven>${
+          t.recurring && t.summary ? "\n        <Recurring>1</Recurring>" : ""
+        }
         <PercentComplete>${Math.round(t.progress)}</PercentComplete>
         <Summary>${t.summary ? 1 : 0}</Summary>
         <Milestone>${t.milestone ? 1 : 0}</Milestone>${notes}${cal}${constraint}${deadline}${cost}${actual}
@@ -1496,6 +1543,7 @@ export function tasksToExportShape(
     effort_type: t.effort_type ?? null,
     effort_driven: t.effort_driven ?? null,
     work_hours: t.work_hours ?? null,
+    recurring: Boolean(t.recurrence_id) && t.occurrence_index == null && children.has(t.id),
     uid: idToUid.get(t.id) ?? 0,
   }));
 }

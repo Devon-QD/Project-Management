@@ -48,6 +48,7 @@ import {
   type TaskDependency,
 } from "@/modules/tasks/store";
 import { outlineCodesFromLevels } from "@/modules/tasks/wbs";
+import { linkImportedSeries, pruneOrphanRecurrences } from "@/modules/schedule/recurrence-store";
 
 export type ApplyResult = {
   created: number;
@@ -96,6 +97,8 @@ function snapshotTask(t: Task): Record<string, unknown> {
     cost_amount: t.cost_amount ?? null,
     custom_fields: t.custom_fields ?? {},
     dependencies: t.dependencies ?? [],
+    recurrence_id: t.recurrence_id ?? null,
+    occurrence_index: t.occurrence_index ?? null,
     assignee_id: t.assignee_id,
     assignee_name: t.assignee_name,
     import_uid: t.import_uid ?? null,
@@ -514,6 +517,26 @@ export function applyCanonical(input: {
     });
   }
 
+  // Recurring tasks: each recurring summary becomes a series over the
+  // occurrence subtasks the file has, keeping the file's dates.
+  for (const t of importTasks) {
+    if (!t.recurring) continue;
+    const summaryId = idByUid.get(t.uid);
+    if (!summaryId) continue;
+    const res = linkImportedSeries({
+      org_id,
+      project_id,
+      summaryTaskId: summaryId,
+      recurringData: t.recurringData ?? null,
+      actor: input.actor,
+    });
+    if (!res.ok) {
+      warnings.push(
+        `“${t.name}” is a recurring task in the file, but ${res.reason}, so it imported as a summary task with its subtasks.`
+      );
+    }
+  }
+
   const live = listTasks(project_id).filter(
     (t) =>
       created.some((c) => c.id === t.id) || updated.some((u) => u.id === t.id)
@@ -597,6 +620,7 @@ export function undoLastImport(projectId: string) {
   if (batch.replaced_task_ids?.length) {
     for (const id of batch.replaced_task_ids) restoreTask(id);
   }
+  pruneOrphanRecurrences(projectId);
   removeAssignments(batch.assignment_ids);
   removeResources(batch.resource_ids);
   removeCalendars(batch.calendar_ids);

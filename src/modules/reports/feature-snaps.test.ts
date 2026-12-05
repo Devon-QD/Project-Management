@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import { DEMO_ORG_ID } from "@/lib/permissions";
+import { generateOccurrences, occurrenceTitle, type RecurrencePattern } from "@/lib/schedule/recurrence";
 import { createCostCode } from "@/modules/budget/store";
 import { addTimesheetEntry, setTimesheetStatus } from "@/modules/field/timesheets";
 import { createMeetingNote } from "@/modules/notes/store";
@@ -12,6 +13,7 @@ import { csvTablesFor, includedBlocks } from "@/modules/reports/coverage";
 import { reportTableCsv } from "@/modules/reports/csv";
 import { generateNarrative } from "@/modules/reports/narrative";
 import { addAssignment, addResource } from "@/modules/schedule/import/store";
+import { createRecurrence } from "@/modules/schedule/recurrence-store";
 import { addStatusUpdate, createTask, updateTask } from "@/modules/tasks/store";
 
 // Monday to Sunday; the status date is the Wednesday after.
@@ -31,6 +33,43 @@ function project(code: string) {
 function report(projectId: string) {
   return buildProjectReport({ projectId, period, generatedBy: "Tester", now });
 }
+
+/** A recurring series as "New recurring task" makes it (built-in T&T calendar). */
+function makeSeries(projectId: string, title: string, pattern: RecurrencePattern) {
+  const occ = generateOccurrences(pattern, null).occurrences;
+  const summary = createTask({
+    org_id: DEMO_ORG_ID,
+    project_id: projectId,
+    title,
+    start_date: occ[0]!.start,
+    end_date: occ[occ.length - 1]!.finish,
+  });
+  const rec = createRecurrence({ org_id: DEMO_ORG_ID, project_id: projectId, summary_task_id: summary.id, pattern, actor });
+  updateTask(summary.id, { recurrence_id: rec.id });
+  return occ.map((o) =>
+    createTask({
+      org_id: DEMO_ORG_ID,
+      project_id: projectId,
+      title: occurrenceTitle(title, o.index),
+      parent_id: summary.id,
+      start_date: o.start,
+      end_date: o.finish,
+      recurrence_id: rec.id,
+      occurrence_index: o.index,
+    })
+  );
+}
+
+/** Tuesdays from 3 Nov 2026, 8 times: 3, 10, 17, 24 Nov and 1, 8, 15, 22 Dec. */
+const TUESDAYS: RecurrencePattern = {
+  frequency: "weekly",
+  interval: 1,
+  weekdays: [2],
+  start: "2026-11-03",
+  end: { kind: "count", count: 8 },
+  durationDays: 1,
+  nonWorking: "next",
+};
 
 describe("report: features since 1.5", () => {
   it("lists deadlines that are late, coming up, or met or missed in the period (1.15)", () => {
@@ -202,11 +241,45 @@ describe("report: features since 1.5", () => {
     expect(reportTableCsv(d, "risks")).toBeTypeOf("string");
   });
 
+  it("lists recurring tasks: done in the period, overdue and next (1.18)", () => {
+    const p = project("RPT-REC");
+    const occ = makeSeries(p.id, "Site meeting", TUESDAYS);
+    // 3, 10 and 17 Nov held; 24 Nov (before the status date, 25 Nov) is not.
+    for (const t of occ.slice(0, 3)) updateTask(t.id, { status: "done", progress: 100 });
+    // A series that is all in the future, beyond three weeks: not listed.
+    makeSeries(p.id, "Quarterly review", { ...TUESDAYS, start: "2027-03-02", end: { kind: "count", count: 2 } });
+
+    const d = report(p.id);
+    expect(d.schedule.recurring).toEqual([
+      {
+        title: "Site meeting",
+        wbs: expect.anything(),
+        pattern: "Every week on Tue, 8 times",
+        total: 8,
+        done: 3,
+        dueInPeriod: 1,
+        doneInPeriod: 1,
+        overdue: 1,
+        overdueTitles: ["Site meeting 4"],
+        upcoming: 3,
+        next: { title: "Site meeting 5", date: "2026-12-01" },
+      },
+    ]);
+    expect(includedBlocks(d)).toContain("schedule");
+    expect(csvTablesFor(d).map((t) => t.key)).toContain("recurring");
+    const csvText = reportTableCsv(d, "recurring");
+    expect(csvText).toContain("Recurring task");
+    expect(csvText).toContain("Site meeting 4");
+    expect(csvText).toContain("2026-12-01");
+    expect(generateNarrative(d)).toMatch(/Site meeting has 1 occurrence not done after its date/);
+  });
+
   it("leaves the new parts out of a project that has none of them", () => {
     const p = project("RPT-NONE");
     createTask({ org_id: DEMO_ORG_ID, project_id: p.id, title: "Plain", start_date: "2026-11-16", end_date: "2026-11-20" });
     const d = report(p.id);
     expect(d.schedule.deadlines).toBeUndefined();
+    expect(d.schedule.recurring).toBeUndefined();
     expect(d.schedule.hours).toBeNull();
     expect(d.cost.scheduleCost).toBeNull();
     expect(d.actionItems).toEqual([]);

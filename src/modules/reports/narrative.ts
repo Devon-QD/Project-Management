@@ -59,6 +59,14 @@ export function generateNarrative(d: ProjectReportData): string {
           .map((x) => x.title)
           .join(", ")}${lateDeadlines.length > 3 ? ", …" : ""})`
       );
+    const behind = (d.schedule.recurring ?? []).filter((x) => x.overdue > 0);
+    if (behind.length)
+      sched.push(
+        `${behind
+          .slice(0, 2)
+          .map((x) => `${x.title} has ${plural(x.overdue, "occurrence")} not done after ${x.overdue === 1 ? "its" : "their"} date`)
+          .join("; ")}${behind.length > 2 ? `; ${plural(behind.length - 2, "more recurring task")} likewise` : ""}`
+      );
     if (d.schedule.critical.length)
       sched.push(
         `the critical path runs through ${d.schedule.critical

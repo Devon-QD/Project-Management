@@ -2,13 +2,14 @@
  * Report pieces for features added since 1.5 that the report did not show
  * yet: task deadlines (1.15), why a task is at risk (1.11 status pulses),
  * planned against actual hours by day (1.16), schedule cost per cost code
- * (1.7) and action items in meeting notes (1.14).
+ * (1.7), action items in meeting notes (1.14) and recurring tasks (1.18).
  *
  * Each reads the same helpers the app's own screens use, so the report says
  * what the Gantt, the usage grid, the Budget page and the notes pane say.
  */
 import { mentionsToPlain } from "@/lib/mentions/tokens";
 import { deadlineOf, deadlineStatus } from "@/lib/schedule/deadline";
+import { patternText } from "@/lib/schedule/recurrence";
 import { countWorkingDays } from "@/lib/working-days";
 import type { LedgerLine } from "@/modules/budget/ledger";
 import { projectScheduleCost } from "@/modules/budget/schedule-cost";
@@ -18,8 +19,10 @@ import type {
   DeadlineSnap,
   HoursInPeriodSnap,
   ProjectReportData,
+  RecurringSeriesSnap,
   TaskSnap,
 } from "@/modules/reports/types";
+import { listProjectRecurrences, recurrencePattern } from "@/modules/schedule/recurrence-store";
 import { dayToIso, type GanttRow } from "@/modules/schedule/gantt-model";
 import { taskWorkCalendar } from "@/modules/schedule/import/store";
 import { usageDataFor } from "@/modules/schedule/usage-data";
@@ -36,6 +39,7 @@ const CLOSED = new Set(["done", "na", "cancelled"]);
 const LOOKAHEAD_DAYS = 21;
 const DEADLINE_ROWS_MAX = 60;
 const NOTE_ACTIONS_MAX = 60;
+const RECURRING_ROWS_MAX = 40;
 
 function addDays(iso: string, days: number) {
   const d = new Date(`${iso}T12:00:00Z`);
@@ -124,6 +128,67 @@ export function deadlineSnaps(input: {
         a.title.localeCompare(b.title)
     )
     .slice(0, DEADLINE_ROWS_MAX);
+}
+
+// ------------------------------------------------------------ recurring tasks
+
+/**
+ * Recurring tasks worth a line: each series with occurrences dated in the
+ * period, open occurrences already past their finish, or occurrences in
+ * the next three weeks. Series with overdue occurrences come first.
+ */
+export function recurringSnaps(input: {
+  projectId: string;
+  tasks: readonly Task[];
+  period: { from: string; to: string };
+  asOf: string;
+}): RecurringSeriesSnap[] {
+  const { period, asOf } = input;
+  const horizon = addDays(asOf, LOOKAHEAD_DAYS);
+  const byId = new Map(input.tasks.map((t) => [t.id, t]));
+  const out: RecurringSeriesSnap[] = [];
+  for (const rec of listProjectRecurrences(input.projectId)) {
+    const summary = byId.get(rec.summary_task_id);
+    if (!summary || summary.recurrence_id !== rec.id) continue;
+    const occurrences = input.tasks
+      .filter((t) => t.recurrence_id === rec.id && t.occurrence_index != null && t.start_date)
+      .map((t) => ({
+        title: t.title,
+        start: t.start_date!.slice(0, 10),
+        finish: (t.end_date ?? t.start_date!).slice(0, 10),
+        done: t.status === "done" || (t.progress ?? 0) >= 100,
+        cancelled: t.status === "cancelled" || t.status === "na",
+      }))
+      .sort((a, b) => a.start.localeCompare(b.start));
+    if (!occurrences.length) continue;
+    const open = occurrences.filter((o) => !o.done && !o.cancelled);
+    const inPeriod = occurrences.filter((o) => !o.cancelled && o.start >= period.from && o.start <= period.to);
+    const overdue = open.filter((o) => o.finish < asOf);
+    const upcoming = open.filter((o) => o.start >= asOf && o.start <= horizon);
+    if (!inPeriod.length && !overdue.length && !upcoming.length) continue;
+    const next = open.find((o) => o.start >= asOf) ?? null;
+    out.push({
+      title: summary.title,
+      wbs: summary.wbs_code ?? null,
+      pattern: patternText(recurrencePattern(rec)),
+      total: occurrences.length,
+      done: occurrences.filter((o) => o.done).length,
+      dueInPeriod: inPeriod.length,
+      doneInPeriod: inPeriod.filter((o) => o.done).length,
+      overdue: overdue.length,
+      overdueTitles: overdue.slice(0, 5).map((o) => o.title),
+      upcoming: upcoming.length,
+      next: next ? { title: next.title, date: next.start } : null,
+    });
+  }
+  return out
+    .sort(
+      (a, b) =>
+        b.overdue - a.overdue ||
+        (a.next?.date ?? "9999").localeCompare(b.next?.date ?? "9999") ||
+        a.title.localeCompare(b.title)
+    )
+    .slice(0, RECURRING_ROWS_MAX);
 }
 
 // ------------------------------------------------------------ at-risk why

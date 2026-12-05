@@ -1034,6 +1034,66 @@ export function ReportDocument({
               </table>
             </div>
           ) : null}
+          {d.schedule.recurring?.length ? (
+            <div className="rpt-block" data-testid="report-recurring">
+              <h3 className="rpt-h3">Recurring tasks {csv("recurring")}</h3>
+              <p className="rpt-fine">
+                Meetings, walks and inspections that repeat: occurrences due and
+                done in the period, open ones already past their date, and the
+                next one.
+              </p>
+              <table className="rpt-table">
+                <thead>
+                  <tr>
+                    <th>WBS</th>
+                    <th>Recurring task</th>
+                    <th>In period</th>
+                    <th>Overdue</th>
+                    <th>Next</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {d.schedule.recurring.map((x, i) => (
+                    <tr key={i}>
+                      <td className="tabular-nums">{x.wbs || "—"}</td>
+                      <td>
+                        {x.title}
+                        <div className="rpt-fine">
+                          {x.pattern} · {x.done} of {x.total} done
+                        </div>
+                      </td>
+                      <td className="tabular-nums">
+                        {x.dueInPeriod ? `${x.doneInPeriod} of ${x.dueInPeriod} done` : "—"}
+                      </td>
+                      <td className={x.overdue ? "rpt-neg" : undefined}>
+                        {x.overdue ? (
+                          <>
+                            {x.overdue}
+                            <div className="rpt-fine">
+                              {x.overdueTitles.join(", ")}
+                              {x.overdue > x.overdueTitles.length ? ", …" : ""}
+                            </div>
+                          </>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td>
+                        {x.next ? (
+                          <>
+                            {formatIsoDate(x.next.date)}
+                            <div className="rpt-fine">{x.next.title}</div>
+                          </>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
           {d.schedule.lookahead.length ? (
             <div className="rpt-block">
               <h3 className="rpt-h3">Next three weeks</h3>

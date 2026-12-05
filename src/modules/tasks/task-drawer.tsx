@@ -28,6 +28,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { formatDayMonth } from "@/lib/format";
 import { deadlineStatus } from "@/lib/schedule/deadline";
+import { RecurrenceSection } from "@/modules/schedule/recurrence-editor";
 import type { WorkCalendar } from "@/lib/working-days";
 import {
   clearOverdueFlagAction,
@@ -129,6 +130,10 @@ type Props = {
   onUpdated: (task: Task) => void;
   onCreated: (task: Task) => void;
   onDeleted?: (task: Task) => void;
+  /** A recurring series changed: its summary and occurrences, plus removed ids. */
+  onSeriesChanged?: (tasks: Task[], removedIds: string[]) => void;
+  /** Open another task in the drawer (e.g. an occurrence's series). */
+  onOpenTask?: (taskId: string) => void;
 };
 
 export function TaskDrawer({
@@ -141,6 +146,8 @@ export function TaskDrawer({
   onUpdated,
   onCreated,
   onDeleted,
+  onSeriesChanged,
+  onOpenTask,
 }: Props) {
   const [task, setTask] = useState<Task | null>(null);
   const [comments, setComments] = useState<TaskComment[]>([]);
@@ -576,6 +583,23 @@ export function TaskDrawer({
 
       <div className="flex-1 space-y-6 overflow-y-auto p-4">
         {error ? <p className="text-destructive text-sm">{error}</p> : null}
+
+        {task.recurrence_id ? (
+          <RecurrenceSection
+            task={task}
+            onOpenTask={onOpenTask}
+            onNotesOpened={onClose}
+            onSeriesChanged={(res) => {
+              const mine = res.tasks.find((t) => t.id === task.id);
+              if (mine) setTask(mine);
+              if (onSeriesChanged) onSeriesChanged(res.tasks, res.removedIds);
+              else {
+                const known = new Set(projectTasks.map((t) => t.id));
+                res.tasks.forEach((t) => (known.has(t.id) ? onUpdated(t) : onCreated(t)));
+              }
+            }}
+          />
+        ) : null}
 
         <section id="task-description" className="space-y-2">
           <div className="flex items-center justify-between gap-2">

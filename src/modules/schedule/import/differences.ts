@@ -45,7 +45,7 @@ const RULES: Rule[] = [
   { test: /^(Constraint \(unmapped\)|ConstraintType|cstr_type)/i, impact: "visible", title: "Unknown constraint types", detail: "Those tasks import without a constraint, so our schedule may place them differently." },
   { test: /^Inactive tasks/i, impact: "visible", title: "Inactive tasks", detail: "EdgeProjects has no inactive state; these import as normal tasks and count toward progress." },
   { test: /^Manually scheduled/i, impact: "visible", title: "Manually scheduled tasks", detail: "File dates are kept, but our critical-path schedule may suggest different dates." },
-  { test: /^Recurring tasks/i, impact: "visible", title: "Recurring tasks", detail: "Each recurring series imports as a single task." },
+  { test: /^Recurring tasks without occurrences/i, impact: "visible", title: "Recurring tasks without occurrences", detail: "A recurring task in the file has no occurrence rows, so it imports as one normal task." },
   { test: /^Elapsed/i, impact: "visible", title: "Elapsed (24-hour) durations", detail: "EdgeProjects schedules on working days, so these bars may look shorter." },
   { test: /^Baselines 1/i, impact: "visible", title: "Extra baselines", detail: "Only Baseline 0 is kept for variance. Baselines 1–10 are not imported." },
   { test: /^(duplicate_task_id|task_type)$/i, impact: "visible", title: "Activities skipped or simplified", detail: "Duplicate activity IDs were skipped, and unusual activity types imported as normal tasks." },

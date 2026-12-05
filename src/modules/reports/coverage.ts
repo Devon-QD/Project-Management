@@ -46,7 +46,8 @@ export type ReportCsvTable =
   | "completed_in_period"
   | "taking_over"
   | "deadlines"
-  | "hours";
+  | "hours"
+  | "recurring";
 
 export type CoverageRow = {
   block: ReportBlockId;
@@ -167,6 +168,8 @@ export const REPORT_COVERAGE: CoverageRow[] = [
       "tasks",
       // Status pulses (1.11): why an at-risk task is flagged.
       "task_status_updates",
+      // Recurring task patterns (1.18): their occurrences are tasks, reported as such.
+      "task_recurrences",
       "schedule_baselines",
       "task_contract_links",
       "schedule_calendars",
@@ -192,7 +195,8 @@ export const REPORT_COVERAGE: CoverageRow[] = [
       Boolean(d.schedule.finishBand) ||
       Boolean(d.schedule.whatIf?.count) ||
       (d.schedule.deadlines?.length ?? 0) > 0 ||
-      Boolean(d.schedule.hours),
+      Boolean(d.schedule.hours) ||
+      (d.schedule.recurring?.length ?? 0) > 0,
   },
   {
     block: "cost",
@@ -317,6 +321,11 @@ export const EXTRA_CSV: { csv: ReportCsvTable; csvLabel: string; relevant: (d: P
     csvLabel: "Hours this period (planned vs actual)",
     relevant: (d) => Boolean(d.schedule.hours?.rows.length),
   },
+  {
+    csv: "recurring",
+    csvLabel: "Recurring tasks",
+    relevant: (d) => (d.schedule.recurring?.length ?? 0) > 0,
+  },
 ];
 
 /**
@@ -410,6 +419,11 @@ export type ReleaseReporting =
   | { version: string; notReported: string };
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
+  {
+    version: "1.18.0",
+    blocks: ["schedule"],
+    shows: "Recurring tasks table: each series with its pattern, occurrences due and done in the period, overdue occurrences by name, and the next one; also as CSV. Occurrences are normal tasks, so they are in the other schedule tables too.",
+  },
   {
     version: "1.17.0",
     blocks: ["schedule", "cost", "risks"],

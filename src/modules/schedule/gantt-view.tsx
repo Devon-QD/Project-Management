@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { ChevronDown, FlaskConical, Monitor } from "lucide-react";
+import dynamic from "next/dynamic";
+import { ChevronDown, FlaskConical, Monitor, Repeat } from "lucide-react";
 import {
   Fragment,
   useCallback,
@@ -199,6 +200,7 @@ import {
 import { DueBadge } from "@/modules/tasks/due-badge";
 import { dueInfo } from "@/modules/tasks/overdue";
 import { TaskDrawer } from "@/modules/tasks/task-drawer-lazy";
+import { RecurringMark } from "@/modules/schedule/recurring-mark";
 import {
   TaskUndoControls,
   TaskUndoProvider,
@@ -206,6 +208,12 @@ import {
   useRecordTaskUndo,
 } from "@/modules/tasks/task-undo";
 import type { DependencyType, Task, TaskPriority } from "@/modules/tasks/store";
+
+/** Loaded when first opened: most visits never make a recurring task. */
+const NewRecurringTaskDialog = dynamic(
+  () => import("@/modules/schedule/new-recurring-task-dialog").then((m) => m.NewRecurringTaskDialog),
+  { ssr: false, loading: () => null }
+);
 
 export type GanttPackage = {
   id: string;
@@ -582,6 +590,7 @@ function GanttViewInner({
   } | null>(null);
   const [moveReason, setMoveReason] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  const [newRecurringOpen, setNewRecurringOpen] = useState(false);
   const [conflictOpen, setConflictOpen] = useState(false);
   const [conflictLabel, setConflictLabel] = useState<string | undefined>();
   const [pending, start] = useTransition();
@@ -1096,6 +1105,20 @@ function GanttViewInner({
       setWhatIfOverlay(res.overlay);
       setWhatIfOn(true);
     });
+  }
+
+  /** A recurring series was made or changed: its tasks in, removed ones out. */
+  function mergeSeries(changed: Task[], removedIds: string[]) {
+    const gone = new Set(removedIds);
+    const byId = new Map(changed.map((t) => [t.id, t]));
+    setTasks((list) => {
+      const known = new Set(list.map((t) => t.id));
+      return [
+        ...list.filter((t) => !gone.has(t.id)).map((t) => byId.get(t.id) ?? t),
+        ...changed.filter((t) => !known.has(t.id)),
+      ];
+    });
+    refresh();
   }
 
   function refresh() {
@@ -2469,6 +2492,9 @@ function GanttViewInner({
           ) : null}
           {t.title}
         </button>
+        {t.recurrence_id ? (
+          <RecurringMark occurrence={t.occurrence_index != null} />
+        ) : null}
         {showCritical && critical ? (
           <span
             title="Critical path"
@@ -2773,6 +2799,8 @@ function GanttViewInner({
             setNotice(`Deleted ${task.title}`);
             refresh();
           }}
+          onSeriesChanged={mergeSeries}
+          onOpenTask={(id) => setSelected(id)}
         />
       ) : null,
     // Callbacks only use state setters and refresh(), whose inputs are stable.
@@ -3248,6 +3276,21 @@ function GanttViewInner({
                   {whatIfOn ? "What-if: on" : "What-if"}
                 </Button>
               )}
+              {canEdit && !isMaster && !dockedToPopout ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="rounded-sm"
+                  data-testid="gantt-new-recurring"
+                  title="A meeting, walk or inspection that repeats: one summary task with an occurrence for each date"
+                  onClick={() => setNewRecurringOpen(true)}
+                >
+                  <Repeat className="size-3.5" aria-hidden />
+                  <span className="hidden lg:inline">New recurring task</span>
+                  <span className="lg:hidden">Recurring</span>
+                </Button>
+              ) : null}
               {canEdit && !isMaster && !dockedToPopout ? (
                 <Button
                   type="button"
@@ -3983,6 +4026,19 @@ function GanttViewInner({
       ) : null}
 
       {drawer}
+      {newRecurringOpen ? (
+        <NewRecurringTaskDialog
+          projectId={projectId}
+          open={newRecurringOpen}
+          onOpenChange={setNewRecurringOpen}
+          onCreated={(res) => {
+            mergeSeries(res.tasks, []);
+            setSelected(res.tasks[0]?.id ?? null);
+            const n = res.tasks.length - 1;
+            setNotice(`Made ${res.tasks[0]?.title ?? "the recurring task"}: ${n} occurrence${n === 1 ? "" : "s"}`);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

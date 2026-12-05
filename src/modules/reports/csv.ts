@@ -26,6 +26,7 @@ export const REPORT_CSV_TABLES = [
   "taking_over",
   "deadlines",
   "hours",
+  "recurring",
 ] as const satisfies readonly ReportCsvTable[];
 
 const DEADLINE_STATE: Record<string, string> = {
@@ -347,6 +348,24 @@ export function reportTableCsv(d: ProjectReportData, table: ReportCsvTable): str
           x.days,
           x.critical ? "yes" : "no",
           x.text,
+        ])
+      );
+    case "recurring":
+      return toCsv(
+        ["WBS", "Recurring task", "Pattern", "Occurrences", "Done", "Due in period", "Done in period", "Overdue", "Overdue occurrences", "Next 3 weeks", "Next", "Next date"],
+        (d.schedule.recurring ?? []).map((x) => [
+          x.wbs ?? "",
+          x.title,
+          x.pattern,
+          x.total,
+          x.done,
+          x.dueInPeriod,
+          x.doneInPeriod,
+          x.overdue,
+          x.overdueTitles.join("; "),
+          x.upcoming,
+          x.next?.title ?? "",
+          x.next?.date ?? "",
         ])
       );
     case "hours": {

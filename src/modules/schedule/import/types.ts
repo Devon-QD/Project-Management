@@ -1,5 +1,6 @@
 import type { EffortType } from "@/lib/schedule/effort";
 import type { Contour } from "@/lib/schedule/contours";
+import type { MspRecurringData } from "@/lib/schedule/recurrence";
 import type { DependencyType, TaskPriority } from "@/modules/tasks/store";
 
 export const IMPORT_FORMATS = [
@@ -206,6 +207,13 @@ export type CanonicalTask = {
   effortDriven?: boolean | null;
   /** `<Work>` in hours. */
   workHours?: number | null;
+  /**
+   * Microsoft Project `<Recurring>1</Recurring>` on a summary: its subtasks
+   * are the occurrences of a recurring task. The pattern comes from
+   * `recurringData` when the file has one, else from the occurrence dates.
+   */
+  recurring?: boolean;
+  recurringData?: MspRecurringData | null;
 };
 
 export type CanonicalCalendar = {

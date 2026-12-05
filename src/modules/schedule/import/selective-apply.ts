@@ -50,6 +50,7 @@ import {
   type Task,
   type TaskDependency,
 } from "@/modules/tasks/store";
+import { linkImportedSeries } from "@/modules/schedule/recurrence-store";
 
 export const DIFF_SELECTION_MODES = [
   "accept_all",
@@ -466,6 +467,25 @@ export function applyScheduleDiffSelection(input: {
     stack.push({ level: t.outlineLevel, id: row.id });
     created.push(row);
     appliedChangeIds.push(changeIdFor("added", { uid: t.uid }));
+  }
+
+  // Recurring summaries added or updated here: a series over their subtasks.
+  const touchedIds = new Set([...created.map((t) => t.id), ...updated.map((t) => t.id)]);
+  for (const t of input.parsed.tasks) {
+    const summaryId = t.recurring ? idByUid.get(t.uid) : undefined;
+    if (!summaryId || !touchedIds.has(summaryId)) continue;
+    const res = linkImportedSeries({
+      org_id: input.org_id,
+      project_id: input.project_id,
+      summaryTaskId: summaryId,
+      recurringData: t.recurringData ?? null,
+      actor: input.actor,
+    });
+    if (!res.ok) {
+      warnings.push(
+        `“${t.name}” is a recurring task in the file, but ${res.reason}, so it imported as a summary task with its subtasks.`
+      );
+    }
   }
 
   // Dependencies for created + updated only

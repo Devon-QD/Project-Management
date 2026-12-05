@@ -35,6 +35,25 @@ export const pmtuProjectSchema = z.object({
   site_lng: z.number().nullable().optional(),
 });
 
+/** A recurring task's pattern (task_recurrences columns); checked again on restore. */
+const pmtuRecurrenceSchema = z.object({
+  frequency: z.string().max(20),
+  interval: z.number().int().min(1).max(999),
+  workdays_only: z.boolean().nullable().optional(),
+  weekdays: z.number().int().min(0).max(127).nullable().optional(),
+  monthly_mode: z.string().max(20).nullable().optional(),
+  month_day: z.number().int().min(1).max(31).nullable().optional(),
+  month_nth: z.number().int().min(-1).max(5).nullable().optional(),
+  month_weekday: z.number().int().min(0).max(6).nullable().optional(),
+  start_date: z.string().max(10),
+  end_mode: z.string().max(20),
+  occurrence_count: z.number().int().min(1).max(10_000).nullable().optional(),
+  end_date: z.string().max(10).nullable().optional(),
+  duration_days: z.number().int().min(1).max(366),
+  non_working: z.string().max(20),
+  resource_ids: z.array(z.string().max(100)).max(50).default([]),
+});
+
 export const pmtuTaskSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1).max(500),
@@ -67,6 +86,10 @@ export const pmtuTaskSchema = z.object({
   cost_code_id: z.string().nullable().optional(),
   custom_fields: z.record(z.string(), z.string()).default({}),
   dependencies: z.array(depSchema).default([]),
+  /** Recurring tasks (1.18+); absent in older packages. */
+  recurrence: pmtuRecurrenceSchema.nullable().optional(),
+  occurrence_of: z.string().nullable().optional(),
+  occurrence_index: z.number().int().min(1).max(10_000).nullable().optional(),
 });
 
 export const pmtuCalendarSchema = z.object({

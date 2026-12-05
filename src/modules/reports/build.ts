@@ -87,6 +87,7 @@ import {
   hoursInPeriod,
   latestPulses,
   noteActionItems,
+  recurringSnaps,
   riskOf,
   scheduleCostSnap,
 } from "@/modules/reports/feature-snaps";
@@ -995,6 +996,10 @@ export function buildProjectReport(input: {
         return list.length ? list : undefined;
       })(),
       hours: hoursInPeriod({ projectId: pid, tasks, period: { from, to }, asOf }),
+      recurring: (() => {
+        const list = recurringSnaps({ projectId: pid, tasks, period: { from, to }, asOf });
+        return list.length ? list : undefined;
+      })(),
     },
     cost: {
       lines: ledger.lines,

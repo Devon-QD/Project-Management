@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { DEMO_ORG_ID } from "@/lib/permissions";
+import { generateOccurrences, occurrenceTitle, type RecurrencePattern } from "@/lib/schedule/recurrence";
 import { createCostCode, upsertBudgetLine } from "@/modules/budget/store";
 import { addTimesheetEntry, setTimesheetStatus } from "@/modules/field/timesheets";
 import { createMeetingNote } from "@/modules/notes/store";
@@ -12,12 +13,50 @@ import { buildProjectReport } from "@/modules/reports/build";
 import { ReportDocument } from "@/modules/reports/report-document";
 import type { ProjectReportData } from "@/modules/reports/types";
 import { addAssignment, addResource } from "@/modules/schedule/import/store";
+import { createRecurrence } from "@/modules/schedule/recurrence-store";
 import { addStatusUpdate, createTask, updateTask } from "@/modules/tasks/store";
 
 const period = { from: "2026-11-16", to: "2026-11-22" };
 const now = new Date("2026-11-25T12:00:00Z");
 const actor = { id: "u-doc", name: "Doc Tester" };
 const meta = { runId: "run-1", narrative: "", notes: "", textUpdatedAt: null, textUpdatedBy: null };
+
+/** A recurring series as "New recurring task" makes it (built-in T&T calendar). */
+function makeSeries(projectId: string, title: string, pattern: RecurrencePattern) {
+  const occ = generateOccurrences(pattern, null).occurrences;
+  const summary = createTask({
+    org_id: DEMO_ORG_ID,
+    project_id: projectId,
+    title,
+    start_date: occ[0]!.start,
+    end_date: occ[occ.length - 1]!.finish,
+  });
+  const rec = createRecurrence({ org_id: DEMO_ORG_ID, project_id: projectId, summary_task_id: summary.id, pattern, actor });
+  updateTask(summary.id, { recurrence_id: rec.id });
+  return occ.map((o) =>
+    createTask({
+      org_id: DEMO_ORG_ID,
+      project_id: projectId,
+      title: occurrenceTitle(title, o.index),
+      parent_id: summary.id,
+      start_date: o.start,
+      end_date: o.finish,
+      recurrence_id: rec.id,
+      occurrence_index: o.index,
+    })
+  );
+}
+
+/** Tuesdays from 3 Nov 2026, 8 times: 3, 10, 17, 24 Nov and 1, 8, 15, 22 Dec. */
+const TUESDAYS: RecurrencePattern = {
+  frequency: "weekly",
+  interval: 1,
+  weekdays: [2],
+  start: "2026-11-03",
+  end: { kind: "count", count: 8 },
+  durationDays: 1,
+  nonWorking: "next",
+};
 
 function render(d: ProjectReportData) {
   return renderToStaticMarkup(
@@ -64,8 +103,16 @@ describe("report document", () => {
     });
     setTimesheetStatus([e.id], "approved", actor.name);
     createMeetingNote({ ...base, title: "Weekly", meeting_date: "2026-11-19", actor, body: "- [ ] Check anemometer" });
+    const walks = makeSeries(p.id, "Safety walk", TUESDAYS);
+    updateTask(walks[2]!.id, { status: "done", progress: 100 });
 
     const html = render(buildProjectReport({ projectId: p.id, period, generatedBy: "Tester", now }));
+    expect(html).toContain('data-testid="report-recurring"');
+    expect(html).toContain('href="/csv/recurring"');
+    expect(html).toContain("Every week on Tue, 8 times · 1 of 8 done");
+    expect(html).toContain("1 of 1 done");
+    expect(html).toContain("Safety walk 1, Safety walk 2, Safety walk 4");
+    expect(html).toContain("Safety walk 5");
     expect(html).toContain('data-testid="report-deadlines"');
     expect(html).toContain('href="/csv/deadlines"');
     expect(html).toContain("after its deadline");
@@ -95,6 +142,7 @@ describe("report document", () => {
     const d = buildProjectReport({ projectId: p.id, period, generatedBy: "Tester", now });
     const legacy = structuredClone(d);
     delete legacy.schedule.deadlines;
+    delete legacy.schedule.recurring;
     delete legacy.schedule.hours;
     delete legacy.cost.scheduleCost;
     for (const r of legacy.schedule.atRisk ?? []) delete r.risk;
@@ -102,6 +150,7 @@ describe("report document", () => {
     expect(html).toContain("Old flagged");
     expect(html).not.toContain("<th>Why</th>");
     expect(html).not.toContain("report-deadlines");
+    expect(html).not.toContain("report-recurring");
     expect(html).not.toContain("Schedule cost</th>");
   });
 });

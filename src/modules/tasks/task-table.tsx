@@ -41,6 +41,7 @@ import {
 import { orderTasksTree, type Task } from "@/modules/tasks/store";
 import { useLiveTaskList } from "@/modules/tasks/use-live-task-list";
 import { FromNoteChip, type TaskNoteLink } from "@/modules/notes/from-note-chip";
+import { RecurringMark } from "@/modules/schedule/recurring-mark";
 
 type Props = {
   projectId: string;
@@ -165,6 +166,19 @@ function TaskTableInner({
   function addTask(task: Task) {
     setTasks((list) => [...list, task]);
     setMessage(`Added ${task.title}`);
+  }
+
+  /** A recurring series changed: its tasks in, removed occurrences out. */
+  function mergeSeries(changed: Task[], removedIds: string[]) {
+    const gone = new Set(removedIds);
+    const byId = new Map(changed.map((t) => [t.id, t]));
+    setTasks((list) => {
+      const known = new Set(list.map((t) => t.id));
+      return [
+        ...list.filter((t) => !gone.has(t.id)).map((t) => byId.get(t.id) ?? t),
+        ...changed.filter((t) => !known.has(t.id)),
+      ];
+    });
   }
 
   const taskHref = (id: string) => {
@@ -323,6 +337,9 @@ function TaskTableInner({
                   >
                     {depth > 0 ? "↳ " : ""}
                     {t.title}
+                    {t.recurrence_id ? (
+                      <RecurringMark occurrence={t.occurrence_index != null} className="ml-1 align-middle" />
+                    ) : null}
                   </Link>
                   {noteLinks?.[t.id] ? (
                     <FromNoteChip projectId={projectId} link={noteLinks[t.id]!} />
@@ -471,6 +488,8 @@ function TaskTableInner({
             setParam("task", null);
             setMessage(`Deleted ${task.title}`);
           }}
+          onSeriesChanged={mergeSeries}
+          onOpenTask={(id) => setParam("task", id)}
         />
       ) : null}
     </div>

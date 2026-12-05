@@ -4,17 +4,19 @@
  * An imported project calendar (weekdays + exceptions) overrides this when given.
  */
 
-const FIXED_HOLIDAYS = new Set([
-  "01-01", // New Year
-  "03-30", // Spiritual Baptist (approx placeholder)
-  "05-30", // Indian Arrival
-  "06-19", // Labour Day
-  "08-01", // Emancipation
-  "08-31", // Independence
-  "09-24", // Republic
-  "12-25", // Christmas
-  "12-26", // Boxing Day
+/** Fixed public holidays (MM-DD) with their names. */
+const FIXED_HOLIDAY_NAMES = new Map<string, string>([
+  ["01-01", "New Year's Day"],
+  ["03-30", "Spiritual Baptist Liberation Day"], // approx placeholder
+  ["05-30", "Indian Arrival Day"],
+  ["06-19", "Labour Day"],
+  ["08-01", "Emancipation Day"],
+  ["08-31", "Independence Day"],
+  ["09-24", "Republic Day"],
+  ["12-25", "Christmas Day"],
+  ["12-26", "Boxing Day"],
 ]);
+const FIXED_HOLIDAYS = new Set(FIXED_HOLIDAY_NAMES.keys());
 
 /** Sunday = 0 … Saturday = 6. Exceptions win over weekdays. */
 export type WorkCalendar = {
@@ -68,6 +70,44 @@ export function isWorkingDay(
   if (day === 0 || day === 6) return false;
   if (FIXED_HOLIDAYS.has(md(d))) return false;
   return true;
+}
+
+const WEEKDAY_NAMES = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
+
+/**
+ * Why a day is not worked, in a few words: the holiday's name (a calendar
+ * exception's name, or the built-in T&T holiday), else "weekend" (or the
+ * weekday's name when the calendar rests on a weekday). Null on a working
+ * day. Explains recurring-task moves ("Moved to Fri: Corpus Christi").
+ */
+export function nonWorkingReason(
+  date: string,
+  calendar?: {
+    weekdays: boolean[];
+    exceptions: { date: string; working: boolean; name?: string | null }[];
+  } | null
+): string | null {
+  const iso = date.slice(0, 10);
+  if (isWorkingDay(iso, calendar)) return null;
+  const day = new Date(`${iso}T12:00:00Z`).getUTCDay();
+  const weekendName = day === 0 || day === 6 ? "weekend" : `${WEEKDAY_NAMES[day]} (not a working day)`;
+  if (calendar && calendar.weekdays.length === 7) {
+    const ex = calendar.exceptions.find((e) => e.date === iso);
+    if (ex && !ex.working) {
+      const name = (ex.name ?? "").trim();
+      return name && name.toLowerCase() !== "exception" ? name : "Holiday";
+    }
+    return weekendName;
+  }
+  return FIXED_HOLIDAY_NAMES.get(iso.slice(5)) ?? weekendName;
 }
 
 /** Add N working days (Mon–Fri, skipping TT fixed holidays). N=0 returns start. */

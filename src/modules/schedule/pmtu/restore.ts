@@ -58,6 +58,8 @@ import {
   viewNameTaken,
 } from "@/modules/schedule/views-store";
 import { readPmtuJson, unpackPmtu } from "@/modules/schedule/pmtu/unpack";
+import { patternFromRow, recurrenceProblem } from "@/lib/schedule/recurrence";
+import { createRecurrence, pruneOrphanRecurrences } from "@/modules/schedule/recurrence-store";
 import { addInputRequest } from "@/modules/input-requests/store";
 import { lineTaskIds, remapTaskMarkers } from "@/modules/notes/action-items";
 import {
@@ -74,6 +76,7 @@ import {
   listTasks,
   setCommentPinned,
   setTaskDependencies,
+  updateTask,
   type Task,
   type TaskDependency,
   type TaskPriority,
@@ -419,6 +422,39 @@ export function restorePmtuPackage(input: {
       setTaskDependencies(newId, deps);
     }
   }
+
+  // Recurring tasks (1.18+): each series on its summary, then its occurrences.
+  const seriesBySummary = new Map<string, string>();
+  let recurrences = 0;
+  for (const t of tasksIn) {
+    const summaryId = t.recurrence ? idMap.get(t.id) : undefined;
+    if (!t.recurrence || !summaryId) continue;
+    const { resource_ids, ...row } = t.recurrence;
+    const pattern = patternFromRow(row);
+    const problem = recurrenceProblem(pattern);
+    if (problem) {
+      warnings.push(`“${t.title}” kept its occurrences but not its repeat pattern: ${problem}`);
+      continue;
+    }
+    const rec = createRecurrence({
+      org_id,
+      project_id,
+      summary_task_id: summaryId,
+      pattern,
+      resource_ids: resource_ids.map((id) => resMap.get(id)).filter((id): id is string => Boolean(id)),
+      actor: input.actor,
+    });
+    updateTask(summaryId, { recurrence_id: rec.id, occurrence_index: null });
+    seriesBySummary.set(t.id, rec.id);
+    recurrences += 1;
+  }
+  for (const t of tasksIn) {
+    const recId = t.occurrence_of ? seriesBySummary.get(t.occurrence_of) : undefined;
+    const taskId = idMap.get(t.id);
+    if (!recId || !taskId || t.occurrence_index == null) continue;
+    updateTask(taskId, { recurrence_id: recId, occurrence_index: t.occurrence_index });
+  }
+  if (recurrences) pruneOrphanRecurrences(project_id);
 
   let assignments = 0;
   for (const a of assignmentsIn) {

@@ -15,6 +15,22 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.18.0",
+    date: "2026-12-05",
+    title: "Recurring tasks",
+    highlights: [
+      "Recurring tasks: on the Schedule, click New recurring task for a meeting, walk or inspection that repeats. Choose daily (every few days, or every working day), weekly on the days you pick, or monthly (a day of the month, or a day like the 2nd Tuesday or the last Friday), how often it repeats, how many working days each one lasts, and when it ends: after a number of times or by a date.",
+      "A recurring task is a summary task with one task under it for each occurrence. Each occurrence is a normal task: assign it, start it, comment on it and book hours to it as usual. Pick resources to put on every occurrence.",
+      "Dates follow the project calendar. When one falls on a holiday or weekend, it moves to the next working day, or is skipped if you choose, and you see why before saving, for example \"Moved to Fri: Corpus Christi\".",
+      "Change the pattern from the summary task's panel (Edit pattern). You see what will happen before anything is saved, for example \"Adds 3, removes 2, keeps 6 (2 finished, 1 started)\". Only future occurrences nobody has touched move or go: started and finished ones, and ones with comments, meeting notes or linked tasks, stay as they are. The change is one entry in the audit log.",
+      "A small repeat mark shows recurring tasks and their occurrences on the Gantt and in Tasks. An occurrence's panel says which one it is (\"Occurrence 4 of Site meeting\") and opens the series, and the series lists its occurrences with which are started or done.",
+      "Meetings and walks (Site meeting, Safety walk, Toolbox talk and the like) have a Meeting notes button on each occurrence. It opens that occurrence's notes in the notes pane, and starts them the first time.",
+      "Microsoft Project XML: a recurring task now comes in as a recurring task with its occurrences, not as one task. Project's files list the occurrences but not the pattern, so the pattern is worked out from their dates; the file's dates are kept. Exports mark the summary as recurring with its occurrences under it, as Project does.",
+      "Generated reports have a Recurring tasks table: for each series, its pattern, how many occurrences were due and done in the period, which ones are past their date and not done, and the next one. It can be downloaded as CSV, and the written assessment names recurring tasks with occurrences not done after their date.",
+      "Schedule backups (.pmtu) keep recurring tasks: the pattern, the resources and each occurrence's number.",
+    ],
+  },
+  {
     version: "1.17.0",
     date: "2026-12-05",
     title: "Reports catch up with the new features",

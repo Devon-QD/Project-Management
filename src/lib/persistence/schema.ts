@@ -534,6 +534,13 @@ export const ENTITY_SPECS: EntitySpec[] = [
        * late finish so float goes negative when it would finish after it.
        */
       deadline: "date",
+      /**
+       * Recurring tasks (release E): the series this task belongs to. Set on
+       * the recurring summary (occurrence_index null) and on each occurrence.
+       */
+      recurrence_id: "text",
+      /** 1-based number of an occurrence in its series; null on the summary. */
+      occurrence_index: "int",
       cost_amount: "float",
       actual_start: "date",
       actual_finish: "date",
@@ -608,10 +615,79 @@ export const ENTITY_SPECS: EntitySpec[] = [
       { column: "assignee_id", ref: "users", onDelete: "set null" },
       { column: "ball_in_court_id", ref: "users", onDelete: "set null" },
       { column: "cost_code_id", ref: "cost_codes", onDelete: "set null" },
+      { column: "recurrence_id", ref: "task_recurrences", onDelete: "set null" },
     ],
     label: (r) => s(r.title),
     projectField: "project_id",
     source: "src/modules/tasks/store.ts (tasksMemory.tasks)",
+  },
+  {
+    /**
+     * A recurring task's pattern (release E). The series is a summary task
+     * (`summary_task_id`) whose subtasks are its occurrences, each a normal
+     * task with `tasks.recurrence_id` and `tasks.occurrence_index`.
+     * lib/schedule/recurrence.ts turns the pattern into dates.
+     */
+    key: "task_recurrences",
+    table: "task_recurrences",
+    module: "tasks",
+    entityType: "task_recurrence",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      summary_task_id: "text",
+      /** daily | weekly | monthly */
+      frequency: "text",
+      /** Every K days / weeks / months. */
+      interval: "int",
+      /** Daily: count working days instead of calendar days. */
+      workdays_only: "bool",
+      /** Weekly: Microsoft Project weekday bits (Sunday = 1 … Saturday = 64). */
+      weekdays: "int",
+      /** Monthly: day (day N) | nth ("2nd Tuesday"). */
+      monthly_mode: "text",
+      month_day: "int",
+      /** 1–5, or -1 = last. */
+      month_nth: "int",
+      /** 0 = Sunday … 6 = Saturday. */
+      month_weekday: "int",
+      start_date: "date",
+      /** count (ends after N occurrences) | until (ends by a date). */
+      end_mode: "text",
+      occurrence_count: "int",
+      end_date: "date",
+      /** Working days each occurrence lasts. */
+      duration_days: "int",
+      /** A date on a non-working day: next (next working day) | skip. */
+      non_working: "text",
+      version: "int",
+      created_by: "text",
+      created_by_name: "text",
+      created_at: "ts",
+      updated_by: "text",
+      updated_by_name: "text",
+      updated_at: "ts",
+    },
+    children: [
+      {
+        // Default resources: each new occurrence gets them at 100%.
+        kind: "scalar",
+        field: "resource_ids",
+        table: "task_recurrence_resources",
+        parentColumn: "recurrence_id",
+        valueColumn: "resource_id",
+        valueType: "text",
+      },
+    ],
+    fks: [
+      { column: "project_id", ref: "projects", onDelete: "cascade" },
+      { column: "summary_task_id", ref: "tasks", onDelete: "cascade" },
+    ],
+    projectField: "project_id",
+    source: "src/modules/schedule/recurrence-store.ts",
   },
   {
     key: "task_comments",

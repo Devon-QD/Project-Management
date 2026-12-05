@@ -118,6 +118,13 @@ export type Task = {
    */
   deadline?: string | null;
   /**
+   * Recurring tasks (release E): the series (`task_recurrences`) this task
+   * belongs to. The recurring summary carries it with no occurrence_index;
+   * each occurrence carries it with its 1-based number in the series.
+   */
+  recurrence_id?: string | null;
+  occurrence_index?: number | null;
+  /**
    * The task's own cost figure (not a budget line). Cost loading counts it
    * only when the task's resources give it no cost.
    */
@@ -375,6 +382,8 @@ export function createTask(input: {
   constraint_type?: string | null;
   constraint_date?: string | null;
   deadline?: string | null;
+  recurrence_id?: string | null;
+  occurrence_index?: number | null;
   cost_amount?: number | null;
   cost_code_id?: string | null;
   custom_fields?: Record<string, string>;
@@ -445,6 +454,8 @@ export function createTask(input: {
     constraint_type: input.constraint_type ?? "ASAP",
     constraint_date: input.constraint_date ?? null,
     deadline: input.deadline ?? null,
+    recurrence_id: input.recurrence_id ?? null,
+    occurrence_index: input.recurrence_id ? (input.occurrence_index ?? null) : null,
     cost_amount: input.cost_amount ?? null,
     ...(input.cost_code_id ? { cost_code_id: input.cost_code_id } : {}),
     custom_fields: input.custom_fields ?? {},
