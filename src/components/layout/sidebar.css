@@ -3,9 +3,9 @@
  */
 
 .pm-sidebar {
-  background: color-mix(in srgb, var(--sidebar) 68%, transparent);
-  backdrop-filter: blur(20px) saturate(1.15);
-  -webkit-backdrop-filter: blur(20px) saturate(1.15);
+  background: color-mix(in srgb, var(--sidebar) 52%, transparent);
+  backdrop-filter: blur(28px) saturate(1.3);
+  -webkit-backdrop-filter: blur(28px) saturate(1.3);
   box-shadow: var(--elevation-float);
   transition: width 200ms ease-out;
 }
@@ -89,12 +89,14 @@ html:not(.dark) .pm-sidebar {
   position: relative;
   z-index: 20;
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0) 22%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0) 22%),
     linear-gradient(
       180deg,
-      color-mix(in srgb, var(--org-sidebar-gradient-top, #0f766e) 78%, transparent) 0%,
-      color-mix(in srgb, var(--org-sidebar-gradient-bottom, #0c5f59) 80%, transparent) 100%
+      color-mix(in srgb, var(--org-sidebar-gradient-top, #0f766e) 66%, transparent) 0%,
+      color-mix(in srgb, var(--org-sidebar-gradient-bottom, #0c5f59) 70%, transparent) 100%
     );
+  backdrop-filter: blur(28px) saturate(1.3);
+  -webkit-backdrop-filter: blur(28px) saturate(1.3);
   border-color: rgba(255, 255, 255, 0.18);
   box-shadow:
     inset 1px 1px 0 rgba(255, 255, 255, 0.16),
@@ -117,6 +119,14 @@ html:not(.dark) .pm-sidebar-logo {
 
 html:not(.dark) .pm-sidebar-link {
   opacity: 1;
+}
+
+/* Lighter glass: a soft shadow keeps white labels readable over a pale canvas. */
+html:not(.dark) .pm-sidebar-link:not([data-active="true"]),
+html:not(.dark) .pm-sidebar-section-label,
+html:not(.dark) .pm-sidebar-footer,
+html:not(.dark) [data-testid="sidebar-brand"] {
+  text-shadow: 0 1px 2px rgba(4, 47, 46, 0.35);
 }
 
 html:not(.dark) .pm-sidebar-link__icon {
@@ -155,11 +165,11 @@ html:not(.dark) .pm-sidebar-footer {
     linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0) 18%),
     linear-gradient(
       180deg,
-      color-mix(in srgb, #27272a 76%, transparent) 0%,
-      color-mix(in srgb, #18181b 84%, transparent) 100%
+      color-mix(in srgb, #27272a 60%, transparent) 0%,
+      color-mix(in srgb, #18181b 70%, transparent) 100%
     );
-  backdrop-filter: blur(20px) saturate(1.12);
-  -webkit-backdrop-filter: blur(20px) saturate(1.12);
+  backdrop-filter: blur(28px) saturate(1.2);
+  -webkit-backdrop-filter: blur(28px) saturate(1.2);
   border-color: #3f3f46;
   box-shadow:
     inset 1px 1px 0 rgba(255, 255, 255, 0.08),
@@ -246,19 +256,8 @@ html:not(.dark) .pm-sidebar-footer {
   }
 }
 
-.pm-sidebar-tagline {
-  color: rgba(255, 255, 255, 0.72);
-}
-
-.dark .pm-sidebar-tagline {
-  color: rgba(250, 250, 250, 0.55);
-}
-
-/* Brand mark: white on the coloured sidebar, brand violet on dark. */
+/* Brand mark: violet on a white tile, as on the login card. Bare violet is
+ * too dark to read on the teal glass. */
 .pm-sidebar-mark {
-  color: #ffffff;
-}
-
-.dark .pm-sidebar-mark {
-  color: #8b74ff;
+  box-shadow: 0 1px 3px rgba(4, 47, 46, 0.3);
 }

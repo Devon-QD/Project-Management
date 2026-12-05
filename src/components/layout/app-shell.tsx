@@ -73,7 +73,7 @@ export function AppShell({
         <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
           <SheetContent
             side="left"
-            className="bg-sidebar text-sidebar-foreground w-60 border-0 p-0"
+            className="bg-sidebar text-sidebar-foreground w-72 border-0 p-0"
           >
             <SheetHeader className="sr-only">
               <SheetTitle>Navigation</SheetTitle>

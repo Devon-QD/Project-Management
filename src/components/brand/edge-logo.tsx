@@ -28,7 +28,15 @@ export function EdgeLogo({ className, title }: { className?: string; title?: str
 }
 
 /** Logo on a light tile so the brand colour reads on any sidebar colour. */
-export function EdgeLogoTile({ className, size = "md" }: { className?: string; size?: "sm" | "md" | "lg" }) {
+export function EdgeLogoTile({
+  className,
+  size = "md",
+  title,
+}: {
+  className?: string;
+  size?: "sm" | "md" | "lg";
+  title?: string;
+}) {
   return (
     <span
       className={cn(
@@ -37,7 +45,7 @@ export function EdgeLogoTile({ className, size = "md" }: { className?: string; s
         className
       )}
     >
-      <EdgeLogo className={size === "sm" ? "size-5" : size === "lg" ? "size-7" : "size-6"} />
+      <EdgeLogo className={size === "sm" ? "size-5" : size === "lg" ? "size-7" : "size-6"} title={title} />
     </span>
   );
 }

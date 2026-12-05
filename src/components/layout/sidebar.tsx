@@ -19,7 +19,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { EdgeLogo } from "@/components/brand/edge-logo";
+import { EdgeLogoTile } from "@/components/brand/edge-logo";
 import {
   APP_NAME,
   APP_TAGLINE,
@@ -127,7 +127,7 @@ export function Sidebar({
     <aside
       className={cn(
         "pm-sidebar text-sidebar-foreground border-sidebar-border flex h-full flex-col rounded-none border",
-        collapsed ? "pm-sidebar--collapsed w-[72px]" : "w-60",
+        collapsed ? "pm-sidebar--collapsed w-[72px]" : "w-72",
         className
       )}
     >
@@ -139,7 +139,7 @@ export function Sidebar({
             : "h-16 border-b"
         )}
       >
-        <EdgeLogo className="pm-sidebar-mark size-6" title={APP_NAME} />
+        <EdgeLogoTile size="sm" className="pm-sidebar-mark" title={APP_NAME} />
         {!collapsed && (
           <span
             className="min-w-0 flex-1 truncate font-heading text-lg font-bold tracking-tight"
@@ -217,7 +217,7 @@ export function Sidebar({
 
       <div
         className={cn(
-          "pm-sidebar-footer border-sidebar-border text-sidebar-foreground/65 shrink-0 border-t px-2 py-3 text-center text-[10px] leading-snug",
+          "pm-sidebar-footer border-sidebar-border text-sidebar-foreground/65 shrink-0 border-t px-4 py-3.5 text-center text-[11px] leading-relaxed",
           collapsed && "px-1"
         )}
         data-testid="sidebar-footer"
