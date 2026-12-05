@@ -433,6 +433,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.24.1",
+    notReported: "Housekeeping: an admin check of the audit log's hash chain, Microsoft Project XML element order, and seed rows written to the audit log once. None of it is project status.",
+  },
+  {
     version: "1.24.0",
     blocks: ["schedule", "cost"],
     shows: "Calendar working times: hours this period, schedule cost and over-allocation count each day's own hours on calendars with working times (a half-day Friday is 4 h), so the report's figures match the usage grids. The calendars themselves are set up in Resources & calendars, not reported.",

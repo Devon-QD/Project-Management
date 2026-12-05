@@ -328,8 +328,10 @@ export async function auditFacets(): Promise<AuditFacets> {
  * break it finds (documented purges, stale-head forks) — see audit/chain.ts.
  * Memory mode has no audit_log table: an empty, intact report.
  */
-export async function verifyAuditLogChain(): Promise<AuditChainReport> {
+export async function verifyAuditLogChain(
+  opts: { listBreaks?: boolean } = {}
+): Promise<AuditChainReport> {
   const db = persistenceDb();
-  if (!db) return new AuditChainVerifier().report();
-  return verifyAuditChainDb(db);
+  if (!db) return new AuditChainVerifier(opts).report();
+  return verifyAuditChainDb(db, undefined, opts);
 }

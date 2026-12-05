@@ -282,9 +282,11 @@ export function extendedAttributesXml(slots: readonly MspFieldSlot[]): string {
     return `    <ExtendedAttribute>
       <FieldID>${fieldId}</FieldID>
       <FieldName>${fieldName}</FieldName>
-      <Alias>${escXml(def.label)}</Alias>${formula ? `\n      <Formula>${escXml(formula)}</Formula>` : ""}
-      <CalculationType>${formula && roll.calc === 0 ? 2 : roll.calc}</CalculationType>${
+      <Alias>${escXml(def.label)}</Alias>${
         roll.type != null ? `\n      <RollupType>${roll.type}</RollupType>` : ""
+      }
+      <CalculationType>${formula && roll.calc === 0 ? 2 : roll.calc}</CalculationType>${
+        formula ? `\n      <Formula>${escXml(formula)}</Formula>` : ""
       }
     </ExtendedAttribute>`;
   });

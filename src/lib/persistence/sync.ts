@@ -1279,8 +1279,7 @@ function qualify(entityType: string, action: string) {
 function buildAuditRows(
   ops: Op[],
   annotations: PendingAudit[],
-  actor: RequestActor | null,
-  seeded: string[]
+  actor: RequestActor | null
 ) {
   const rows: AuditInsert[] = [];
   const pending = [...annotations];
@@ -1389,7 +1388,19 @@ function buildAuditRows(
     });
   }
 
-  for (const key of seeded) {
+  rows.sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
+  return rows;
+}
+
+/**
+ * `rows` plus one `<entity>.seed` row for each collection this worker
+ * claimed in `markInitialized` (never for one another worker claimed first).
+ */
+function withSeedAuditRows(rows: AuditInsert[], claimed: ReadonlySet<string>) {
+  if (!claimed.size) return rows;
+  const now = new Date().toISOString();
+  const out = [...rows];
+  for (const key of claimed) {
     const spec = SPEC_BY_KEY.get(key);
     if (!spec || spec.noAudit || spec.reference) continue;
     const count = persistGlobal().containers.get(key);
@@ -1400,7 +1411,7 @@ function buildAuditRows(
           ? count.value.size
           : 1
       : 0;
-    rows.push({
+    out.push({
       id: randomUUID(),
       occurred_at: now,
       org_id: null,
@@ -1426,8 +1437,8 @@ function buildAuditRows(
       metadata: { rows: n },
     });
   }
-  rows.sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
-  return rows;
+  out.sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
+  return out;
 }
 
 // ---------------------------------------------------------------- sync loop
@@ -1523,15 +1534,30 @@ function markSynced(op: Op) {
   st.synced.set(op.spec.key, map);
 }
 
-async function markInitialized(db: Queryable, keys: string[]) {
+/**
+ * Record first-time collections; returns the keys this call inserted.
+ *
+ * Every worker that boots before the first one commits sees a new
+ * collection as uninitialised; before 1.24.1 each wrote its own `.seed`
+ * audit row, so seeds showed up once per worker. The primary key decides: a
+ * racing INSERT waits for the other transaction, then inserts nothing, so
+ * exactly one worker gets the key back and writes the seed row.
+ */
+async function markInitialized(
+  db: Queryable,
+  keys: string[]
+): Promise<Set<string>> {
   const g = persistGlobal();
+  const claimed = new Set<string>();
   for (const key of keys) {
-    await db.query(
-      "INSERT INTO persisted_collections (key) VALUES ($1) ON CONFLICT (key) DO NOTHING",
+    const { rows } = await db.query<{ key: string }>(
+      "INSERT INTO persisted_collections (key) VALUES ($1) ON CONFLICT (key) DO NOTHING RETURNING key",
       [key]
     );
+    if (rows.length) claimed.add(key);
     g.initialized.add(key);
   }
+  return claimed;
 }
 
 function clearFlushedTouched(keys: Iterable<string>) {
@@ -1622,15 +1648,15 @@ async function runSyncInner(
     }
     return;
   }
-  const audit = buildAuditRows(ops, annotations, actor, seeded);
+  const audit = buildAuditRows(ops, annotations, actor);
   try {
     let bumped = new Map<string, number>();
     await db.transaction(async (tx) => {
       for (const op of ops) await applyOp(tx, op);
       bumped = await bumpGenerations(tx, ops.map((o) => o.spec.key));
-      await markInitialized(tx, seeded);
+      const claimed = await markInitialized(tx, seeded);
       // Last: holds the audit chain lock until COMMIT.
-      await appendAuditRows(tx, audit);
+      await appendAuditRows(tx, withSeedAuditRows(audit, claimed));
     }, { orgId: actor?.org_id });
     noteOwnWrite(bumped);
     for (const op of ops) {
@@ -1718,15 +1744,17 @@ async function runSyncInner(
       ops.filter((o) => !resolvedIds.has(o.id)).map((o) => o.spec.key)
     );
     try {
-      await markInitialized(
-        db,
-        seeded.filter((k) => !failedKeys.has(k))
-      );
       const keep = audit.filter(
         (r) => r.source !== "change" || writtenIds.has(r.entity_id ?? "")
       );
       await db.transaction(
-        (tx) => appendAuditRows(tx, keep),
+        async (tx) => {
+          const claimed = await markInitialized(
+            tx,
+            seeded.filter((k) => !failedKeys.has(k))
+          );
+          await appendAuditRows(tx, withSeedAuditRows(keep, claimed));
+        },
         { orgId: actor?.org_id }
       );
     } catch (auditErr) {

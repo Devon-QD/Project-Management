@@ -1434,11 +1434,11 @@ export function exportMspXml(input: ExportInput): string {
       const ex = c.exceptions
         .map(
           (e) => `        <Exception>
-          <Name>${esc(e.name)}</Name>
           <TimePeriod>
             <FromDate>${isoDateTime(e.date)}</FromDate>
             <ToDate>${isoDateTime(e.date, "17:00:00")}</ToDate>
           </TimePeriod>
+          <Name>${esc(e.name)}</Name>
           <DayWorking>${e.working ? 1 : 0}</DayWorking>${e.working && e.times?.length ? workingTimesXml(e.times, "          ") : ""}
         </Exception>`
         )
@@ -1473,11 +1473,12 @@ ${days}
       const notes = t.description
         ? `\n        <Notes>${esc(t.description)}</Notes>`
         : "";
-      const cal =
+      // ConstraintType, CalendarUID, ConstraintDate is the schema's order.
+      const constraint = `\n        <ConstraintType>${CONSTRAINT_TO_MSP[constraintOf(t.constraint_type)]}</ConstraintType>${
         t.calendarUid != null
           ? `\n        <CalendarUID>${t.calendarUid}</CalendarUID>`
-          : "";
-      const constraint = `\n        <ConstraintType>${CONSTRAINT_TO_MSP[constraintOf(t.constraint_type)]}</ConstraintType>${
+          : ""
+      }${
         t.constraint_date
           ? `\n        <ConstraintDate>${isoDateTime(t.constraint_date)}</ConstraintDate>`
           : ""
@@ -1486,13 +1487,14 @@ ${days}
       const deadline = t.deadline
         ? `\n        <Deadline>${isoDateTime(t.deadline.slice(0, 10), "17:00:00")}</Deadline>`
         : "";
-      const cost =
-        (t.cost_amount != null && Number.isFinite(t.cost_amount)
-          ? `\n        <Cost>${mspMoneyTag(t.cost_amount)}</Cost>`
-          : "") +
-        (t.fixed_cost != null && Number.isFinite(t.fixed_cost) && t.fixed_cost > 0
+      const fixedCost =
+        t.fixed_cost != null && Number.isFinite(t.fixed_cost) && t.fixed_cost > 0
           ? `\n        <FixedCost>${mspMoneyTag(t.fixed_cost)}</FixedCost>`
-          : "");
+          : "";
+      const cost =
+        t.cost_amount != null && Number.isFinite(t.cost_amount)
+          ? `\n        <Cost>${mspMoneyTag(t.cost_amount)}</Cost>`
+          : "";
       const actual =
         (t.actual_start
           ? `\n        <ActualStart>${isoDateTime(t.actual_start)}</ActualStart>`
@@ -1523,17 +1525,31 @@ ${days}
         t.leveling_delay != null && Number.isFinite(t.leveling_delay) && t.leveling_delay > 0
           ? `\n        <LevelingDelay>${Math.round(t.leveling_delay * minutes * 10)}</LevelingDelay>\n        <LevelingDelayFormat>7</LevelingDelayFormat>`
           : "";
+      // Children follow the MSPDI schema's sequence for Task (checked against
+      // the schema in MPXJ's jar by roundtrip.test.ts): Project refuses or
+      // misreads elements out of order. PredecessorLink, then
+      // ExtendedAttribute, then Baseline close the task.
       return `      <Task>
         <UID>${t.uid}</UID>
         <ID>${rowIndex + 1}</ID>
         <Name>${esc(t.title)}</Name>
         <Manual>${manual}</Manual>
         <Type>${effortTypeToMsp(effortType)}</Type>
-        <OutlineLevel>${t.outlineLevel}</OutlineLevel>
         <WBS>${esc(t.wbs ?? String(t.outlineLevel))}</WBS>
+        <OutlineLevel>${t.outlineLevel}</OutlineLevel>
         <Priority>${priorityToMsp(t.priority)}</Priority>
         <Start>${isoDateTime(t.start_date)}</Start>
-        <Finish>${isoDateTime(t.end_date, "17:00:00")}</Finish>${
+        <Finish>${isoDateTime(t.end_date, "17:00:00")}</Finish>
+        <Duration>${
+          t.segments && t.segments.length >= 2
+            ? splitDurationTag(t.segments, hours)
+            : durationTag(t.start_date, t.end_date, hours)
+        }</Duration>${work}
+        <EffortDriven>${t.effort_driven || effortType === "fixed_work" ? 1 : 0}</EffortDriven>${
+          t.recurring && t.summary ? "\n        <Recurring>1</Recurring>" : ""
+        }
+        <Milestone>${t.milestone ? 1 : 0}</Milestone>
+        <Summary>${t.summary ? 1 : 0}</Summary>${
           // Primavera (XER/PMXML via MPXJ) takes activity dates from the early
           // dates; without them every exported activity arrived dateless.
           t.start_date
@@ -1543,19 +1559,9 @@ ${days}
           t.end_date
             ? `\n        <EarlyFinish>${isoDateTime(t.end_date, "17:00:00")}</EarlyFinish>`
             : ""
-        }
-        <Duration>${
-          t.segments && t.segments.length >= 2
-            ? splitDurationTag(t.segments, hours)
-            : durationTag(t.start_date, t.end_date, hours)
-        }</Duration>${work}
-        <EffortDriven>${t.effort_driven || effortType === "fixed_work" ? 1 : 0}</EffortDriven>${
-          t.recurring && t.summary ? "\n        <Recurring>1</Recurring>" : ""
-        }
-        <PercentComplete>${Math.round(t.progress)}</PercentComplete>
-        <Summary>${t.summary ? 1 : 0}</Summary>
-        <Milestone>${t.milestone ? 1 : 0}</Milestone>${notes}${cal}${constraint}${deadline}${levelingDelay}${cost}${overtimeWork}${actual}
-${preds}${base}${taskExtendedAttributesXml(fieldSlots, input.customFields?.values[t.id])}
+        }${fixedCost}
+        <PercentComplete>${Math.round(t.progress)}</PercentComplete>${cost}${overtimeWork}${actual}${constraint}${deadline}${levelingDelay}${notes}
+${preds}${taskExtendedAttributesXml(fieldSlots, input.customFields?.values[t.id])}${base}
       </Task>`;
     })
     .join("\n");
@@ -1617,22 +1623,23 @@ ${preds}${base}${taskExtendedAttributesXml(fieldSlots, input.customFields?.value
       return `      <Assignment>
         <UID>${i + 1}</UID>
         <TaskUID>${a.taskUid}</TaskUID>
-        <ResourceUID>${a.resourceUid}</ResourceUID>
-        <Units>${a.units}</Units>${
-          a.workHours != null && Number.isFinite(a.workHours)
-            ? `\n        <Work>${mspWorkTag(a.workHours)}</Work>`
+        <ResourceUID>${a.resourceUid}</ResourceUID>${
+          // Schema order: Cost, OvertimeWork, Units, Work, WorkContour.
+          a.cost != null && Number.isFinite(a.cost)
+            ? `\n        <Cost>${mspMoneyTag(a.cost)}</Cost>`
             : ""
         }${
           a.overtimeHours != null && Number.isFinite(a.overtimeHours) && a.overtimeHours > 0
             ? `\n        <OvertimeWork>${mspWorkTag(a.overtimeHours)}</OvertimeWork>`
             : ""
+        }
+        <Units>${a.units}</Units>${
+          a.workHours != null && Number.isFinite(a.workHours)
+            ? `\n        <Work>${mspWorkTag(a.workHours)}</Work>`
+            : ""
         }${
           a.days?.length || contourOf(a.contour) !== "flat"
             ? `\n        <WorkContour>${contourToMsp(a.contour, Boolean(a.days?.length))}</WorkContour>`
-            : ""
-        }${
-          a.cost != null && Number.isFinite(a.cost)
-            ? `\n        <Cost>${mspMoneyTag(a.cost)}</Cost>`
             : ""
         }${byDay ? `\n${timephasedXml(i + 1, byDay, mspWorkTag, undefined, pauses)}` : ""}
       </Assignment>`;
@@ -1645,7 +1652,6 @@ ${preds}${base}${taskExtendedAttributesXml(fieldSlots, input.customFields?.value
   <Title>${esc(input.projectName)}</Title>
   <CalendarUID>1</CalendarUID>
   <MinutesPerDay>${minutes}</MinutesPerDay>
-  <HoursPerDay>${hours}</HoursPerDay>
 ${extendedAttributesXml(fieldSlots)}  <Calendars>
 ${calXml}
   </Calendars>

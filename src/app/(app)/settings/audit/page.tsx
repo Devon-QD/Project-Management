@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Download } from "lucide-react";
+import { Download, ShieldCheck } from "lucide-react";
 
 import { FilterBar } from "@/components/filter-bar";
 import { PageHeader } from "@/components/page-header";
@@ -12,6 +12,7 @@ import {
   queryAuditLog,
   verifyAuditLogChain,
 } from "@/lib/audit/query";
+import { hasPermission } from "@/lib/permissions/check";
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { filterVisibleProjects } from "@/lib/permissions/project-acl";
 import { persistenceDb } from "@/lib/persistence/sync";
@@ -213,13 +214,24 @@ export default async function SettingsAuditPage({ searchParams }: Props) {
           </span>
           <AuditChainBadge chain={chain} />
         </div>
-        <a
-          href={`/api/admin/audit/export${auditQueryString(filters)}`}
-          className={buttonVariants({ variant: "outline", size: "sm" })}
-        >
-          <Download aria-hidden />
-          Export CSV
-        </a>
+        <div className="flex flex-wrap items-center gap-2">
+          {hasPermission(session, "audit.manage") ? (
+            <Link
+              href="/settings/audit/chain"
+              className={buttonVariants({ variant: "outline", size: "sm" })}
+            >
+              <ShieldCheck aria-hidden />
+              Chain check
+            </Link>
+          ) : null}
+          <a
+            href={`/api/admin/audit/export${auditQueryString(filters)}`}
+            className={buttonVariants({ variant: "outline", size: "sm" })}
+          >
+            <Download aria-hidden />
+            Export CSV
+          </a>
+        </div>
       </div>
 
       <AuditChainReportDetails chain={chain} />

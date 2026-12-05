@@ -11,12 +11,31 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { convertMspdiToFormat } from "@/modules/schedule/import/mpp-sidecar";
-import { exportMspXml, parseMspProject, shareMspOvertime } from "@/modules/schedule/import/msp-xml";
+import {
+  exportMspXml as writeMspXml,
+  parseMspProject,
+  shareMspOvertime,
+} from "@/modules/schedule/import/msp-xml";
+import { loadMspdiSchema, validateMspdi } from "@/modules/schedule/import/mspdi-schema";
 import { parseSchedule } from "@/modules/schedule/import/parse";
 import { parseP6Xer } from "@/modules/schedule/import/p6-xer";
 import type { CanonicalSchedule } from "@/modules/schedule/import/types";
 
 const ROOT = path.join(process.cwd(), "fixtures/schedule");
+
+/** Microsoft's MSPDI schema as MPXJ compiled it (vendor/mpxj-convert.jar). */
+const MSPDI = loadMspdiSchema(path.join(process.cwd(), "vendor/mpxj-convert.jar"));
+
+/**
+ * Every export in this file is checked against the MSPDI schema's element
+ * names and order first, so an element written out of sequence fails here
+ * (Microsoft Project rejects or misreads such files).
+ */
+function exportMspXml(input: Parameters<typeof writeMspXml>[0]): string {
+  const xml = writeMspXml(input);
+  expect(validateMspdi(xml, MSPDI)).toEqual([]);
+  return xml;
+}
 
 function load(rel: string) {
   const res = parseSchedule(path.basename(rel), new Uint8Array(fs.readFileSync(path.join(ROOT, rel))));
@@ -624,7 +643,7 @@ describe("custom fields (Project <ExtendedAttributes>) round trip", () => {
       "<Formula>IIf([Total Slack] &lt; 0, &quot;Late&quot;, IIf([Risk score] &gt; 3, &quot;Watch&quot;, &quot;On time&quot;))</Formula>"
     );
     // Risk score sums to summary tasks.
-    expect(xml).toMatch(/<Alias>Risk score<\/Alias>\s*<CalculationType>1<\/CalculationType>\s*<RollupType>3<\/RollupType>/);
+    expect(xml).toMatch(/<Alias>Risk score<\/Alias>\s*<RollupType>3<\/RollupType>\s*<CalculationType>1<\/CalculationType>/);
     // Cost back in hundredths; flags 1/0; dates with a time.
     expect(xml).toMatch(/<FieldID>188743786<\/FieldID>\s*<Value>150000<\/Value>/);
     expect(xml).toMatch(/<FieldID>188743752<\/FieldID>\s*<Value>0<\/Value>/);
@@ -645,6 +664,169 @@ describe("custom fields (Project <ExtendedAttributes>) round trip", () => {
       "Contingency",
       "Long lead",
       "Permit date",
+    ]);
+  });
+});
+
+describe("Project XML follows the MSPDI schema's element order", () => {
+  /** Every optional element the exporter writes, on at least one task. */
+  function everything() {
+    const input = toExportWithFields(parseMspProject(FIELDS_XML));
+    const [a, b] = input.tasks;
+    Object.assign(a!, {
+      description: "Pour & cure",
+      calendarUid: 1,
+      constraint_type: "SNET",
+      constraint_date: "2026-02-02",
+      deadline: "2026-03-01",
+      cost_amount: 12_345.67,
+      fixed_cost: 500,
+      actual_start: "2026-02-02",
+      actual_finish: "2026-02-06",
+      effort_type: "fixed_work",
+      work_hours: 80,
+      overtime_hours: 8,
+      baseline_start: "2026-02-02",
+      baseline_due: "2026-02-13",
+      segments: [
+        { start: "2026-02-02", finish: "2026-02-04" },
+        { start: "2026-02-09", finish: "2026-02-13" },
+      ],
+      dependencies: [],
+    });
+    Object.assign(b!, {
+      summary: true,
+      recurring: true,
+      dependencies: [{ predUid: a!.uid, type: "SS", lag_days: 2 }],
+    });
+    input.calendars = [
+      {
+        uid: 1,
+        name: "Site",
+        isBase: true,
+        hoursPerDay: 8,
+        weekdays: [false, true, true, true, true, true, false],
+        exceptions: [{ name: "Site holiday", date: "2026-02-16", working: false }],
+      },
+    ];
+    input.resources = [
+      {
+        uid: 41,
+        name: "Concrete gang",
+        type: "work",
+        standardRate: 95,
+        overtimeRate: 140,
+        costPerUse: 250,
+        rates: [
+          { effectiveFrom: null, standardRate: 85, overtimeRate: 120 },
+          { effectiveFrom: "2026-03-15", standardRate: 95, overtimeRate: 140 },
+        ],
+      },
+    ];
+    input.assignments = [
+      {
+        taskUid: a!.uid,
+        resourceUid: 41,
+        units: 1,
+        workHours: 80,
+        overtimeHours: 8,
+        cost: 3_650.5,
+        contour: "back_loaded",
+        splitDays: [
+          { date: "2026-02-02", hours: 8 },
+          { date: "2026-02-09", hours: 8 },
+        ],
+      },
+    ];
+    return { input, taskUid: a!.uid };
+  }
+
+  it("reads the Task sequence from MPXJ's copy of Microsoft's schema", () => {
+    const task = MSPDI.types.get("Project$Tasks$Task")!.order;
+    const at = (name: string) => task.indexOf(name);
+    expect(at("ExtendedAttribute")).toBeGreaterThan(at("PredecessorLink"));
+    // The 1.22.0 export had these two the wrong way round.
+    expect(at("ExtendedAttribute")).toBeLessThan(at("Baseline"));
+    expect(at("WBS")).toBeLessThan(at("OutlineLevel"));
+    expect(at("ConstraintType")).toBeLessThan(at("CalendarUID"));
+    expect(at("CalendarUID")).toBeLessThan(at("ConstraintDate"));
+  });
+
+  it("writes every optional element in order, and reads it all back", () => {
+    const { input, taskUid } = everything();
+    const xml = exportMspXml(input); // validated by the wrapper
+    const task = xml.match(new RegExp(`<Task>\\s*<UID>${taskUid}</UID>[\\s\\S]*?</Task>`))![0];
+    for (const name of [
+      "Notes",
+      "CalendarUID",
+      "ConstraintDate",
+      "Deadline",
+      "FixedCost",
+      "OvertimeWork",
+      "ActualFinish",
+      "ExtendedAttribute",
+      "Baseline",
+    ]) {
+      expect(task).toContain(`<${name}>`);
+    }
+    expect(task.indexOf("<ExtendedAttribute>")).toBeLessThan(task.indexOf("<Baseline>"));
+    expect(xml).toContain("<Recurring>1</Recurring>");
+    expect(xml).toContain("<PredecessorLink>");
+    expect(xml).toContain("<TimephasedData>");
+    expect(xml).not.toContain("<HoursPerDay>");
+
+    const again = parseMspProject(xml);
+    const back = again.tasks.find((t) => t.uid === taskUid)!;
+    expect(back).toMatchObject({
+      notes: "Pour & cure",
+      calendarUid: 1,
+      constraintDate: "2026-02-02",
+      deadline: "2026-03-01",
+      baselineStart: "2026-02-02",
+      baselineFinish: "2026-02-13",
+      workHours: 80,
+      overtimeHours: 8,
+    });
+    expect(again.minutesPerDay).toBe(480);
+    expect(fieldsOf(again)).toEqual(fieldsOf(parseMspProject(FIELDS_XML)));
+  });
+
+  it("fails an element out of sequence, an unknown element and a repeat", () => {
+    const { input, taskUid } = everything();
+    const good = writeMspXml(input);
+    expect(validateMspdi(good, MSPDI)).toEqual([]);
+
+    // The task's Baseline back before its ExtendedAttributes (the 1.22.0 order).
+    const task = good.match(new RegExp(`<Task>\\s*<UID>${taskUid}</UID>[\\s\\S]*?</Task>`))![0];
+    const values = task.match(/(?:\s*<ExtendedAttribute>[\s\S]*?<\/ExtendedAttribute>)+/)![0];
+    const baseline = task.match(/\s*<Baseline>[\s\S]*?<\/Baseline>/)![0];
+    const swapped = good.replace(task, task.replace(values, "").replace(baseline, baseline + values));
+    expect(swapped).not.toBe(good);
+    const problems = validateMspdi(swapped, MSPDI);
+    expect(problems.length).toBeGreaterThan(0);
+    for (const p of problems) {
+      expect(p).toMatchObject({
+        path: "Project/Tasks/Task/ExtendedAttribute",
+        message: "<ExtendedAttribute> comes after <Baseline>, but the schema puts it before",
+      });
+    }
+
+    const unknown = good.replace("<MinutesPerDay>480</MinutesPerDay>", "$&\n  <HoursPerDay>8</HoursPerDay>");
+    expect(validateMspdi(unknown, MSPDI)).toEqual([
+      expect.objectContaining({
+        path: "Project/HoursPerDay",
+        message: "<HoursPerDay> is not an element of <Project> in the schema",
+      }),
+    ]);
+
+    const twice = good.replace(/<Milestone>0<\/Milestone>/, "$&<Milestone>0</Milestone>");
+    expect(validateMspdi(twice, MSPDI).map((p) => p.message)).toEqual([
+      "<Milestone> appears more than once (the schema allows one)",
+    ]);
+
+    const wrongNs = good.replace('xmlns="http://schemas.microsoft.com/project"', 'xmlns="urn:other"');
+    expect(validateMspdi(wrongNs, MSPDI).map((p) => p.message)).toEqual([
+      'namespace is "urn:other", expected "http://schemas.microsoft.com/project"',
     ]);
   });
 });

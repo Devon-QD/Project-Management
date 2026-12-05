@@ -15,6 +15,16 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.24.1",
+    date: "2026-12-05",
+    title: "Housekeeping",
+    highlights: [
+      "Settings → Audit has a Chain check for Admins. It recomputes the audit log's hash chain and lists every break with its date, what kind it is and why, and counts them by day. It only reads the log; nothing is changed or re-hashed. Today it finds the 276 known breaks from 28 November to 5 December, all explained, and none since.",
+      "Microsoft Project XML exports now write every element in the order Microsoft's schema sets out. Before, a task's custom field values came after its baseline, and some other fields were out of order, which Project can refuse or misread.",
+      "When the app starts, the \"initialised\" entry for a new kind of record is now written to the audit log once, instead of once for each of the app's workers.",
+    ],
+  },
+  {
     version: "1.24.0",
     date: "2026-12-05",
     title: "Calendar working times",

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   AUDIT_COLS,
   AuditChainVerifier,
+  BREAK_LIST_CAP,
   appendAuditRows,
   canonicalJson,
   hashAudit,
@@ -218,6 +219,117 @@ describe("AuditChainVerifier", () => {
       verified_from_seq: 5,
       verified_rows: 2,
     });
+  });
+});
+
+describe("AuditChainVerifier break list (Settings → Audit → Chain check)", () => {
+  const at = (day: number, s: number) =>
+    new Date(Date.UTC(2026, 10, day, 12, 0, s)).toISOString();
+
+  /** Rows chained in order; `prevHash` overrides the link for one row. */
+  function builder() {
+    const rows: AuditChainRow[] = [];
+    let prev: string | null = null;
+    let seq = 0;
+    const add = (
+      over: Partial<AuditRowInsert>,
+      prevHash: string | null = prev
+    ) => {
+      const r = row(over);
+      const hash = hashAudit(prevHash, r);
+      const out = { ...r, seq: ++seq, prev_hash: prevHash, hash };
+      rows.push(out);
+      prev = hash;
+      return out;
+    };
+    return { rows, add };
+  }
+
+  it("lists every break with its kind, date and explanation, and counts them by day", () => {
+    const { rows, add } = builder();
+    add({ occurred_at: at(28, 1) }); // #1
+    const two = add({ occurred_at: at(28, 2) }); // #2
+    add({ occurred_at: at(28, 3) }); // #3
+    add({ occurred_at: at(28, 4), action: "task.create" }, two.hash); // #4 stale head
+    add({ occurred_at: at(29, 1), action: "schedule_scenario.seed" }, null); // #5 empty head
+    add({ occurred_at: at(29, 2) }); // #6, purged below
+    add({ occurred_at: at(29, 3) }); // #7 its predecessor is gone
+    add({
+      occurred_at: at(29, 9),
+      action: "audit.purge",
+      entity_type: "audit_log",
+      entity_id: null,
+      before_data: null,
+      after_data: { from_seq: 6, to_seq: 6, removed: 1 },
+    }); // #8
+    add({ occurred_at: at(30, 1) }, "f".repeat(64)); // #9 unexplained gap
+    add({ occurred_at: at(30, 2) }); // #10
+    add({ occurred_at: at(30, 3) }); // #11, edited below
+    rows.splice(5, 1);
+    rows[rows.length - 1] = { ...rows.at(-1)!, after_data: { progress: 999 } };
+
+    const v = new AuditChainVerifier({ listBreaks: true });
+    for (const r of rows) v.push(r);
+    const report = v.report();
+    expect(report.status).toBe("broken");
+    expect(report.breaks?.rows).toEqual([
+      {
+        seq: 4,
+        occurred_at: at(28, 4),
+        action: "task.create",
+        kind: "stale_head",
+        previous_seq: 3,
+        links_to_seq: 2,
+        purge_seq: null,
+        explained: true,
+      },
+      expect.objectContaining({ seq: 5, kind: "stale_head", links_to_seq: null, explained: true }),
+      expect.objectContaining({ seq: 7, kind: "missing_predecessor", previous_seq: 5, purge_seq: 8, explained: true }),
+      expect.objectContaining({ seq: 9, kind: "missing_predecessor", purge_seq: null, explained: false }),
+      expect.objectContaining({ seq: 11, kind: "content", explained: false }),
+    ]);
+    expect(report.breaks?.days).toEqual([
+      {
+        day: "2026-11-28",
+        total: 1,
+        content: 0,
+        missing_predecessor: 0,
+        stale_head: 1,
+        unexplained: 0,
+        first_seq: 4,
+        last_seq: 4,
+        first_at: at(28, 4),
+        last_at: at(28, 4),
+      },
+      expect.objectContaining({ day: "2026-11-29", total: 2, stale_head: 1, missing_predecessor: 1, unexplained: 0 }),
+      expect.objectContaining({ day: "2026-11-30", total: 2, missing_predecessor: 1, content: 1, unexplained: 2 }),
+    ]);
+    expect(report.breaks).toMatchObject({
+      total: 5,
+      first_at: at(28, 4),
+      last_at: at(30, 3),
+    });
+    // The same counts the badge uses.
+    expect(report.forks?.rows).toBe(2);
+    expect(report.unexplained_count).toBe(2);
+  });
+
+  it("leaves the list out unless asked, and caps it while still counting", () => {
+    const { rows } = builder();
+    for (let i = 0; i < BREAK_LIST_CAP + 5; i++) {
+      const r = row({ occurred_at: at(28, i % 60) });
+      rows.push({ ...r, seq: i + 1, prev_hash: null, hash: hashAudit(null, r) });
+    }
+    expect(verify(rows).breaks).toBeUndefined();
+    const v = new AuditChainVerifier({ listBreaks: true });
+    for (const r of rows) v.push(r);
+    const { breaks } = v.report();
+    // Row #1 starts the chain, so every later row is a break.
+    expect(breaks?.total).toBe(BREAK_LIST_CAP + 4);
+    expect(breaks?.rows).toHaveLength(BREAK_LIST_CAP);
+    expect(breaks?.days).toEqual([
+      expect.objectContaining({ day: "2026-11-28", total: BREAK_LIST_CAP + 4 }),
+    ]);
   });
 });
 

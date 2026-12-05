@@ -276,9 +276,61 @@ export type AuditChainReport = {
   unexplained: AuditChainBreak[];
   unexplained_count: number;
   summary: string;
+  /** Every break, by row and by day: only when asked for (`listBreaks`). */
+  breaks?: AuditChainBreakList;
+};
+
+/**
+ * A row whose link or hash does not check out, as the chain check lists it.
+ * One entry per row, under its most serious kind:
+ * - content: the stored hash is not the hash of the row (changed after it
+ *   was written);
+ * - missing_predecessor: prev_hash names no row in the table (a gap);
+ * - stale_head: prev_hash names an older row, or none, instead of the row
+ *   just before it (a writer chained from an out-of-date head).
+ */
+export type AuditChainBreakKind = "content" | "missing_predecessor" | "stale_head";
+
+export type AuditChainBreakRow = {
+  seq: number;
+  occurred_at: string;
+  action: string;
+  kind: AuditChainBreakKind;
+  /** The row before it in seq order. */
+  previous_seq: number | null;
+  /** stale_head: the older row its prev_hash names; null = an empty head. */
+  links_to_seq: number | null;
+  /** missing_predecessor: the documented purge that removed its predecessor. */
+  purge_seq: number | null;
+  /** Accounted for by a purge or the stale-head bug; false = investigate. */
+  explained: boolean;
+};
+
+export type AuditChainBreakDay = {
+  /** YYYY-MM-DD, UTC. */
+  day: string;
+  total: number;
+  content: number;
+  missing_predecessor: number;
+  stale_head: number;
+  unexplained: number;
+  first_seq: number;
+  last_seq: number;
+  first_at: string;
+  last_at: string;
+};
+
+export type AuditChainBreakList = {
+  total: number;
+  first_at: string | null;
+  last_at: string | null;
+  days: AuditChainBreakDay[];
+  /** Oldest first; at most BREAK_LIST_CAP rows (`total` counts them all). */
+  rows: AuditChainBreakRow[];
 };
 
 const UNEXPLAINED_CAP = 100;
+export const BREAK_LIST_CAP = 1000;
 
 type PurgeRow = Omit<AuditPurgeGap, "gaps">;
 
@@ -312,6 +364,16 @@ const n = (x: number) => x.toLocaleString("en-US");
  * (content), and its prev_hash against the previous row's hash (link).
  */
 export class AuditChainVerifier {
+  private readonly opts: { listBreaks?: boolean };
+  constructor(opts: { listBreaks?: boolean } = {}) {
+    this.opts = opts;
+  }
+
+  private breakRows: Omit<AuditChainBreakRow, "purge_seq" | "explained">[] = [];
+  private breakTotal = 0;
+  private breakDays = new Map<string, AuditChainBreakDay>();
+  /** Gaps listed as missing_predecessor (their own hash checked out). */
+  private gapBreaks = new Set<number>();
   private seen = new Map<string, number>();
   private last: { seq: number; hash: string } | null = null;
   private count = 0;
@@ -372,6 +434,24 @@ export class AuditChainVerifier {
       });
     }
 
+    if (this.opts.listBreaks && (!contentOk || link !== "ok")) {
+      this.noteBreak({
+        seq,
+        occurred_at: at,
+        action: row.action,
+        kind: !contentOk
+          ? "content"
+          : link === "gap"
+            ? "missing_predecessor"
+            : "stale_head",
+        previous_seq: this.last?.seq ?? null,
+        links_to_seq:
+          contentOk && link === "fork" && row.prev_hash !== null
+            ? (this.seen.get(row.prev_hash) ?? null)
+            : null,
+      });
+    }
+
     if (row.action === "audit.purge" && contentOk) {
       const p = purgeFromRow(row);
       if (p) this.purges.push(p);
@@ -380,15 +460,49 @@ export class AuditChainVerifier {
     this.last = { seq, hash: row.hash };
   }
 
+  private noteBreak(b: Omit<AuditChainBreakRow, "purge_seq" | "explained">) {
+    this.breakTotal++;
+    if (b.kind === "missing_predecessor") this.gapBreaks.add(b.seq);
+    if (this.breakRows.length < BREAK_LIST_CAP) this.breakRows.push(b);
+    const key = b.occurred_at.slice(0, 10);
+    const d = this.breakDays.get(key);
+    if (!d) {
+      this.breakDays.set(key, {
+        day: key,
+        total: 1,
+        content: b.kind === "content" ? 1 : 0,
+        missing_predecessor: b.kind === "missing_predecessor" ? 1 : 0,
+        stale_head: b.kind === "stale_head" ? 1 : 0,
+        // Content breaks are never explained; gaps are settled in report().
+        unexplained: b.kind === "content" ? 1 : 0,
+        first_seq: b.seq,
+        last_seq: b.seq,
+        first_at: b.occurred_at,
+        last_at: b.occurred_at,
+      });
+      return;
+    }
+    d.total++;
+    d[b.kind]++;
+    if (b.kind === "content") d.unexplained++;
+    d.last_seq = b.seq;
+    if (b.occurred_at < d.first_at) d.first_at = b.occurred_at;
+    if (b.occurred_at > d.last_at) d.last_at = b.occurred_at;
+  }
+
   report(): AuditChainReport {
     const purges: AuditPurgeGap[] = this.purges.map((p) => ({ ...p, gaps: 0 }));
     const unexplainedGaps: AuditChainBreak[] = [];
+    /** Gap seq → the purge that explains it. */
+    const gapPurge = new Map<number, number>();
     for (const g of this.gaps) {
       // A removed row sat somewhere before g; it is accounted for when a
       // purge written after g covers seqs below it.
       const p = purges.find((x) => x.from_seq < g.seq && g.seq < x.seq);
-      if (p) p.gaps++;
-      else unexplainedGaps.push(g);
+      if (p) {
+        p.gaps++;
+        gapPurge.set(g.seq, p.seq);
+      } else unexplainedGaps.push(g);
     }
     const unexplained = [...this.contents, ...unexplainedGaps]
       .sort((a, b) => a.seq - b.seq)
@@ -417,7 +531,37 @@ export class AuditChainVerifier {
       summary: "",
     };
     report.summary = summarise(report);
+    if (this.opts.listBreaks) report.breaks = this.breakList(gapPurge);
     return report;
+  }
+
+  private breakList(gapPurge: Map<number, number>): AuditChainBreakList {
+    const days = new Map<string, AuditChainBreakDay>();
+    for (const [k, d] of this.breakDays) days.set(k, { ...d });
+    for (const g of this.gaps) {
+      if (gapPurge.has(g.seq) || !this.gapBreaks.has(g.seq)) continue;
+      const d = days.get(g.occurred_at.slice(0, 10));
+      if (d) d.unexplained++;
+    }
+    const rows = this.breakRows.map((b) => {
+      const purge_seq =
+        b.kind === "missing_predecessor" ? (gapPurge.get(b.seq) ?? null) : null;
+      return {
+        ...b,
+        purge_seq,
+        explained:
+          b.kind === "stale_head" ||
+          (b.kind === "missing_predecessor" && purge_seq !== null),
+      };
+    });
+    const sorted = [...days.values()].sort((a, b) => a.day.localeCompare(b.day));
+    return {
+      total: this.breakTotal,
+      first_at: sorted[0]?.first_at ?? null,
+      last_at: sorted.at(-1)?.last_at ?? null,
+      days: sorted,
+      rows,
+    };
   }
 }
 
@@ -460,9 +604,10 @@ function summarise(r: AuditChainReport) {
 /** Verify audit_log in seq order, a page at a time. */
 export async function verifyAuditChainDb(
   db: Queryable,
-  pageSize = 2000
+  pageSize = 2000,
+  opts: { listBreaks?: boolean } = {}
 ): Promise<AuditChainReport> {
-  const v = new AuditChainVerifier();
+  const v = new AuditChainVerifier(opts);
   let after = Number.MIN_SAFE_INTEGER;
   for (;;) {
     const { rows } = await db.query<AuditChainRow>(
