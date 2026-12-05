@@ -25,6 +25,7 @@ import {
   resourceOverallocation,
   workingDayTest,
 } from "@/lib/schedule/overallocation";
+import { spreadAssignment } from "@/lib/schedule/timephased";
 import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
 import { hasPermission, requirePermission } from "@/lib/permissions/check";
 import { canViewProject, canWriteProject } from "@/lib/permissions/project-acl";
@@ -41,6 +42,8 @@ import {
   memoTaskWorkCalendar,
   overallocCalendars,
   projectWorkCalendar,
+  taskCalendarRow,
+  withTypedDays,
 } from "@/modules/schedule/import/store";
 import {
   discardScenario,
@@ -118,7 +121,7 @@ export async function getGanttAction(projectId: string) {
   const overallocation = resourceOverallocation({
     tasks,
     resources: listResources(projectId),
-    assignments: listAssignments(projectId),
+    assignments: withTypedDays(listAssignments(projectId), [projectId]),
     calendars: overallocCalendars(),
   });
   return {
@@ -244,6 +247,7 @@ function levelTask(
     parent_id: t.parent_id,
     calendar: calFor(t.calendar_id),
     ownCalendar: Boolean(t.calendar_id && getCalendar(t.calendar_id)),
+    hoursPerDay: taskCalendarRow(t.project_id, t.calendar_id)?.hours_per_day ?? null,
     links: cpmLinks(t.dependencies),
     constraint_type: t.constraint_type ?? null,
     constraint_date: dayOf(t.constraint_date),
@@ -281,8 +285,9 @@ function otherProjectBookings(
   );
   if (!resources.length) return [];
   const resById = new Map(resources.map((r) => [r.id, r]));
-  const assignments = listAssignmentsForProjects(projects.map((p) => p.id)).filter(
-    (a) => resById.has(a.resource_id)
+  const assignments = withTypedDays(
+    listAssignmentsForProjects(projects.map((p) => p.id)).filter((a) => resById.has(a.resource_id)),
+    projects.map((p) => p.id)
   );
   const calendars = overallocCalendars();
   const tasks = new Map<string, Task | null>();
@@ -297,18 +302,19 @@ function otherProjectBookings(
     const res = resById.get(a.resource_id)!;
     const project = projectById.get(t.project_id);
     const visible = project && canViewProject(session, project.id);
-    const works = workingDayTest(
-      { id: t.id, start_date: start, end_date: end, calendar_id: t.calendar_id, project_id: t.project_id },
-      res,
-      calendars
+    const taskRef = { id: t.id, start_date: start, end_date: end, calendar_id: t.calendar_id, project_id: t.project_id };
+    const spread = spreadAssignment(
+      { units: a.units, work_hours: a.work_hours, contour: a.contour, days: a.days },
+      { start, finish: end },
+      { hoursPerDay: calendars.hoursPerDay?.(taskRef) ?? null },
+      { works: workingDayTest(taskRef, res, calendars) }
     );
-    const units = Number.isFinite(a.units) ? a.units : 1;
-    for (let d = start, guard = 0; d <= end && guard < 3660; d = addDaysIso(d, 1), guard++) {
-      if (!works(d)) continue;
+    for (const day of spread.days) {
+      if (day.offCalendar) continue;
       out.push({
         user_id: res.user_id!,
-        date: d,
-        units,
+        date: day.date,
+        units: day.units,
         title: visible ? t.title : "a task",
         project: visible ? `${project.code} · ${project.name}` : "another project",
       });
@@ -367,6 +373,7 @@ export async function levelProjectAction(input: {
       "schedule_calendars",
       "schedule_resources",
       "schedule_assignments",
+      "schedule_assignment_days",
       "schedule_scenarios",
       "schedule_scenario_dates",
     ])
@@ -402,10 +409,13 @@ export async function levelProjectAction(input: {
   const result = levelResources({
     tasks,
     resources,
-    assignments: listAssignments(projectId).map((a) => ({
+    assignments: withTypedDays(listAssignments(projectId), [projectId]).map((a) => ({
       task_id: a.task_id,
       resource_id: a.resource_id,
       units: a.units,
+      work_hours: a.work_hours,
+      contour: a.contour,
+      days: a.days,
     })),
     bookings: otherProjectBookings(session, projectId, userIds, earliest),
     projectCalendar: projectWorkCalendar(projectId),

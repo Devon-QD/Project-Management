@@ -32,6 +32,7 @@ import {
   listAssignmentsForProjects,
   listResourcesForProjects,
   overallocCalendars,
+  withTypedDays,
 } from "@/modules/schedule/import/store";
 import { filterTasksByWbsPrefix, packagePhases } from "@/modules/schedule/gantt-model";
 import {
@@ -236,7 +237,7 @@ export async function getMasterGanttAction(id: string) {
   const overallocation = orgResourceOverallocation({
     tasks: allTasks,
     resources: listResourcesForProjects(projectIds),
-    assignments: listAssignmentsForProjects(projectIds),
+    assignments: withTypedDays(listAssignmentsForProjects(projectIds), projectIds),
     calendars: overallocCalendars(),
   });
   return {

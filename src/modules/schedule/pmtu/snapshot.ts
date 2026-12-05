@@ -2,6 +2,7 @@ import { listLocalUsers } from "@/lib/auth/local-users";
 import type { Baseline } from "@/modules/schedule/baselines";
 import { listBaselines } from "@/modules/schedule/baselines";
 import {
+  assignmentDaysByAssignment,
   listAssignments,
   listCalendars,
   listResourceRates,
@@ -416,14 +417,27 @@ export function collectScheduleSnapshot(project: Project): PmtuScheduleSnapshot 
         overtime_rate: x.overtime_rate ?? null,
       })),
     })),
-    assignments: listAssignments(projectId).map((a) => ({
-      id: a.id,
-      project_id: a.project_id,
-      task_id: a.task_id,
-      resource_id: a.resource_id,
-      units: a.units,
-      work_hours: a.work_hours ?? null,
-    })),
+    assignments: (() => {
+      const typed = assignmentDaysByAssignment([projectId]);
+      return listAssignments(projectId).map((a) => ({
+        id: a.id,
+        project_id: a.project_id,
+        task_id: a.task_id,
+        resource_id: a.resource_id,
+        units: a.units,
+        work_hours: a.work_hours ?? null,
+        ...(a.contour && a.contour !== "flat" ? { contour: a.contour } : {}),
+        ...(typed.get(a.id)?.length
+          ? {
+              days: typed.get(a.id)!.map((d) => ({
+                date: d.date,
+                hours: d.hours,
+                ...(d.overtime_hours ? { overtime_hours: d.overtime_hours } : {}),
+              })),
+            }
+          : {}),
+      }));
+    })(),
     baselines: listBaselines(projectId).map((b) => ({
       id: b.id,
       name: b.name,

@@ -7,32 +7,35 @@
  *
  * ## The rules
  *
- * - **People and crews** (work resources): the assignment's hours are spread
- *   evenly over the task's working days, and each day costs
- *   hours that day × the rate in force that day. Hours come from
- *   `work_hours`, or duration × hours per day × units when that is empty
- *   (the same rule as lib/schedule/effort.ts).
+ * - **People and crews** (work resources): the hours on each day come from
+ *   the timephased engine (`spreadAssignment` in lib/schedule/timephased.ts:
+ *   calendars, contour, typed days), and each day costs hours that day ×
+ *   the rate in force that day. Planned overtime hours cost the overtime
+ *   rate in force, or 1.5 × the standard rate when there is none (the
+ *   timesheet multiplier).
  * - **Materials**: units (the quantity) × the rate per unit, spread evenly over
- *   the working days, each day at the rate in force that day.
+ *   the task's working days, each day at the rate in force that day.
  * - **Cost resources** (fees, permits): their cost per use, plus units × rate
  *   when they carry a rate (imported files sometimes do).
- * - **Cost per use** is charged once per assignment, on the task's first
- *   working day.
+ * - **Cost per use** is charged once per assignment, on its first day.
  * - **The task's own cost** (`tasks.cost_amount`, entered by hand or
  *   imported) counts only when its resources give it no cost, so imported
  *   totals are never counted twice. Summary tasks' own figures are roll-ups
  *   and are skipped.
  * - **Rate tables**: a rate applies from its date until the next one; the
  *   first row applies from the start. A resource with no rate rows uses its
- *   standard rate throughout. Overtime rates are kept for Microsoft Project;
- *   the schedule does not plan overtime hours, so they are not costed.
+ *   standard rate throughout.
  *
  * Costs roll up by task, by cost code (the resource's, falling back to the
  * task's) and by week (weeks start on Monday). Tasks with no dates are in the
  * totals but cannot be placed in time; `undated` says how much that is.
  */
-import { DEFAULT_HOURS_PER_DAY, workHoursFor } from "@/lib/schedule/effort";
-import { isWorkingDay, type WorkCalendar } from "@/lib/working-days";
+import type { Contour } from "@/lib/schedule/contours";
+import { spreadAssignment, type AssignmentSpread, type DayHours } from "@/lib/schedule/timephased";
+import type { WorkCalendar } from "@/lib/working-days";
+
+/** Planned overtime with no overtime rate costs this × the standard rate (as timesheets do). */
+export const PLANNED_OVERTIME_MULTIPLIER = 1.5;
 
 export type RateRow = {
   /** YYYY-MM-DD; null = from the start. */
@@ -49,6 +52,8 @@ export type CostResource = {
   standard_rate?: number | null;
   cost_per_use?: number | null;
   cost_code_id?: string | null;
+  /** The resource's own calendar (work resources work only its days). */
+  calendar_id?: string | null;
 };
 
 export type CostTask = {
@@ -67,11 +72,18 @@ export type CostAssignment = {
   /** Work: 1 = 100%. Material: the quantity. */
   units: number;
   work_hours?: number | null;
+  contour?: Contour | string | null;
+  /** Days a person typed (schedule_assignment_days). */
+  days?: readonly DayHours[] | null;
+  /** Planned overtime within the work (release D). */
+  overtime_hours?: number | null;
 };
 
 export type TaskCalendar = {
   calendar: WorkCalendar | null;
   hoursPerDay: number;
+  /** True when `calendar` is the task's own, not the project's. */
+  own?: boolean;
 };
 
 export type CostLoadingInput = {
@@ -81,6 +93,8 @@ export type CostLoadingInput = {
   rates?: readonly CostRate[];
   /** The task's working calendar and hours per day. Default: Mon–Fri, 8 h. */
   calendarFor?: (task: CostTask) => TaskCalendar | null;
+  /** A work resource's own calendar, if any. */
+  resourceCalendar?: (resource: CostResource) => WorkCalendar | null;
   /** YYYY-MM-DD. The rate for tasks with no dates. Default: the latest rate. */
   today?: string;
 };
@@ -89,7 +103,7 @@ export type AssignmentCost = {
   task_id: string;
   resource_id: string;
   cost: number;
-  /** Work resources: planned hours. */
+  /** Work resources: planned hours (overtime included). */
   hours: number | null;
   /** Materials and cost resources: the quantity. */
   quantity: number | null;
@@ -149,24 +163,21 @@ export function rateInForce<T extends RateRow>(rows: readonly T[], day: string |
   return hit ?? sorted[0]!;
 }
 
+/** The standard rate in force on `day` (null = the latest row). */
+export function standardRateOn(rows: readonly RateRow[], day: string | null): number {
+  return positive(rateInForce(rows, day)?.standard_rate);
+}
+
 /**
- * The working days a task's cost is spread over. A calendar with no working
- * day in the span falls back to every calendar day, then to the start day.
+ * The rate planned overtime costs on `day`: the overtime rate in force, or
+ * 1.5 × the standard rate when there is none.
  */
-export function costDays(
-  start: string,
-  end: string | null,
-  calendar: WorkCalendar | null
-): string[] {
-  const from = start.slice(0, 10);
-  const to = (end ?? start).slice(0, 10) < from ? from : (end ?? start).slice(0, 10);
-  const all: string[] = [];
-  for (let cur = from, guard = 0; cur <= to && guard < 3660; cur = addDays(cur, 1), guard++) {
-    all.push(cur);
-  }
-  const working = all.filter((d) => isWorkingDay(d, calendar));
-  if (working.length) return working;
-  return all.length ? all : [from];
+export function overtimeRateOn(rows: readonly RateRow[], day: string | null): number {
+  const row = rateInForce(rows, day);
+  const ot = row?.overtime_rate;
+  return ot != null && Number.isFinite(ot) && ot > 0
+    ? ot
+    : positive(row?.standard_rate) * PLANNED_OVERTIME_MULTIPLIER;
 }
 
 /** Cost summed by `keyOf(date)`, sorted by key. */
@@ -217,23 +228,28 @@ export function costLoad(input: CostLoadingInput): CostLoadingResult {
       : [];
   };
   const rateOn = (rows: RateRow[], day: string | null) =>
-    positive(rateInForce(rows, day ?? input.today ?? null)?.standard_rate);
+    standardRateOn(rows, day ?? input.today ?? null);
+  const otRateOn = (rows: RateRow[], day: string | null) =>
+    overtimeRateOn(rows, day ?? input.today ?? null);
 
-  const daysCache = new Map<string, { days: string[] | null; hoursPerDay: number }>();
-  const spanOf = (task: CostTask) => {
-    let hit = daysCache.get(task.id);
-    if (!hit) {
-      const cal = input.calendarFor?.(task) ?? null;
-      const hoursPerDay = positive(cal?.hoursPerDay) || DEFAULT_HOURS_PER_DAY;
-      hit = {
-        days: task.start_date
-          ? costDays(task.start_date, task.end_date, cal?.calendar ?? null)
-          : null,
-        hoursPerDay,
-      };
-      daysCache.set(task.id, hit);
+  const calOf = (task: CostTask) => {
+    const cal = input.calendarFor?.(task) ?? null;
+    return { task: cal?.calendar ?? null, taskOwn: Boolean(cal?.own), hoursPerDay: cal?.hoursPerDay ?? null };
+  };
+  /** Even spread over the task's working days (materials, the task's own figure). */
+  const evenCache = new Map<string, AssignmentSpread>();
+  const spreadEven = (task: CostTask, amount: number) => {
+    const key = task.id;
+    let unit = evenCache.get(key);
+    if (!unit) {
+      unit = spreadAssignment({ units: 1, work_hours: 1 }, { start: task.start_date, finish: task.end_date }, calOf(task));
+      evenCache.set(key, unit);
     }
-    return hit;
+    const n = unit.days.length;
+    return {
+      undated: unit.undated,
+      days: unit.days.map((d) => ({ date: d.date, amount: amount / n })),
+    };
   };
 
   const byDay = new Map<string, number>();
@@ -260,37 +276,62 @@ export function costLoad(input: CostLoadingInput): CostLoadingResult {
     const task = taskById.get(a.task_id);
     const res = resById.get(a.resource_id);
     if (!task || !res) continue;
-    const { days, hoursPerDay } = spanOf(task);
     const rows = rateRows(res);
     const code = res.cost_code_id || task.cost_code_id || null;
     const isWork = res.type === "work";
     const units = positive(a.units);
-    const hours = isWork
-      ? a.work_hours != null && Number.isFinite(a.work_hours)
-        ? positive(a.work_hours)
-        : workHoursFor(days?.length ?? 1, hoursPerDay, units)
-      : null;
-    const quantity = isWork ? null : units;
-    const amount = isWork ? hours! : quantity!;
     let cost = 0;
+    let hours: number | null = null;
+    // Per day: amount (hours or quantity) and planned overtime hours.
+    // Null days = the task has no dates; `amount` is then charged undated.
+    let days: { date: string; amount: number; overtime: number }[] | null;
+    let amount: number;
+    if (isWork) {
+      const spread = spreadAssignment(
+        {
+          units: a.units,
+          work_hours: a.work_hours,
+          contour: a.contour,
+          days: a.days,
+          overtime_hours: a.overtime_hours,
+        },
+        { start: task.start_date, finish: task.end_date },
+        { ...calOf(task), resource: input.resourceCalendar?.(res) ?? null }
+      );
+      hours = spread.work;
+      amount = spread.work;
+      days = spread.undated
+        ? null
+        : spread.days.map((d) => ({ date: d.date, amount: d.hours, overtime: d.overtime }));
+    } else {
+      const even = spreadEven(task, units);
+      amount = units;
+      days = even.undated ? null : even.days.map((d) => ({ ...d, overtime: 0 }));
+    }
+    const quantity = isWork ? null : units;
 
     const perUse = positive(res.cost_per_use);
     if (perUse) {
-      book(task.id, code, perUse, days?.[0] ?? null);
+      book(task.id, code, perUse, days?.[0]?.date ?? null);
       cost += perUse;
     }
-    if (amount > 0 && rows.length) {
-      if (days) {
-        const share = amount / days.length;
-        for (const day of days) {
-          const c = share * rateOn(rows, day);
-          book(task.id, code, c, day);
+    if (!days && amount > 0 && rows.length) {
+      const c = amount * rateOn(rows, null);
+      book(task.id, code, c, null);
+      cost += c;
+    }
+    if (days && rows.length) {
+      for (const day of days) {
+        if (day.amount > 0) {
+          const c = day.amount * rateOn(rows, day.date);
+          book(task.id, code, c, day.date);
           cost += c;
         }
-      } else {
-        const c = amount * rateOn(rows, null);
-        book(task.id, code, c, null);
-        cost += c;
+        if (day.overtime > 0) {
+          const c = day.overtime * otRateOn(rows, day.date);
+          book(task.id, code, c, day.date);
+          cost += c;
+        }
       }
     }
     resourceCostByTask.set(task.id, (resourceCostByTask.get(task.id) ?? 0) + cost);
@@ -310,13 +351,12 @@ export function costLoad(input: CostLoadingInput): CostLoadingResult {
     if (!own || parents.has(task.id)) continue;
     if ((resourceCostByTask.get(task.id) ?? 0) > 0) continue;
     const code = task.cost_code_id || null;
-    const { days } = spanOf(task);
-    if (!days) {
+    const even = spreadEven(task, own);
+    if (even.undated) {
       book(task.id, code, own, null);
       continue;
     }
-    const share = own / days.length;
-    for (const day of days) book(task.id, code, share, day);
+    for (const day of even.days) book(task.id, code, day.amount, day.date);
   }
 
   const days = [...byDay.entries()]

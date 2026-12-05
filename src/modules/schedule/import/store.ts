@@ -4,8 +4,10 @@ import {
   persistGlobal,
   persistentArray,
 } from "@/lib/persistence/state";
+import type { Contour } from "@/lib/schedule/contours";
 import { rateInForce, type RateRow } from "@/lib/schedule/cost-loading";
 import type { OverallocCalendars } from "@/lib/schedule/overallocation";
+import type { DayHours } from "@/lib/schedule/timephased";
 import { toWorkCalendar, type WorkCalendar } from "@/lib/working-days";
 
 export type ScheduleCalendar = {
@@ -92,7 +94,24 @@ export type ScheduleAssignment = {
    * (`seedEffortState` in lib/schedule/effort.ts).
    */
   work_hours?: number | null;
+  /** Work contour; null = flat (lib/schedule/contours.ts). */
+  contour?: Contour | null;
 };
+
+/** Hours a person typed for one day of an assignment (`schedule_assignment_days`). */
+export type ScheduleAssignmentDay = {
+  id: string;
+  org_id?: string | null;
+  project_id: string;
+  assignment_id: string;
+  /** YYYY-MM-DD. */
+  date: string;
+  hours: number;
+  overtime_hours?: number | null;
+};
+
+/** An assignment with its typed days, ready for the timephased engine. */
+export type TimephasedAssignment = ScheduleAssignment & { days: DayHours[] | null };
 
 export type ScheduleImportBatch = {
   id: string;
@@ -134,6 +153,10 @@ const rates: ScheduleResourceRate[] = persistentArray<ScheduleResourceRate>(
 );
 const assignments: ScheduleAssignment[] = persistentArray<ScheduleAssignment>(
   "schedule_assignments",
+  () => []
+);
+const assignmentDays: ScheduleAssignmentDay[] = persistentArray<ScheduleAssignmentDay>(
+  "schedule_assignment_days",
   () => []
 );
 const batches: ScheduleImportBatch[] = persistentArray<ScheduleImportBatch>(
@@ -234,11 +257,33 @@ export function memoTaskWorkCalendar(projectId: string) {
   };
 }
 
+/** The calendar row a task runs on: its own, else the project's, else the first. */
+export function taskCalendarRow(
+  projectId: string | null | undefined,
+  calendarId: string | null | undefined
+): ScheduleCalendar | null {
+  if (calendarId) {
+    const own = getCalendar(calendarId);
+    if (own) return own;
+  }
+  if (!projectId) return null;
+  const list = listCalendars(projectId);
+  return list.find((c) => c.is_project_calendar) ?? list[0] ?? null;
+}
+
 /** Calendar lookups for one over-allocation pass (each calendar read once). */
 export function overallocCalendars(): OverallocCalendars {
   const byId = new Map<string, WorkCalendar | null>();
   const byProject = new Map<string, WorkCalendar | null>();
+  const hoursByKey = new Map<string, number | null>();
   return {
+    hoursPerDay: (task) => {
+      const key = `${task.project_id ?? ""}|${task.calendar_id ?? ""}`;
+      if (!hoursByKey.has(key)) {
+        hoursByKey.set(key, taskCalendarRow(task.project_id, task.calendar_id)?.hours_per_day ?? null);
+      }
+      return hoursByKey.get(key) ?? null;
+    },
     byId: (id) => {
       if (!byId.has(id)) {
         const row = getCalendar(id);
@@ -498,16 +543,31 @@ export function addAssignment(row: ScheduleAssignment) {
   return row;
 }
 
+/**
+ * Replace a task's assignments. A resource that stays keeps its row (id,
+ * contour and typed days); rows for resources no longer given are removed
+ * with their typed days.
+ */
 export function setTaskAssignments(
   projectId: string,
   taskId: string,
   rows: { resource_id: string; units: number; work_hours?: number | null }[]
 ) {
-  for (let i = assignments.length - 1; i >= 0; i--) {
-    if (assignments[i]!.task_id === taskId) assignments.splice(i, 1);
+  const existing = new Map<string, ScheduleAssignment>();
+  for (const a of assignments) {
+    if (a.task_id === taskId && !existing.has(a.resource_id)) existing.set(a.resource_id, a);
   }
+  const kept = new Set<ScheduleAssignment>();
   const created: ScheduleAssignment[] = [];
   for (const r of rows) {
+    const prev = existing.get(r.resource_id);
+    if (prev && !kept.has(prev)) {
+      prev.units = r.units;
+      prev.work_hours = r.work_hours ?? null;
+      kept.add(prev);
+      created.push(prev);
+      continue;
+    }
     const row: ScheduleAssignment = {
       id: crypto.randomUUID(),
       project_id: projectId,
@@ -516,9 +576,18 @@ export function setTaskAssignments(
       units: r.units,
       work_hours: r.work_hours ?? null,
     };
-    assignments.push(row);
     created.push(row);
   }
+  const removed = new Set<string>();
+  for (let i = assignments.length - 1; i >= 0; i--) {
+    const a = assignments[i]!;
+    if (a.task_id === taskId && !kept.has(a)) {
+      removed.add(a.id);
+      assignments.splice(i, 1);
+    }
+  }
+  dropDaysFor(removed);
+  for (const row of created) if (!kept.has(row)) assignments.push(row);
   kick();
   return created;
 }
@@ -528,7 +597,104 @@ export function removeAssignments(ids: string[]) {
   for (let i = assignments.length - 1; i >= 0; i--) {
     if (set.has(assignments[i]!.id)) assignments.splice(i, 1);
   }
+  dropDaysFor(set);
   kick();
+}
+
+export function getAssignment(id: string) {
+  return assignments.find((a) => a.id === id) ?? null;
+}
+
+/** Change an assignment's hours and/or contour in place. */
+export function updateAssignment(
+  id: string,
+  patch: Partial<Pick<ScheduleAssignment, "work_hours" | "contour" | "units">>
+) {
+  const row = getAssignment(id);
+  if (!row) return null;
+  for (const [k, v] of Object.entries(patch)) {
+    if (v !== undefined) (row as Record<string, unknown>)[k] = v;
+  }
+  kick();
+  return row;
+}
+
+// ------------------------------------------------------- typed days (timephased)
+
+function dropDaysFor(assignmentIds: ReadonlySet<string>) {
+  if (!assignmentIds.size) return;
+  for (let i = assignmentDays.length - 1; i >= 0; i--) {
+    if (assignmentIds.has(assignmentDays[i]!.assignment_id)) assignmentDays.splice(i, 1);
+  }
+}
+
+const dayHours = (d: ScheduleAssignmentDay): DayHours => ({
+  date: d.date.slice(0, 10),
+  hours: d.hours,
+  overtime_hours: d.overtime_hours ?? null,
+});
+
+/** Typed days by assignment id, oldest first. */
+export function assignmentDaysByAssignment(projectIds: readonly string[]): Map<string, DayHours[]> {
+  const set = new Set(projectIds);
+  const out = new Map<string, DayHours[]>();
+  for (const d of assignmentDays) {
+    if (!set.has(d.project_id)) continue;
+    const list = out.get(d.assignment_id) ?? [];
+    list.push(dayHours(d));
+    out.set(d.assignment_id, list);
+  }
+  for (const list of out.values()) list.sort((a, b) => a.date.localeCompare(b.date));
+  return out;
+}
+
+export function listAssignmentDays(assignmentId: string): DayHours[] {
+  return assignmentDays
+    .filter((d) => d.assignment_id === assignmentId)
+    .map(dayHours)
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/** Rows for a project's typed days (snapshots and restores). */
+export function listProjectAssignmentDays(projectId: string): ScheduleAssignmentDay[] {
+  return assignmentDays.filter((d) => d.project_id === projectId);
+}
+
+/**
+ * Replace an assignment's typed days (an empty list clears them: "Reset
+ * to contour"). One row per date; the last given wins.
+ */
+export function setAssignmentDays(
+  assignment: Pick<ScheduleAssignment, "id" | "org_id" | "project_id">,
+  days: readonly DayHours[]
+) {
+  for (let i = assignmentDays.length - 1; i >= 0; i--) {
+    if (assignmentDays[i]!.assignment_id === assignment.id) assignmentDays.splice(i, 1);
+  }
+  const byDate = new Map<string, DayHours>();
+  for (const d of days) byDate.set(d.date.slice(0, 10), d);
+  for (const d of [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date))) {
+    assignmentDays.push({
+      id: crypto.randomUUID(),
+      org_id: assignment.org_id ?? null,
+      project_id: assignment.project_id,
+      assignment_id: assignment.id,
+      date: d.date.slice(0, 10),
+      hours: d.hours,
+      overtime_hours: d.overtime_hours ?? null,
+    });
+  }
+  kick();
+}
+
+/** Attach typed days so the rows can go straight into the timephased engine. */
+export function withTypedDays(
+  rows: readonly ScheduleAssignment[],
+  projectIds?: readonly string[]
+): TimephasedAssignment[] {
+  const ids = projectIds ?? [...new Set(rows.map((r) => r.project_id))];
+  const byId = assignmentDaysByAssignment(ids);
+  return rows.map((a) => ({ ...a, days: byId.get(a.id) ?? null }));
 }
 
 export function addImportBatch(row: ScheduleImportBatch) {

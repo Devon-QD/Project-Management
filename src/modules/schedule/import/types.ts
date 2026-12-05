@@ -1,4 +1,5 @@
 import type { EffortType } from "@/lib/schedule/effort";
+import type { Contour } from "@/lib/schedule/contours";
 import type { DependencyType, TaskPriority } from "@/modules/tasks/store";
 
 export const IMPORT_FORMATS = [
@@ -245,6 +246,13 @@ export type CanonicalAssignment = {
   units: number;
   /** `<Work>` in hours; null/absent = units × duration. */
   workHours?: number | null;
+  /** `<WorkContour>`; null/absent = flat (or contoured by hand: see `days`). */
+  contour?: Contour | null;
+  /**
+   * Days whose hours in `<TimephasedData>` differ from the contour (only
+   * those: lib/schedule/timephased.ts `typedDaysFromTimephased`).
+   */
+  days?: { date: string; hours: number }[];
 };
 
 export type CanonicalSchedule = {

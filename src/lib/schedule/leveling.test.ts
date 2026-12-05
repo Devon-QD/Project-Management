@@ -719,3 +719,43 @@ describe("finishChangeLabel", () => {
     expect(finishChangeLabel(5)).toBe("Finish 5 working days later");
   });
 });
+
+describe("contoured assignments level on their real daily load", () => {
+  // Back loaded, 20 h over Mon 1 – Fri 5 Feb: ≈ 0.10, 0.31, 0.52, 0.73, 0.83 of a person a day.
+  const shaped: LevelAssignment = { task_id: "a", resource_id: "crew", units: 1, work_hours: 20, contour: "back_loaded" };
+
+  it("leaves a half-time task alone early in the week, where the load is light", () => {
+    const tasks = [task("a", "2027-02-01", "2027-02-05"), task("b", "2027-02-01", "2027-02-02")];
+    const half: LevelAssignment = { task_id: "b", resource_id: "crew", units: 0.5, work_hours: 8 };
+    expect(level(tasks, [shaped, half]).moves).toEqual([]);
+    // Flat at 100% the same two tasks clash.
+    const flat: LevelAssignment = { task_id: "a", resource_id: "crew", units: 1 };
+    expect(level(tasks, [flat, half]).moves.length).toBeGreaterThan(0);
+  });
+
+  it("moves a half-time task off the heavy end of the week", () => {
+    const tasks = [task("a", "2027-02-01", "2027-02-05"), task("c", "2027-02-04", "2027-02-05")];
+    const half: LevelAssignment = { task_id: "c", resource_id: "crew", units: 0.5, work_hours: 8 };
+    const r = level(tasks, [shaped, half]);
+    expect(r.moves.length).toBe(1);
+  });
+
+  it("counts typed days as typed", () => {
+    // Everything typed onto Monday: the rest of the week is free.
+    const typed: LevelAssignment = {
+      task_id: "a",
+      resource_id: "crew",
+      units: 1,
+      work_hours: 8,
+      days: [
+        { date: "2027-02-01", hours: 8 },
+        { date: "2027-02-02", hours: 0 },
+        { date: "2027-02-03", hours: 0 },
+        { date: "2027-02-04", hours: 0 },
+        { date: "2027-02-05", hours: 0 },
+      ],
+    };
+    const tasks = [task("a", "2027-02-01", "2027-02-05"), task("c", "2027-02-02", "2027-02-05")];
+    expect(level(tasks, [typed, { task_id: "c", resource_id: "crew", units: 1 }]).moves).toEqual([]);
+  });
+});

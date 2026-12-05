@@ -169,6 +169,7 @@ export const REPORT_COVERAGE: CoverageRow[] = [
       "schedule_resources",
       "schedule_resource_rates",
       "schedule_assignments",
+      "schedule_assignment_days",
       "schedule_import_batches",
       "master_schedule_members",
       "master_interface_links",

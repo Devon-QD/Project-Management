@@ -110,6 +110,7 @@ export const DATE_SOURCES = [
   "gantt",
   "dependency",
   "what-if",
+  "usage",
 ] as const;
 
 export const changeTaskDatesSchema = z

@@ -34,6 +34,7 @@ import {
   seedResourceRates,
   listCalendars,
   listResources,
+  setAssignmentDays,
   setTaskAssignments,
   updateCalendar,
   type ScheduleCalendar,
@@ -509,7 +510,9 @@ export function applyScheduleDiffSelection(input: {
       resource_id: resourceId,
       units: a.units,
       work_hours: a.workHours ?? null,
+      ...(a.contour && a.contour !== "flat" ? { contour: a.contour } : {}),
     });
+    if (a.days?.length) setAssignmentDays({ ...row, org_id: input.org_id }, a.days);
     assignmentIds.push(row.id);
     const res = resourceRows.find((r) => r.id === resourceId);
     if (

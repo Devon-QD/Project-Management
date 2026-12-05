@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  costDays,
   costLoad,
   costThrough,
   rateInForce,
@@ -13,7 +12,8 @@ import {
   type CostResource,
   type CostTask,
 } from "@/lib/schedule/cost-loading";
-import type { WorkCalendar } from "@/lib/working-days";
+import { assignmentDays } from "@/lib/schedule/timephased";
+import { isWorkingDay, type WorkCalendar } from "@/lib/working-days";
 
 /** Mon 2 Mar → Fri 13 Mar 2026: ten working days. */
 const TWO_WEEKS: CostTask = {
@@ -306,10 +306,12 @@ describe("helpers", () => {
     expect(weekStart("2026-01-01")).toBe("2025-12-29"); // across a year end
   });
 
-  it("costDays falls back to calendar days, then the start", () => {
+  it("cost days fall back to calendar days, then the start", () => {
     const never: WorkCalendar = { weekdays: [false, false, false, false, false, false, false], exceptions: [] };
-    expect(costDays("2026-03-07", "2026-03-08", never)).toEqual(["2026-03-07", "2026-03-08"]);
-    expect(costDays("2026-03-07", "2026-03-01", null)).toEqual(["2026-03-07"]);
+    const days = (start: string, finish: string, cal: WorkCalendar | null) =>
+      assignmentDays({ start, finish }, (d) => isWorkingDay(d, cal)).working;
+    expect(days("2026-03-07", "2026-03-08", never)).toEqual(["2026-03-07", "2026-03-08"]);
+    expect(days("2026-03-07", "2026-03-01", null)).toEqual(["2026-03-07"]);
   });
 
   it("rollUp groups days by any key", () => {

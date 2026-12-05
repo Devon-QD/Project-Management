@@ -601,6 +601,28 @@ export function describeTaskAudit(
           : [],
       };
     }
+    case "timephased_changed": {
+      const rows = Array.isArray(after?.assignments)
+        ? (after!.assignments as { resource_name?: unknown; work_hours?: unknown; typed_days?: unknown }[])
+        : [];
+      const prev = Array.isArray(before?.assignments)
+        ? (before!.assignments as { work_hours?: unknown }[])
+        : [];
+      const hrs = (v: unknown) => (typeof v === "number" ? `${Math.round(v * 100) / 100} h` : "—");
+      const contours = Array.isArray(after?.contours) ? (after!.contours as unknown[]).map(String) : [];
+      return {
+        ...base,
+        title: "Changed hours by day",
+        details: [
+          ...rows.map((r, i) => {
+            const typed = typeof r.typed_days === "number" && r.typed_days > 0 ? ` (${r.typed_days} typed day${r.typed_days === 1 ? "" : "s"})` : "";
+            return `${str(r.resource_name) ?? "Resource"}: ${hrs(prev[i]?.work_hours)} → ${hrs(r.work_hours)}${typed}`;
+          }),
+          ...contours.map((c) => `Contour · ${c}`),
+          ...(typeof after?.reset === "number" ? ["Reset to contour"] : []),
+        ],
+      };
+    }
     case "delete":
       return { ...base, title: "Deleted the task", details: [] };
     case "restore":
@@ -625,4 +647,5 @@ export const DATE_SOURCE_LABEL: Record<string, string> = {
   gantt: "Gantt",
   dependency: "successor shift",
   "what-if": "what-if / levelling",
+  usage: "usage grid",
 };

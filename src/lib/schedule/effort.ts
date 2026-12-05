@@ -46,6 +46,7 @@
  * working days, and the hours follow. While it is set it decides the
  * duration, whatever the task type.
  */
+import { contourDays, contourOf } from "@/lib/schedule/contours";
 import { countWorkingDays, isWorkingDay, type WorkCalendar } from "@/lib/working-days";
 
 export const EFFORT_TYPES = ["fixed_duration", "fixed_units", "fixed_work"] as const;
@@ -96,6 +97,8 @@ export type EffortAssignment = {
   /** 1 = 100%. */
   units: number;
   work_hours: number;
+  /** Work contour (flat when unset). Shaped contours need more days at the same units. */
+  contour?: string | null;
 };
 
 export type EffortQuantity = {
@@ -194,7 +197,12 @@ export function seedEffortState(input: {
   durationDays: number;
   hoursPerDay?: number | null;
   workHours?: number | null;
-  assignments: readonly { resource_id: string; units: number; work_hours?: number | null }[];
+  assignments: readonly {
+    resource_id: string;
+    units: number;
+    work_hours?: number | null;
+    contour?: string | null;
+  }[];
   qtyPlanned?: number | null;
   productionRate?: number | null;
 }): EffortState {
@@ -209,6 +217,7 @@ export function seedEffortState(input: {
         a.work_hours != null && Number.isFinite(a.work_hours)
           ? positive(a.work_hours)
           : workHoursFor(durationDays, hoursPerDay, units),
+      ...(a.contour && contourOf(a.contour) !== "flat" ? { contour: contourOf(a.contour) } : {}),
     };
   });
   return tidy({
@@ -233,6 +242,7 @@ function clone(state: EffortState): EffortState {
       resource_id: a.resource_id,
       units: positive(a.units),
       work_hours: positive(a.work_hours),
+      ...(a.contour ? { contour: a.contour } : {}),
     })),
     quantity: state.quantity ? toQuantity(state.quantity.planned, state.quantity.ratePerDay) : null,
   };
@@ -243,11 +253,24 @@ function hoursFromUnits(s: EffortState) {
   for (const a of s.assignments) a.work_hours = workHoursFor(s.durationDays, s.hoursPerDay, a.units);
 }
 
+const shaped = (s: EffortState) => s.assignments.some((a) => contourOf(a.contour) !== "flat");
+
+/** Days the longest assignment needs at its units under its contour. */
+function contouredDays(s: EffortState): number {
+  let days = 1;
+  for (const a of s.assignments) {
+    const need = contourDays(a.work_hours, a.units, s.hoursPerDay, a.contour);
+    if (need != null) days = Math.max(days, need);
+  }
+  return days;
+}
+
 /** Keep `work`; share it by units and let the duration follow. Needs units > 0. */
 function shareWork(s: EffortState, work: number) {
   const units = totalUnits(s.assignments);
   s.durationDays = wholeWorkingDays(work / (s.hoursPerDay * units));
   for (const a of s.assignments) a.work_hours = (work * a.units) / units;
+  if (shaped(s)) s.durationDays = contouredDays(s);
 }
 
 /** Keep the duration and `work`; scale everyone's units to fit. */
@@ -344,6 +367,7 @@ export function applyEffortEdit(state: EffortState, edit: EffortEdit): EffortSta
         for (const b of list) {
           if (b !== a) b.work_hours = (a.work_hours * b.units) / a.units;
         }
+        if (shaped(s)) s.durationDays = contouredDays(s);
       }
       break;
     }

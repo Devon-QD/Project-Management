@@ -31,6 +31,7 @@ import {
   removeAssignments,
   removeCalendars,
   removeResources,
+  setAssignmentDays,
   setTaskAssignments,
   updateCalendar,
   type ScheduleCalendar,
@@ -483,7 +484,9 @@ export function applyCanonical(input: {
       resource_id: resourceId,
       units: a.units,
       work_hours: a.workHours ?? null,
+      ...(a.contour && a.contour !== "flat" ? { contour: a.contour } : {}),
     });
+    if (a.days?.length) setAssignmentDays({ ...row, org_id }, a.days);
     assignmentIds.push(row.id);
     assignedTasks.add(taskId);
     const res = resourceRows.find((r) => r.id === resourceId);

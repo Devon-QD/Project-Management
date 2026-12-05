@@ -14,6 +14,8 @@ import { isUpload } from "@/lib/files/store";
 import type { WorkCalendar } from "@/lib/working-days";
 import { deadlineDate } from "@/lib/schedule/deadline";
 import { contractDeadlineDates } from "@/modules/schedule/deadlines";
+import { workingDayTest } from "@/lib/schedule/overallocation";
+import { spreadAssignment } from "@/lib/schedule/timephased";
 import { requireSession } from "@/modules/auth/actions";
 import { SampleQaProjectError } from "@/lib/persistence/state";
 import {
@@ -74,6 +76,7 @@ import {
   addResource,
   currentStandardRate,
   effectiveRateRows,
+  assignmentDaysByAssignment,
   getCalendar,
   getResource,
   listResourceRates,
@@ -86,6 +89,7 @@ import {
   listAssignments,
   listCalendars,
   listResources,
+  overallocCalendars,
   projectWorkCalendar,
   setTaskAssignments,
   updateCalendar,
@@ -718,21 +722,51 @@ export async function exportScheduleXmlAction(projectId: string) {
       })),
     };
   });
-  const assignments = listAssignments(projectId).flatMap((a) => {
+  const taskById = new Map(tasks.map((x) => [x.id, x]));
+  // Assignments edited by hand go out with their hours by day.
+  const typedDays = assignmentDaysByAssignment([projectId]);
+  const spreadCalendars = overallocCalendars();
+  const resourceById = new Map(resourceRows.map((r) => [r.id, r]));
+  const handEditedDays = (a: (typeof assignmentRows)[number]) => {
+    const typed = typedDays.get(a.id);
+    const task = taskById.get(a.task_id);
+    const res = resourceById.get(a.resource_id);
+    if (!typed?.length || !task?.start_date || !res) return null;
+    const ref = {
+      id: task.id,
+      start_date: task.start_date.slice(0, 10),
+      end_date: (task.end_date ?? task.start_date).slice(0, 10),
+      calendar_id: task.calendar_id,
+      project_id: task.project_id,
+    };
+    const spread = spreadAssignment(
+      { units: a.units, work_hours: a.work_hours, contour: a.contour, days: typed },
+      { start: ref.start_date, finish: ref.end_date },
+      { hoursPerDay: spreadCalendars.hoursPerDay?.(ref) ?? null },
+      { works: workingDayTest(ref, res, spreadCalendars) }
+    );
+    return spread.days.map((d) => ({ date: d.date, hours: d.hours }));
+  };
+  const assignmentRows = listAssignments(projectId);
+  const assignments = assignmentRows.flatMap((a) => {
     const taskUid = idToUid.get(a.task_id);
     const resourceUid = resUidById.get(a.resource_id);
     if (!taskUid || !resourceUid) return [];
+    const days = handEditedDays(a);
     return [
       {
         taskUid,
         resourceUid,
         units: a.units,
-        workHours: a.work_hours ?? null,
+        workHours:
+          a.work_hours ??
+          (days ? Math.round(days.reduce((s, d) => s + d.hours, 0) * 100) / 100 : null),
         cost: costByAssignment.get(`${a.task_id}:${a.resource_id}`) ?? null,
+        contour: a.contour ?? null,
+        days,
       },
     ];
   });
-  const taskById = new Map(tasks.map((x) => [x.id, x]));
   // Contract-generated tasks export their contract deadline, as the Gantt shows it.
   const contractDeadlines = contractDeadlineDates(tasks);
   const exportTasks = tasksToExportShape(tasks, idToUid).map((t) => {

@@ -128,6 +128,19 @@ export const pmtuAssignmentSchema = z.object({
   resource_id: z.string().min(1),
   units: z.number(),
   work_hours: z.number().min(0).nullable().optional(),
+  /** Work contour (lib/schedule/contours.ts); absent = flat. */
+  contour: z.string().max(40).nullable().optional(),
+  /** Days whose hours were typed in the usage grid. */
+  days: z
+    .array(
+      z.object({
+        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        hours: z.number().min(0).max(24),
+        overtime_hours: z.number().min(0).max(24).nullable().optional(),
+      })
+    )
+    .max(3660)
+    .optional(),
 });
 
 export const pmtuBaselineSchema = z.object({

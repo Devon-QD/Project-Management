@@ -10,7 +10,9 @@ import {
   parseMspProject,
 } from "@/modules/schedule/import/msp-xml";
 import {
+  listAssignmentDays,
   listAssignments,
+  listProjectAssignmentDays,
   listCalendars,
   listResources,
   lastImportBatch,
@@ -394,5 +396,31 @@ describe("MSP XML apply", () => {
     expect(undid.ok).toBe(true);
     expect(listTasks(p.id).length).toBeLessThan(before);
     expect(lastImportBatch(p.id)).toBeNull();
+  });
+
+  it("stores a contour and the days typed in Microsoft Project, and undo removes them", () => {
+    const p = project();
+    const parsed = parseMspProject(sampleMspXml("Tp"));
+    expect(parsed.assignments.length).toBeGreaterThan(0);
+    const first = parsed.assignments[0]!;
+    first.contour = "bell";
+    first.days = [{ date: "2026-02-02", hours: 3 }];
+    applyCanonical({
+      org_id: "org-1",
+      project_id: p.id,
+      filename: "contour.xml",
+      actor: { id: "user-1", name: "Pat" },
+      parsed,
+    });
+    const rows = listAssignments(p.id);
+    const shaped = rows.filter((a) => a.contour === "bell");
+    expect(shaped).toHaveLength(1);
+    expect(rows.filter((a) => a.contour && a.contour !== "flat")).toHaveLength(1);
+    expect(listAssignmentDays(shaped[0]!.id)).toMatchObject([{ date: "2026-02-02", hours: 3 }]);
+    expect(listProjectAssignmentDays(p.id)).toMatchObject([
+      { assignment_id: shaped[0]!.id, org_id: "org-1", project_id: p.id },
+    ]);
+    expect(undoLastImport(p.id).ok).toBe(true);
+    expect(listAssignmentDays(shaped[0]!.id)).toEqual([]);
   });
 });

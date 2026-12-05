@@ -992,6 +992,12 @@ export const ENTITY_SPECS: EntitySpec[] = [
       units: "float",
       /** Planned hours on this assignment (duration × hours/day × units). */
       work_hours: "float",
+      /**
+       * Work contour (lib/schedule/contours.ts): flat, back_loaded,
+       * front_loaded, double_peak, early_peak, late_peak, bell, turtle.
+       * Null reads as flat.
+       */
+      contour: "text",
     },
     fks: [
       { column: "project_id", ref: "projects", onDelete: "cascade" },
@@ -1000,6 +1006,37 @@ export const ENTITY_SPECS: EntitySpec[] = [
     ],
     projectField: "project_id",
     source: "src/modules/schedule/import/store.ts (assignments)",
+  },
+  {
+    /**
+     * Hours a person typed for one day of an assignment (the usage grid, or
+     * a Project file's timephased work that differs from the contour). Only
+     * typed days are stored; the other days follow the contour
+     * (lib/schedule/timephased.ts). One row per assignment and date.
+     */
+    key: "schedule_assignment_days",
+    table: "schedule_assignment_days",
+    module: "schedule",
+    entityType: "schedule_assignment_day",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      assignment_id: "text",
+      date: "date",
+      /** Regular hours that day. */
+      hours: "float",
+      /** Planned overtime hours that day (release D). */
+      overtime_hours: "float",
+    },
+    fks: [
+      { column: "project_id", ref: "projects", onDelete: "cascade" },
+      { column: "assignment_id", ref: "schedule_assignments", onDelete: "cascade" },
+    ],
+    projectField: "project_id",
+    source: "src/modules/schedule/import/store.ts (assignment days)",
   },
   {
     key: "master_schedules",

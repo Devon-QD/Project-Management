@@ -34,6 +34,10 @@
  *   calendar, else the project's). A moved task starts on a working day.
  * - A resource counts on a day by the same rule as the over-allocation view
  *   (`workingDayTest`): resource and task calendars both, when both are set.
+ * - The load on each day comes from the timephased engine
+ *   (`spreadAssignment`): flat assignments load their units every working
+ *   day; a contoured or hand-edited one keeps its shape when it moves (its
+ *   load on the k-th working day of the task stays the same).
  * - Links are FS / SS / FF / SF with lag in working days on the successor's
  *   calendar, the same formulas as `computeCpm` (finish exclusive). A link the
  *   stored dates already break is not repaired, and not made worse: its
@@ -56,10 +60,12 @@
  * - `allow_finish`: tasks slide as far as they need, except past a protected
  *   task or a "no later than" date.
  */
+import type { Contour } from "@/lib/schedule/contours";
 import {
   foldOrgResources,
   type OverallocResource,
 } from "@/lib/schedule/overallocation";
+import { spreadAssignment, type DayHours } from "@/lib/schedule/timephased";
 import { isWorkingDay, type WorkCalendar } from "@/lib/working-days";
 
 export const LEVEL_MODES = ["within_float", "allow_finish"] as const;
@@ -90,6 +96,8 @@ export type LevelTask = {
   calendar?: WorkCalendar | null;
   /** True when `calendar` is the task's own, not the project's (decides the resource-day rule). */
   ownCalendar?: boolean;
+  /** Hours per day on the task's calendar (8 when unset): contoured hours ÷ this = load. */
+  hoursPerDay?: number | null;
   /** Predecessors. Lag in working days. */
   links?: { id: string; type?: string | null; lag?: number | null }[];
   constraint_type?: string | null;
@@ -124,6 +132,11 @@ export type LevelAssignment = {
   resource_id: string;
   /** 1 = 100%. */
   units: number;
+  work_hours?: number | null;
+  contour?: Contour | string | null;
+  /** Days a person typed (schedule_assignment_days). */
+  days?: readonly DayHours[] | null;
+  overtime_hours?: number | null;
 };
 
 /** One day a person is booked on another project. */
@@ -369,10 +382,26 @@ type Use = {
   pool: Pool;
   /** The resource assigned (one of the pool's). */
   resource: LevelResource;
+  /** Flat: the load every working day. Shaped: the peak. */
   units: number;
+  /** Load on each working day of the task, in order (contoured or typed); null = flat. */
+  profile: number[] | null;
   /** Does this resource work on `day` for this task? */
   works: (day: number) => boolean;
 };
+
+/** The load a use puts on each of its working days in [s, f]. */
+function loadsOn(u: Use, s: number, f: number): [number, number][] {
+  const out: [number, number][] = [];
+  for (let day = s; day <= f; day++) if (u.works(day)) out.push([day, u.units]);
+  const p = u.profile;
+  if (p && out.length) {
+    // Same shape however many working days the new dates hold.
+    const m = out.length;
+    for (let k = 0; k < m; k++) out[k]![1] = p[Math.min(p.length - 1, Math.floor((k * p.length) / m))]!;
+  }
+  return out;
+}
 
 type Ref = {
   preds: Node[];
@@ -622,7 +651,7 @@ export function levelResources(input: LevelInput): LevelResult {
     const n = nodes.get(a.task_id);
     const r = resById.get(a.resource_id);
     if (!n || !r || n.d === 0) continue;
-    const units = Number.isFinite(a.units) ? a.units : 1;
+    let units = Number.isFinite(a.units) ? a.units : 1;
     if (units <= 0) continue;
     const pool = pools.get(remap.get(r.id) ?? r.id)!;
     const resCal = r.calendar ?? null;
@@ -636,7 +665,28 @@ export function levelResources(input: LevelInput): LevelResult {
         : resIdx
           ? (day: number) => resIdx.isWorking(day)
           : (day: number) => taskIdx.isWorking(day);
-    n.uses.push({ pool, resource: r, units, works });
+    // The engine's load at the stored dates; a flat assignment is its units every day.
+    const spread = spreadAssignment(
+      {
+        units: a.units,
+        work_hours: a.work_hours,
+        contour: a.contour,
+        days: a.days,
+        overtime_hours: a.overtime_hours,
+      },
+      { start: isoOf(n.sDay), finish: isoOf(n.fDay) },
+      { hoursPerDay: n.t.hoursPerDay ?? null },
+      { works: (iso) => works(dayNum(iso)) }
+    );
+    let profile: number[] | null = null;
+    if (!spread.flat) {
+      profile = spread.days
+        .filter((d) => !d.offCalendar && works(dayNum(d.date)))
+        .map((d) => d.units);
+      units = Math.max(0, ...profile);
+      if (!(units > 0)) continue;
+    }
+    n.uses.push({ pool, resource: r, units, profile, works });
   }
 
   // --- what may not move -----------------------------------------------------
@@ -823,9 +873,8 @@ export function levelResources(input: LevelInput): LevelResult {
   };
   const bookNode = (ledger: Ledger, n: Node, s: number, f: number) => {
     for (const u of n.uses) {
-      for (let day = s; day <= f; day++) {
-        if (!u.works(day)) continue;
-        book(ledger, u.pool.key, day, { node: n, title: n.title, project: null, units: u.units });
+      for (const [day, units] of loadsOn(u, s, f)) {
+        book(ledger, u.pool.key, day, { node: n, title: n.title, project: null, units });
       }
     }
   };
@@ -849,10 +898,9 @@ export function levelResources(input: LevelInput): LevelResult {
     for (const u of n.uses) {
       if (!u.pool.inScope) continue;
       const days = ledger.get(u.pool.key);
-      for (let day = s; day <= f; day++) {
-        if (!u.works(day)) continue;
+      for (const [day, units] of loadsOn(u, s, f)) {
         const cell = days?.get(day);
-        if (!fits(cell?.units ?? 0, u.units, u.pool.cap)) {
+        if (!fits(cell?.units ?? 0, units, u.pool.cap)) {
           return { use: u, day, holder: mainHolder(cell) };
         }
       }

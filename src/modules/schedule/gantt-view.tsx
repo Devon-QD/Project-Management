@@ -122,6 +122,7 @@ import {
   virtualWindow,
 } from "@/modules/schedule/gantt-virtual";
 import { ResourceLoadStrip } from "@/modules/schedule/overalloc-heatmap";
+import { UsageGrid } from "@/modules/schedule/usage-grid";
 import {
   FILTER_CHIPS,
   filterLabel,
@@ -698,6 +699,8 @@ function GanttViewInner({
   const prefsKey = `pm-tu:gantt-prefs:${variant}:${projectId}`;
   const prefsLoaded = useRef(false);
   const [loadStripOpen, setLoadStripOpen] = useState(true);
+  /** Gantt bars, or hours by day: task → assignments / resource → tasks. */
+  const [usageView, setUsageView] = useState<"gantt" | "task" | "resource">("gantt");
   const readBrowserDefault = useCallback((): Partial<GanttViewSettings> | null => {
     try {
       const raw = window.localStorage.getItem(prefsKey);
@@ -2988,6 +2991,36 @@ function GanttViewInner({
                     {formatDay(today + LOOKAHEAD_DAYS - 1)}
                   </span>
                 ) : null}
+                {isMaster ? null : (
+                  <div
+                    role="group"
+                    aria-label="Chart"
+                    data-testid="gantt-usage-switch"
+                    className="flex border"
+                  >
+                    {(
+                      [
+                        ["gantt", "Gantt"],
+                        ["task", "Task usage"],
+                        ["resource", "Resource usage"],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        data-testid={`gantt-usage-${key}`}
+                        aria-pressed={usageView === key}
+                        className={buttonVariants({
+                          variant: usageView === key ? "default" : "ghost",
+                          size: "sm",
+                        })}
+                        onClick={() => setUsageView(key)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div role="group" aria-label="Zoom" className="flex border">
                   {ZOOMS.map((z) => (
                     <button
@@ -3517,8 +3550,20 @@ function GanttViewInner({
         </DialogContent>
       </Dialog>
 
+      {usageView !== "gantt" && !chartOnly && !dockedToPopout ? (
+        <UsageGrid
+          projectId={projectId}
+          tasks={tasks}
+          zoom={zoom}
+          mode={usageView}
+          canEdit={canEdit}
+          onChanged={refresh}
+        />
+      ) : null}
+
       <div
         ref={splitRoot}
+        hidden={usageView !== "gantt" && !chartOnly && !dockedToPopout}
         className={cn(
           "bg-background relative flex overflow-hidden border",
           chartOnly
@@ -3841,7 +3886,7 @@ function GanttViewInner({
         )}
       </div>
 
-      {chartOnly || dockedToPopout ? null : (
+      {chartOnly || dockedToPopout || usageView !== "gantt" ? null : (
         <ResourceLoadStrip
           result={overallocation}
           org={isMaster}

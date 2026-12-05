@@ -6,9 +6,11 @@ import {
   addAssignment,
   addCalendar,
   addResource,
+  listAssignmentDays,
   listAssignments,
   listResourceRates,
   listResources,
+  setAssignmentDays,
   setResourceRates,
 } from "@/modules/schedule/import/store";
 import { createBaseline } from "@/modules/schedule/baselines";
@@ -146,7 +148,7 @@ function seedProject(stamp: string) {
     production_rate: 12.5,
     cost_code_id: piles.id,
   });
-  addAssignment({
+  const piling = addAssignment({
     id: crypto.randomUUID(),
     org_id: project.org_id,
     project_id: project.id,
@@ -154,7 +156,9 @@ function seedProject(stamp: string) {
     resource_id: resId,
     units: 1,
     work_hours: 88,
+    contour: "back_loaded",
   });
+  setAssignmentDays(piling, [{ date: "2026-03-09", hours: 2 }]);
   createBaseline(project.id, "BL1", [t1, t2]);
   return project;
 }
@@ -221,6 +225,10 @@ describe("pmtu pack/unpack", () => {
     // The task's cost code is in the target org, so it is kept.
     expect(getCostCode(piling.cost_code_id ?? "")?.code).toBe("03-310");
     expect(listAssignments(restored.project.id)[0]?.work_hours).toBe(88);
+    // The contour and the hours typed by day come back too.
+    const asg = listAssignments(restored.project.id)[0]!;
+    expect(asg.contour).toBe("back_loaded");
+    expect(listAssignmentDays(asg.id)).toMatchObject([{ date: "2026-03-09", hours: 2 }]);
   });
 
   it("rejects zip-slip paths", () => {

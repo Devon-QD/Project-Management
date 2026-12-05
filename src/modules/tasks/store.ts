@@ -193,7 +193,8 @@ export type TaskDateChangeSource =
   | "board"
   | "gantt"
   | "dependency"
-  | "what-if";
+  | "what-if"
+  | "usage";
 
 export type TaskDateChange = {
   id: string;

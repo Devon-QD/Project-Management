@@ -3,7 +3,25 @@ import {
   effortTypeToMsp,
   type EffortType,
 } from "@/lib/schedule/effort";
+import {
+  contourFromMsp,
+  contourOf,
+  contourToMsp,
+  type Contour,
+} from "@/lib/schedule/contours";
+import {
+  assignmentDays,
+  typedDaysFromTimephased,
+} from "@/lib/schedule/timephased";
+import { isWorkingDay } from "@/lib/working-days";
 import { lagFromMspdi, resolveLagNotes } from "@/modules/schedule/import/lag";
+import {
+  rangesToDays,
+  rangesTotal,
+  timephasedMatchesWork,
+  timephasedXml,
+  type MspTimephasedRange,
+} from "@/modules/schedule/import/timephased-xml";
 import {
   CONSTRAINT_TO_MSP,
   constraintOf,
@@ -115,8 +133,11 @@ const MAPPED_ASSIGNMENT = new Set([
   "ResourceUID",
   "Units",
   "Work",
+  "WorkContour",
   "Start",
   "Finish",
+  // Planned and actual work by day (Type 1 and 2); other types are skipped.
+  "TimephasedData",
   // Recalculated by cost loading (resources × rates).
   "Cost",
 ]);
@@ -859,12 +880,64 @@ export function parseMspProject(text: string): CanonicalSchedule {
   });
 
   const resourceUids = new Set(resources.map((r) => r.uid));
+  // Hours by day: read on the days the app will spread the assignment on
+  // (lib/schedule/overallocation.ts workingDayTest, with these calendars).
+  const calByUid = new Map(calendars.map((c) => [c.uid, c]));
+  const projectCal =
+    (projectCalendarUid != null ? calByUid.get(projectCalendarUid) : undefined) ??
+    calendars.find((c) => c.isBase) ??
+    calendars[0] ??
+    null;
+  const resCalByUid = new Map(resources.map((r) => [r.uid, r.calendarUid]));
+  const taskByUid = new Map(tasks.map((t) => [t.uid, t]));
+  const worksFor = (task: CanonicalTask, resourceUid: number) => {
+    const resCalUid = resCalByUid.get(resourceUid);
+    const res = resCalUid != null ? (calByUid.get(resCalUid) ?? null) : null;
+    const own = task.calendarUid != null ? (calByUid.get(task.calendarUid) ?? null) : null;
+    if (res && own) return (d: string) => isWorkingDay(d, res) && isWorkingDay(d, own);
+    if (res) return (d: string) => isWorkingDay(d, res);
+    const cal = own ?? projectCal;
+    return (d: string) => isWorkingDay(d, cal);
+  };
+  let timephasedMismatch = 0;
+  const shapeOf = (
+    b: string,
+    taskUid: number,
+    resourceUid: number,
+    workHours: number | null
+  ): { contour?: Contour; days?: { date: string; hours: number }[] } => {
+    const contour = contourFromMsp(
+      tag(ownTags(b), "WorkContour") != null ? num(tag(ownTags(b), "WorkContour"), -1) : null
+    );
+    const out: { contour?: Contour; days?: { date: string; hours: number }[] } =
+      contour && contour !== "flat" ? { contour } : {};
+    const ranges: MspTimephasedRange[] = blocks(b, "TimephasedData").map((td) => ({
+      type: num(tag(td, "Type"), 0),
+      start: tag(td, "Start") ?? "",
+      finish: tag(td, "Finish") ?? "",
+      hours: mspWorkHours(tag(td, "Value"), hoursPerDay) ?? 0,
+    }));
+    const task = taskByUid.get(taskUid);
+    if (!ranges.length || !task?.start) return out;
+    if (!timephasedMatchesWork(rangesTotal(ranges), workHours)) {
+      if (rangesTotal(ranges) > 0) timephasedMismatch += 1;
+      return out;
+    }
+    const works = worksFor(task, resourceUid);
+    const { working } = assignmentDays({ start: task.start, finish: task.finish }, works);
+    const days = typedDaysFromTimephased(rangesToDays(ranges, works), {
+      contour: contourOf(contour),
+      working,
+    });
+    if (days.length) out.days = days;
+    return out;
+  };
   let droppedMissingResource = 0;
   const missingResourceSamples = new Set<number>();
   let unassignedAssignmentCount = 0;
   const assignments = blocks(xml, "Assignment").flatMap((b) => {
     collectUnsupported(
-      b,
+      b.replace(/<TimephasedData(?:\s[^>]*)?>[\s\S]*?<\/TimephasedData>/g, "<TimephasedData></TimephasedData>"),
       MAPPED_ASSIGNMENT,
       "assignment",
       unsupported,
@@ -887,6 +960,7 @@ export function parseMspProject(text: string): CanonicalSchedule {
           resourceUid: MSP_UNASSIGNED_RESOURCE_UID,
           units: num(tag(b, "Units"), 1) || 1,
           workHours,
+          ...shapeOf(b, taskUid, MSP_UNASSIGNED_RESOURCE_UID, workHours),
         },
       ];
     }
@@ -898,12 +972,23 @@ export function parseMspProject(text: string): CanonicalSchedule {
       return [];
     }
     return [
-      { taskUid, resourceUid, units: num(tag(b, "Units"), 1) || 1, workHours },
+      {
+        taskUid,
+        resourceUid,
+        units: num(tag(b, "Units"), 1) || 1,
+        workHours,
+        ...shapeOf(b, taskUid, resourceUid, workHours),
+      },
     ];
   });
   if (unassignedAssignmentCount > 0) {
     warnings.push(
       `${unassignedAssignmentCount} assignment(s) use Microsoft Project’s unassigned resource (ResourceUID ${MSP_UNASSIGNED_RESOURCE_UID}); imported as schedule resource “${MSP_UNASSIGNED_RESOURCE_NAME}” (units kept; no user assignee).`
+    );
+  }
+  if (timephasedMismatch > 0) {
+    warnings.push(
+      `${timephasedMismatch} assignment(s) have hours by day that do not add up to their work; their contour is used instead.`
     );
   }
   if (droppedMissingResource > 0) {
@@ -1017,6 +1102,13 @@ export type ExportInput = {
     workHours?: number | null;
     /** Cost-loaded cost of this assignment (currency units). */
     cost?: number | null;
+    /** Work contour; null/flat writes nothing unless `days` is given. */
+    contour?: Contour | string | null;
+    /**
+     * Hours by day for an assignment edited by hand: written as
+     * `<TimephasedData>` with `<WorkContour>` 8 (Contoured).
+     */
+    days?: { date: string; hours: number }[] | null;
   }[];
 };
 
@@ -1201,10 +1293,14 @@ ${preds}${base}
             ? `\n        <Work>${mspWorkTag(a.workHours)}</Work>`
             : ""
         }${
+          a.days?.length || contourOf(a.contour) !== "flat"
+            ? `\n        <WorkContour>${contourToMsp(a.contour, Boolean(a.days?.length))}</WorkContour>`
+            : ""
+        }${
           a.cost != null && Number.isFinite(a.cost)
             ? `\n        <Cost>${mspMoneyTag(a.cost)}</Cost>`
             : ""
-        }
+        }${a.days?.length ? `\n${timephasedXml(i + 1, a.days, mspWorkTag)}` : ""}
       </Assignment>`
     )
     .join("\n");

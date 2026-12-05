@@ -74,6 +74,7 @@ import {
   listResources,
   overallocCalendars,
   taskWorkCalendar,
+  withTypedDays,
   workCalendarOf,
 } from "@/modules/schedule/import/store";
 import {
@@ -942,7 +943,7 @@ export function buildProjectReport(input: {
       overallocation: resourceOverallocation({
         tasks,
         resources: listResources(pid),
-        assignments: listAssignments(pid),
+        assignments: withTypedDays(listAssignments(pid), [pid]),
         calendars: overallocCalendars(),
       }).over.slice(0, 80).map((c) => ({
         resourceName: c.resourceName,

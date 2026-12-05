@@ -11,13 +11,15 @@ import {
   tzDateIso,
   type BaselineDates,
 } from "@/lib/schedule/progress";
-import { toWorkCalendar } from "@/lib/working-days";
+import { toWorkCalendar, type WorkCalendar } from "@/lib/working-days";
 import { listBaselines } from "@/modules/schedule/baselines";
 import {
+  getCalendar,
   listAssignments,
   listCalendars,
   listProjectResourceRates,
   listResources,
+  withTypedDays,
 } from "@/modules/schedule/import/store";
 import { listTasks, type Task } from "@/modules/tasks/store";
 
@@ -56,18 +58,33 @@ export function scheduleCostInput(
       memo.set(
         key,
         row
-          ? { calendar: toWorkCalendar(row), hoursPerDay: row.hours_per_day || DEFAULT_HOURS_PER_DAY }
+          ? {
+              calendar: toWorkCalendar(row),
+              hoursPerDay: row.hours_per_day || DEFAULT_HOURS_PER_DAY,
+              own: Boolean(key) && row.id === key,
+            }
           : null
       );
     }
     return memo.get(key) ?? null;
   };
+  const resourceCals = new Map<string, WorkCalendar | null>();
+  const resourceCalendar = (res: { calendar_id?: string | null }): WorkCalendar | null => {
+    const id = res.calendar_id;
+    if (!id) return null;
+    if (!resourceCals.has(id)) {
+      const row = getCalendar(id);
+      resourceCals.set(id, row ? toWorkCalendar(row) : null);
+    }
+    return resourceCals.get(id) ?? null;
+  };
   return {
     tasks,
     resources: listResources(projectId),
-    assignments: listAssignments(projectId),
+    assignments: withTypedDays(listAssignments(projectId), [projectId]),
     rates: listProjectResourceRates(projectId),
     calendarFor,
+    resourceCalendar,
     today: opts?.today ?? tzDateIso(),
   };
 }

@@ -1,6 +1,7 @@
 import { snapshotForChange, summarizeImportChange } from "@/modules/schedule/import/change-summary";
 import { listLocalUsers } from "@/lib/auth/local-users";
 import { mentionsToPlain } from "@/lib/mentions/tokens";
+import { isContour } from "@/lib/schedule/contours";
 import { scheduleDateSpan } from "@/lib/schedule/progress";
 import { getCostCode } from "@/modules/budget/store";
 import {
@@ -21,6 +22,7 @@ import {
 } from "@/modules/projects/store";
 import {
   addAssignment,
+  setAssignmentDays,
   addCalendar,
   addImportBatch,
   addResource,
@@ -426,7 +428,7 @@ export function restorePmtuPackage(input: {
       warnings.push("Skipped assignment with missing task/resource.");
       continue;
     }
-    addAssignment({
+    const row = addAssignment({
       id: crypto.randomUUID(),
       org_id,
       project_id,
@@ -434,7 +436,9 @@ export function restorePmtuPackage(input: {
       resource_id: resourceId,
       units: a.units,
       work_hours: a.work_hours ?? null,
+      ...(isContour(a.contour) && a.contour !== "flat" ? { contour: a.contour } : {}),
     });
+    if (a.days?.length) setAssignmentDays(row, a.days);
     assignments += 1;
   }
 

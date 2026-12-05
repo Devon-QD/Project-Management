@@ -15,6 +15,23 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.16.0",
+    date: "2026-12-05",
+    title: "Hours by day: usage grids and work contours",
+    highlights: [
+      "Schedule: a new Gantt / Task usage / Resource usage switch above the chart. Task usage lists each task with its resources under it; Resource usage lists each resource with its tasks. Each cell shows the planned hours and cost for a day, week or month, following the zoom. Days where a resource is over-allocated are shown in red.",
+      "Before the status date, cells also show the approved timesheet hours booked to the task (\"a 6\" = 6 actual hours), so planned and actual sit side by side.",
+      "Type hours into a cell to change them. A day cell sets that day. A week or month cell spreads the hours over that period's working days, in proportion to what was there. The assignment's work, the task's work and the cost update as you type; Save keeps them, and the task's Activity list records \"Changed hours by day\".",
+      "Hours typed after a task's finish move the finish out to that day. You see the new finish, and the tasks that follow, before anything else moves.",
+      "Work contours: pick Microsoft Project's shapes for any resource on a task: flat, back loaded, front loaded, double peak, early peak, late peak, bell or turtle. On a fixed-duration task the dates stay and the hours are reshaped, so the busiest days can go above the resource's units (they show in red). On fixed-units and fixed-work tasks the total hours stay and the finish moves out, so no day goes above the units given.",
+      "Reset to contour (the arrow next to the shape) clears the hours typed by hand and spreads the work by the contour again.",
+      "Export the grid, as shown, to CSV or Excel.",
+      "Microsoft Project XML: contours come in and go out with the schedule. Hand-typed hours are exported day by day, and on import only the days that differ from the contour are kept as typed hours.",
+      "Budget, cash flow, earned value, the resource load heatmap and levelling all read the same hours by day, so they agree with the grid. Plans with no contours or typed hours show exactly the same figures as before.",
+      "Schedule backups (.pmtu) keep contours and typed hours.",
+    ],
+  },
+  {
     version: "1.15.0",
     date: "2026-12-05",
     title: "Task deadlines",

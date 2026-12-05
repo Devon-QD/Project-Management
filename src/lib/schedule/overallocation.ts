@@ -1,4 +1,5 @@
-import { addDaysIso, dayDelta } from "@/lib/schedule/cpm";
+import type { Contour } from "@/lib/schedule/contours";
+import { spreadAssignment, type DayHours } from "@/lib/schedule/timephased";
 import { isWorkingDay, type WorkCalendar } from "@/lib/working-days";
 
 export type OverallocTask = {
@@ -29,12 +30,19 @@ export type OverallocCalendars = {
   byId: (calendarId: string) => WorkCalendar | null;
   /** The project calendar for a task that has none of its own. */
   projectDefault: (task: OverallocTask) => WorkCalendar | null;
+  /** Hours per day on the task's calendar (8 when unknown). Turns contoured hours into load. */
+  hoursPerDay?: (task: OverallocTask) => number | null;
 };
 
 export type OverallocAssignment = {
   task_id: string;
   resource_id: string;
   units: number;
+  work_hours?: number | null;
+  contour?: Contour | string | null;
+  /** Days a person typed (schedule_assignment_days). */
+  days?: readonly DayHours[] | null;
+  overtime_hours?: number | null;
 };
 
 export type OverallocCell = {
@@ -43,6 +51,8 @@ export type OverallocCell = {
   date: string;
   units: number;
   maxUnits: number;
+  /** Regular hours booked that day. */
+  hours: number;
 };
 
 export type OverallocResult = {
@@ -51,13 +61,6 @@ export type OverallocResult = {
   /** Work resource id → assigned task ids (drives "show this resource's tasks"). */
   resourceTasks?: Record<string, string[]>;
 };
-
-function daysInclusive(start: string, end: string): string[] {
-  const n = Math.max(0, dayDelta(start, end));
-  const out: string[] = [];
-  for (let i = 0; i <= n; i++) out.push(addDaysIso(start, i));
-  return out;
-}
 
 /**
  * Is `date` a day this resource works on this task?
@@ -86,10 +89,11 @@ export function workingDayTest(
 }
 
 /**
- * Sum assignment units per work resource per working day the task occupies
- * (weekends and holidays off that resource's or task's calendar don't count).
- * Over-allocated when the sum exceeds `max_units` (default 1.0 = 100%).
- * Not levelling — display only.
+ * Sum each work resource's load per day, from the timephased engine
+ * (`spreadAssignment`): a flat assignment loads its units on every day its
+ * resource works on the task; a contoured or hand-edited one loads its
+ * hours ÷ hours per day. Over-allocated when the sum exceeds `max_units`
+ * (default 1.0 = 100%). Not levelling — display only.
  */
 export function resourceOverallocation(input: {
   tasks: OverallocTask[];
@@ -125,28 +129,40 @@ function tally(
     if (!res || (res.type && res.type !== "work")) continue;
     const task = taskById.get(a.task_id);
     if (!task?.start_date) continue;
-    const end = task.end_date ?? task.start_date;
     const maxUnits =
       res.max_units != null && res.max_units > 0 ? res.max_units : 1;
-    const units = Number.isFinite(a.units) ? a.units : 1;
     const list = (resourceTasks[res.id] ??= []);
     if (!list.includes(task.id)) list.push(task.id);
     const calRes =
       calendarResources?.get(calendarResource(a)) ?? res;
-    const works = workingDayTest(task, calRes, input.calendars);
-    for (const date of daysInclusive(task.start_date, end)) {
-      if (!works(date)) continue;
-      const key = `${res.id}:${date}`;
+    const spread = spreadAssignment(
+      {
+        units: a.units,
+        work_hours: a.work_hours,
+        contour: a.contour,
+        days: a.days,
+        overtime_hours: a.overtime_hours,
+      },
+      { start: task.start_date, finish: task.end_date ?? task.start_date },
+      { hoursPerDay: input.calendars?.hoursPerDay?.(task) ?? null },
+      { works: workingDayTest(task, calRes, input.calendars) }
+    );
+    for (const day of spread.days) {
+      // Days off this resource's calendar are never load (the task sits wholly on them).
+      if (day.offCalendar) continue;
+      const key = `${res.id}:${day.date}`;
       const row = byKey.get(key);
       if (row) {
-        row.units += units;
+        row.units += day.units;
+        row.hours += day.hours;
       } else {
         byKey.set(key, {
           resourceId: res.id,
           resourceName: res.name,
-          date,
-          units,
+          date: day.date,
+          units: day.units,
           maxUnits,
+          hours: day.hours,
         });
       }
     }

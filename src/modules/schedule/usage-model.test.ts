@@ -1,0 +1,213 @@
+import { describe, expect, it } from "vitest";
+
+import { spreadPeriodEdit } from "@/lib/schedule/timephased";
+import type { UsageData } from "@/modules/schedule/usage-actions";
+import {
+  computeUsage,
+  usageColumns,
+  usageRange,
+  usageRows,
+  UsageCells,
+  type UsageTask,
+} from "@/modules/schedule/usage-model";
+import { usageCsv, usageTable, usageXlsx } from "@/modules/schedule/usage-export";
+import { unzipSync, strFromU8 } from "fflate";
+
+// March 2027: Monday the 1st, 8th, 15th.
+const MON_FRI = { weekdays: [false, true, true, true, true, true, false], exceptions: [] };
+
+function task(id: string, start: string | null, end: string | null, extra: Partial<UsageTask> = {}): UsageTask {
+  return {
+    id,
+    title: id.toUpperCase(),
+    parent_id: null,
+    start_date: start,
+    end_date: end,
+    calendar_id: null,
+    project_id: "p1",
+    wbs_code: null,
+    ...extra,
+  } as UsageTask;
+}
+
+const TASKS: UsageTask[] = [
+  task("phase", "2027-03-01", "2027-03-12", { wbs_code: "1" }),
+  task("t1", "2027-03-01", "2027-03-12", { parent_id: "phase", wbs_code: "1.1" }),
+  task("t2", "2027-03-01", "2027-03-02", { parent_id: "phase", wbs_code: "1.2" }),
+];
+
+function data(over: Partial<UsageData> = {}): UsageData {
+  return {
+    statusDate: "2027-03-03",
+    canEdit: true,
+    calendars: [{ id: "cal", is_project_calendar: true, hours_per_day: 8, calendar: MON_FRI }],
+    resources: [
+      { id: "ann", name: "Ann", type: "work", calendar_id: null, max_units: 1, user_id: null },
+      { id: "bob", name: "Bob", type: "work", calendar_id: null, max_units: 1, user_id: null },
+      { id: "steel", name: "Steel", type: "material", calendar_id: null, max_units: null, user_id: null },
+    ],
+    rates: [
+      { resource_id: "ann", effective_from: null, standard_rate: 50, overtime_rate: null },
+      { resource_id: "bob", effective_from: null, standard_rate: 40, overtime_rate: null },
+    ],
+    assignments: [
+      { id: "a1", task_id: "t1", resource_id: "ann", units: 1, work_hours: 80, contour: "flat", days: null },
+      { id: "a2", task_id: "t1", resource_id: "bob", units: 0.5, work_hours: 40, contour: "flat", days: null },
+      { id: "a3", task_id: "t2", resource_id: "ann", units: 1, work_hours: 16, contour: "flat", days: null },
+      { id: "m1", task_id: "t1", resource_id: "steel", units: 5, work_hours: null, contour: "flat", days: null },
+    ],
+    actuals: [],
+    ...over,
+  };
+}
+
+describe("usage columns", () => {
+  it("follows the zoom: days, Monday weeks, months", () => {
+    const days = usageColumns("2027-03-01", "2027-03-03", "day");
+    expect(days.map((c) => c.key)).toEqual(["2027-03-01", "2027-03-02", "2027-03-03"]);
+    expect(days[0]).toMatchObject({ label: "Mo 1", title: "Mo 1 Mar 2027" });
+    const weeks = usageColumns("2027-03-03", "2027-03-15", "week");
+    expect(weeks.map((c) => c.key)).toEqual(["2027-03-01", "2027-03-08", "2027-03-15"]);
+    expect(weeks[0]!.days).toHaveLength(7);
+    const months = usageColumns("2027-02-20", "2027-03-02", "month");
+    expect(months.map((c) => c.key)).toEqual(["2027-02", "2027-03"]);
+    expect(months[0]!.days).toHaveLength(28);
+  });
+});
+
+describe("usage model", () => {
+  it("shows the hours and cost the engine spreads, by week", () => {
+    const calc = computeUsage({ tasks: TASKS, data: data() });
+    expect(calc.byAssignment.has("m1")).toBe(false);
+    const a1 = calc.byAssignment.get("a1")!;
+    expect(a1.work).toBe(80);
+    expect(a1.cost).toBe(4000);
+    const cells = new UsageCells(calc, "week");
+    const rows = usageRows({ mode: "task", tasks: TASKS, data: data() });
+    const row = (id: string) => rows.find((r) => r.id === id)!;
+    expect(cells.cell(row("a:a1"), "2027-03-01").hours).toBe(40);
+    expect(cells.cell(row("a:a2"), "2027-03-08").hours).toBe(20);
+    // The phase adds everything below it.
+    expect(cells.totals(row("t:phase"))).toEqual({ hours: 136, cost: 4000 + 1600 + 800 });
+    expect(cells.cell(row("t:phase"), "2027-03-01").hours).toBe(40 + 20 + 16);
+  });
+
+  it("marks over-allocated days in red only for the resource that is over", () => {
+    const calc = computeUsage({ tasks: TASKS, data: data() });
+    expect(calc.over.has("ann|2027-03-01")).toBe(true);
+    expect(calc.over.has("ann|2027-03-03")).toBe(false);
+    expect([...calc.over].some((k) => k.startsWith("bob|"))).toBe(false);
+    const rows = usageRows({ mode: "resource", tasks: TASKS, data: data() });
+    const cells = new UsageCells(calc, "day");
+    const ann = rows.find((r) => r.id === "r:ann")!;
+    expect(cells.cell(ann, "2027-03-01")).toMatchObject({ hours: 16, over: true });
+    expect(cells.cell(ann, "2027-03-03")).toMatchObject({ hours: 8, over: false });
+  });
+
+  it("lists resources with their tasks, and tasks with their resources", () => {
+    expect(usageRows({ mode: "resource", tasks: TASKS, data: data() }).map((r) => [r.id, r.depth])).toEqual([
+      ["r:ann", 0],
+      ["ra:a1", 1],
+      ["ra:a3", 1],
+      ["r:bob", 0],
+      ["ra:a2", 1],
+    ]);
+    const taskRows = usageRows({ mode: "task", tasks: TASKS, data: data() });
+    expect(taskRows.map((r) => r.id)).toEqual(["t:phase", "t:t1", "a:a1", "a:a2", "t:t2", "a:a3"]);
+    expect(taskRows.find((r) => r.id === "t:phase")).toMatchObject({ summary: true, depth: 0 });
+    expect(taskRows.find((r) => r.id === "a:a1")).toMatchObject({ label: "Ann", depth: 2 });
+  });
+
+  it("a week cell typed up spreads over its working days and raises work and cost", () => {
+    const base = computeUsage({ tasks: TASKS, data: data() });
+    const a1 = base.byAssignment.get("a1")!;
+    const week = usageColumns("2027-03-01", "2027-03-07", "week")[0]!;
+    const edits = spreadPeriodEdit(
+      week.days.map((d) => ({
+        date: d,
+        hours: a1.spread.days.find((x) => x.date === d)?.hours ?? 0,
+        working: a1.works(d),
+      })),
+      50
+    );
+    expect([...edits.values()].reduce((s, h) => s + h, 0)).toBe(50);
+    const calc = computeUsage({ tasks: TASKS, data: data(), pending: new Map([["a1", edits]]) });
+    const after = calc.byAssignment.get("a1")!;
+    expect(after.work).toBe(90);
+    expect(after.cost).toBe(4500);
+    const days = after.spread.days.filter((d) => d.date <= "2027-03-07").map((d) => d.hours);
+    expect(days).toEqual([10, 10, 10, 10, 10]);
+    expect(after.spread.days.filter((d) => d.date >= "2027-03-08").every((d) => d.hours === 8)).toBe(true);
+    expect(after.typing.size).toBe(5);
+  });
+
+  it("a back-loaded contour puts more hours in the second week", () => {
+    const d = data();
+    d.assignments[0] = { ...d.assignments[0]!, contour: "back_loaded" };
+    const calc = computeUsage({ tasks: TASKS, data: d });
+    const cells = new UsageCells(calc, "week");
+    const row = usageRows({ mode: "task", tasks: TASKS, data: d }).find((r) => r.id === "a:a1")!;
+    const first = cells.cell(row, "2027-03-01").hours;
+    const second = cells.cell(row, "2027-03-08").hours;
+    expect(first + second).toBeCloseTo(80, 6);
+    expect(second).toBeGreaterThan(first * 2);
+    expect(calc.byAssignment.get("a1")!.cost).toBeCloseTo(4000, 6);
+  });
+
+  it("hours typed past the finish move it, and other resources keep their days", () => {
+    const pending = new Map([["a1", new Map([["2027-03-15", 8]])]]);
+    const calc = computeUsage({ tasks: TASKS, data: data(), pending });
+    expect(calc.finishMoves.get("t1")).toBe("2027-03-15");
+    expect(calc.byAssignment.get("a1")!.work).toBe(88);
+    const a2 = calc.byAssignment.get("a2")!;
+    expect(a2.work).toBe(40);
+    expect(a2.spread.days.find((d) => d.date === "2027-03-15")?.hours).toBe(0);
+    expect(usageRange(calc)).toEqual({ from: "2027-03-01", to: "2027-03-15" });
+  });
+
+  it("puts approved timesheet hours on the resource with that name", () => {
+    const calc = computeUsage({
+      tasks: TASKS,
+      data: data({
+        actuals: [
+          { task_id: "t1", date: "2027-03-01", hours: 6, overtime_hours: 1, name: "ann " },
+          { task_id: "t1", date: "2027-03-02", hours: 3, overtime_hours: 0, name: "Someone else" },
+        ],
+      }),
+    });
+    expect(calc.actualByAssignment.get("a1")?.get("2027-03-01")).toBe(7);
+    expect(calc.actualByTask.get("t1")?.get("2027-03-02")).toBe(3);
+    const rows = usageRows({ mode: "task", tasks: TASKS, data: data() });
+    const cells = new UsageCells(calc, "week");
+    expect(cells.cell(rows.find((r) => r.id === "a:a1")!, "2027-03-01").actual).toBe(7);
+    // The task row counts every approved hour on it.
+    expect(cells.cell(rows.find((r) => r.id === "t:t1")!, "2027-03-01").actual).toBe(10);
+  });
+});
+
+describe("usage export", () => {
+  const calc = computeUsage({ tasks: TASKS, data: data() });
+  const rows = usageRows({ mode: "task", tasks: TASKS, data: data() });
+  const columns = usageColumns("2027-03-01", "2027-03-12", "week");
+  const table = usageTable({ rows, columns, cells: new UsageCells(calc, "week") });
+
+  it("has one line per row with work, cost and hours per column", () => {
+    expect(table.header).toEqual(["Name", "Type", "Under", "Work (h)", "Cost", "Week of 1 Mar 2027", "Week of 8 Mar 2027"]);
+    expect(table.rows[0]).toEqual(["PHASE", "Task", "", 136, 6400, 76, 60]);
+    expect(table.rows[2]).toEqual(["    Ann", "Assignment", "", 80, 4000, 40, 40]);
+  });
+
+  it("writes CSV that Excel opens", () => {
+    const csv = usageCsv(table);
+    expect(csv.charCodeAt(0)).toBe(0xfeff);
+    expect(csv).toContain("\r\nPHASE,Task,,136,6400,76,60\r\n");
+  });
+
+  it("writes an .xlsx with numbers as numbers", () => {
+    const files = unzipSync(usageXlsx(table, "Usage"));
+    const sheet = strFromU8(files["xl/worksheets/sheet1.xml"]!);
+    expect(sheet).toContain('<c r="D2"><v>136</v></c>');
+    expect(sheet).toContain("Week of 1 Mar 2027");
+    expect(strFromU8(files["xl/workbook.xml"]!)).toContain('name="Usage"');
+  });
+});
