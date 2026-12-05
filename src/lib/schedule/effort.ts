@@ -16,7 +16,9 @@
  *   3 = three crews.
  *
  * Every assignment spans the whole task. Each assignment's hours are
- * duration × hours/day × its units, and the task's work is their sum. When a
+ * duration × hours/day × its units, and the task's work is their sum. A
+ * split task's duration is the working days inside its pieces
+ * (lib/schedule/segments.ts): no work falls in its pauses. When a
  * duration has to be rounded up to a whole day, hours that the person typed
  * (or that the rule keeps) are not inflated; the crew just has some slack on
  * the last day.
@@ -47,6 +49,13 @@
  * duration, whatever the task type.
  */
 import { contourDays, contourOf } from "@/lib/schedule/contours";
+import {
+  finishForWorkDays,
+  normalizeSegments,
+  segmentDayTest,
+  segmentWorkDays,
+  type TaskSegment,
+} from "@/lib/schedule/segments";
 import { countWorkingDays, isWorkingDay, type WorkCalendar } from "@/lib/working-days";
 
 export const EFFORT_TYPES = ["fixed_duration", "fixed_units", "fixed_work"] as const;
@@ -462,26 +471,38 @@ function addDays(iso: string, days: number) {
 /**
  * Whole working days from start to finish, both included (at least 1).
  * No calendar = Monday–Friday less T&T fixed holidays (lib/working-days).
+ * A split task (`segments`, two or more pieces) counts only the days inside
+ * its pieces: its duration is working days of work, not its span.
  */
 export function workingDurationDays(
   start: string | null | undefined,
   end: string | null | undefined,
-  calendar?: WorkCalendar | null
+  calendar?: WorkCalendar | null,
+  segments?: readonly TaskSegment[] | null
 ): number {
   if (!start) return 1;
+  const pieces = normalizeSegments(segments, segmentDayTest(calendar));
+  if (pieces.length) return Math.max(1, segmentWorkDays(pieces, segmentDayTest(calendar)));
   return Math.max(1, countWorkingDays(start.slice(0, 10), (end ?? start).slice(0, 10), calendar));
 }
 
 /**
  * Finish date for a task of `durationDays` working days starting on `start`
  * (the start counts as day 1 when it is a working day). A calendar with no
- * working days falls back to calendar days.
+ * working days falls back to calendar days. A split task counts the days
+ * inside its pieces; past the last piece, that piece grows.
  */
 export function finishFromDuration(
   start: string,
   durationDays: number,
-  calendar?: WorkCalendar | null
+  calendar?: WorkCalendar | null,
+  segments?: readonly TaskSegment[] | null
 ): string {
+  const pieces = normalizeSegments(segments, segmentDayTest(calendar));
+  if (pieces.length) {
+    const f = finishForWorkDays(pieces, durationDays, segmentDayTest(calendar));
+    if (f) return f;
+  }
   const days = wholeWorkingDays(durationDays);
   let cur = start.slice(0, 10);
   let count = isWorkingDay(cur, calendar) ? 1 : 0;

@@ -1094,6 +1094,54 @@ export function ReportDocument({
               </table>
             </div>
           ) : null}
+          {d.schedule.pauses?.length ? (
+            <div className="rpt-block" data-testid="report-pauses">
+              <h3 className="rpt-h3">Paused tasks {csv("pauses")}</h3>
+              <p className="rpt-fine">
+                Split tasks: pauses in the period, under way, or starting in the
+                next three weeks. No work is planned in a pause; the task&apos;s
+                later work moved after it. Working days follow each task&apos;s
+                calendar.
+              </p>
+              <table className="rpt-table">
+                <thead>
+                  <tr>
+                    <th>WBS</th>
+                    <th>Task</th>
+                    <th>Paused</th>
+                    <th>Why</th>
+                    <th>Task finish</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {d.schedule.pauses.map((x, i) => (
+                    <tr key={i}>
+                      <td className="tabular-nums">{x.wbs || "—"}</td>
+                      <td>
+                        {x.title}
+                        {x.critical ? (
+                          <span className="rpt-tag rpt-tag--critical">Critical</span>
+                        ) : null}
+                      </td>
+                      <td>
+                        {formatIsoDate(x.from)}
+                        {x.to !== x.from ? ` – ${formatIsoDate(x.to)}` : ""}
+                        <div className="rpt-fine">
+                          {x.days} working day{x.days === 1 ? "" : "s"}
+                          {x.when === "now" ? " · paused now" : x.when === "past" ? " · over" : ""}
+                        </div>
+                      </td>
+                      <td>
+                        {x.reason || "—"}
+                        {x.byLevelling ? <div className="rpt-fine">by resource levelling</div> : null}
+                      </td>
+                      <td>{formatIsoDate(x.finish)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
           {d.schedule.lookahead.length ? (
             <div className="rpt-block">
               <h3 className="rpt-h3">Next three weeks</h3>

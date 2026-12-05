@@ -36,8 +36,11 @@ import {
   type TaskPatch,
 } from "@/modules/tasks/schemas";
 import {
+  auditDateChange,
+  changeTaskDatesWithSegments,
+} from "@/modules/tasks/date-change-server";
+import {
   CLEAR_OVERDUE_FLAG,
-  changeTaskDates,
   createTask,
   deleteTask,
   getTask,
@@ -75,6 +78,7 @@ async function reloadTasksFromSql() {
       "task_checklist_items",
       "task_date_changes",
       "task_status_events",
+      "task_segments",
     ]),
     { force: true }
   );
@@ -361,8 +365,9 @@ export async function changeTaskDatesAction(input: {
     };
   }
   await requireTaskEdit(session, beforeDates);
-  const res = changeTaskDates({
-    taskId: d.taskId,
+  // A split task's pieces move with it (date-change-server.ts).
+  const res = changeTaskDatesWithSegments({
+    task: beforeDates,
     start_date: d.start_date,
     end_date: d.end_date,
     reason: d.reason,
@@ -404,54 +409,6 @@ async function requireTaskEdit(
     projectId: task.project_id,
     entityType: "task",
     entityId: task.id,
-  });
-}
-
-async function auditDateChange(
-  session: Session,
-  res: Extract<ReturnType<typeof changeTaskDates>, { ok: true }>
-) {
-  const { task, before, change } = res;
-  await logAudit({
-    session,
-    org_id: session.org_id,
-    action: "dates_changed",
-    entity_type: "task",
-    entity_id: task.id,
-    entity_label: task.title,
-    project_id: task.project_id,
-    before_data: {
-      start_date: before.start_date,
-      end_date: before.end_date,
-      baseline_start: before.baseline_start ?? null,
-      baseline_due: before.baseline_due ?? null,
-    },
-    after_data: {
-      start_date: task.start_date,
-      end_date: task.end_date,
-      baseline_start: task.baseline_start ?? null,
-      baseline_due: task.baseline_due ?? null,
-      reason: change.reason,
-      source: change.source,
-    },
-    changed_fields: ["start_date", "end_date"].filter(
-      (k) => before[k as "start_date"] !== task[k as "start_date"]
-    ),
-  });
-  await emitEvent({
-    session,
-    org_id: session.org_id,
-    event_key: "task.dates_changed",
-    entity_type: "task",
-    entity_id: task.id,
-    project_id: task.project_id,
-    payload: {
-      old_start: change.old_start,
-      old_due: change.old_due,
-      new_start: change.new_start,
-      new_due: change.new_due,
-      reason: change.reason,
-    },
   });
 }
 
@@ -528,8 +485,8 @@ export async function shiftSuccessorsAction(input: {
       });
       continue;
     }
-    const res = changeTaskDates({
-      taskId: sh.task.id,
+    const res = changeTaskDatesWithSegments({
+      task: sh.task,
       start_date: sh.to.start,
       end_date: sh.to.end,
       reason: `${reason} (shifted after “${sh.via.title}” moved)`,

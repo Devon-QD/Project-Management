@@ -44,6 +44,7 @@ export async function exportPmtuPackageAction(projectId: string) {
         "project_handover_notes",
         "meeting_notes",
         "meeting_note_task_links",
+        "task_segments",
       ])
     );
     const packed = packPmtuSchedule(project);

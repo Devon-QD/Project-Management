@@ -1,6 +1,6 @@
 /**
- * A resource or a task's assignments changed (detail: { projectId }). The
- * Gantt refetches its over-allocation so the load heatmap stays current.
+ * A resource or a task's assignments changed, or a task was split or joined
+ * (detail: { projectId }). The Gantt refetches (load heatmap, pieces).
  */
 export const RESOURCES_CHANGED_EVENT = "pm-tu:resources-changed";
 

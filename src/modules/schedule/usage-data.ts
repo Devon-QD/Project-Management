@@ -1,4 +1,5 @@
 import { contourOf, type Contour } from "@/lib/schedule/contours";
+import type { TaskSegment } from "@/lib/schedule/segments";
 import type { DayHours } from "@/lib/schedule/timephased";
 import { toWorkCalendar, type WorkCalendar } from "@/lib/working-days";
 import { listTimesheetEntries } from "@/modules/field/timesheets";
@@ -9,6 +10,7 @@ import {
   listResources,
   withTypedDays,
 } from "@/modules/schedule/import/store";
+import { segmentsByTask } from "@/modules/schedule/segments-store";
 
 /** Everything the Task usage / Resource usage grid needs besides the tasks. */
 export type UsageData = {
@@ -46,6 +48,8 @@ export type UsageData = {
   }[];
   /** Approved timesheet hours booked to a task, by day. */
   actuals: { task_id: string; date: string; hours: number; overtime_hours: number; name: string }[];
+  /** Split tasks' pieces by task id: no hours fall in their pauses. */
+  segments?: Record<string, TaskSegment[]>;
 };
 
 /**
@@ -90,6 +94,7 @@ export function usageDataFor(
       contour: contourOf(a.contour),
       days: a.days,
     })),
+    segments: Object.fromEntries(segmentsByTask([projectId])),
     actuals: listTimesheetEntries(projectId)
       .filter((e) => e.status === "approved" && e.task_id && e.work_date < statusDate)
       .map((e) => ({

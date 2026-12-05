@@ -1,5 +1,5 @@
 import type { Contour } from "@/lib/schedule/contours";
-import { spreadAssignment, type DayHours } from "@/lib/schedule/timephased";
+import { spreadAssignment, type DayHours, type SpreadSegment } from "@/lib/schedule/timephased";
 import { isWorkingDay, type WorkCalendar } from "@/lib/working-days";
 
 export type OverallocTask = {
@@ -32,6 +32,8 @@ export type OverallocCalendars = {
   projectDefault: (task: OverallocTask) => WorkCalendar | null;
   /** Hours per day on the task's calendar (8 when unknown). Turns contoured hours into load. */
   hoursPerDay?: (task: OverallocTask) => number | null;
+  /** A split task's pieces (`task_segments`); no load falls in its pauses. Null = not split. */
+  segments?: (task: OverallocTask) => readonly SpreadSegment[] | null;
 };
 
 export type OverallocAssignment = {
@@ -143,7 +145,11 @@ function tally(
         days: a.days,
         overtime_hours: a.overtime_hours,
       },
-      { start: task.start_date, finish: task.end_date ?? task.start_date },
+      {
+        start: task.start_date,
+        finish: task.end_date ?? task.start_date,
+        segments: input.calendars?.segments?.(task) ?? null,
+      },
       { hoursPerDay: input.calendars?.hoursPerDay?.(task) ?? null },
       { works: workingDayTest(task, calRes, input.calendars) }
     );

@@ -14,6 +14,7 @@ import {
   setResourceRates,
 } from "@/modules/schedule/import/store";
 import { createBaseline } from "@/modules/schedule/baselines";
+import { listTaskSegments, setTaskSegments } from "@/modules/schedule/segments-store";
 import { packPmtuSchedule } from "@/modules/schedule/pmtu/pack";
 import { unpackPmtu } from "@/modules/schedule/pmtu/unpack";
 import { restorePmtuPackage } from "@/modules/schedule/pmtu/restore";
@@ -159,6 +160,11 @@ function seedProject(stamp: string) {
     contour: "back_loaded",
   });
   setAssignmentDays(piling, [{ date: "2026-03-09", hours: 2 }]);
+  // Split: paused Wed 11 – Thu 12 March while the rig is away.
+  setTaskSegments(t2, [
+    { start: "2026-03-06", finish: "2026-03-10" },
+    { start: "2026-03-13", finish: "2026-03-20", reason: "Rig away", source: "manual" },
+  ]);
   createBaseline(project.id, "BL1", [t1, t2]);
   return project;
 }
@@ -229,6 +235,12 @@ describe("pmtu pack/unpack", () => {
     const asg = listAssignments(restored.project.id)[0]!;
     expect(asg.contour).toBe("back_loaded");
     expect(listAssignmentDays(asg.id)).toMatchObject([{ date: "2026-03-09", hours: 2 }]);
+    // The split comes back with its pause and why.
+    expect(listTaskSegments(piling.id)).toEqual([
+      { start: "2026-03-06", finish: "2026-03-10", reason: null, source: null },
+      { start: "2026-03-13", finish: "2026-03-20", reason: "Rig away", source: "manual" },
+    ]);
+    expect(listTaskSegments(listTasks(restored.project.id).find((t) => t.title === "Mobilise")!.id)).toEqual([]);
   });
 
   it("rejects zip-slip paths", () => {

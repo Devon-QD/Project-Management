@@ -21,6 +21,8 @@ import {
   LEVEL_MODE_HINT,
   LEVEL_MODE_LABEL,
   LEVEL_MODES,
+  LEVEL_SPLIT_MAX_SPLITS,
+  LEVEL_SPLIT_MIN_PIECE_DAYS,
   type LevelMode,
   type LevelResult,
 } from "@/lib/schedule/leveling";
@@ -49,6 +51,12 @@ type Preview = {
 };
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** A whole number typed in a box, kept within [min, max]; blank or junk = `fallback`. */
+function wholeIn(raw: string, min: number, max: number, fallback: number): number {
+  const n = Math.trunc(Number(raw));
+  return Number.isFinite(n) && raw.trim() !== "" ? Math.min(max, Math.max(min, n)) : fallback;
+}
 
 function tellGantt(projectId: string) {
   window.dispatchEvent(new CustomEvent(WHATIF_REFRESH_EVENT, { detail: { projectId } }));
@@ -91,6 +99,10 @@ export function LevelResourcesDialog({
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [overlayCount, setOverlayCount] = useState(0);
+  // Let levelling split tasks (off by default), with its limits.
+  const [split, setSplit] = useState(false);
+  const [minPiece, setMinPiece] = useState(String(LEVEL_SPLIT_MIN_PIECE_DAYS));
+  const [maxSplits, setMaxSplits] = useState(String(LEVEL_SPLIT_MAX_SPLITS));
 
   const work = useMemo(
     () =>
@@ -132,6 +144,9 @@ export function LevelResourcesDialog({
         from: from || null,
         to: to || null,
         resourceIds: scope === "some" ? [...picked] : null,
+        split,
+        minPieceDays: split ? wholeIn(minPiece, 1, 60, LEVEL_SPLIT_MIN_PIECE_DAYS) : null,
+        maxSplits: split ? wholeIn(maxSplits, 1, 10, LEVEL_SPLIT_MAX_SPLITS) : null,
       });
       if (!res.ok) {
         setError(res.error);
@@ -209,7 +224,7 @@ export function LevelResourcesDialog({
               ? preview?.scenarioId
                 ? "Shown on the Gantt as a what-if overlay. Nothing is saved until you apply."
                 : "Nothing has been saved."
-              : "Delay tasks so nobody is booked for more than they can do. You see every move, and why, before anything is saved."}
+              : "Delay (or pause) tasks so nobody is booked for more than they can do. You see every move, and why, before anything is saved."}
           </DialogDescription>
         </DialogHeader>
 
@@ -335,11 +350,60 @@ export function LevelResourcesDialog({
                 ) : null}
               </fieldset>
 
+              <fieldset className="grid gap-2">
+                <legend className="mb-1 font-medium">Splitting</legend>
+                <label className="flex cursor-pointer items-start gap-2">
+                  <input
+                    type="checkbox"
+                    checked={split}
+                    onChange={(e) => setSplit(e.target.checked)}
+                    className="mt-0.5"
+                    data-testid="level-split"
+                  />
+                  <span>
+                    <span className="font-medium">Let levelling split tasks</span>
+                    <span className="text-muted-foreground block text-xs">
+                      When someone is busy partway through a task, pause the task on those days instead of
+                      delaying all of it, if that finishes it sooner. Work up to today is never paused.
+                    </span>
+                  </span>
+                </label>
+                {split ? (
+                  <div className="flex flex-wrap items-end gap-3 pl-6">
+                    <label className="grid gap-1 text-xs">
+                      Shortest piece (working days)
+                      <Input
+                        type="number"
+                        min={1}
+                        max={60}
+                        value={minPiece}
+                        onChange={(e) => setMinPiece(e.target.value)}
+                        className="h-8 w-24 rounded-md"
+                        aria-label="Shortest piece in working days"
+                      />
+                    </label>
+                    <label className="grid gap-1 text-xs">
+                      Most pauses per task
+                      <Input
+                        type="number"
+                        min={1}
+                        max={10}
+                        value={maxSplits}
+                        onChange={(e) => setMaxSplits(e.target.value)}
+                        className="h-8 w-24 rounded-md"
+                        aria-label="Most pauses per task"
+                      />
+                    </label>
+                  </div>
+                ) : null}
+              </fieldset>
+
               <ul className="text-muted-foreground grid gap-1 text-xs">
                 <li>Tasks only ever move later, never earlier, and links and lags are kept.</li>
                 <li>
                   Never moved: locked dates, &ldquo;must start/finish on&rdquo; dates, contract deadlines,
-                  time-bar tasks and tasks already under way.
+                  time-bar tasks and tasks already under way
+                  {split ? " (with splitting on, a task under way may still pause after today)" : ""}.
                 </li>
                 <li>Time the same person is booked on other projects counts as taken.</li>
               </ul>
@@ -505,7 +569,23 @@ function PreviewBody({ preview }: { preview: Preview }) {
                     {formatDateRange(m.from.start, m.from.finish)}
                   </td>
                   <td className="p-2 whitespace-nowrap">{formatDateRange(m.to.start, m.to.finish)}</td>
-                  <td className="p-2">{m.reason}</td>
+                  <td className="p-2">
+                    {m.pauses?.length ? (
+                      <span className="grid gap-0.5" data-testid="level-move-pauses">
+                        {m.days > 0 ? <span>Starts {plural(m.days, "working day")} later.</span> : null}
+                        {m.pauses.map((p) => (
+                          <span key={p}>{p}</span>
+                        ))}
+                        {m.finishDays ? (
+                          <span className="text-muted-foreground">
+                            Finishes {plural(m.finishDays, "working day")} later.
+                          </span>
+                        ) : null}
+                      </span>
+                    ) : (
+                      m.reason
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

@@ -5,10 +5,14 @@ import {
   applyCanonical,
   undoLastImport,
 } from "@/modules/schedule/import/apply";
+import { spreadAssignment } from "@/lib/schedule/timephased";
+import { isWorkingDay } from "@/lib/working-days";
 import {
+  exportMspXml,
   sampleMspXml,
   parseMspProject,
 } from "@/modules/schedule/import/msp-xml";
+import { listTaskSegments } from "@/modules/schedule/segments-store";
 import {
   listAssignmentDays,
   listAssignments,
@@ -18,6 +22,58 @@ import {
   lastImportBatch,
 } from "@/modules/schedule/import/store";
 import { listTasks } from "@/modules/tasks/store";
+
+const MON_FRI = [false, true, true, true, true, true, false];
+
+/**
+ * One 56-hour task as Project XML: split into Mon 2 – Wed 4 and Tue 10 –
+ * Fri 13 March 2026 when `split`, else in one piece Mon 2 – Tue 10.
+ */
+function splitXml(split: boolean) {
+  const segments = split
+    ? [
+        { start: "2026-03-02", finish: "2026-03-04" },
+        { start: "2026-03-10", finish: "2026-03-13" },
+      ]
+    : null;
+  const finish = split ? "2026-03-13" : "2026-03-10";
+  const days = spreadAssignment(
+    { units: 1, work_hours: 56 },
+    { start: "2026-03-02", finish, segments },
+    { hoursPerDay: 8 },
+    { works: (d) => isWorkingDay(d, { weekdays: MON_FRI, exceptions: [] }) }
+  ).days.map((d) => ({ date: d.date, hours: d.hours }));
+  return exportMspXml({
+    projectName: "Split",
+    calendars: [{ uid: 1, name: "Standard", isBase: true, hoursPerDay: 8, weekdays: MON_FRI, exceptions: [] }],
+    resources: [{ uid: 1, name: "Sp Fitter", type: "work", standardRate: 50 }],
+    tasks: [
+      {
+        id: "t1",
+        uid: 1,
+        title: "Sp Fit out",
+        description: "",
+        wbs: "1",
+        start_date: "2026-03-02",
+        end_date: finish,
+        progress: 0,
+        priority: "medium",
+        parent_id: null,
+        outlineLevel: 1,
+        milestone: false,
+        summary: false,
+        dependencies: [],
+        baseline_start: null,
+        baseline_due: null,
+        work_hours: 56,
+        segments,
+      },
+    ],
+    assignments: [
+      { taskUid: 1, resourceUid: 1, units: 1, workHours: 56, ...(split ? { splitDays: days } : { days }) },
+    ],
+  });
+}
 
 function project() {
   return createProjectFromWizard({
@@ -422,5 +478,38 @@ describe("MSP XML apply", () => {
     ]);
     expect(undoLastImport(p.id).ok).toBe(true);
     expect(listAssignmentDays(shaped[0]!.id)).toEqual([]);
+  });
+
+  it("stores a split task's pieces from the file; a match re-import and its undo follow", () => {
+    const p = project();
+    const actor = { id: "user-1", name: "Pat" };
+    applyCanonical({ org_id: "org-1", project_id: p.id, filename: "split.xml", actor, parsed: parseMspProject(splitXml(true)) });
+    const task = () => listTasks(p.id).find((t) => t.title === "Sp Fit out")!;
+    const pieces = () => listTaskSegments(task().id).map((x) => [x.start, x.finish]);
+    expect(task().end_date).toBe("2026-03-13");
+    expect(pieces()).toEqual([
+      ["2026-03-02", "2026-03-04"],
+      ["2026-03-10", "2026-03-13"],
+    ]);
+
+    // The file now shows it in one piece: the pieces go.
+    applyCanonical({
+      org_id: "org-1",
+      project_id: p.id,
+      filename: "one-piece.xml",
+      actor,
+      parsed: parseMspProject(splitXml(false)),
+      mode: "match",
+    });
+    expect(task().end_date).toBe("2026-03-10");
+    expect(pieces()).toEqual([]);
+
+    // Undo puts the dates and the pieces back.
+    expect(undoLastImport(p.id).ok).toBe(true);
+    expect(task().end_date).toBe("2026-03-13");
+    expect(pieces()).toEqual([
+      ["2026-03-02", "2026-03-04"],
+      ["2026-03-10", "2026-03-13"],
+    ]);
   });
 });

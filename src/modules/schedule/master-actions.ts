@@ -175,6 +175,8 @@ export async function getMasterGanttAction(id: string) {
   const allTasks = [];
   const allBaselines = [];
   const allMilestones = [];
+  /** Split tasks' pieces (lib/schedule/segments.ts), by task id. */
+  const allSegments: Awaited<ReturnType<typeof getGanttAction>>["segments"] = {};
 
   for (const { member, project } of visibleMemberProjects(session, id)) {
     const data = await getGanttAction(project.id);
@@ -203,6 +205,10 @@ export async function getMasterGanttAction(id: string) {
       packages,
     });
     allTasks.push(...tasks);
+    for (const t of tasks) {
+      const segs = data.segments[t.id];
+      if (segs) allSegments[t.id] = segs;
+    }
     allBaselines.push(...data.baselines);
     allMilestones.push(
       ...contractMilestones(getPrimaryContract(project.id)).map((m) => ({
@@ -251,6 +257,7 @@ export async function getMasterGanttAction(id: string) {
     interfaceLinks: links,
     overlay,
     overallocation,
+    segments: allSegments,
     picker: interfacePickerTasks(id).filter((p) =>
       canViewProject(session, p.projectId)
     ),

@@ -26,6 +26,7 @@ import {
   type AssignmentSpread,
   type DayHours,
 } from "@/lib/schedule/timephased";
+import { extendSegmentsTo } from "@/lib/schedule/segments";
 import { buildGanttRows, type GanttZoom } from "@/modules/schedule/gantt-model";
 import type { UsageData } from "@/modules/schedule/usage-data";
 import type { Task } from "@/modules/tasks/store";
@@ -154,10 +155,12 @@ export type UsageCalc = {
 };
 
 /** Calendar lookups from the usage payload, same rules as the server's. */
-export function usageCalendars(data: Pick<UsageData, "calendars">): OverallocCalendars {
+export function usageCalendars(data: Pick<UsageData, "calendars" | "segments">): OverallocCalendars {
   const byId = new Map(data.calendars.map((c) => [c.id, c]));
   const project = data.calendars.find((c) => c.is_project_calendar) ?? data.calendars[0] ?? null;
   return {
+    // A finish moved on screen grows the last piece, as saving will.
+    segments: (task) => extendSegmentsTo(data.segments?.[task.id], task.end_date),
     byId: (id) => byId.get(id)?.calendar ?? null,
     projectDefault: () => project?.calendar ?? null,
     hoursPerDay: (task) =>
@@ -227,7 +230,13 @@ export function computeUsage(input: {
       contour: a.contour,
       days: a.days,
     };
-    const base = spreadAssignment(stored, { start: ref.start_date, finish: savedFinish }, { hoursPerDay }, { works });
+    const pieces = data.segments?.[t.id] ?? null;
+    const base = spreadAssignment(
+      stored,
+      { start: ref.start_date, finish: savedFinish, segments: pieces },
+      { hoursPerDay },
+      { works }
+    );
     const edits = new Map<string, number>(pending.get(a.id) ?? []);
     if (finish && savedFinish && finish > savedFinish) {
       // Everyone keeps their days: 0 h on the new days nobody typed.
@@ -241,7 +250,7 @@ export function computeUsage(input: {
       for (const [date, hours] of edits) typed.set(date, { date, hours, overtime_hours: typed.get(date)?.overtime_hours ?? null });
       spread = spreadAssignment(
         { ...stored, work_hours: totalAfterEdits(base, edits), days: [...typed.values()] },
-        { start: ref.start_date, finish },
+        { start: ref.start_date, finish, segments: extendSegmentsTo(pieces, finish) },
         { hoursPerDay },
         { works }
       );

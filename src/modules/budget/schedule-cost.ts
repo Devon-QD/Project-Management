@@ -21,6 +21,7 @@ import {
   listResources,
   withTypedDays,
 } from "@/modules/schedule/import/store";
+import { segmentsByTask } from "@/modules/schedule/segments-store";
 import { listTasks, type Task } from "@/modules/tasks/store";
 
 /**
@@ -36,6 +37,7 @@ export function scheduleCostInput(
   const live = (opts?.tasks ?? listTasks(projectId)).filter(
     (t) => !isExcludedFromScheduleWeight(t.status)
   );
+  const pieces = segmentsByTask([projectId]);
   const tasks: CostTask[] = live.map((t) => {
     const b = opts?.dates?.get(t.id);
     const useBaseline = Boolean(b?.start && b?.end);
@@ -46,6 +48,8 @@ export function scheduleCostInput(
       end_date: useBaseline ? b!.end : t.end_date,
       cost_code_id: t.cost_code_id ?? null,
       cost_amount: t.cost_amount ?? null,
+      // Baselines keep no pieces: a baseline is costed on its dates.
+      segments: useBaseline ? null : (pieces.get(t.id) ?? null),
     };
   });
   const calendarOf = new Map(live.map((t) => [t.id, t.calendar_id ?? null]));

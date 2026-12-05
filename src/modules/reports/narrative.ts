@@ -67,6 +67,14 @@ export function generateNarrative(d: ProjectReportData): string {
           .map((x) => `${x.title} has ${plural(x.overdue, "occurrence")} not done after ${x.overdue === 1 ? "its" : "their"} date`)
           .join("; ")}${behind.length > 2 ? `; ${plural(behind.length - 2, "more recurring task")} likewise` : ""}`
       );
+    const pausedNow = (d.schedule.pauses ?? []).filter((x) => x.when !== "past");
+    if (pausedNow.length)
+      sched.push(
+        `${plural(pausedNow.length, "pause")} in split tasks now or in the next three weeks (${pausedNow
+          .slice(0, 3)
+          .map((x) => `${x.title}: ${x.text.replace(/^Paused /, "")}`)
+          .join("; ")}${pausedNow.length > 3 ? "; …" : ""})`
+      );
     if (d.schedule.critical.length)
       sched.push(
         `the critical path runs through ${d.schedule.critical

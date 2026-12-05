@@ -14,6 +14,7 @@ import { ReportDocument } from "@/modules/reports/report-document";
 import type { ProjectReportData } from "@/modules/reports/types";
 import { addAssignment, addResource } from "@/modules/schedule/import/store";
 import { createRecurrence } from "@/modules/schedule/recurrence-store";
+import { setTaskSegments } from "@/modules/schedule/segments-store";
 import { addStatusUpdate, createTask, updateTask } from "@/modules/tasks/store";
 
 const period = { from: "2026-11-16", to: "2026-11-22" };
@@ -105,6 +106,12 @@ describe("report document", () => {
     createMeetingNote({ ...base, title: "Weekly", meeting_date: "2026-11-19", actor, body: "- [ ] Check anemometer" });
     const walks = makeSeries(p.id, "Safety walk", TUESDAYS);
     updateTask(walks[2]!.id, { status: "done", progress: 100 });
+    // A split task paused Thu 26 – Fri 27 Nov for the crane, by levelling.
+    const clad = createTask({ ...base, title: "Clad level 3", start_date: "2026-11-23", end_date: "2026-12-02" });
+    setTaskSegments(clad, [
+      { start: "2026-11-23", finish: "2026-11-25" },
+      { start: "2026-11-30", finish: "2026-12-02", reason: "Tower crane on 'Lift beams'", source: "leveling" },
+    ]);
 
     const html = render(buildProjectReport({ projectId: p.id, period, generatedBy: "Tester", now }));
     expect(html).toContain('data-testid="report-recurring"');
@@ -127,6 +134,10 @@ describe("report document", () => {
     expect(html).toContain('data-testid="report-schedule-cost"');
     expect(html).toContain("Check anemometer");
     expect(html).toContain("notes · ");
+    // Paused tasks: the pause, its working days and why.
+    expect(html).toContain('data-testid="report-pauses"');
+    expect(html).toContain('href="/csv/pauses"');
+    expect(html).toMatch(/Clad level 3[\s\S]*?2 working days[\s\S]*?Tower crane on &#x27;Lift beams&#x27;[\s\S]*?by resource levelling/);
   });
 
   it("still draws a report saved before 1.17 (no new fields)", () => {
@@ -143,6 +154,7 @@ describe("report document", () => {
     const legacy = structuredClone(d);
     delete legacy.schedule.deadlines;
     delete legacy.schedule.recurring;
+    delete legacy.schedule.pauses;
     delete legacy.schedule.hours;
     delete legacy.cost.scheduleCost;
     for (const r of legacy.schedule.atRisk ?? []) delete r.risk;
@@ -151,6 +163,7 @@ describe("report document", () => {
     expect(html).not.toContain("<th>Why</th>");
     expect(html).not.toContain("report-deadlines");
     expect(html).not.toContain("report-recurring");
+    expect(html).not.toContain("report-pauses");
     expect(html).not.toContain("Schedule cost</th>");
   });
 });

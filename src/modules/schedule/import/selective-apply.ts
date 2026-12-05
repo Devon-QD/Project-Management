@@ -41,6 +41,7 @@ import {
   type ScheduleResource,
 } from "@/modules/schedule/import/store";
 import type { CanonicalSchedule } from "@/modules/schedule/import/types";
+import { listTaskSegments, setTaskSegments } from "@/modules/schedule/segments-store";
 import { outlineCodesFromLevels } from "@/modules/tasks/wbs";
 import {
   createTask,
@@ -113,6 +114,8 @@ function snapshotTask(t: Task): Record<string, unknown> {
     effort_type: t.effort_type ?? null,
     effort_driven: t.effort_driven ?? null,
     work_hours: t.work_hours ?? null,
+    // A split task's pieces: an import undo puts them back.
+    segments: listTaskSegments(t.id).map((x) => ({ start: x.start, finish: x.finish, reason: x.reason ?? null, source: x.source ?? null })),
   };
 }
 
@@ -509,6 +512,16 @@ export function applyScheduleDiffSelection(input: {
       });
     }
     updateTask(id, { dependencies: deps });
+  }
+
+  // Split tasks: the pieces the file shows (formats that cannot say keep ours).
+  for (const t of input.parsed.tasks) {
+    const id = idByUid.get(t.uid);
+    if (!id || !touchDepIds.has(id) || t.segments === undefined) continue;
+    setTaskSegments(
+      { id, org_id: input.org_id, project_id: input.project_id },
+      t.segments.length >= 2 ? t.segments : []
+    );
   }
 
   // Assignments for touched tasks

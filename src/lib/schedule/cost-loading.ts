@@ -31,7 +31,12 @@
  * totals but cannot be placed in time; `undated` says how much that is.
  */
 import type { Contour } from "@/lib/schedule/contours";
-import { spreadAssignment, type AssignmentSpread, type DayHours } from "@/lib/schedule/timephased";
+import {
+  spreadAssignment,
+  type AssignmentSpread,
+  type DayHours,
+  type SpreadSegment,
+} from "@/lib/schedule/timephased";
 import type { WorkCalendar } from "@/lib/working-days";
 
 /** Planned overtime with no overtime rate costs this × the standard rate (as timesheets do). */
@@ -64,6 +69,8 @@ export type CostTask = {
   cost_code_id?: string | null;
   /** The task's own cost figure; used only when its resources give it no cost. */
   cost_amount?: number | null;
+  /** A split task's pieces (`task_segments`): nothing is spent in its pauses. */
+  segments?: readonly SpreadSegment[] | null;
 };
 
 export type CostAssignment = {
@@ -242,7 +249,11 @@ export function costLoad(input: CostLoadingInput): CostLoadingResult {
     const key = task.id;
     let unit = evenCache.get(key);
     if (!unit) {
-      unit = spreadAssignment({ units: 1, work_hours: 1 }, { start: task.start_date, finish: task.end_date }, calOf(task));
+      unit = spreadAssignment(
+        { units: 1, work_hours: 1 },
+        { start: task.start_date, finish: task.end_date, segments: task.segments ?? null },
+        calOf(task)
+      );
       evenCache.set(key, unit);
     }
     const n = unit.days.length;
@@ -295,7 +306,7 @@ export function costLoad(input: CostLoadingInput): CostLoadingResult {
           days: a.days,
           overtime_hours: a.overtime_hours,
         },
-        { start: task.start_date, finish: task.end_date },
+        { start: task.start_date, finish: task.end_date, segments: task.segments ?? null },
         { ...calOf(task), resource: input.resourceCalendar?.(res) ?? null }
       );
       hours = spread.work;

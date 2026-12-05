@@ -8,6 +8,7 @@ import { CONTOURS, CONTOUR_LABEL, contourOf, type Contour } from "@/lib/schedule
 import { finishFromDuration, workingDurationDays } from "@/lib/schedule/effort";
 import { workingDayTest } from "@/lib/schedule/overallocation";
 import { tzDateIso } from "@/lib/schedule/progress";
+import { extendSegmentsTo } from "@/lib/schedule/segments";
 import {
   addDaysIso,
   contourDuration,
@@ -33,11 +34,15 @@ import {
   updateAssignment,
   withTypedDays,
 } from "@/modules/schedule/import/store";
-import { usageDataFor, type UsageData } from "@/modules/schedule/usage-data";
+import { usageDataFor, type UsageData as UsageDataShape } from "@/modules/schedule/usage-data";
 import { changeTaskDatesAction, type SuccessorShiftPreview } from "@/modules/tasks/actions";
+import { segmentsByTask } from "@/modules/schedule/segments-store";
 import { getTask, updateTask, type Task } from "@/modules/tasks/store";
 
-export type { UsageData };
+// A type alias, not `export type { UsageData }`: Turbopack's "use server"
+// transform counts a re-exported name as a server action and throws
+// "UsageData is not defined" when the schedule page loads in dev.
+export type UsageData = UsageDataShape;
 
 const USAGE_COLLECTIONS = [
   "tasks",
@@ -46,6 +51,7 @@ const USAGE_COLLECTIONS = [
   "schedule_resource_rates",
   "schedule_assignments",
   "schedule_assignment_days",
+  "task_segments",
 ];
 
 export async function getUsageAction(
@@ -183,12 +189,18 @@ export async function setAssignmentDaysAction(input: SetAssignmentDaysInput): Pr
       opts: res ? { works: workingDayTest(ref, res, calendars) } : undefined,
     };
   };
+  const pieces = segmentsByTask([projectId]);
   const spreadOf = (task: Task, a: Assignment, typed: DayHours[] | null, finish?: string | null) => {
     const { cal, opts } = calOf(task, a, finish);
     const d = dates(task);
     return spreadAssignment(
       { units: a.units, work_hours: a.work_hours, contour: a.contour, days: typed },
-      { start: d.start, finish: finish ?? d.finish },
+      {
+        start: d.start,
+        finish: finish ?? d.finish,
+        // A finish moved later grows the last piece (as the date change will).
+        segments: extendSegmentsTo(pieces.get(task.id), finish ?? d.finish),
+      },
       cal,
       opts
     );
@@ -250,8 +262,9 @@ export async function setAssignmentDaysAction(input: SetAssignmentDaysInput): Pr
     const need = contourDuration({ type: task.effort_type, hoursPerDay: calRow?.hours_per_day, assignments: others });
     if (need == null) continue;
     const taskCal = calRow ? toWorkCalendar(calRow) : null;
-    if (need <= workingDurationDays(start, finish, taskCal)) continue;
-    const to = finishFromDuration(start, need, taskCal);
+    const segs = pieces.get(task.id) ?? null;
+    if (need <= workingDurationDays(start, finish, taskCal, segs)) continue;
+    const to = finishFromDuration(start, need, taskCal, segs);
     if (to > (newFinish.get(task.id) ?? finish)) {
       newFinish.set(task.id, to);
       reasons.set(task.id, `${CONTOUR_LABEL[c.contour]} contour keeps the hours, so it needs ${need} working days`);

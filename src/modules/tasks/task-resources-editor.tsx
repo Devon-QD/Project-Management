@@ -33,6 +33,7 @@ import type {
 import { RESOURCES_CHANGED_EVENT } from "@/modules/schedule/resource-events";
 import { changeTaskDatesAction, type SuccessorShiftPreview } from "@/modules/tasks/actions";
 import { SuccessorShiftPrompt } from "@/modules/tasks/dependency-ui";
+import type { TaskSegment } from "@/lib/schedule/segments";
 import type { Task } from "@/modules/tasks/store";
 import { useRecordTaskUndo } from "@/modules/tasks/task-undo";
 
@@ -104,6 +105,8 @@ type Props = {
   /** The server sent back a newer task (conflict, failed date change). */
   onTask: (task: Task) => void;
   onSuccessorsMoved: (tasks: Task[]) => void;
+  /** A split task's pieces: its duration counts only their working days. */
+  segments?: readonly TaskSegment[] | null;
 };
 
 /**
@@ -123,6 +126,7 @@ export function TaskResourcesEditor({
   onSaved,
   onTask,
   onSuccessorsMoved,
+  segments = null,
 }: Props) {
   const recordUndo = useRecordTaskUndo();
   const [pending, run] = useTransition();
@@ -147,14 +151,14 @@ export function TaskResourcesEditor({
       seedEffortState({
         type: task.effort_type,
         effortDriven: task.effort_driven,
-        durationDays: workingDurationDays(task.start_date, task.end_date, workCal),
+        durationDays: workingDurationDays(task.start_date, task.end_date, workCal, segments),
         hoursPerDay: calRow?.hours_per_day,
         workHours: task.work_hours,
         assignments: assignments.filter((a) => resById.get(a.resource_id)?.type === "work"),
         qtyPlanned: task.qty_planned,
         productionRate: task.production_rate,
       }),
-    [task, assignments, resById, workCal, calRow?.hours_per_day]
+    [task, assignments, resById, workCal, calRow?.hours_per_day, segments]
   );
   const savedOthers = useMemo(
     () =>
@@ -175,7 +179,7 @@ export function TaskResourcesEditor({
   const durationMoved = state.durationDays !== seed.durationDays;
   const newFinish =
     task.start_date && durationMoved
-      ? finishFromDuration(task.start_date, state.durationDays, workCal)
+      ? finishFromDuration(task.start_date, state.durationDays, workCal, segments)
       : null;
   const finishMoves = Boolean(newFinish && newFinish !== task.end_date);
   const blockedByLock = finishMoves && Boolean(task.date_locked);

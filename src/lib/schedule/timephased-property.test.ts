@@ -1,14 +1,20 @@
 /**
  * One spreader, every engine: for random tasks (any calendar, contour, work,
- * typed days) the hours the timephased engine spreads are the work the
- * effort maths holds, the hours cost loading prices, and the hours
- * over-allocation counts.
+ * typed days, split or not) the hours the timephased engine spreads are the
+ * work the effort maths holds, the hours cost loading prices, and the hours
+ * over-allocation counts. No hours fall in a split task's pauses.
  */
 import { describe, expect, it } from "vitest";
 
 import { CONTOURS, type Contour } from "@/lib/schedule/contours";
 import { costLoad } from "@/lib/schedule/cost-loading";
-import { seedEffortState } from "@/lib/schedule/effort";
+import { seedEffortState, workingDurationDays } from "@/lib/schedule/effort";
+import {
+  addPause,
+  segmentDayTest,
+  segmentGaps,
+  type TaskSegment,
+} from "@/lib/schedule/segments";
 import { resourceOverallocation } from "@/lib/schedule/overallocation";
 import {
   addDaysIso,
@@ -197,6 +203,155 @@ describe("one spreader for every engine (random tasks)", () => {
       const counted = [...cells.values()].reduce((s, h) => s + h, 0);
       const load = spread.days.filter((d) => !d.offCalendar).reduce((s, d) => s + d.hours, 0);
       expect(counted, c.id).toBeCloseTo(load, 6);
+    }
+  });
+});
+
+// ------------------------------------------------------------- split tasks
+
+type SplitCase = Case & { segments: TaskSegment[] };
+
+function makeSplitCases(n: number, seed: number): SplitCase[] {
+  const r = rng(seed);
+  const out: SplitCase[] = [];
+  for (const c of makeCases(n * 3, seed)) {
+    if (out.length >= n) break;
+    const cal = c.taskCal ? CALS[c.taskCal]! : PROJECT;
+    const works = segmentDayTest(cal);
+    const span = spanDays(c.start, c.finish).filter(works);
+    if (span.length < 3) continue;
+    // One or two pauses at random working days after the first.
+    let segs: TaskSegment[] = [];
+    let task = { start: c.start, finish: c.finish };
+    const pauses = 1 + Math.floor(r() * 2);
+    for (let k = 0; k < pauses; k++) {
+      const from = span[1 + Math.floor(r() * (span.length - 1))]!;
+      const res = addPause(task, segs, { from, days: 1 + Math.floor(r() * 4), reason: "Rain" }, works);
+      if ("error" in res || !res.segments.length) continue;
+      segs = res.segments;
+      task = { start: res.start, finish: res.finish };
+    }
+    if (segs.length < 2) continue;
+    // Typed days from the unsplit case may now sit in a pause; keep them off this test.
+    out.push({ ...c, id: `s${out.length}`, start: task.start, finish: task.finish, segments: segs, days: null, work: c.work == null ? null : c.work });
+  }
+  return out;
+}
+
+const SPLITS = makeSplitCases(200, 20261206);
+
+function splitEngine(c: SplitCase) {
+  return spreadAssignment(
+    { units: c.units, work_hours: c.work, contour: c.contour, days: c.days },
+    { start: c.start, finish: c.finish, segments: c.segments },
+    {
+      task: c.taskCal ? CALS[c.taskCal] : PROJECT,
+      taskOwn: Boolean(c.taskCal),
+      resource: c.resCal ? CALS[c.resCal] : null,
+      hoursPerDay: HPD,
+    }
+  );
+}
+
+describe("split tasks: every engine skips the pauses (random tasks)", () => {
+  const spreads = new Map(SPLITS.map((c) => [c.id, splitEngine(c)]));
+
+  it("has enough split cases, with both pause counts", () => {
+    expect(SPLITS.length).toBeGreaterThan(150);
+    expect(SPLITS.some((c) => c.segments.length >= 3)).toBe(true);
+  });
+
+  it("puts no hours in a pause", () => {
+    for (const c of SPLITS) {
+      const gaps = segmentGaps(c.segments, segmentDayTest(c.taskCal ? CALS[c.taskCal] : PROJECT));
+      for (const d of spreads.get(c.id)!.days) {
+        const inGap = gaps.some((g) => d.date >= g.start && d.date <= g.finish);
+        expect(inGap && d.hours > 1e-9, `${c.id} ${d.date}`).toBe(false);
+      }
+    }
+  });
+
+  it("spreads exactly the work the effort maths holds (duration = days in the pieces)", () => {
+    for (const c of SPLITS) {
+      const cal = c.taskCal ? CALS[c.taskCal]! : PROJECT;
+      const effort = seedEffortState({
+        durationDays: workingDurationDays(c.start, c.finish, cal, c.segments),
+        hoursPerDay: HPD,
+        assignments: [{ resource_id: c.id, units: c.units, work_hours: c.work, contour: c.contour }],
+      });
+      const spread = spreads.get(c.id)!;
+      expect(spread.work, c.id).toBeCloseTo(effort.assignments[0]!.work_hours, 6);
+    }
+  });
+
+  it("cost loading prices the same hours", () => {
+    const res = costLoad({
+      tasks: SPLITS.map((c) => ({ id: c.id, start_date: c.start, end_date: c.finish, segments: c.segments })),
+      resources: SPLITS.map((c) => ({ id: `r-${c.id}`, type: "work" as const, standard_rate: RATE, calendar_id: c.resCal })),
+      assignments: SPLITS.map((c) => ({
+        task_id: c.id,
+        resource_id: `r-${c.id}`,
+        units: c.units,
+        work_hours: c.work,
+        contour: c.contour,
+      })),
+      calendarFor: (t) => {
+        const c = SPLITS.find((x) => x.id === t.id)!;
+        return { calendar: c.taskCal ? CALS[c.taskCal]! : PROJECT, hoursPerDay: HPD, own: Boolean(c.taskCal) };
+      },
+      resourceCalendar: (r) => (r.calendar_id ? CALS[r.calendar_id]! : null),
+    });
+    for (const c of SPLITS) {
+      const row = res.byAssignment.find((a) => a.task_id === c.id)!;
+      expect(row.hours, c.id).toBeCloseTo(spreads.get(c.id)!.work, 6);
+      expect(row.cost, c.id).toBeCloseTo(spreads.get(c.id)!.work * RATE, 4);
+    }
+    // Nothing is spent in a pause.
+    for (const day of res.byDay) {
+      for (const c of SPLITS) {
+        const gaps = segmentGaps(c.segments, segmentDayTest(c.taskCal ? CALS[c.taskCal] : PROJECT));
+        if (!gaps.some((g) => day.date >= g.start && day.date <= g.finish)) continue;
+        const hours = spreads.get(c.id)!.days.find((d) => d.date === day.date)?.hours ?? 0;
+        expect(hours, `${c.id} ${day.date}`).toBe(0);
+      }
+    }
+  });
+
+  it("over-allocation counts the same hours on the same days", () => {
+    const byId = new Map(SPLITS.map((c) => [c.id, c]));
+    const res = resourceOverallocation({
+      tasks: SPLITS.map((c) => ({ id: c.id, start_date: c.start, end_date: c.finish, calendar_id: c.taskCal, project_id: "p" })),
+      resources: SPLITS.map((c) => ({ id: `r-${c.id}`, name: c.id, type: "work", max_units: 1, calendar_id: c.resCal })),
+      assignments: SPLITS.map((c) => ({
+        task_id: c.id,
+        resource_id: `r-${c.id}`,
+        units: c.units,
+        work_hours: c.work,
+        contour: c.contour,
+      })),
+      calendars: {
+        byId: (id) => CALS[id] ?? null,
+        projectDefault: () => PROJECT,
+        hoursPerDay: () => HPD,
+        segments: (t) => byId.get(t.id)?.segments ?? null,
+      },
+    });
+    const byResource = new Map<string, Map<string, number>>();
+    for (const cell of res.cells) {
+      const m = byResource.get(cell.resourceId) ?? new Map<string, number>();
+      m.set(cell.date, (m.get(cell.date) ?? 0) + cell.hours);
+      byResource.set(cell.resourceId, m);
+    }
+    for (const c of SPLITS) {
+      const spread = spreads.get(c.id)!;
+      const cells = byResource.get(`r-${c.id}`) ?? new Map<string, number>();
+      const counted = [...cells.values()].reduce((s, h) => s + h, 0);
+      const load = spread.days.filter((d) => !d.offCalendar).reduce((s, d) => s + d.hours, 0);
+      expect(counted, c.id).toBeCloseTo(load, 6);
+      for (const d of spread.days) {
+        if (d.offCalendar || d.hours <= 1e-9) continue;
+        expect(cells.get(d.date) ?? 0, `${c.id} ${d.date}`).toBeCloseTo(d.hours, 6);
+      }
     }
   });
 });

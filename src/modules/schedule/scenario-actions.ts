@@ -14,10 +14,15 @@ import {
   scenarioView,
   setScenarioDate,
 } from "@/modules/schedule/scenario-store";
+import { setTaskSegments } from "@/modules/schedule/segments-store";
 import { changeTaskDatesAction } from "@/modules/tasks/actions";
+import {
+  auditDateChange,
+  changeTaskDatesWithSegments,
+} from "@/modules/tasks/date-change-server";
 import { getTask } from "@/modules/tasks/store";
 
-const SOT = new Set(["schedule_scenarios", "schedule_scenario_dates"]);
+const SOT = new Set(["schedule_scenarios", "schedule_scenario_dates", "task_segments"]);
 
 async function hydrate() {
   await reloadSqlCollections(SOT);
@@ -88,6 +93,8 @@ export async function setWhatIfDateAction(input: {
     end_date: input.end_date,
   });
   if (!rows) return { ok: false as const, error: "not_found" };
+  // Moved by hand: a levelling split no longer fits; its stored pieces move with it.
+  setTaskSegments(task, [], input.scenarioId);
   revalidatePath(`/projects/${task.project_id}/schedule`);
   await flushPersistence(null);
   return {
@@ -142,6 +149,35 @@ export async function promoteWhatIfAction(input: {
   for (const row of view.overlay.filter((o) => o.wouldMove)) {
     const task = getTask(row.task_id);
     if (!task) continue;
+    if (row.draftSegments) {
+      // Levelling split this task: its dates and pieces change together.
+      await requirePermission(session, "schedule.edit", {
+        projectId: task.project_id,
+        entityType: "task",
+        entityId: task.id,
+      });
+      const res = changeTaskDatesWithSegments({
+        task,
+        start_date: row.start,
+        end_date: row.finish,
+        reason: promoteReason(reason, reasons[row.task_id]),
+        source: "what-if",
+        actor: { id: session.sub, name: session.full_name },
+        expectedVersion: task.version,
+        segments: row.segments ?? [],
+      });
+      if (res.ok) {
+        await auditDateChange(session, res);
+        promoted += 1;
+      } else if (res.error === "unchanged") {
+        // Same span, new pauses only.
+        setTaskSegments(task, row.segments ?? []);
+        promoted += 1;
+      } else {
+        errors.push(res.error === "date_locked" ? `${task.title}: dates are locked` : `${task.title}: ${res.error}`);
+      }
+      continue;
+    }
     const res = await changeTaskDatesAction({
       taskId: row.task_id,
       version: task.version,

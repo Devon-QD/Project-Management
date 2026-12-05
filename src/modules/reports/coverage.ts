@@ -46,6 +46,7 @@ export type ReportCsvTable =
   | "completed_in_period"
   | "taking_over"
   | "deadlines"
+  | "pauses"
   | "hours"
   | "recurring";
 
@@ -177,6 +178,7 @@ export const REPORT_COVERAGE: CoverageRow[] = [
       "schedule_resource_rates",
       "schedule_assignments",
       "schedule_assignment_days",
+      "task_segments",
       "schedule_import_batches",
       "master_schedule_members",
       "master_interface_links",
@@ -195,6 +197,7 @@ export const REPORT_COVERAGE: CoverageRow[] = [
       Boolean(d.schedule.finishBand) ||
       Boolean(d.schedule.whatIf?.count) ||
       (d.schedule.deadlines?.length ?? 0) > 0 ||
+      (d.schedule.pauses?.length ?? 0) > 0 ||
       Boolean(d.schedule.hours) ||
       (d.schedule.recurring?.length ?? 0) > 0,
   },
@@ -317,6 +320,11 @@ export const EXTRA_CSV: { csv: ReportCsvTable; csvLabel: string; relevant: (d: P
     relevant: (d) => (d.schedule.deadlines?.length ?? 0) > 0,
   },
   {
+    csv: "pauses",
+    csvLabel: "Paused tasks",
+    relevant: (d) => (d.schedule.pauses?.length ?? 0) > 0,
+  },
+  {
     csv: "hours",
     csvLabel: "Hours this period (planned vs actual)",
     relevant: (d) => Boolean(d.schedule.hours?.rows.length),
@@ -419,6 +427,11 @@ export type ReleaseReporting =
   | { version: string; notReported: string };
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
+  {
+    version: "1.19.0",
+    blocks: ["schedule", "cost"],
+    shows: "Paused tasks: each pause of a split task in the period, under way or in the next three weeks, with its working days, why and whether levelling made it (CSV too); hours this period, overallocation and schedule cost put no hours in a pause.",
+  },
   {
     version: "1.18.0",
     blocks: ["schedule"],

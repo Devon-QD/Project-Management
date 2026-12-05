@@ -130,6 +130,7 @@ export default async function ProjectSchedulePage({
         initialZoom={initialZoom}
         initialOverallocation={data.overallocation}
         initialAtRiskReasons={data.atRiskReasons}
+        initialSegments={data.segments}
       />
     </PageShell>
   );

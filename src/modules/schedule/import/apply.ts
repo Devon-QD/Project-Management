@@ -37,6 +37,8 @@ import {
   type ScheduleCalendar,
   type ScheduleResource,
 } from "@/modules/schedule/import/store";
+import { listTaskSegments, setTaskSegments } from "@/modules/schedule/segments-store";
+import type { TaskSegment } from "@/lib/schedule/segments";
 import { wouldCreateCycle } from "@/modules/tasks/dependencies";
 import {
   createTask,
@@ -109,6 +111,8 @@ function snapshotTask(t: Task): Record<string, unknown> {
     effort_type: t.effort_type ?? null,
     effort_driven: t.effort_driven ?? null,
     work_hours: t.work_hours ?? null,
+    // A split task's pieces: an import undo puts them back.
+    segments: listTaskSegments(t.id).map((x) => ({ start: x.start, finish: x.finish, reason: x.reason ?? null, source: x.source ?? null })),
   };
 }
 
@@ -462,6 +466,14 @@ export function applyCanonical(input: {
     updateTask(id, { dependencies: deps });
   }
 
+  // Split tasks: the pieces the file shows (formats that cannot say keep ours).
+  for (const t of parsed.tasks) {
+    const id = idByUid.get(t.uid);
+    if (!id || t.segments === undefined) continue;
+    if (!created.some((c) => c.id === id) && !updated.some((u) => u.id === id)) continue;
+    setTaskSegments({ id, org_id, project_id }, t.segments.length >= 2 ? t.segments : []);
+  }
+
   const assignmentIds: string[] = [];
   const firstWork = new Map<string, ScheduleResource>();
   const assignedTasks = new Set<string>();
@@ -614,7 +626,10 @@ export function undoLastImport(projectId: string) {
   }
   if (batch.updated_snapshots) {
     for (const [id, snap] of Object.entries(batch.updated_snapshots)) {
-      updateTask(id, snap as Partial<Task>);
+      const { segments, ...fields } = snap as Partial<Task> & { segments?: TaskSegment[] };
+      const res = updateTask(id, fields as Partial<Task>);
+      // Pieces as they were (snapshots from before 1.19 have none to restore).
+      if (Array.isArray(segments) && res.ok) setTaskSegments(res.task, segments);
     }
   }
   if (batch.replaced_task_ids?.length) {

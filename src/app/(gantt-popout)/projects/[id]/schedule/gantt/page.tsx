@@ -76,6 +76,7 @@ export default async function ProjectGanttPopoutPage({ params }: Props) {
       workCalendar={data.workCalendar}
       initialOverallocation={data.overallocation}
       initialAtRiskReasons={data.atRiskReasons}
+      initialSegments={data.segments}
     />
     </ProjectAclProvider>
   );

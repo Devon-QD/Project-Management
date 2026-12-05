@@ -214,6 +214,12 @@ export type CanonicalTask = {
    */
   recurring?: boolean;
   recurringData?: MspRecurringData | null;
+  /**
+   * A split task's pieces (lib/schedule/segments.ts), read from the gaps in
+   * its assignments' hours by day. [] = the file shows it in one piece;
+   * absent = the file cannot say (re-import keeps ours).
+   */
+  segments?: { start: string; finish: string }[];
 };
 
 export type CanonicalCalendar = {

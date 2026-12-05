@@ -29,6 +29,7 @@ import { cn } from "@/lib/utils";
 import { formatDayMonth } from "@/lib/format";
 import { deadlineStatus } from "@/lib/schedule/deadline";
 import { RecurrenceSection } from "@/modules/schedule/recurrence-editor";
+import type { TaskSegment } from "@/lib/schedule/segments";
 import type { WorkCalendar } from "@/lib/working-days";
 import {
   clearOverdueFlagAction,
@@ -104,6 +105,7 @@ import { DueBadge, VarianceText } from "@/modules/tasks/due-badge";
 import { dueInfo, varianceDays } from "@/modules/tasks/overdue";
 import { TaskDateEditor } from "@/modules/tasks/task-date-editor";
 import { TaskResourcesEditor } from "@/modules/tasks/task-resources-editor";
+import { TaskSplitEditor } from "@/modules/tasks/task-split-editor";
 
 /** Timeline refresh after a live event or a task version bump (ms). */
 const ACTIVITY_REFRESH_MS = 350;
@@ -181,6 +183,8 @@ export function TaskDrawer({
   /** The contract deadline's date for contract-generated tasks ("from contract"). */
   const [contractDeadline, setContractDeadline] = useState<string | null>(null);
   const [workCalendar, setWorkCalendar] = useState<WorkCalendar | null>(null);
+  /** A split task's pieces (from the Split block), for the effort maths. */
+  const [segments, setSegments] = useState<TaskSegment[]>([]);
   const { byId } = useMentionDirectory();
   const [pending, start] = useTransition();
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -794,6 +798,19 @@ export function TaskDrawer({
               </Button>
             )
           ) : null}
+          <TaskSplitEditor
+            task={task}
+            canEdit={canEdit}
+            onSegments={setSegments}
+            onSaved={(t) => {
+              setTask(t);
+              onUpdated(t);
+              void getTaskDrawerAction(t.id).then((d) => {
+                if (d) setDateChanges(d.dateChanges);
+              });
+            }}
+            onSuccessorsMoved={(moved) => moved.forEach(onUpdated)}
+          />
           <div className="space-y-1">
             <h4 className="text-muted-foreground text-xs font-semibold uppercase">
               Assignee
@@ -1176,6 +1193,7 @@ export function TaskDrawer({
                 assignments={assignments}
                 calendars={calendars}
                 canEdit={canEdit}
+                segments={segments}
                 onSaved={(t, rows) => {
                   setAssignments(rows);
                   setTask(t);

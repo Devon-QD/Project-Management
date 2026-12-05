@@ -85,6 +85,7 @@ export default async function MasterGanttPage({ params }: Props) {
         variant="master"
         initialInterfaceLinks={data.interfaceLinks}
         initialCpmOverlay={data.overlay}
+        initialSegments={data.segments}
         initialOverallocation={data.overallocation}
         interfacePicker={data.picker}
         canManageLinks={canManage}

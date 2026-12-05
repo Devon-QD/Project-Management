@@ -106,6 +106,7 @@ import {
 } from "@/modules/schedule/resource-schemas";
 import { getCostCode, listCostCodes } from "@/modules/budget/store";
 import { projectScheduleCost } from "@/modules/budget/schedule-cost";
+import { segmentsByTask } from "@/modules/schedule/segments-store";
 import { rateInForce, rollUpTaskCosts, type RateRow } from "@/lib/schedule/cost-loading";
 import { tzDateIso } from "@/lib/schedule/progress";
 import { listLocalUsers } from "@/lib/auth/local-users";
@@ -741,7 +742,29 @@ export async function exportScheduleXmlAction(projectId: string) {
     };
     const spread = spreadAssignment(
       { units: a.units, work_hours: a.work_hours, contour: a.contour, days: typed },
-      { start: ref.start_date, finish: ref.end_date },
+      { start: ref.start_date, finish: ref.end_date, segments: spreadCalendars.segments?.(ref) ?? null },
+      { hoursPerDay: spreadCalendars.hoursPerDay?.(ref) ?? null },
+      { works: workingDayTest(ref, res, spreadCalendars) }
+    );
+    return spread.days.map((d) => ({ date: d.date, hours: d.hours }));
+  };
+  // Split tasks: their hours by day go out with the pauses (no hours in them).
+  const pieces = segmentsByTask([projectId]);
+  const splitDays = (a: (typeof assignmentRows)[number]) => {
+    const task = taskById.get(a.task_id);
+    const res = resourceById.get(a.resource_id);
+    const segs = pieces.get(a.task_id);
+    if (!segs || !task?.start_date || !res || res.type !== "work") return null;
+    const ref = {
+      id: task.id,
+      start_date: task.start_date.slice(0, 10),
+      end_date: (task.end_date ?? task.start_date).slice(0, 10),
+      calendar_id: task.calendar_id,
+      project_id: task.project_id,
+    };
+    const spread = spreadAssignment(
+      { units: a.units, work_hours: a.work_hours, contour: a.contour },
+      { start: ref.start_date, finish: ref.end_date, segments: segs },
       { hoursPerDay: spreadCalendars.hoursPerDay?.(ref) ?? null },
       { works: workingDayTest(ref, res, spreadCalendars) }
     );
@@ -764,6 +787,7 @@ export async function exportScheduleXmlAction(projectId: string) {
         cost: costByAssignment.get(`${a.task_id}:${a.resource_id}`) ?? null,
         contour: a.contour ?? null,
         days,
+        splitDays: days ? null : splitDays(a),
       },
     ];
   });
@@ -782,6 +806,7 @@ export async function exportScheduleXmlAction(projectId: string) {
       cost_amount: total,
       fixed_cost: fixed,
       deadline: deadlineDate(taskById.get(t.id) ?? t, contractDeadlines),
+      segments: t.summary ? null : (pieces.get(t.id) ?? null),
     };
   });
   const xml = exportMspXml({

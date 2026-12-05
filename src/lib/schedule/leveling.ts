@@ -59,12 +59,32 @@
  *   task may still slide past one, and its move says so.
  * - `allow_finish`: tasks slide as far as they need, except past a protected
  *   task or a "no later than" date.
+ *
+ * ## Split tasks
+ *
+ * - A task already split (`segments`) moves as a whole and keeps its pauses
+ *   in working days; it loads its resources only inside its pieces. Links
+ *   use its span (first start to last finish), as CPM does.
+ * - "Let levelling split tasks" (`options.split`, off by default): when a
+ *   resource is busy partway through a task, the task pauses on those days
+ *   instead of being delayed whole, when that finishes it sooner. Limits:
+ *   every piece is at least `minPieceDays` working days (default 2); at
+ *   most `maxSplits` pauses per task (default 2); work up to the status
+ *   date is never paused (a task under way may pause only after it; its
+ *   start never moves); the same latest dates as delaying (deadlines in
+ *   "Only within float", "no later than" dates, protected successors).
+ *   Every pause says why: "Paused 12–14 Jan: Crane crew on 'Pour slab L2'".
  */
 import type { Contour } from "@/lib/schedule/contours";
 import {
   foldOrgResources,
   type OverallocResource,
 } from "@/lib/schedule/overallocation";
+import {
+  normalizeSegments,
+  pauseLabel,
+  type SegmentSource,
+} from "@/lib/schedule/segments";
 import { spreadAssignment, type DayHours } from "@/lib/schedule/timephased";
 import { isWorkingDay, type WorkCalendar } from "@/lib/working-days";
 
@@ -112,7 +132,20 @@ export type LevelTask = {
   is_time_bar?: boolean | null;
   /** Deadline (YYYY-MM-DD), the contract's when the task has one. Never moves the task. */
   deadline?: string | null;
+  /** A split task's pieces (`task_segments`); it moves whole and keeps its pauses. */
+  segments?: readonly LevelSegment[] | null;
 };
+
+export type LevelSegment = {
+  start: string;
+  finish: string;
+  reason?: string | null;
+  source?: SegmentSource | null;
+};
+
+/** Defaults for "Let levelling split tasks". */
+export const LEVEL_SPLIT_MIN_PIECE_DAYS = 2;
+export const LEVEL_SPLIT_MAX_SPLITS = 2;
 
 export type LevelResource = {
   id: string;
@@ -159,6 +192,17 @@ export type LevelOptions = {
   to?: string | null;
   /** Only clashes on these resources are resolved. Empty or null = all. */
   resourceIds?: string[] | null;
+  /**
+   * Let levelling split tasks: pause a task on the days a resource is busy
+   * instead of delaying all of it. Off by default.
+   */
+  split?: boolean | null;
+  /** Shortest piece a split may leave, in working days (default 2). */
+  minPieceDays?: number | null;
+  /** Most pauses levelling adds to one task (default 2). */
+  maxSplits?: number | null;
+  /** Work up to and including this day is in the past and never paused (YYYY-MM-DD). */
+  statusDate?: string | null;
 };
 
 export type LevelInput = {
@@ -191,6 +235,12 @@ export type LevelMove = {
   waitsForTitle: string | null;
   /** "Delayed 3 working days: Crane crew busy on 'Pour slab L2'". */
   reason: string;
+  /** Working days the finish moved (differs from `days` when the task is split). */
+  finishDays?: number;
+  /** Levelling paused the task: these are its pieces after levelling (the pause reason sits on the piece after it). */
+  segments?: LevelSegment[];
+  /** "Paused 12–14 Jan: Crane crew on 'Pour slab L2'", one per pause levelling added. */
+  pauses?: string[];
 };
 
 export type LevelConflict = {
@@ -390,10 +440,13 @@ type Use = {
   works: (day: number) => boolean;
 };
 
-/** The load a use puts on each of its working days in [s, f]. */
-function loadsOn(u: Use, s: number, f: number): [number, number][] {
+/** Calendar-day ranges a task works in (one for an unsplit task), inclusive. */
+type Pieces = readonly (readonly [number, number])[];
+
+/** The load a use puts on each of its working days inside the pieces. */
+function loadsOn(u: Use, pieces: Pieces): [number, number][] {
   const out: [number, number][] = [];
-  for (let day = s; day <= f; day++) if (u.works(day)) out.push([day, u.units]);
+  for (const [s, f] of pieces) for (let day = s; day <= f; day++) if (u.works(day)) out.push([day, u.units]);
   const p = u.profile;
   if (p && out.length) {
     // Same shape however many working days the new dates hold.
@@ -426,11 +479,17 @@ type Node = {
   id: string;
   title: string;
   cal: CalIndex;
-  /** Working-day duration (0 = milestone). */
+  /** Working-day duration (0 = milestone); a split task's span. */
   d: number;
   sDay: number;
   fDay: number;
   sIdx: number;
+  /** A split task: its pieces as working-day offsets from its start, and as stored. */
+  shape: [number, number][] | null;
+  storedPieces: [number, number][] | null;
+  storedSegments: LevelSegment[] | null;
+  /** Latest start from the task's own dates (constraints, deadline), before protection. */
+  ownUb: number;
   refs: Ref[];
   succs: Node[];
   uses: Use[];
@@ -448,6 +507,11 @@ type Node = {
   pIdx: number;
   pS: number;
   pF: number;
+  /** Where it works once placed (calendar-day ranges). */
+  pPieces: Pieces;
+  /** Levelling split it: the pieces as working-day index ranges, and why each pause. */
+  pRanges: [number, number][] | null;
+  pauseWhy: (Block | null)[];
   // explanation
   esFrom: Ref | null;
   blockAtEs: Block | null;
@@ -565,10 +629,19 @@ export function levelResources(input: LevelInput): LevelResult {
   const nodes = new Map<string, Node>();
   for (const t of leaves) {
     const cal = indexOf(t.calendar);
-    const sDay = dayNum((validIso(t.start) ? t.start : t.finish)!);
-    const fDay = Math.max(sDay, dayNum((validIso(t.finish) ? t.finish : t.start)!));
+    const segs = t.milestone ? [] : normalizeSegments(t.segments, (iso) => cal.isWorking(dayNum(iso)));
+    let sDay = dayNum((validIso(t.start) ? t.start : t.finish)!);
+    let fDay = Math.max(sDay, dayNum((validIso(t.finish) ? t.finish : t.start)!));
+    if (segs.length) {
+      // A split task spans its pieces.
+      sDay = dayNum(segs[0]!.start);
+      fDay = dayNum(segs[segs.length - 1]!.finish);
+    }
     const sIdx = cal.idx(sDay);
     const d = t.milestone ? 0 : Math.max(1, cal.idx(fDay + 1) - sIdx);
+    const storedPieces = segs.length
+      ? segs.map((g) => [dayNum(g.start), dayNum(g.finish)] as [number, number])
+      : null;
     nodes.set(t.id, {
       t,
       id: t.id,
@@ -578,6 +651,12 @@ export function levelResources(input: LevelInput): LevelResult {
       sDay,
       fDay,
       sIdx,
+      shape: storedPieces
+        ? storedPieces.map(([a, b]) => [cal.idx(a) - sIdx, cal.idx(b) - sIdx] as [number, number])
+        : null,
+      storedPieces,
+      storedSegments: segs.length ? segs : null,
+      ownUb: Infinity,
       refs: [],
       succs: [],
       uses: [],
@@ -591,6 +670,9 @@ export function levelResources(input: LevelInput): LevelResult {
       pIdx: sIdx,
       pS: sDay,
       pF: fDay,
+      pPieces: storedPieces ?? [[sDay, fDay]],
+      pRanges: null,
+      pauseWhy: [],
       esFrom: null,
       blockAtEs: null,
       failed: null,
@@ -674,7 +756,7 @@ export function levelResources(input: LevelInput): LevelResult {
         days: a.days,
         overtime_hours: a.overtime_hours,
       },
-      { start: isoOf(n.sDay), finish: isoOf(n.fDay) },
+      { start: isoOf(n.sDay), finish: isoOf(n.fDay), segments: n.storedSegments },
       { hoursPerDay: n.t.hoursPerDay ?? null },
       { works: (iso) => works(dayNum(iso)) }
     );
@@ -842,6 +924,18 @@ export function levelResources(input: LevelInput): LevelResult {
     if (mode === "within_float" && validIso(n.t.deadline)) {
       set(latestForFinish(n, dayNum(n.t.deadline)), { kind: "deadline", node: n });
     }
+    // Its own limits, before protection (a task under way that may only pause).
+    n.ownUb = n.fixed ? Infinity : n.ub;
+    if (n.fixed) {
+      if (validIso(n.t.constraint_date)) {
+        const cd = dayNum(n.t.constraint_date);
+        if (c === "SNLT") n.ownUb = Math.min(n.ownUb, latestForStart(n, cd));
+        if (c === "FNLT") n.ownUb = Math.min(n.ownUb, latestForFinish(n, cd));
+      }
+      if (mode === "within_float" && validIso(n.t.deadline)) {
+        n.ownUb = Math.min(n.ownUb, latestForFinish(n, dayNum(n.t.deadline)));
+      }
+    }
     if (mode === "within_float" && projectFinish != null) {
       set(latestForFinish(n, projectFinish), { kind: "finish" });
     }
@@ -871,34 +965,51 @@ export function levelResources(input: LevelInput): LevelResult {
     }
     return ledger;
   };
-  const bookNode = (ledger: Ledger, n: Node, s: number, f: number) => {
+  const bookNode = (ledger: Ledger, n: Node, pieces: Pieces) => {
     for (const u of n.uses) {
-      for (const [day, units] of loadsOn(u, s, f)) {
+      for (const [day, units] of loadsOn(u, pieces)) {
         book(ledger, u.pool.key, day, { node: n, title: n.title, project: null, units });
       }
     }
   };
 
-  const before = seedLedger();
-  for (const n of list) bookNode(before, n, n.sDay, n.fDay);
-
-  const ledger = seedLedger();
-  const place = (n: Node, idx: number) => {
-    const [s, f] = spanAt(n, idx);
-    n.placed = true;
-    n.pIdx = idx;
-    n.pS = s;
-    n.pF = f;
-    bookNode(ledger, n, s, f);
+  /** Where a task works if it starts at working index `idx` (a split task keeps its pauses). */
+  const piecesAt = (n: Node, idx: number): Pieces => {
+    if (!n.shape) return [spanAt(n, idx)];
+    if (idx === n.sIdx && n.storedPieces) return n.storedPieces;
+    return n.shape.map(([a, b]) => [n.cal.dayAt(idx + a), n.cal.dayAt(idx + b)] as const);
   };
 
-  /** First in-scope resource day without room at start `idx`, or null. */
-  const blockAt = (n: Node, idx: number): Block | null => {
-    const [s, f] = spanAt(n, idx);
+  const before = seedLedger();
+  for (const n of list) bookNode(before, n, piecesAt(n, n.sIdx));
+
+  const ledger = seedLedger();
+  /** Place at start `idx`, or in `ranges` (working-index ranges) when levelling splits it. */
+  const place = (n: Node, idx: number, ranges?: [number, number][] | null, why?: (Block | null)[]) => {
+    n.placed = true;
+    if (ranges?.length) {
+      n.pRanges = ranges;
+      n.pauseWhy = why ?? [];
+      n.pPieces = ranges.map(([a, b]) => [n.cal.dayAt(a), n.cal.dayAt(b)] as const);
+      n.pIdx = ranges[0]![0];
+      n.pS = n.pPieces[0]![0];
+      n.pF = n.pPieces[n.pPieces.length - 1]![1];
+    } else {
+      const [s, f] = spanAt(n, idx);
+      n.pIdx = idx;
+      n.pS = s;
+      n.pF = f;
+      n.pPieces = piecesAt(n, idx);
+    }
+    bookNode(ledger, n, n.pPieces);
+  };
+
+  /** First in-scope resource day without room in these pieces, or null. */
+  const blockIn = (n: Node, pieces: Pieces): Block | null => {
     for (const u of n.uses) {
       if (!u.pool.inScope) continue;
       const days = ledger.get(u.pool.key);
-      for (const [day, units] of loadsOn(u, s, f)) {
+      for (const [day, units] of loadsOn(u, pieces)) {
         const cell = days?.get(day);
         if (!fits(cell?.units ?? 0, units, u.pool.cap)) {
           return { use: u, day, holder: mainHolder(cell) };
@@ -907,9 +1018,169 @@ export function levelResources(input: LevelInput): LevelResult {
     }
     return null;
   };
+  /** First in-scope resource day without room at start `idx`, or null. */
+  const blockAt = (n: Node, idx: number): Block | null => blockIn(n, piecesAt(n, idx));
 
-  // 1. What may not move, where it is.
-  for (const n of order) if (n.fixed) place(n, n.sIdx);
+  // --- splitting --------------------------------------------------------------
+  const splitOn = Boolean(options.split);
+  const minPiece = Math.max(1, Math.trunc(Number(options.minPieceDays ?? LEVEL_SPLIT_MIN_PIECE_DAYS)) || LEVEL_SPLIT_MIN_PIECE_DAYS);
+  const maxSplits = Math.max(0, Math.trunc(Number(options.maxSplits ?? LEVEL_SPLIT_MAX_SPLITS)));
+  const statusDay = validIso(options.statusDate) ? dayNum(options.statusDate) : null;
+  const canSplit = (n: Node) =>
+    splitOn && maxSplits >= 1 && !n.shape && !n.t.milestone && n.d >= 2 * minPiece && n.uses.some((u) => u.pool.inScope);
+
+  /**
+   * Pieces for `n` from working index `es`: work day by day, pausing where an
+   * in-scope resource has no room. Every piece is at least `minPiece` days,
+   * at most `maxSplits` pauses, the last work day by `lastIdx`. Days up to
+   * `pastIdx` (work before the status date) never pause and the start stays
+   * put. Null when no such pieces exist.
+   */
+  const splitPlan = (
+    n: Node,
+    es: number,
+    lastIdx: number,
+    pastIdx: number | null
+  ): { ranges: [number, number][]; why: (Block | null)[] } | null => {
+    const d = n.d;
+    const L = Math.min(minPiece, d);
+    const maxPieces = maxSplits + 1;
+    const bad = new Set<number>();
+    const blockedBy = new Map<number, Block>();
+    /** Room for the k-th work day on working index w? */
+    const fitsAt = (w: number, k: number): boolean => {
+      if (pastIdx != null && w <= pastIdx) return true;
+      if (bad.has(w)) return false;
+      const day = n.cal.dayAt(w);
+      for (const u of n.uses) {
+        if (!u.pool.inScope || !u.works(day)) continue;
+        const p = u.profile;
+        const units = p ? p[Math.min(p.length - 1, Math.floor((k * p.length) / d))]! : u.units;
+        const cell = ledger.get(u.pool.key)?.get(day);
+        if (!fits(cell?.units ?? 0, units, u.pool.cap)) {
+          if (!blockedBy.has(w)) blockedBy.set(w, { use: u, day, holder: mainHolder(cell) });
+          return false;
+        }
+      }
+      return true;
+    };
+    const run = (w: number, k: number, len: number) => {
+      for (let i = 0; i < len; i++) if (!fitsAt(w + i, k + i)) return false;
+      return true;
+    };
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const ranges: [number, number][] = [];
+      let k = 0;
+      let w = es;
+      let failed = false;
+      while (k < d) {
+        const last = ranges.length === maxPieces - 1;
+        const need = last ? d - k : Math.min(L, d - k);
+        // Find where this piece can start.
+        let start = w;
+        if (ranges.length === 0 && pastIdx != null) {
+          if (!run(start, k, need)) {
+            failed = true;
+            break;
+          }
+        } else {
+          while (start <= lastIdx && !run(start, k, need)) start += 1;
+          if (start > lastIdx) {
+            failed = true;
+            break;
+          }
+        }
+        let end = start;
+        let kk = k;
+        while (kk < d && fitsAt(end, kk)) {
+          end += 1;
+          kk += 1;
+        }
+        end -= 1;
+        const prev = ranges[ranges.length - 1];
+        if (prev && start === prev[1] + 1) {
+          // No pause after all: one piece.
+          prev[1] = end;
+        } else {
+          ranges.push([start, end]);
+        }
+        k = kk;
+        if (k >= d) break;
+        // Blocked at end + 1 with work left.
+        const left = d - k;
+        const piece = ranges[ranges.length - 1]!;
+        const pieceLen = piece[1] - piece[0] + 1;
+        if (ranges.length >= maxPieces || (pastIdx != null && end + 1 <= pastIdx)) {
+          failed = true;
+          break;
+        }
+        if (left < L) {
+          // Leave the last piece long enough: end this one sooner.
+          const give = L - left;
+          if (pieceLen - give < L) {
+            failed = true;
+            break;
+          }
+          piece[1] -= give;
+          k -= give;
+        } else if (pieceLen < L) {
+          failed = true;
+          break;
+        }
+        w = piece[1] + 2;
+      }
+      if (failed) {
+        // Try once more from the first day that stopped us, as a later start.
+        if (pastIdx != null) return null;
+        const firstBad = [...blockedBy.keys()].filter((x) => x >= es).sort((a, b) => a - b)[0];
+        if (firstBad == null || firstBad + 1 > lastIdx) return null;
+        es = firstBad + 1;
+        blockedBy.clear();
+        continue;
+      }
+      const lastRange = ranges[ranges.length - 1]!;
+      if (lastRange[1] > lastIdx) return null;
+      // Check the exact days (resource days between task days included).
+      const pieces = ranges.map(([a, b]) => [n.cal.dayAt(a), n.cal.dayAt(b)] as const);
+      const block = blockIn(n, pieces);
+      if (block) {
+        const w2 = n.cal.idx(block.day);
+        if (bad.has(w2) || (pastIdx != null && w2 <= pastIdx)) return null;
+        bad.add(w2);
+        blockedBy.set(w2, block);
+        continue;
+      }
+      const why = ranges.map((r, i) => {
+        if (i === 0) return null;
+        const from = ranges[i - 1]![1] + 1;
+        for (let x = from; x < r[0]; x++) if (blockedBy.has(x)) return blockedBy.get(x)!;
+        return null;
+      });
+      return { ranges, why };
+    }
+    return null;
+  };
+
+  // 1. What may not move, where it is. A task under way may still pause
+  //    after the status date (when levelling may split).
+  for (const n of order) {
+    if (!n.fixed) continue;
+    if (n.fixed === "started" && statusDay != null && canSplit(n) && inWindow(n.sDay) && n.fDay > statusDay) {
+      // Only clashes after the status date can be paused around.
+      const block = blockIn(n, [[Math.max(n.sDay, statusDay + 1), n.fDay]]);
+      if (block) {
+        const bound = mode === "within_float" ? Math.min(n.ownUb, n.floatUb) : n.ownUb;
+        const lastIdx = Number.isFinite(bound) ? bound + n.d - 1 : n.sIdx + n.d - 1 + LEVEL_HORIZON_DAYS;
+        const plan = splitPlan(n, n.sIdx, lastIdx, n.cal.idx(statusDay + 1) - 1);
+        if (plan && plan.ranges.length >= 2) {
+          n.blockAtEs = block;
+          place(n, n.sIdx, plan.ranges, plan.why);
+          continue;
+        }
+      }
+    }
+    place(n, n.sIdx);
+  }
 
   // 2. The rest, in order, once their predecessors are placed.
   const waiting = new Map<Node, number>();
@@ -947,6 +1218,7 @@ export function levelResources(input: LevelInput): LevelResult {
     }
     const { n, es } = ready.splice(best, 1)[0]!;
     let at = es;
+    let split: { ranges: [number, number][]; why: (Block | null)[] } | null = null;
     if (n.levelable) {
       const block = blockAt(n, es);
       n.blockAtEs = block;
@@ -965,11 +1237,23 @@ export function levelResources(input: LevelInput): LevelResult {
           if (s > limit) break;
           b = blockAt(n, s);
         }
-        if (found != null) at = found;
+        // Pausing instead: only when it finishes sooner than delaying all of it.
+        if (canSplit(n)) {
+          const plan = splitPlan(n, es, limit + n.d - 1, null);
+          if (
+            plan &&
+            plan.ranges.length >= 2 &&
+            (found == null || plan.ranges[plan.ranges.length - 1]![1] < found + n.d - 1)
+          ) {
+            split = plan;
+          }
+        }
+        if (split) at = split.ranges[0]![0];
+        else if (found != null) at = found;
         else n.failed = Number.isFinite(n.ub) && n.ub < es + LEVEL_HORIZON_DAYS ? n.ubWhy : "horizon";
       }
     }
-    place(n, at);
+    place(n, at, split?.ranges, split?.why);
     for (const s of n.succs) {
       if (s.placed || !waiting.has(s)) continue;
       const left = waiting.get(s)! - 1;
@@ -982,9 +1266,59 @@ export function levelResources(input: LevelInput): LevelResult {
 
   // --- moves ---------------------------------------------------------------
   const moves: LevelMove[] = [];
+  /** "Crane crew on 'Pour slab L2'" (and the other project when it is elsewhere). */
+  const busyOn = (b: Block | null) =>
+    b
+      ? `${b.use.resource.name} on ${quote(b.holder?.title ?? "another task")}${b.holder?.project ? ` (${b.holder.project})` : ""}`
+      : null;
   for (const n of order) {
-    if (n.pIdx <= n.sIdx) continue;
-    const days = n.pIdx - n.sIdx;
+    if (n.pIdx <= n.sIdx && !n.pRanges) continue;
+    const days = Math.max(0, n.pIdx - n.sIdx);
+    const finishDays = n.cal.idx(n.pF + 1) - n.cal.idx(n.fDay + 1);
+    if (n.pRanges) {
+      // Levelling paused this task.
+      const segments: LevelSegment[] = n.pPieces.map(([a, b], i) => ({
+        start: isoOf(a),
+        finish: isoOf(b),
+        reason: i === 0 ? null : busyOn(n.pauseWhy[i] ?? null),
+        source: i === 0 ? null : "leveling",
+      }));
+      const pauses = segments.slice(1).map((seg, i) => {
+        const prevFinish = dayNum(segments[i]!.finish);
+        let first = prevFinish + 1;
+        let last = dayNum(seg.start) - 1;
+        while (first < last && !n.cal.isWorking(first)) first += 1;
+        while (last > first && !n.cal.isWorking(last)) last -= 1;
+        return pauseLabel({ start: isoOf(first), finish: isoOf(last), reason: seg.reason ?? null });
+      });
+      const delayed = days > 0 ? `Starts ${plural(days, "working day")} later. ` : "";
+      const finishWords =
+        finishDays > 0 ? `. Finishes ${plural(finishDays, "working day")} later` : "";
+      const pastDeadlineSplit =
+        validIso(n.t.deadline) && n.pF > dayNum(n.t.deadline) && n.fDay <= dayNum(n.t.deadline)
+          ? `. Now finishes after its deadline (${dayLabel(n.t.deadline)})`
+          : "";
+      const first = n.pauseWhy.find((b) => b) ?? n.blockAtEs;
+      moves.push({
+        taskId: n.id,
+        title: n.title,
+        from: { start: isoOf(n.sDay), finish: isoOf(n.fDay) },
+        to: { start: isoOf(n.pS), finish: isoOf(n.pF) },
+        days,
+        finishDays,
+        cause: "resource",
+        resourceId: first ? first.use.resource.id : null,
+        resourceName: first ? first.use.resource.name : null,
+        blockedById: first?.holder?.node?.id ?? null,
+        blockedByTitle: first?.holder?.title ?? null,
+        waitsForId: null,
+        waitsForTitle: null,
+        reason: `${delayed}${pauses.join("; ")}${finishWords}${pastDeadlineSplit}`,
+        segments,
+        pauses,
+      });
+      continue;
+    }
     const pushed = n.esFrom != null && n.esFrom.preds.some((p) => p.pIdx > p.sIdx);
     const fromLogic = pushed;
     const fromResource = n.blockAtEs != null && !n.failed;
@@ -1017,6 +1351,7 @@ export function levelResources(input: LevelInput): LevelResult {
       waitsForId: fromLogic ? n.esFrom!.id : null,
       waitsForTitle: fromLogic ? n.esFrom!.title : null,
       reason: `Delayed ${plural(days, "working day")}${why ? `: ${why}` : ""}${pastDeadline}`,
+      ...(finishDays !== days ? { finishDays } : {}),
     });
   }
   moves.sort((a, b) => a.from.start.localeCompare(b.from.start) || a.title.localeCompare(b.title) || a.taskId.localeCompare(b.taskId));
@@ -1141,6 +1476,7 @@ export function levelResources(input: LevelInput): LevelResult {
       (n) =>
         n.fixed &&
         n.fixed !== "finished" &&
+        !n.pRanges &&
         n.uses.some((u) => u.pool.inScope) &&
         inWindow(n.sDay)
     )

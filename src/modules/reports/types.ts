@@ -221,6 +221,11 @@ export type ProjectReportData = {
      */
     deadlines?: DeadlineSnap[];
     /**
+     * Split tasks (1.19): pauses in the period, under way, or in the next
+     * three weeks, with why. Absent when none, and on older runs.
+     */
+    pauses?: PauseSnap[];
+    /**
      * Hours by day (1.16) for the report period: planned hours from the
      * usage grid's spread and approved timesheet hours, per work resource.
      * Absent when no resource has hours in the period, and on older runs.
@@ -493,6 +498,27 @@ export type RecurringSeriesSnap = {
   upcoming: number;
   /** The next open occurrence on or after the status date. */
   next: { title: string; date: string } | null;
+};
+
+/** One pause of a split task (1.19). */
+export type PauseSnap = {
+  title: string;
+  wbs?: string | null;
+  /** First and last working day of the pause (YYYY-MM-DD). */
+  from: string;
+  to: string;
+  /** Working days the task is paused. */
+  days: number;
+  reason: string | null;
+  /** Levelling paused it (else someone did, by hand or in Microsoft Project). */
+  byLevelling: boolean;
+  /** Past (before the report date), now (the report date is in it), coming. */
+  when: "past" | "now" | "coming";
+  /** The task's finish, after the pause. */
+  finish: string | null;
+  /** "Paused 12–14 Jan: Rain". */
+  text: string;
+  critical?: boolean;
 };
 
 /** Planned against actual hours for the report period (1.16). */

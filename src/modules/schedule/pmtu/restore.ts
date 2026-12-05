@@ -62,6 +62,7 @@ import { patternFromRow, recurrenceProblem } from "@/lib/schedule/recurrence";
 import { createRecurrence, pruneOrphanRecurrences } from "@/modules/schedule/recurrence-store";
 import { addInputRequest } from "@/modules/input-requests/store";
 import { lineTaskIds, remapTaskMarkers } from "@/modules/notes/action-items";
+import { setTaskSegments } from "@/modules/schedule/segments-store";
 import {
   addNoteTaskLink,
   createMeetingNote,
@@ -396,6 +397,8 @@ export function restorePmtuPackage(input: {
       dependencies: deps,
     });
     idMap.set(t.id, row.id);
+    // A split task's pieces (packages from before 1.19.0 have none).
+    if (t.segments && t.segments.length >= 2) setTaskSegments(row, t.segments);
     created += 1;
   }
 

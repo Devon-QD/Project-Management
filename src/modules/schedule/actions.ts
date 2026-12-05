@@ -14,6 +14,7 @@ import {
   durationDays,
 } from "@/lib/schedule/cpm";
 import { deadlineDate } from "@/lib/schedule/deadline";
+import { tzDateIso } from "@/lib/schedule/progress";
 import {
   LEVEL_MODES,
   levelResources,
@@ -25,6 +26,7 @@ import {
   resourceOverallocation,
   workingDayTest,
 } from "@/lib/schedule/overallocation";
+import type { TaskSegment } from "@/lib/schedule/segments";
 import { spreadAssignment } from "@/lib/schedule/timephased";
 import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
 import { hasPermission, requirePermission } from "@/lib/permissions/check";
@@ -53,6 +55,7 @@ import {
   setScenarioDate,
   type ScenarioOverlay,
 } from "@/modules/schedule/scenario-store";
+import { segmentsByTask, setTaskSegments } from "@/modules/schedule/segments-store";
 import { changeTaskDatesAction } from "@/modules/tasks/actions";
 import { atRiskReason } from "@/modules/tasks/activity";
 import {
@@ -71,6 +74,7 @@ export async function getGanttAction(projectId: string) {
       "task_dependencies",
       "task_checklist_items",
       "task_status_updates",
+      "task_segments",
     ]),
     { force: true }
   );
@@ -132,6 +136,8 @@ export async function getGanttAction(projectId: string) {
     overallocation,
     atRiskReasons,
     contractDeadlines,
+    /** Split tasks' pieces by task id (lib/schedule/segments.ts). */
+    segments: Object.fromEntries(segmentsByTask([projectId])) as Record<string, TaskSegment[]>,
   };
 }
 
@@ -216,6 +222,9 @@ const levelSchema = z
     from: isoDay.nullish().or(z.literal("")),
     to: isoDay.nullish().or(z.literal("")),
     resourceIds: z.array(z.string().min(1)).max(1000).nullish(),
+    split: z.boolean().nullish(),
+    minPieceDays: z.number().int().min(1).max(60).nullish(),
+    maxSplits: z.number().int().min(1).max(10).nullish(),
   })
   .refine((d) => !d.from || !d.to || d.from <= d.to, {
     message: "The end of the levelling dates is before the start.",
@@ -237,7 +246,8 @@ function dayOf(value: string | Date | null | undefined): string | null {
 function levelTask(
   t: Task,
   calFor: ReturnType<typeof memoTaskWorkCalendar>,
-  contractDeadlines: Record<string, string>
+  contractDeadlines: Record<string, string>,
+  pieces: Map<string, TaskSegment[]>
 ): LevelTask {
   return {
     id: t.id,
@@ -260,6 +270,7 @@ function levelTask(
     contract_deadline_id: t.contract_deadline_id ?? null,
     is_time_bar: t.is_time_bar ?? null,
     deadline: deadlineDate(t, contractDeadlines),
+    segments: pieces.get(t.id) ?? null,
   };
 }
 
@@ -305,7 +316,7 @@ function otherProjectBookings(
     const taskRef = { id: t.id, start_date: start, end_date: end, calendar_id: t.calendar_id, project_id: t.project_id };
     const spread = spreadAssignment(
       { units: a.units, work_hours: a.work_hours, contour: a.contour, days: a.days },
-      { start, finish: end },
+      { start, finish: end, segments: calendars.segments?.(taskRef) ?? null },
       { hoursPerDay: calendars.hoursPerDay?.(taskRef) ?? null },
       { works: workingDayTest(taskRef, res, calendars) }
     );
@@ -348,6 +359,10 @@ export async function levelProjectAction(input: {
   from?: string | null;
   to?: string | null;
   resourceIds?: string[] | null;
+  /** Let levelling split tasks (off by default). */
+  split?: boolean | null;
+  minPieceDays?: number | null;
+  maxSplits?: number | null;
 }): Promise<LevelProjectResponse> {
   const session = await requireSession();
   const parsed = levelSchema.safeParse(input);
@@ -376,6 +391,7 @@ export async function levelProjectAction(input: {
       "schedule_assignment_days",
       "schedule_scenarios",
       "schedule_scenario_dates",
+      "task_segments",
     ])
   );
 
@@ -384,7 +400,8 @@ export async function levelProjectAction(input: {
   const calFor = memoTaskWorkCalendar(projectId);
   const projectTasks = listTasks(projectId);
   const contractDeadlines = contractDeadlineDates(projectTasks);
-  const tasks = projectTasks.map((t) => levelTask(t, calFor, contractDeadlines));
+  const pieces = segmentsByTask([projectId]);
+  const tasks = projectTasks.map((t) => levelTask(t, calFor, contractDeadlines, pieces));
   const calendars = overallocCalendars();
   const resources = listResources(projectId).map((r) => ({
     id: r.id,
@@ -419,7 +436,17 @@ export async function levelProjectAction(input: {
     })),
     bookings: otherProjectBookings(session, projectId, userIds, earliest),
     projectCalendar: projectWorkCalendar(projectId),
-    options: { mode, from, to, resourceIds: parsed.data.resourceIds ?? null },
+    options: {
+      mode,
+      from,
+      to,
+      resourceIds: parsed.data.resourceIds ?? null,
+      split: Boolean(parsed.data.split),
+      minPieceDays: parsed.data.minPieceDays ?? null,
+      maxSplits: parsed.data.maxSplits ?? null,
+      // Work up to today is in the past: never paused.
+      statusDate: tzDateIso(),
+    },
   });
 
   // Preview in the what-if draft, for people who can also apply or discard it.
@@ -446,6 +473,9 @@ export async function levelProjectAction(input: {
         start_date: m.to.start,
         end_date: m.to.finish,
       });
+      // Levelling paused it: the draft holds its pieces (Apply sets them).
+      const task = m.segments ? getTask(m.taskId) : null;
+      if (task && m.segments) setTaskSegments(task, m.segments, scenario.id);
     }
     scenarioId = scenario.id;
     overlay = overlayForScenario(scenario.id);

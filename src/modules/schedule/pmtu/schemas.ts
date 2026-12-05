@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { EFFORT_TYPES } from "@/lib/schedule/effort";
+import { MAX_SEGMENTS, SEGMENT_SOURCES } from "@/lib/schedule/segments";
 import { HANDOVER_BODY_MAX } from "@/modules/handover/model";
 import { PULSE_SUMMARY_MAX, TASK_PULSES } from "@/modules/tasks/activity";
 import {
@@ -90,6 +91,18 @@ export const pmtuTaskSchema = z.object({
   recurrence: pmtuRecurrenceSchema.nullable().optional(),
   occurrence_of: z.string().nullable().optional(),
   occurrence_index: z.number().int().min(1).max(10_000).nullable().optional(),
+  /** A split task's pieces (1.19.0+); absent = in one piece. */
+  segments: z
+    .array(
+      z.object({
+        start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        finish: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        reason: z.string().max(300).nullable().optional(),
+        source: z.enum(SEGMENT_SOURCES).nullable().optional(),
+      })
+    )
+    .max(MAX_SEGMENTS)
+    .optional(),
 });
 
 export const pmtuCalendarSchema = z.object({

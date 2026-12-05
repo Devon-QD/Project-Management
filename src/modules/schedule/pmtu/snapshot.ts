@@ -17,6 +17,8 @@ import type { GanttViewSettings } from "@/modules/schedule/view-settings";
 import { listProjectViews } from "@/modules/schedule/views-store";
 import { patternFromRow, rowFromPattern, type RecurrenceRow } from "@/lib/schedule/recurrence";
 import { listProjectRecurrences, type TaskRecurrence } from "@/modules/schedule/recurrence-store";
+import type { SegmentSource } from "@/lib/schedule/segments";
+import { listTaskSegments } from "@/modules/schedule/segments-store";
 import { mentionsToPlain } from "@/lib/mentions/tokens";
 import { listProjectHandoverNotes } from "@/modules/handover/store";
 import { listMeetingNotes, listNoteTaskLinks } from "@/modules/notes/store";
@@ -87,6 +89,8 @@ export type PmtuTaskRow = {
   /** On an occurrence: its series' summary task (package id) and its number. */
   occurrence_of?: string | null;
   occurrence_index?: number | null;
+  /** A split task's pieces (1.19.0+); absent = in one piece. */
+  segments?: { start: string; finish: string; reason: string | null; source: SegmentSource | null }[];
 };
 
 /** A recurring task's pattern; `resource_ids` are package resource ids. */
@@ -252,6 +256,7 @@ function recurrenceFields(t: Task, series: Map<string, TaskRecurrence>): Partial
 }
 
 function taskRow(t: Task, series: Map<string, TaskRecurrence> = new Map()): PmtuTaskRow {
+  const pieces = listTaskSegments(t.id);
   return {
     id: t.id,
     title: t.title,
@@ -288,6 +293,16 @@ function taskRow(t: Task, series: Map<string, TaskRecurrence> = new Map()): Pmtu
       lag_days: d.lag_days ?? 0,
     })),
     ...recurrenceFields(t, series),
+    ...(pieces.length >= 2
+      ? {
+          segments: pieces.map((p) => ({
+            start: p.start,
+            finish: p.finish,
+            reason: p.reason ?? null,
+            source: p.source ?? null,
+          })),
+        }
+      : {}),
   };
 }
 

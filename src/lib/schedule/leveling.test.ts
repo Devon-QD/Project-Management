@@ -759,3 +759,170 @@ describe("contoured assignments level on their real daily load", () => {
     expect(level(tasks, [typed, { task_id: "c", resource_id: "crew", units: 1 }]).moves).toEqual([]);
   });
 });
+
+describe("levelResources: letting levelling split tasks", () => {
+  // B runs 1–10 Feb (8 working days). The crane crew is booked on a locked
+  // 'Pour slab L2' on Wed 3 and Thu 4 Feb.
+  const slab = task("slab", "2027-02-03", "2027-02-04", { title: "Pour slab L2", date_locked: true });
+  const b = task("b", "2027-02-01", "2027-02-10");
+  const split = { split: true };
+
+  it("is off by default: the task is delayed whole", () => {
+    const r = level([slab, b], on("crew", "slab", "b"));
+    expect(moveOf(r, "b")!.to).toEqual({ start: "2027-02-05", finish: "2027-02-16" });
+    expect(moveOf(r, "b")!.segments).toBeUndefined();
+  });
+
+  it("pauses the task on the busy days instead, and says why in plain words", () => {
+    const r = level([slab, b], on("crew", "slab", "b"), "allow_finish", { options: { mode: "allow_finish", ...split } });
+    const m = moveOf(r, "b")!;
+    expect(m.to).toEqual({ start: "2027-02-01", finish: "2027-02-12" });
+    expect(m.days).toBe(0);
+    expect(m.finishDays).toBe(2);
+    expect(m.segments).toEqual([
+      { start: "2027-02-01", finish: "2027-02-02", reason: null, source: null },
+      { start: "2027-02-05", finish: "2027-02-12", reason: "Crane crew on 'Pour slab L2'", source: "leveling" },
+    ]);
+    expect(m.pauses).toEqual(["Paused 3–4 Feb: Crane crew on 'Pour slab L2'"]);
+    expect(m.reason).toBe("Paused 3–4 Feb: Crane crew on 'Pour slab L2'. Finishes 2 working days later");
+    expect(r.conflicts).toEqual([]);
+    expect(r.resources[0]).toMatchObject({ before: 2, after: 0 });
+  });
+
+  it("names the other project when the crew is booked there", () => {
+    const crewU = { ...crew, user_id: "u1" };
+    const bookings: LevelBooking[] = ["2027-02-03", "2027-02-04"].map((date) => ({
+      user_id: "u1",
+      date,
+      units: 1,
+      title: "Deck pour",
+      project: "JTY · Jetty works",
+    }));
+    const r = level([b], on("crew", "b"), "allow_finish", {
+      resources: [crewU],
+      bookings,
+      options: { mode: "allow_finish", ...split },
+    });
+    expect(moveOf(r, "b")!.pauses).toEqual(["Paused 3–4 Feb: Crane crew on 'Deck pour' (JTY · Jetty works)"]);
+  });
+
+  it("keeps every piece at least the minimum length", () => {
+    // Busy Tue 2 – Wed 3: a 1-day first piece is too short, so B just starts later.
+    const early = task("slab", "2027-02-02", "2027-02-03", { title: "Pour slab L2", date_locked: true });
+    const r = level([early, b], on("crew", "slab", "b"), "allow_finish", { options: { mode: "allow_finish", ...split } });
+    expect(moveOf(r, "b")!.segments).toBeUndefined();
+    expect(moveOf(r, "b")!.to.start).toBe("2027-02-04");
+    // With 1-day pieces allowed it pauses after Monday.
+    const r1 = level([early, b], on("crew", "slab", "b"), "allow_finish", {
+      options: { mode: "allow_finish", ...split, minPieceDays: 1 },
+    });
+    expect(moveOf(r1, "b")!.segments!.map((x) => [x.start, x.finish])).toEqual([
+      ["2027-02-01", "2027-02-01"],
+      ["2027-02-04", "2027-02-12"],
+    ]);
+  });
+
+  it("adds at most the allowed number of pauses", () => {
+    const long = task("b", "2027-02-01", "2027-02-12"); // 10 working days
+    const blockers = ["2027-02-03", "2027-02-08", "2027-02-11"].map((d, i) =>
+      task(`x${i}`, d, d, { title: `Lift ${i + 1}`, date_locked: true })
+    );
+    const all = [...blockers, long];
+    const asg = on("crew", "x0", "x1", "x2", "b");
+    const two = moveOf(level(all, asg, "allow_finish", { options: { mode: "allow_finish", ...split } }), "b")!;
+    expect(two.pauses).toHaveLength(2);
+    expect(two.segments!.map((x) => [x.start, x.finish])).toEqual([
+      ["2027-02-01", "2027-02-02"],
+      ["2027-02-04", "2027-02-05"],
+      ["2027-02-12", "2027-02-19"],
+    ]);
+    const one = moveOf(level(all, asg, "allow_finish", { options: { mode: "allow_finish", ...split, maxSplits: 1 } }), "b")!;
+    expect(one.pauses).toHaveLength(1);
+    // One pause: the last 8 days need a clear run (12–23 Feb); delaying all of it would end on the 25th.
+    expect(one.to).toEqual({ start: "2027-02-01", finish: "2027-02-23" });
+  });
+
+  it("never pauses work before the status date; a task under way may pause after it", () => {
+    const crewU = { ...crew, user_id: "u1" };
+    const busy = (dates: string[]): LevelBooking[] =>
+      dates.map((date) => ({ user_id: "u1", date, units: 1, title: "Deck pour", project: "JTY · Jetty works" }));
+    const started = task("b", "2027-02-01", "2027-02-10", { status: "in_progress", progress: 20 });
+    // The clash is after the status date: B keeps its start and pauses.
+    const after = level([started], on("crew", "b"), "allow_finish", {
+      resources: [crewU],
+      bookings: busy(["2027-02-03", "2027-02-04"]),
+      options: { mode: "allow_finish", ...split, statusDate: "2027-02-02" },
+    });
+    expect(moveOf(after, "b")!.segments!.map((x) => [x.start, x.finish])).toEqual([
+      ["2027-02-01", "2027-02-02"],
+      ["2027-02-05", "2027-02-12"],
+    ]);
+    expect(after.protected).toEqual([]);
+    // The clash is on or before the status date: it is in the past, B stays put.
+    const before = level([started], on("crew", "b"), "allow_finish", {
+      resources: [crewU],
+      bookings: busy(["2027-02-02", "2027-02-03"]),
+      options: { mode: "allow_finish", ...split, statusDate: "2027-02-03" },
+    });
+    expect(before.moves).toEqual([]);
+    expect(before.protected.map((p) => p.why)).toEqual(["Under way"]);
+    // Not split when the option is off.
+    const off = level([started], on("crew", "b"), "allow_finish", {
+      resources: [crewU],
+      bookings: busy(["2027-02-03", "2027-02-04"]),
+      options: { mode: "allow_finish", statusDate: "2027-02-02" },
+    });
+    expect(off.moves).toEqual([]);
+  });
+
+  it("respects deadlines in 'Only within float'", () => {
+    // Z keeps the project finish late, so only B's deadline limits it.
+    const z = task("z", "2027-02-01", "2027-02-26");
+    const res = [crew, { id: "other", name: "Other crew", type: "work", max_units: 1 }];
+    const asg = [...on("crew", "slab", "b"), ...on("other", "z")];
+    const tight = level([slab, { ...b, deadline: "2027-02-11" }, z], asg, "within_float", {
+      resources: res,
+      options: { mode: "within_float", ...split },
+    });
+    expect(moveOf(tight, "b")).toBeUndefined();
+    expect(tight.conflicts[0]!.reason).toContain("past its deadline (11 Feb 2027)");
+    const roomy = level([slab, { ...b, deadline: "2027-02-12" }, z], asg, "within_float", {
+      resources: res,
+      options: { mode: "within_float", ...split },
+    });
+    expect(moveOf(roomy, "b")!.to).toEqual({ start: "2027-02-01", finish: "2027-02-12" });
+    // Allow the finish to move: a deadline is soft, and the move says so.
+    const soft = level([slab, { ...b, deadline: "2027-02-11" }], on("crew", "slab", "b"), "allow_finish", {
+      options: { mode: "allow_finish", ...split },
+    });
+    expect(moveOf(soft, "b")!.reason).toContain("Now finishes after its deadline (11 Feb 2027)");
+  });
+
+  it("gives the same answer every run", () => {
+    const tasks = [slab, b, task("c", "2027-02-01", "2027-02-12"), task("d", "2027-02-02", "2027-02-09")];
+    const asg = on("crew", "slab", "b", "c", "d");
+    const opts = { options: { mode: "allow_finish" as const, ...split } };
+    const first = level(tasks, asg, "allow_finish", opts);
+    const again = level([...tasks].reverse(), [...asg].reverse(), "allow_finish", opts);
+    expect(again).toEqual(first);
+    expect(first.conflicts).toEqual([]);
+  });
+
+  it("an already split task loads only its pieces and moves whole, keeping its pause", () => {
+    const pieces = [
+      { start: "2027-02-01", finish: "2027-02-02" },
+      { start: "2027-02-08", finish: "2027-02-09", reason: "Rain" },
+    ];
+    const a = task("a", "2027-02-01", "2027-02-09", { segments: pieces });
+    // Busy in A's pause: no clash at all.
+    const inPause = task("p", "2027-02-03", "2027-02-05", { date_locked: true });
+    const r = level([inPause, a], on("crew", "p", "a"));
+    expect(r.moves).toEqual([]);
+    expect(r.conflicts).toEqual([]);
+    // Busy on A's first day: A moves one working day, pause and all.
+    const first = task("p", "2027-02-01", "2027-02-01", { date_locked: true });
+    const m = moveOf(level([first, a], on("crew", "p", "a")), "a")!;
+    expect(m.to).toEqual({ start: "2027-02-02", finish: "2027-02-10" });
+    expect(m.segments).toBeUndefined();
+  });
+});

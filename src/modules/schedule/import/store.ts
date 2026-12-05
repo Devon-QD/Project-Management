@@ -7,7 +7,8 @@ import {
 import type { Contour } from "@/lib/schedule/contours";
 import { rateInForce, type RateRow } from "@/lib/schedule/cost-loading";
 import type { OverallocCalendars } from "@/lib/schedule/overallocation";
-import type { DayHours } from "@/lib/schedule/timephased";
+import type { DayHours, SpreadSegment } from "@/lib/schedule/timephased";
+import { segmentsByTask } from "@/modules/schedule/segments-store";
 import { toWorkCalendar, type WorkCalendar } from "@/lib/working-days";
 
 export type ScheduleCalendar = {
@@ -276,7 +277,10 @@ export function overallocCalendars(): OverallocCalendars {
   const byId = new Map<string, WorkCalendar | null>();
   const byProject = new Map<string, WorkCalendar | null>();
   const hoursByKey = new Map<string, number | null>();
+  let pieces: Map<string, SpreadSegment[]> | null = null;
   return {
+    // Split tasks' pieces (few rows: only split tasks have any), read once.
+    segments: (task) => (pieces ??= segmentsByTask(null)).get(task.id) ?? null,
     hoursPerDay: (task) => {
       const key = `${task.project_id ?? ""}|${task.calendar_id ?? ""}`;
       if (!hoursByKey.has(key)) {

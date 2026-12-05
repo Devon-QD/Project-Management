@@ -25,6 +25,7 @@ export const REPORT_CSV_TABLES = [
   "completed_in_period",
   "taking_over",
   "deadlines",
+  "pauses",
   "hours",
   "recurring",
 ] as const satisfies readonly ReportCsvTable[];
@@ -366,6 +367,22 @@ export function reportTableCsv(d: ProjectReportData, table: ReportCsvTable): str
           x.upcoming,
           x.next?.title ?? "",
           x.next?.date ?? "",
+        ])
+      );
+    case "pauses":
+      return toCsv(
+        ["WBS", "Task", "Paused from", "Paused to", "Working days", "Why", "By", "When", "Task finish", "Critical"],
+        (d.schedule.pauses ?? []).map((x) => [
+          x.wbs ?? "",
+          x.title,
+          x.from,
+          x.to,
+          x.days,
+          x.reason ?? "",
+          x.byLevelling ? "levelling" : "planner",
+          x.when,
+          x.finish ?? "",
+          x.critical ? "yes" : "no",
         ])
       );
     case "hours": {

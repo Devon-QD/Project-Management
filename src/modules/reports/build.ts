@@ -85,6 +85,7 @@ import { buildProjectInsights } from "@/modules/insights/build";
 import {
   deadlineSnaps,
   hoursInPeriod,
+  pauseSnaps,
   latestPulses,
   noteActionItems,
   recurringSnaps,
@@ -993,6 +994,10 @@ export function buildProjectReport(input: {
           period: { from, to },
           asOf,
         });
+        return list.length ? list : undefined;
+      })(),
+      pauses: (() => {
+        const list = pauseSnaps({ projectId: pid, rows, critical, period: { from, to }, asOf });
         return list.length ? list : undefined;
       })(),
       hours: hoursInPeriod({ projectId: pid, tasks, period: { from, to }, asOf }),

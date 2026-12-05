@@ -1115,6 +1115,46 @@ export const ENTITY_SPECS: EntitySpec[] = [
     source: "src/modules/schedule/import/store.ts (assignment days)",
   },
   {
+    /**
+     * Pieces of a split task (lib/schedule/segments.ts). A task with no rows
+     * is not split. The task row keeps its overall start and finish; the
+     * pause before a piece is explained by that piece's `reason`. Rows with a
+     * `scenario_id` belong to a what-if draft (levelling that splits) and
+     * become the task's own when the draft is applied.
+     */
+    key: "task_segments",
+    table: "task_segments",
+    module: "schedule",
+    entityType: "task_segment",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      task_id: "text",
+      /** Null = the task's own pieces; else a what-if draft's. */
+      scenario_id: "text",
+      /** 0 = the first piece. */
+      seq: "int",
+      start: "date",
+      /** Inclusive. */
+      finish: "date",
+      /** Why the task paused before this piece ("Rain", "Crane crew on 'Pour slab L2'"). */
+      reason: "text",
+      /** manual | leveling */
+      source: "text",
+    },
+    fks: [
+      { column: "project_id", ref: "projects", onDelete: "cascade" },
+      { column: "task_id", ref: "tasks", onDelete: "cascade" },
+      { column: "scenario_id", ref: "schedule_scenarios", onDelete: "cascade" },
+    ],
+    projectField: "project_id",
+    label: (r) => s(r.reason),
+    source: "src/modules/schedule/segments-store.ts",
+  },
+  {
     key: "master_schedules",
     table: "master_schedules",
     module: "schedule",

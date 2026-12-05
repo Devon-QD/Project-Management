@@ -7,6 +7,7 @@ import {
   cpmDurationDays,
   cpmLinks,
 } from "@/lib/schedule/cpm";
+import { workingDurationDays } from "@/lib/schedule/effort";
 import { addWorkingDays } from "@/lib/working-days";
 
 describe("computeCpm", () => {
@@ -250,5 +251,40 @@ describe("computeCpm deadlines", () => {
     expect(cpmDeadlineOffset(origin, null, MON_FRI)).toBeNull();
     // Without a calendar: plain day deltas, like a "finish no later than".
     expect(cpmDeadlineOffset(origin, "2026-02-16", null)).toBe(14);
+  });
+});
+
+describe("computeCpm with split tasks", () => {
+  // A runs 1–2 Feb, pauses 3–5 Feb, and works 8–9 Feb 2027: 4 working days of
+  // work over a 7-working-day span. B follows A finish-to-start.
+  const cal = { weekdays: [false, true, true, true, true, true, false], exceptions: [] };
+  const segs = [
+    { start: "2027-02-01", finish: "2027-02-02" },
+    { start: "2027-02-08", finish: "2027-02-09", reason: "Rain" },
+  ];
+
+  it("uses the span from first start to last finish, so links behave as in Project", () => {
+    const span = cpmDurationDays("2027-02-01", "2027-02-09", cal);
+    expect(span).toBe(7);
+    // The work is only the days in the pieces.
+    expect(workingDurationDays("2027-02-01", "2027-02-09", cal, segs)).toBe(4);
+    const [a, b] = computeCpm([
+      { id: "a", duration_days: span },
+      { id: "b", duration_days: 3, links: [{ id: "a", type: "FS" }] },
+    ]);
+    expect(a).toMatchObject({ es: 0, ef: 7 });
+    // B starts the working day after A's last piece (offset 7 = 10 Feb), not after 4 days of work.
+    expect(b).toMatchObject({ es: 7, ef: 10, critical: true });
+  });
+
+  it("an SS successor starts with the first piece, an FF one finishes with the last", () => {
+    const span = cpmDurationDays("2027-02-01", "2027-02-09", cal);
+    const out = computeCpm([
+      { id: "a", duration_days: span },
+      { id: "ss", duration_days: 2, links: [{ id: "a", type: "SS" }] },
+      { id: "ff", duration_days: 2, links: [{ id: "a", type: "FF" }] },
+    ]);
+    expect(out.find((r) => r.id === "ss")!.es).toBe(0);
+    expect(out.find((r) => r.id === "ff")!.ef).toBe(7);
   });
 });

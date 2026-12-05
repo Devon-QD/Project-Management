@@ -2,7 +2,8 @@
  * Report pieces for features added since 1.5 that the report did not show
  * yet: task deadlines (1.15), why a task is at risk (1.11 status pulses),
  * planned against actual hours by day (1.16), schedule cost per cost code
- * (1.7), action items in meeting notes (1.14) and recurring tasks (1.18).
+ * (1.7), action items in meeting notes (1.14), recurring tasks (1.18) and
+ * split tasks' pauses (1.19).
  *
  * Each reads the same helpers the app's own screens use, so the report says
  * what the Gantt, the usage grid, the Budget page and the notes pane say.
@@ -10,6 +11,7 @@
 import { mentionsToPlain } from "@/lib/mentions/tokens";
 import { deadlineOf, deadlineStatus } from "@/lib/schedule/deadline";
 import { patternText } from "@/lib/schedule/recurrence";
+import { pauseLabel, segmentDayTest, segmentGaps } from "@/lib/schedule/segments";
 import { countWorkingDays } from "@/lib/working-days";
 import type { LedgerLine } from "@/modules/budget/ledger";
 import { projectScheduleCost } from "@/modules/budget/schedule-cost";
@@ -18,6 +20,7 @@ import { listMeetingNotes } from "@/modules/notes/store";
 import type {
   DeadlineSnap,
   HoursInPeriodSnap,
+  PauseSnap,
   ProjectReportData,
   RecurringSeriesSnap,
   TaskSnap,
@@ -25,6 +28,7 @@ import type {
 import { listProjectRecurrences, recurrencePattern } from "@/modules/schedule/recurrence-store";
 import { dayToIso, type GanttRow } from "@/modules/schedule/gantt-model";
 import { taskWorkCalendar } from "@/modules/schedule/import/store";
+import { segmentsByTask } from "@/modules/schedule/segments-store";
 import { usageDataFor } from "@/modules/schedule/usage-data";
 import { computeUsage } from "@/modules/schedule/usage-model";
 import { currentPulse, latestPulse, PULSE_LABEL } from "@/modules/tasks/activity";
@@ -40,6 +44,7 @@ const LOOKAHEAD_DAYS = 21;
 const DEADLINE_ROWS_MAX = 60;
 const NOTE_ACTIONS_MAX = 60;
 const RECURRING_ROWS_MAX = 40;
+const PAUSE_ROWS_MAX = 60;
 
 function addDays(iso: string, days: number) {
   const d = new Date(`${iso}T12:00:00Z`);
@@ -128,6 +133,61 @@ export function deadlineSnaps(input: {
         a.title.localeCompare(b.title)
     )
     .slice(0, DEADLINE_ROWS_MAX);
+}
+
+// ------------------------------------------------------------ pauses
+
+const WHEN_RANK: Record<PauseSnap["when"], number> = { now: 0, coming: 1, past: 2 };
+
+/**
+ * Split tasks' pauses worth a line in this report: those in the period,
+ * under way on the report date, or starting in the next three weeks. Days
+ * and words are the Gantt's (working days on the task's calendar).
+ */
+export function pauseSnaps(input: {
+  projectId: string;
+  rows: GanttRow[];
+  critical: ReadonlySet<string>;
+  period: { from: string; to: string };
+  asOf: string;
+}): PauseSnap[] {
+  const { period, asOf } = input;
+  const horizon = addDays(asOf, LOOKAHEAD_DAYS);
+  const pieces = segmentsByTask([input.projectId]);
+  if (!pieces.size) return [];
+  const out: PauseSnap[] = [];
+  for (const r of input.rows) {
+    const t = r.task;
+    const segs = pieces.get(t.id);
+    if (!segs || r.hasChildren || t.status === "cancelled" || t.status === "na") continue;
+    const works = segmentDayTest(taskWorkCalendar(t.project_id, t.calendar_id));
+    for (const g of segmentGaps(segs, works)) {
+      const inPeriod = g.last >= period.from && g.first <= period.to;
+      const nearby = g.last >= asOf && g.first <= horizon;
+      if (!inPeriod && !nearby) continue;
+      out.push({
+        title: t.title,
+        wbs: r.wbs ?? t.wbs_code ?? null,
+        from: g.first,
+        to: g.last,
+        days: g.days,
+        reason: g.reason,
+        byLevelling: g.source === "leveling",
+        when: g.last < asOf ? "past" : g.first <= asOf ? "now" : "coming",
+        finish: r.span ? dayToIso(r.span.end) : (t.end_date?.slice(0, 10) ?? null),
+        text: pauseLabel(g),
+        critical: input.critical.has(t.id),
+      });
+    }
+  }
+  return out
+    .sort(
+      (a, b) =>
+        WHEN_RANK[a.when] - WHEN_RANK[b.when] ||
+        a.from.localeCompare(b.from) ||
+        a.title.localeCompare(b.title)
+    )
+    .slice(0, PAUSE_ROWS_MAX);
 }
 
 // ------------------------------------------------------------ recurring tasks

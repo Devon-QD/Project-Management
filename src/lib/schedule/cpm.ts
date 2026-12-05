@@ -21,6 +21,11 @@ export type CpmConstraint = {
 
 export type CpmTask = {
   id: string;
+  /**
+   * Working days from start to finish. A split task passes its span (first
+   * piece's start to last piece's finish), not its work days, so links
+   * behave as in Microsoft Project.
+   */
   duration_days: number;
   /** Zero-length event: takes no days, so successors are not pushed a day. */
   milestone?: boolean;

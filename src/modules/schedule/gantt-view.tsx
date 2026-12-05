@@ -52,6 +52,13 @@ import {
   type ResolvedDeadline,
 } from "@/lib/schedule/deadline";
 import type { OverallocResult } from "@/lib/schedule/overallocation";
+import {
+  pauseLabel,
+  segmentDayTest,
+  segmentGaps,
+  segmentWorkDays,
+  type TaskSegment,
+} from "@/lib/schedule/segments";
 import type { WorkCalendar } from "@/lib/working-days";
 import { cn } from "@/lib/utils";
 import {
@@ -61,6 +68,10 @@ import {
   saveBaselineAction,
 } from "@/modules/schedule/actions";
 import { getMasterGanttAction } from "@/modules/schedule/master-actions";
+import {
+  editTaskSegmentsAction,
+  type SegmentOp,
+} from "@/modules/schedule/segment-actions";
 import {
   GANTT_SPLIT_DEFAULT,
   clampGanttSplit,
@@ -266,6 +277,8 @@ type Props = {
   initialOverallocation?: OverallocResult;
   /** Flagged task id → why ("status pulse", "late delivery"); from getGanttAction. */
   initialAtRiskReasons?: Record<string, string>;
+  /** Split tasks' pieces by task id (getGanttAction). */
+  initialSegments?: Record<string, TaskSegment[]>;
   /** `popout` / `master-popout` = chart-only second-screen window. `master` = read-only multi-project. */
   variant?: GanttViewVariant;
   /** Member projects when `variant` is `master` or `master-popout`. */
@@ -306,6 +319,7 @@ type Hover = HoverTarget & { x: number; y: number };
 const ROW_H = 36;
 const PROC_GROUP = "__procurement";
 const EMPTY_MASTER_GROUPS: GanttMemberGroup[] = [];
+const EMPTY_SEGMENTS: Record<string, TaskSegment[]> = {};
 /** Table header text per optional column (the column chooser uses the long labels). */
 const COLUMN_HEAD: Record<GanttColumn, string> = {
   status: "Status",
@@ -426,6 +440,7 @@ export function GanttView({
   initialZoom,
   initialOverallocation,
   initialAtRiskReasons,
+  initialSegments = EMPTY_SEGMENTS,
   variant = "schedule",
   groups = [],
   initialInterfaceLinks = [],
@@ -461,6 +476,7 @@ export function GanttView({
         initialZoom={initialZoom}
         initialOverallocation={initialOverallocation}
         initialAtRiskReasons={initialAtRiskReasons}
+        initialSegments={initialSegments}
         variant={variant}
         groups={groups}
         initialInterfaceLinks={initialInterfaceLinks}
@@ -490,6 +506,7 @@ function GanttViewInner({
   initialZoom,
   initialOverallocation,
   initialAtRiskReasons,
+  initialSegments,
   variant,
   groups,
   initialInterfaceLinks,
@@ -514,6 +531,7 @@ function GanttViewInner({
   initialZoom?: GanttZoom;
   initialOverallocation?: OverallocResult;
   initialAtRiskReasons?: Record<string, string>;
+  initialSegments: Record<string, TaskSegment[]>;
   variant: GanttViewVariant;
   groups: GanttMemberGroup[];
   initialInterfaceLinks: InterfaceLinkView[];
@@ -533,6 +551,10 @@ function GanttViewInner({
   const [atRiskReasons, setAtRiskReasons] = useState<Record<string, string>>(
     initialAtRiskReasons ?? {}
   );
+  /** Split tasks' pieces by task id (lib/schedule/segments.ts). */
+  const [segments, setSegments] = useState<Record<string, TaskSegment[]>>(initialSegments);
+  /** "Does the project work on this day", for pause labels. */
+  const segDayTest = useMemo(() => segmentDayTest(workCalendar), [workCalendar]);
   const [zoom, setZoom] = useState<GanttZoom>(initialZoom ?? "week");
   const [horizon, setHorizon] = useState<GanttHorizon>("full");
   const savedZoomRef = useRef<GanttZoom>("week");
@@ -581,6 +603,23 @@ function GanttViewInner({
     task: Task;
     delta: number;
     mode: DragMode;
+  } | null>(null);
+  /** Dragging a later piece of a split task (widens or closes the pause before it). */
+  const [pieceDrag, setPieceDrag] = useState<{
+    id: string;
+    index: number;
+    originX: number;
+    delta: number;
+  } | null>(null);
+  /** Right-click menu on a bar: "Split here", "Join pieces", "Open task". */
+  const [barMenu, setBarMenu] = useState<{
+    taskId: string;
+    x: number;
+    y: number;
+    /** Chart day under the pointer. */
+    day: number;
+    /** Pause under the pointer (the piece index after it). */
+    gap: number | null;
   } | null>(null);
   const [shiftOffer, setShiftOffer] = useState<{
     taskId: string;
@@ -1133,6 +1172,7 @@ function GanttViewInner({
         setInterfaceLinks(data.interfaceLinks);
         setCpmOverlay(data.overlay);
         if (data.overallocation) setOverallocation(data.overallocation);
+        setSegments(data.segments ?? {});
         return;
       }
       const data = await getGanttAction(projectId);
@@ -1142,6 +1182,7 @@ function GanttViewInner({
       setBaselines(data.baselines);
       if (data.overallocation) setOverallocation(data.overallocation);
       setAtRiskReasons(data.atRiskReasons);
+      setSegments(data.segments ?? {});
     });
   }
 
@@ -1184,6 +1225,7 @@ function GanttViewInner({
           setBaselines(data.baselines);
           setInterfaceLinks(data.interfaceLinks);
           setCpmOverlay(data.overlay);
+          setSegments(data.segments ?? {});
           setCollapsed(new Set(defaultCollapsedParentIds(data.tasks)));
           return;
         }
@@ -1194,6 +1236,7 @@ function GanttViewInner({
         setBaselines(data.baselines);
         if (data.overallocation) setOverallocation(data.overallocation);
         setAtRiskReasons(data.atRiskReasons);
+        setSegments(data.segments ?? {});
         setCollapsed(new Set(defaultCollapsedParentIds(data.tasks)));
       });
     }
@@ -1205,7 +1248,7 @@ function GanttViewInner({
   }, [projectId]);
 
   useEffect(() => {
-    if (drag || pendingMove) {
+    if (drag || pendingMove || pieceDrag) {
       document.documentElement.dataset.liveHold = "1";
     } else {
       delete document.documentElement.dataset.liveHold;
@@ -1213,17 +1256,17 @@ function GanttViewInner({
     return () => {
       delete document.documentElement.dataset.liveHold;
     };
-  }, [drag, pendingMove]);
+  }, [drag, pendingMove, pieceDrag]);
 
   useEffect(() => {
     function onLive() {
-      if (drag || pendingMove) return;
+      if (drag || pendingMove || pieceDrag) return;
       refresh();
     }
     window.addEventListener(LIVE_EVENT_NAME, onLive);
     return () => window.removeEventListener(LIVE_EVENT_NAME, onLive);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, drag, pendingMove]);
+  }, [projectId, drag, pendingMove, pieceDrag]);
 
   useEffect(() => {
     setSplit(readGanttSplit(projectId));
@@ -1579,9 +1622,19 @@ function GanttViewInner({
       !!row.task.start_date &&
       !row.task.date_locked;
     if (!draggable) return;
-    const handle = (e.target as HTMLElement)
+    const target = e.target as HTMLElement;
+    const handle = target
       .closest("[data-gantt-handle]")
       ?.getAttribute("data-gantt-handle");
+    // A later piece of a split task: drag it to widen (or close) the pause before it.
+    const piece = Number(
+      target.closest("[data-gantt-piece]")?.getAttribute("data-gantt-piece") ?? -1
+    );
+    if (!handle && piece >= 1 && !whatIfOn && segments[row.task.id]?.[piece]) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      setPieceDrag({ id: row.task.id, index: piece, originX: e.clientX, delta: 0 });
+      return;
+    }
     const mode: DragMode =
       (handle === "start" || handle === "end") && row.task.end_date ? handle : "move";
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -1589,6 +1642,12 @@ function GanttViewInner({
   }
 
   function onBarPointerMove(e: ReactPointerEvent<HTMLElement>) {
+    if (pieceDrag) {
+      const delta = Math.round((e.clientX - pieceDrag.originX) / px);
+      if (delta !== pieceDrag.delta) setPieceDrag({ ...pieceDrag, delta });
+      if (Math.abs(e.clientX - pieceDrag.originX) > 3) setHover(null);
+      return;
+    }
     if (!drag) return;
     const delta = Math.round((e.clientX - drag.originX) / px);
     if (delta !== drag.delta) setDrag({ ...drag, delta });
@@ -1596,6 +1655,29 @@ function GanttViewInner({
   }
 
   function onBarPointerUp(e: ReactPointerEvent<HTMLElement>, row: GanttRow) {
+    if (pieceDrag && pieceDrag.id === row.task.id) {
+      const moved = Math.abs(e.clientX - pieceDrag.originX) > 3;
+      const { index, delta } = pieceDrag;
+      setPieceDrag(null);
+      if (moved) {
+        const segs = segments[row.task.id];
+        const piece = segs?.[index];
+        const prev = segs?.[index - 1];
+        if (delta && piece && prev) {
+          // Dropped against (or past) the piece before: the two join.
+          const to = Math.max(isoToDay(piece.start) + delta, isoToDay(prev.finish) + 1);
+          const joins = to === isoToDay(prev.finish) + 1;
+          runSegmentOp(
+            row.task,
+            { kind: "move", index, to: dayToIso(to) },
+            joins
+              ? `Joined two pieces of “${row.task.title}”`
+              : `Moved piece ${index + 1} of “${row.task.title}” to ${formatDay(to)}`
+          );
+        }
+        return;
+      }
+    }
     if (drag && drag.id === row.task.id) {
       const moved = Math.abs(e.clientX - drag.originX) > 3;
       const delta = drag.delta;
@@ -1611,6 +1693,191 @@ function GanttViewInner({
     }
     setSelected(row.task.id);
   }
+
+  /** Right-click (or the menu key) on a bar: open its menu at the pointer. */
+  function openBarMenu(e: ReactMouseEvent<HTMLElement>, row: GanttRow, barStart: number) {
+    if (row.hasChildren || row.milestone) return;
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const keyboard = e.clientX === 0 && e.clientY === 0;
+    const cx = keyboard ? rect.left + Math.min(rect.width / 2, 24) : e.clientX;
+    const cy = keyboard ? rect.bottom : e.clientY;
+    const gap = (e.target as HTMLElement)
+      .closest("[data-gantt-gap]")
+      ?.getAttribute("data-gantt-gap");
+    setHover(null);
+    setBarMenu({
+      taskId: row.task.id,
+      x: cx,
+      y: cy,
+      day: barStart + Math.floor((cx - rect.left) / px),
+      gap: gap ? Number(gap) : null,
+    });
+  }
+
+  /** The bar's right-click menu: "Split here", "Join pieces", "Open task". */
+  function renderBarMenu() {
+    const menu = barMenu;
+    const task = menu ? taskById.get(menu.taskId) : undefined;
+    if (!menu || !task) return null;
+    const split = (segments[task.id]?.length ?? 0) >= 2;
+    const editable =
+      canEdit && !task.date_locked && !task.milestone && !!task.start_date && !!task.end_date;
+    const inside =
+      !!task.start_date &&
+      !!task.end_date &&
+      menu.day > isoToDay(task.start_date) &&
+      menu.day <= isoToDay(task.end_date);
+    const splitWhy = !canEdit
+      ? "You can view this schedule but not change it."
+      : task.date_locked
+        ? "This task's dates are locked."
+        : whatIfOn
+          ? "Turn what-if off to split tasks."
+          : menu.gap != null
+            ? "This is a pause already."
+            : !inside
+              ? "Pick a day after the task's first day."
+              : null;
+    const item =
+      "hover:bg-muted focus-visible:bg-muted flex w-full items-center px-3 py-1.5 text-left text-xs disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none";
+    const close = () => setBarMenu(null);
+    return (
+      <>
+        <div
+          aria-hidden
+          className="fixed inset-0 z-40"
+          onPointerDown={close}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            close();
+          }}
+        />
+        <div
+          role="menu"
+          aria-label={`Actions for ${task.title}`}
+          data-testid="gantt-bar-menu"
+          className="bg-popover text-popover-foreground border-border fixed z-50 min-w-48 rounded-sm border py-1 shadow-md"
+          style={{
+            left: Math.min(menu.x, window.innerWidth - 220),
+            top: Math.min(menu.y, window.innerHeight - 140),
+          }}
+          ref={(el) => {
+            if (el && !el.contains(document.activeElement)) {
+              el.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+            }
+          }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className={item}
+            data-testid="gantt-menu-split"
+            disabled={!editable || !!splitWhy || pending}
+            title={splitWhy ?? `The task pauses on ${formatDay(menu.day)} and its later work moves one working day`}
+            onClick={() => {
+              close();
+              runSegmentOp(
+                task,
+                { kind: "pause", from: dayToIso(menu.day), days: 1, reason: null },
+                `Split “${task.title}”: paused on ${formatDay(menu.day)}`
+              );
+            }}
+          >
+            Split here
+            <span className="text-muted-foreground ml-auto pl-3 tabular-nums">
+              {formatDay(menu.day)}
+            </span>
+          </button>
+          {split && menu.gap != null ? (
+            <button
+              type="button"
+              role="menuitem"
+              className={item}
+              data-testid="gantt-menu-join"
+              disabled={!editable || whatIfOn || pending}
+              title={whatIfOn ? "Turn what-if off to join pieces." : "Remove this pause; the later work moves in"}
+              onClick={() => {
+                close();
+                runSegmentOp(
+                  task,
+                  { kind: "join", index: menu.gap! },
+                  `Joined two pieces of “${task.title}”`
+                );
+              }}
+            >
+              Join pieces
+            </button>
+          ) : null}
+          <button
+            type="button"
+            role="menuitem"
+            className={item}
+            data-testid="gantt-menu-open"
+            onClick={() => {
+              close();
+              setSelected(task.id);
+            }}
+          >
+            Open task
+          </button>
+        </div>
+      </>
+    );
+  }
+
+  /** One split edit through the audited action; the chart follows. */
+  function runSegmentOp(task: Task, op: SegmentOp, done: string) {
+    start(async () => {
+      const res = await editTaskSegmentsAction({
+        taskId: task.id,
+        version: task.version,
+        op,
+      });
+      if (!res.ok) {
+        if (res.task && res.task.version !== task.version) {
+          setConflictLabel(task.title);
+          setConflictOpen(true);
+        }
+        setNotice(`Could not change “${task.title}” (${res.error})`);
+        refresh();
+        return;
+      }
+      setTasks((list) => list.map((t) => (t.id === res.task.id ? res.task : t)));
+      setSegments((prev) => {
+        const next = { ...prev };
+        if (res.view.segments.length >= 2) next[task.id] = res.view.segments;
+        else delete next[task.id];
+        return next;
+      });
+      setNotice(done);
+      if (res.successorShifts.length) {
+        setShiftOffer({
+          taskId: task.id,
+          title: task.title,
+          reason: done,
+          shifts: res.successorShifts,
+        });
+      }
+      refresh();
+    });
+  }
+
+  useEffect(() => {
+    if (!barMenu) return;
+    const close = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setBarMenu(null);
+    };
+    const away = () => setBarMenu(null);
+    window.addEventListener("keydown", close);
+    window.addEventListener("resize", away);
+    window.addEventListener("scroll", away, true);
+    return () => {
+      window.removeEventListener("keydown", close);
+      window.removeEventListener("resize", away);
+      window.removeEventListener("scroll", away, true);
+    };
+  }, [barMenu]);
 
   const lineIndex = useMemo(() => {
     const m = new Map<string, number>();
@@ -1771,6 +2038,8 @@ function GanttViewInner({
       const meta = cpmMap.get(t.id);
       const tone = barTone(t.status, row.span, row.progress, today);
       const st = spanStats(row.span, workCalendar);
+      const hoverPauses = pauseLabels(t.id);
+      const hoverWork = splitWorkDays(t.id) ?? st.workingDays;
       const preds = (t.dependencies ?? [])
         .map((d) => {
           const title = taskById.get(d.depends_on_task_id)?.title;
@@ -1844,8 +2113,20 @@ function GanttViewInner({
             </dd>
             <dt className="text-muted-foreground">Duration</dt>
             <dd>
-              {st.calendarDays} days · {st.workingDays} working
+              {st.calendarDays} days · {hoverWork} working
             </dd>
+            {hoverPauses.length ? (
+              <>
+                <dt className="text-muted-foreground">Split</dt>
+                <dd data-testid="gantt-hover-pauses">
+                  {hoverPauses.map((w, i) => (
+                    <span key={i} className="block">
+                      {w}
+                    </span>
+                  ))}
+                </dd>
+              </>
+            ) : null}
             {hoverDeadline ? (
               <>
                 <dt className="text-muted-foreground">Deadline</dt>
@@ -1994,6 +2275,108 @@ function GanttViewInner({
     setHover({ ...h, x: e.clientX, y: e.clientY });
   }
 
+  /** Working days of work of a split task (its pieces); null when unsplit. */
+  function splitWorkDays(taskId: string): number | null {
+    const segs = segments[taskId];
+    return segs && segs.length >= 2 ? segmentWorkDays(segs, segDayTest) : null;
+  }
+
+  /** "Paused 12–14 Jan: Rain" for each pause of a split task, in order. */
+  function pauseLabels(taskId: string): string[] {
+    const segs = segments[taskId];
+    if (!segs || segs.length < 2) return [];
+    const gaps = segmentGaps(segs, segDayTest);
+    const out: string[] = [];
+    for (let i = 1; i < segs.length; i++) {
+      const g = gaps.find((x) => x.index === i);
+      out.push(
+        g
+          ? pauseLabel(g)
+          : pauseLabel({
+              start: dayToIso(isoToDay(segs[i - 1]!.finish) + 1),
+              finish: dayToIso(isoToDay(segs[i]!.start) - 1),
+              reason: segs[i]!.reason ?? null,
+            })
+      );
+    }
+    return out;
+  }
+
+  /**
+   * A split bar's insides: each piece as a bar (progress fills the pieces in
+   * order), each pause as a dotted line that names why on hover. Positions
+   * are relative to the bar, which spans first start to last finish.
+   */
+  function splitBarParts(
+    pieces: { s: number; e: number }[],
+    barStart: number,
+    o: {
+      taskId: string;
+      tone: ReturnType<typeof barTone>;
+      live: boolean;
+      critical: boolean;
+      pct: number;
+      pauseWords: string[];
+      draggable: boolean;
+    }
+  ) {
+    const total = pieces.reduce((n, p) => n + (p.e - p.s + 1), 0);
+    let done = (Math.max(0, Math.min(100, o.pct)) / 100) * total;
+    return (
+      <>
+        {pieces.map((p, i) => {
+          const len = p.e - p.s + 1;
+          const fill = Math.max(0, Math.min(len, done));
+          done -= fill;
+          const prev = i > 0 ? pieces[i - 1]! : null;
+          const words = o.pauseWords[i - 1] ?? "Paused";
+          return (
+            <Fragment key={i}>
+              {prev && p.s > prev.e + 1 ? (
+                <span
+                  data-gantt-gap={i}
+                  data-testid={`gantt-pause-${o.taskId}-${i}`}
+                  title={words}
+                  className="absolute inset-y-0"
+                  style={{ left: (prev.e + 1 - barStart) * px, width: (p.s - prev.e - 1) * px }}
+                >
+                  <span
+                    aria-hidden
+                    className="border-foreground/50 absolute inset-x-0 top-1/2 -translate-y-1/2 border-t-2 border-dotted"
+                  />
+                </span>
+              ) : null}
+              <span
+                data-gantt-piece={i}
+                data-testid={`gantt-piece-${o.taskId}-${i}`}
+                title={
+                  i > 0 && o.draggable
+                    ? `${words}. Drag this piece to widen the pause, or back to join it`
+                    : undefined
+                }
+                className={cn(
+                  "border-border bg-muted absolute inset-y-0 overflow-hidden rounded-sm border",
+                  o.critical && "border-health-delayed/70",
+                  i > 0 && o.draggable && "cursor-ew-resize"
+                )}
+                style={{ left: (p.s - barStart) * px, width: Math.max(px, len * px) }}
+              >
+                <span
+                  className={cn(
+                    "absolute inset-y-0 left-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]",
+                    TONE_FILL[o.tone],
+                    o.live && styles.fillPulse
+                  )}
+                  style={{ width: `${(fill / len) * 100}%` }}
+                />
+              </span>
+            </Fragment>
+          );
+        })}
+      </>
+    );
+  }
+
   function renderTaskBar(row: GanttRow) {
     if (!row.span) {
       return (
@@ -2023,8 +2406,35 @@ function GanttViewInner({
       barStart += dragDelta;
       barEnd += dragDelta;
     }
+    // A split task: its pieces as chart days, following any drag.
+    const storedPieces =
+      !row.milestone && !row.hasChildren ? segments[t.id] : undefined;
+    let pieces =
+      storedPieces && storedPieces.length >= 2
+        ? storedPieces.map((p) => ({ s: isoToDay(p.start), e: isoToDay(p.finish) }))
+        : null;
+    if (pieces) {
+      const last = pieces.length - 1;
+      if (dragging?.mode === "start") {
+        pieces[0] = { ...pieces[0]!, s: Math.min(barStart, pieces[0]!.e) };
+      } else if (dragging?.mode === "end") {
+        pieces[last] = { ...pieces[last]!, e: Math.max(barEnd, pieces[last]!.s) };
+      } else if (dragDelta) {
+        pieces = pieces.map((p) => ({ s: p.s + dragDelta, e: p.e + dragDelta }));
+      }
+      const pd = pieceDrag?.id === t.id ? pieceDrag : null;
+      if (pd && pd.index >= 1 && pd.index <= last) {
+        const from = pd.index;
+        // Never past the piece before: dragged against it, the two join.
+        const k = Math.max(pd.delta, pieces[from - 1]!.e + 1 - pieces[from]!.s);
+        pieces = pieces.map((p, i) => (i >= from ? { s: p.s + k, e: p.e + k } : p));
+      }
+      barStart = pieces[0]!.s;
+      barEnd = pieces[last]!.e;
+    }
     const left = x(barStart);
     const width = Math.max(px, (barEnd - barStart + 1) * px);
+    const pauseWords = storedPieces && pieces ? pauseLabels(t.id) : [];
     // Deadline: a down-arrow at the end of its day, red once the bar
     // (as dragged) finishes after it.
     const dl = deadlineFor(t);
@@ -2052,6 +2462,7 @@ function GanttViewInner({
       ) : null;
     const resizable =
       canEdit && !row.hasChildren && !!t.start_date && !!t.end_date && !t.date_locked;
+    const pieceDraggable = resizable && !whatIfOn;
     const live = t.status === "in_progress";
     const handlers = {
       onMouseMove: (e: ReactMouseEvent) =>
@@ -2073,8 +2484,8 @@ function GanttViewInner({
     const aria = `${t.title}: ${STATUS_LABEL[t.status]}, ${
       t.status === "na" ? "not applicable" : `${row.progress}% complete`
     }, ${formatDay(row.span.start)} to ${formatDay(row.span.end)}${
-      isAtRisk(t) ? ", at risk" : ""
-    }`;
+      pieces ? `, split in ${pieces.length} pieces (${pauseWords.join("; ")})` : ""
+    }${isAtRisk(t) ? ", at risk" : ""}`;
     const base = showBaseline ? baselineById.get(t.id) : undefined;
     const moved = baselineDatesMoved(t, base);
     const slipDays =
@@ -2120,22 +2531,34 @@ function GanttViewInner({
           }}
         />
       ) : null;
-    const whatIfBar =
-      whatIf?.wouldMove && whatIf.finish ? (
-        <span
-          aria-hidden
-          data-testid={`gantt-whatif-overlay-${t.id}`}
-          title={`What-if ${whatIf.start} → ${whatIf.finish} (stored dates unchanged)`}
-          className="bg-health-at-risk pointer-events-none absolute top-[7px] h-[4px]"
-          style={{
-            left: x(isoToDay(whatIf.start)),
-            width: Math.max(
-              px,
-              (isoToDay(whatIf.finish) - isoToDay(whatIf.start) + 1) * px
-            ),
-          }}
-        />
-      ) : null;
+    // The what-if draft's dates; a draft split (levelling) shows its pieces.
+    const whatIfPieces =
+      whatIf?.wouldMove && whatIf.finish
+        ? whatIf.segments && whatIf.segments.length >= 2
+          ? whatIf.segments
+          : [{ start: whatIf.start, finish: whatIf.finish }]
+        : null;
+    const whatIfBar = whatIfPieces ? (
+      <>
+        {whatIfPieces.map((p, i) => (
+          <span
+            key={`${p.start}-${i}`}
+            aria-hidden
+            data-testid={
+              i === 0 ? `gantt-whatif-overlay-${t.id}` : `gantt-whatif-piece-${t.id}-${i}`
+            }
+            title={`What-if ${whatIf!.start} → ${whatIf!.finish}${
+              whatIfPieces.length > 1 ? `, in ${whatIfPieces.length} pieces` : ""
+            } (stored dates unchanged)`}
+            className="bg-health-at-risk pointer-events-none absolute top-[7px] h-[4px]"
+            style={{
+              left: x(isoToDay(p.start)),
+              width: Math.max(px, (isoToDay(p.finish) - isoToDay(p.start) + 1) * px),
+            }}
+          />
+        ))}
+      </>
+    ) : null;
     const label = (
       <span className="text-muted-foreground pointer-events-none absolute top-1/2 ml-2 -translate-y-1/2 truncate text-[11px] whitespace-nowrap">
         {!isCoarseZoom(zoom) ? t.title : null}
@@ -2227,11 +2650,15 @@ function GanttViewInner({
           role="button"
           tabIndex={0}
           aria-label={aria}
+          data-split={pieces ? "true" : undefined}
           className={cn(
-            "border-border bg-muted absolute top-[7px] z-10 h-[20px] overflow-hidden rounded-sm border",
+            "absolute top-[7px] z-10 h-[20px]",
+            pieces
+              ? "rounded-sm"
+              : "border-border bg-muted overflow-hidden rounded-sm border",
             "soft-hover focus-visible:ring-ring hover:shadow-[var(--elevation-float-hover)] focus-visible:ring-2 focus-visible:outline-none",
             canEdit ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
-            showCritical && meta?.critical && "border-health-delayed/70",
+            !pieces && showCritical && meta?.critical && "border-health-delayed/70",
             isAtRisk(t) && "ring-health-at-risk ring-1",
             (tone === "cancelled" || tone === "na") && "opacity-50",
             live && styles.barPulse,
@@ -2245,16 +2672,29 @@ function GanttViewInner({
             ["--gantt-pulse" as string]: `var(--${tone === "overdue" ? "gantt-glow-risk" : "gantt-glow"})`,
           }}
           {...handlers}
+          onContextMenu={(e: ReactMouseEvent<HTMLElement>) => openBarMenu(e, row, barStart)}
         >
-          <span
-            className={cn(
-              "absolute inset-y-0 left-0 rounded-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]",
-              "transition-[width] duration-[var(--motion-duration)] ease-[var(--motion-ease)]",
-              TONE_FILL[tone],
-              live && styles.fillPulse
-            )}
-            style={{ width: `${t.status === "na" ? 100 : row.progress}%` }}
-          />
+          {pieces ? (
+            splitBarParts(pieces, barStart, {
+              taskId: t.id,
+              tone,
+              live,
+              critical: showCritical && !!meta?.critical,
+              pct: t.status === "na" ? 100 : row.progress,
+              pauseWords,
+              draggable: pieceDraggable,
+            })
+          ) : (
+            <span
+              className={cn(
+                "absolute inset-y-0 left-0 rounded-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]",
+                "transition-[width] duration-[var(--motion-duration)] ease-[var(--motion-ease)]",
+                TONE_FILL[tone],
+                live && styles.fillPulse
+              )}
+              style={{ width: `${t.status === "na" ? 100 : row.progress}%` }}
+            />
+          )}
           {resizable ? (
             <>
               <span
@@ -2581,7 +3021,9 @@ function GanttViewInner({
             data-testid={`gantt-dur-${t.id}`}
             title={
               row.span
-                ? `${st.calendarDays} calendar days · ${st.workingDays} working`
+                ? `${st.calendarDays} calendar days · ${splitWorkDays(t.id) ?? st.workingDays} working${
+                    splitWorkDays(t.id) != null ? " (split)" : ""
+                  }`
                 : undefined
             }
           >
@@ -3545,6 +3987,8 @@ function GanttViewInner({
           </form>
         </DialogContent>
       </Dialog>
+
+      {barMenu ? renderBarMenu() : null}
 
       <Dialog
         open={shiftOffer !== null}

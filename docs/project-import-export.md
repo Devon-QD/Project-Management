@@ -275,7 +275,7 @@ Always reported when present in the file:
 - Deadlines (distinct from constraints), hyperlinks, attachments
 - ActualWork / RemainingWork / Overtime (ActualStart / ActualFinish **are** mapped)
 - Timephased / contour / earned-value method
-- Splits, pauses, resume dates
+- Splits from other formats (Microsoft Project XML splits are imported: see below)
 - Resource overtime rates, availability windows, cost rate tables
 - Cross-project links, ELINK
 - Baseline2–10, BaselineCost, BaselineWork
@@ -360,7 +360,7 @@ Square edges, shared AppShell, no new nav chrome.
 ## 9. Limitations (honest)
 
 1. **Native MPP via sidecar.** `.mpp` → `vendor/mpxj-convert.jar` → MSPDI XML → same wizard. Needs Homebrew OpenJDK on this Mac and the pinned jar. Encrypted or unreadable MPP is an error, not a silent drop.
-2. **Date-only.** No hours, no splits, no remaining duration engine.
+2. **Date-only.** No remaining duration engine. Split tasks (1.19) come in from Microsoft Project XML: a stretch inside a task where no assignment has any hours in `<TimephasedData>` becomes a pause; export writes each pause back as a zero-work record.
 3. **Lag in whole days.** Hour lags round and are reported.
 4. **One assignee user** plus many schedule resources. Workload levelling is not built.
 5. **Task cost ≠ budget.** Import will not touch POs, cost codes, or forecasts.

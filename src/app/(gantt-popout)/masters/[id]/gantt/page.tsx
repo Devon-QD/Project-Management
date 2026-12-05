@@ -35,6 +35,7 @@ export default async function MasterGanttPopoutPage({ params }: Props) {
       groups={data.groups}
       initialInterfaceLinks={data.interfaceLinks}
       initialCpmOverlay={data.overlay}
+      initialSegments={data.segments}
       interfacePicker={data.picker}
     />
   );

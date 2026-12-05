@@ -19,6 +19,8 @@ import { lagFromMspdi, resolveLagNotes } from "@/modules/schedule/import/lag";
 import {
   rangesToDays,
   rangesTotal,
+  pauseRanges,
+  piecesFromTimephased,
   timephasedMatchesWork,
   timephasedXml,
   type MspTimephasedRange,
@@ -105,6 +107,10 @@ const MAPPED_TASK = new Set([
   // A recurring series: the summary becomes a recurring task over its subtasks.
   "Recurring",
   "RecurringData",
+  // Splits: read from the gaps in the assignments' hours by day (pieces);
+  // Stop / Resume are where Project's split around the status date falls.
+  "Stop",
+  "Resume",
 ]);
 
 const MAPPED_RESOURCE = new Set([
@@ -939,6 +945,49 @@ export function parseMspProject(text: string): CanonicalSchedule {
     const cal = own ?? projectCal;
     return (d: string) => isWorkingDay(d, cal);
   };
+  const rangesOf = (b: string): MspTimephasedRange[] =>
+    blocks(b, "TimephasedData").map((td) => ({
+      type: num(tag(td, "Type"), 0),
+      start: tag(td, "Start") ?? "",
+      finish: tag(td, "Finish") ?? "",
+      hours: mspWorkHours(tag(td, "Value"), hoursPerDay) ?? 0,
+    }));
+  // Split tasks: a stretch inside a task where no assignment has any work is
+  // a pause (timephased-xml.ts piecesFromTimephased). Only tasks whose every
+  // assignment with work has hours by day that add up can say; the rest
+  // stay as the file's dates say (segments absent).
+  const hoursByTask = new Map<
+    number,
+    { works: (d: string) => boolean; days: { date: string; hours: number }[] }[] | null
+  >();
+  for (const b of blocks(xml, "Assignment")) {
+    const taskUid = num(tag(b, "TaskUID"));
+    const resourceUid = num(tag(b, "ResourceUID"));
+    const task = taskByUid.get(taskUid);
+    if (!task?.start || resourceUid === 0 || hoursByTask.get(taskUid) === null) continue;
+    const workHours = mspWorkHours(tag(ownTags(b), "Work"), hoursPerDay);
+    if (!(workHours != null && workHours > 0)) continue;
+    const ranges = rangesOf(b);
+    if (!ranges.length || !timephasedMatchesWork(rangesTotal(ranges), workHours)) {
+      hoursByTask.set(taskUid, null);
+      continue;
+    }
+    const works = worksFor(task, resourceUid);
+    const list = hoursByTask.get(taskUid) ?? [];
+    list.push({ works, days: rangesToDays(ranges, works) });
+    hoursByTask.set(taskUid, list);
+  }
+  for (const [uid, list] of hoursByTask) {
+    const task = taskByUid.get(uid);
+    if (!task?.start || !list || task.summary || task.milestone) continue;
+    const own = task.calendarUid != null ? (calByUid.get(task.calendarUid) ?? null) : null;
+    const taskCal = own ?? projectCal;
+    task.segments = piecesFromTimephased(
+      { start: task.start, finish: task.finish },
+      (d) => isWorkingDay(d, taskCal),
+      list
+    );
+  }
   let timephasedMismatch = 0;
   const shapeOf = (
     b: string,
@@ -951,12 +1000,7 @@ export function parseMspProject(text: string): CanonicalSchedule {
     );
     const out: { contour?: Contour; days?: { date: string; hours: number }[] } =
       contour && contour !== "flat" ? { contour } : {};
-    const ranges: MspTimephasedRange[] = blocks(b, "TimephasedData").map((td) => ({
-      type: num(tag(td, "Type"), 0),
-      start: tag(td, "Start") ?? "",
-      finish: tag(td, "Finish") ?? "",
-      hours: mspWorkHours(tag(td, "Value"), hoursPerDay) ?? 0,
-    }));
+    const ranges = rangesOf(b);
     const task = taskByUid.get(taskUid);
     if (!ranges.length || !task?.start) return out;
     if (!timephasedMatchesWork(rangesTotal(ranges), workHours)) {
@@ -964,7 +1008,11 @@ export function parseMspProject(text: string): CanonicalSchedule {
       return out;
     }
     const works = worksFor(task, resourceUid);
-    const { working } = assignmentDays({ start: task.start, finish: task.finish }, works);
+    // A split task's hours fall only in its pieces.
+    const { working } = assignmentDays(
+      { start: task.start, finish: task.finish, segments: task.segments?.length ? task.segments : null },
+      works
+    );
     const days = typedDaysFromTimephased(rangesToDays(ranges, works), {
       contour: contourOf(contour),
       working,
@@ -1071,6 +1119,17 @@ function isoDateTime(iso: string | null, hours = "08:00:00") {
   return `${iso}T${hours}`;
 }
 
+/** A split task's duration: its pieces' days, without the pauses. */
+function splitDurationTag(pieces: readonly { start: string; finish: string }[], hoursPerDay: number) {
+  let days = 0;
+  for (const p of pieces) {
+    const a = Date.parse(`${p.start.slice(0, 10)}T00:00:00Z`);
+    const b = Date.parse(`${p.finish.slice(0, 10)}T00:00:00Z`);
+    if (Number.isFinite(a) && Number.isFinite(b)) days += Math.max(0, Math.round((b - a) / 86_400_000) + 1);
+  }
+  return `PT${days * hoursPerDay}H0M0S`;
+}
+
 function durationTag(
   start: string | null,
   end: string | null,
@@ -1126,6 +1185,11 @@ export type ExportInput = {
      * with its occurrences as its subtasks (what Project itself writes).
      */
     recurring?: boolean;
+    /**
+     * A split task's pieces: its assignments' hours by day go out with a
+     * zero-work record over each pause, and its duration leaves the pauses out.
+     */
+    segments?: { start: string; finish: string }[] | null;
     uid: number;
   }[];
   calendars: CanonicalCalendar[];
@@ -1154,6 +1218,12 @@ export type ExportInput = {
      * `<TimephasedData>` with `<WorkContour>` 8 (Contoured).
      */
     days?: { date: string; hours: number }[] | null;
+    /**
+     * Hours by day of a split task's assignment that is not edited by hand
+     * (its contour spread over the pieces): written as `<TimephasedData>`
+     * with the pauses, keeping its own contour.
+     */
+    splitDays?: { date: string; hours: number }[] | null;
   }[];
 };
 
@@ -1272,7 +1342,11 @@ ${days}
             ? `\n        <EarlyFinish>${isoDateTime(t.end_date, "17:00:00")}</EarlyFinish>`
             : ""
         }
-        <Duration>${durationTag(t.start_date, t.end_date, hours)}</Duration>${work}
+        <Duration>${
+          t.segments && t.segments.length >= 2
+            ? splitDurationTag(t.segments, hours)
+            : durationTag(t.start_date, t.end_date, hours)
+        }</Duration>${work}
         <EffortDriven>${t.effort_driven || effortType === "fixed_work" ? 1 : 0}</EffortDriven>${
           t.recurring && t.summary ? "\n        <Recurring>1</Recurring>" : ""
         }
@@ -1329,9 +1403,16 @@ ${preds}${base}
     })
     .join("\n");
 
+  const pausesByUid = new Map(
+    input.tasks
+      .filter((t) => t.segments && t.segments.length >= 2)
+      .map((t) => [t.uid, pauseRanges(t.segments)])
+  );
   const asgXml = input.assignments
-    .map(
-      (a, i) => `      <Assignment>
+    .map((a, i) => {
+      const pauses = pausesByUid.get(a.taskUid) ?? [];
+      const byDay = a.days?.length ? a.days : pauses.length && a.splitDays?.length ? a.splitDays : null;
+      return `      <Assignment>
         <UID>${i + 1}</UID>
         <TaskUID>${a.taskUid}</TaskUID>
         <ResourceUID>${a.resourceUid}</ResourceUID>
@@ -1347,9 +1428,9 @@ ${preds}${base}
           a.cost != null && Number.isFinite(a.cost)
             ? `\n        <Cost>${mspMoneyTag(a.cost)}</Cost>`
             : ""
-        }${a.days?.length ? `\n${timephasedXml(i + 1, a.days, mspWorkTag)}` : ""}
-      </Assignment>`
-    )
+        }${byDay ? `\n${timephasedXml(i + 1, byDay, mspWorkTag, undefined, pauses)}` : ""}
+      </Assignment>`;
+    })
     .join("\n");
 
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

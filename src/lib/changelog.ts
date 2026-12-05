@@ -15,6 +15,23 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.19.0",
+    date: "2026-12-05",
+    title: "Split tasks",
+    highlights: [
+      "Pause a task partway through: right-click its bar on the Gantt and choose Split here. The task stops for a working day at that point and the work after it moves later. The bar is drawn in pieces joined by a dotted line, and hovering the gap says why it paused, for example \"Paused 12–14 Jan: Rain\".",
+      "Drag a later piece to the right to make the pause longer, or back against the piece before it to join them again. Right-click a gap and choose Join pieces to remove that pause.",
+      "In the task panel, the new Split section lists the pieces and pauses. Add a pause (from a date, for a number of working days, with a reason), say why a pause happened, join pieces, or remove all pauses. Every change is saved in the audit log and the task's date history.",
+      "Reschedule remaining work: for a task that is behind, the work not done by today becomes a new piece that starts after today, so what is left is planned in the future rather than in the past.",
+      "A split task keeps its first start and last finish, and links and the critical path use those dates. Its duration counts only the working days in its pieces. When the task moves, for example because a task before it slipped, all its pieces move together and the pauses keep their length.",
+      "No hours fall in a pause: the Task usage and Resource usage grids, cost, cash flow, earned value, the resource load heatmap and reports all leave the pause empty.",
+      "Generated reports have a new Paused tasks table: each pause of a split task in the report period, under way, or starting in the next three weeks, with its dates, working days, why it paused, whether levelling made it, and the task's finish. It is in the CSV download too, and the summary mentions pauses coming up.",
+      "Resource levelling can now split tasks. Turn on Let levelling split tasks in the Level resources dialog (it is off unless you turn it on). When a resource is busy for part of a task, levelling pauses the task on those days instead of delaying all of it, and says why, for example \"Paused 12–14 Jan: Crane crew on 'Pour slab L2'\". You choose the shortest piece (2 working days unless you change it) and the most pauses per task (2 unless you change it). Levelling never splits work that has already started before today and still respects deadlines. As before, you see the result in the what-if view first and nothing changes until you Apply.",
+      "Microsoft Project XML: split tasks come in as split tasks. A stretch inside a task where no resource has any hours becomes a pause, and export writes the pauses back the same way, so splits survive a round trip. The import summary no longer lists splits as not imported.",
+      "Schedule backups (.pmtu) keep each task's pieces and the reasons for its pauses. Tasks that are not split show exactly the same dates, hours and costs as before.",
+    ],
+  },
+  {
     version: "1.18.0",
     date: "2026-12-05",
     title: "Recurring tasks",
