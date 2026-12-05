@@ -22,6 +22,7 @@ import { computeCpm } from "@/lib/schedule/cpm";
 import { resourceOverallocation, resourcePeaks, weeklyLoad } from "@/lib/schedule/overallocation";
 import { buildCpmGraph, cpmFull, updateCpm } from "@/lib/schedule/cpm-graph";
 import { intervalOverallocation } from "@/lib/schedule/load-intervals";
+import { inputsDigest } from "@/lib/schedule/calc-cache";
 
 const MODE = process.env.PM_TU_BENCH ?? "";
 const SIZES = (process.env.PM_TU_BENCH_SIZES ?? "500,688,2500,5000")
@@ -65,6 +66,11 @@ function bench(row: MatrixRow, opts: { runs?: number } = {}): BenchRow {
   stage("cpm incremental (1 edit)", () => updateCpm(state, edited));
 
   const autoTasks = fixtureAutoTasks(fx);
+  stage("digest (cpm input)", () => inputsDigest(cpmInput));
+  stage("digest (auto input)", () => inputsDigest(autoTasks));
+  stage("digest (load input)", () =>
+    inputsDigest({ tasks: fx.tasks, resources: fx.resources, assignments: fx.assignments, calendars: fx.calendars })
+  );
   stage("link warnings", () =>
     linkWarnings({ tasks: autoTasks, projectStart: fx.projectStart, statusDate: "2030-06-03" })
   );
