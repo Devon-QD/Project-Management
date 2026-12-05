@@ -164,7 +164,12 @@ function compareSiblings(a: Task, b: Task): number {
 /** Depth-first WBS rows; children of collapsed parents are hidden. */
 export function buildGanttRows(
   tasks: Task[],
-  collapsed: ReadonlySet<string>
+  collapsed: ReadonlySet<string>,
+  /**
+   * Optional sort among siblings (a custom field sort). The outline stays,
+   * and computed WBS numbers keep their outline order.
+   */
+  order?: (a: Task, b: Task) => number
 ): GanttRow[] {
   const live = tasks.filter((t) => !t.deleted_at);
   const rolled = rollupTasks(live);
@@ -179,6 +184,13 @@ export function buildGanttRows(
   for (const list of byParent.values()) {
     list.sort(compareSiblings);
   }
+  const outlineIndex = new Map<string, number>();
+  if (order) {
+    for (const list of byParent.values()) {
+      list.forEach((t, i) => outlineIndex.set(t.id, i));
+      list.sort((a, b) => order(a, b) || outlineIndex.get(a.id)! - outlineIndex.get(b.id)!);
+    }
+  }
 
   const rows: GanttRow[] = [];
   const seen = new Set<string>();
@@ -190,7 +202,8 @@ export function buildGanttRows(
       const r = rolled.get(t.id)!;
       const hasChildren = (byParent.get(t.id) ?? []).length > 0;
       const isCollapsed = hasChildren && collapsed.has(t.id);
-      const computed = prefix ? `${prefix}.${i + 1}` : `${i + 1}`;
+      const pos = order ? outlineIndex.get(t.id)! : i;
+      const computed = prefix ? `${prefix}.${pos + 1}` : `${pos + 1}`;
       const wbs = t.wbs_code?.trim() || computed;
       rows.push({
         ...r,

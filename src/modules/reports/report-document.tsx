@@ -29,12 +29,15 @@ import type {
   ClaimSnap,
   ContractReportSnap,
   EotSnap,
+  FieldValueSnap,
   ProjectReportData,
   SecuritySnap,
   StatementSnap,
   TaskSnap,
   VariationSnap,
 } from "@/modules/reports/types";
+import { INDICATOR_ICONS, type IndicatorIcon as IndicatorIconId } from "@/lib/formula/indicators";
+import { IndicatorIcon } from "@/modules/custom-fields/indicator-icon";
 
 import "./report.css";
 
@@ -1094,6 +1097,88 @@ export function ReportDocument({
               </table>
             </div>
           ) : null}
+          {d.schedule.customFields ? (
+            <div className="rpt-block" data-testid="report-custom-fields">
+              <h3 className="rpt-h3">Custom fields</h3>
+              <p className="rpt-fine">
+                Your own fields, worked out when this report was made. Task
+                counts are work tasks; summary tasks are left out.
+              </p>
+              {d.schedule.customFields.project.length ? (
+                <table className="rpt-table">
+                  <thead>
+                    <tr>
+                      <th>Project field</th>
+                      <th>Value</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {d.schedule.customFields.project.map((f, i) => (
+                      <tr key={i}>
+                        <td>
+                          {f.label}
+                          {f.formula ? <div className="rpt-fine">{f.formula}</div> : null}
+                        </td>
+                        <td>
+                          <ReportFieldValue value={f.value} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : null}
+              {d.schedule.customFields.task.length ? (
+                <table className="rpt-table">
+                  <thead>
+                    <tr>
+                      <th>Task field</th>
+                      <th>Tasks by indicator</th>
+                      <th>Flagged tasks</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {d.schedule.customFields.task.map((f, i) => (
+                      <tr key={i}>
+                        <td>
+                          {f.label}
+                          {f.formula ? <div className="rpt-fine">{f.formula}</div> : null}
+                        </td>
+                        <td>
+                          {f.icons.length || f.errors ? (
+                            <span className="rpt-icons">
+                              {f.icons.map((x) => (
+                                <span key={x.icon} className="rpt-icon-count" title={x.label}>
+                                  <ReportIcon icon={x.icon} /> {x.count}
+                                </span>
+                              ))}
+                              {f.errors ? (
+                                <span className="rpt-neg rpt-icon-count">#ERROR {f.errors}</span>
+                              ) : null}
+                            </span>
+                          ) : (
+                            <span className="rpt-fine">{f.withValue} with a value</span>
+                          )}
+                        </td>
+                        <td>
+                          {f.flagged ? (
+                            <>
+                              <ReportIcon icon={f.flagged.icon} />{" "}
+                              {f.flagged.tasks
+                                .map((t) => `${t.wbs ? `${t.wbs} ` : ""}${t.title}${t.text ? ` (${t.text})` : ""}`)
+                                .join(", ")}
+                              {f.flagged.more ? `, and ${f.flagged.more} more` : ""}
+                            </>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : null}
+            </div>
+          ) : null}
           {d.schedule.pauses?.length ? (
             <div className="rpt-block" data-testid="report-pauses">
               <h3 className="rpt-h3">Paused tasks {csv("pauses")}</h3>
@@ -2079,3 +2164,27 @@ const HEALTH_WORDS = {
   red: "Delayed",
   na: "No data",
 } as const;
+
+const REPORT_ICONS = new Set<string>(INDICATOR_ICONS);
+
+/** An indicator icon in fixed print colours (unknown ids from old runs draw nothing). */
+function ReportIcon({ icon }: { icon: string }) {
+  if (!REPORT_ICONS.has(icon)) return null;
+  return <IndicatorIcon icon={icon as IndicatorIconId} size={11} hex />;
+}
+
+function ReportFieldValue({ value }: { value: FieldValueSnap }) {
+  if (value.error) {
+    return (
+      <span className="rpt-neg" title={value.error}>
+        #ERROR <span className="rpt-fine">{value.error}</span>
+      </span>
+    );
+  }
+  return (
+    <span className="rpt-icons">
+      {value.icon ? <ReportIcon icon={value.icon} /> : null}
+      {value.text ? <span>{value.text}</span> : null}
+    </span>
+  );
+}

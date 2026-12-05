@@ -200,7 +200,28 @@ export function ProjectWizard({ templates, fieldDefs, clients }: Props) {
         {fieldDefs.map((f) => (
           <div key={f.id} className={fieldClass}>
             <Label htmlFor={f.key}>{f.label}</Label>
-            <Input id={f.key} name={f.key} />
+            {f.field_type === "list" ? (
+              <select id={f.key} name={`cf:${f.key}`} className={nativeControlClass} defaultValue="">
+                <option value="">—</option>
+                {(f.options ?? []).map((o) => (
+                  <option key={o} value={o}>
+                    {o}
+                  </option>
+                ))}
+              </select>
+            ) : f.field_type === "flag" ? (
+              <select id={f.key} name={`cf:${f.key}`} className={nativeControlClass} defaultValue="0">
+                <option value="0">No</option>
+                <option value="1">Yes</option>
+              </select>
+            ) : (
+              <Input
+                id={f.key}
+                name={f.key === "contract_no" || f.key === "ward" ? f.key : `cf:${f.key}`}
+                type={f.field_type === "date" ? "date" : f.field_type === "number" || f.field_type === "cost" ? "number" : "text"}
+                step={f.field_type === "number" || f.field_type === "cost" ? "any" : undefined}
+              />
+            )}
           </div>
         ))}
         <div className={fieldClass}>

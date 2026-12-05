@@ -167,6 +167,8 @@ export const REPORT_COVERAGE: CoverageRow[] = [
     title: "Schedule",
     tables: [
       "tasks",
+      // Custom fields (1.22): field definitions are org-wide; values live on tasks and projects.
+      "custom_field_defs",
       // Status pulses (1.11): why an at-risk task is flagged.
       "task_status_updates",
       // Recurring task patterns (1.18): their occurrences are tasks, reported as such.
@@ -201,7 +203,8 @@ export const REPORT_COVERAGE: CoverageRow[] = [
       (d.schedule.deadlines?.length ?? 0) > 0 ||
       (d.schedule.pauses?.length ?? 0) > 0 ||
       Boolean(d.schedule.hours) ||
-      (d.schedule.recurring?.length ?? 0) > 0,
+      (d.schedule.recurring?.length ?? 0) > 0 ||
+      Boolean(d.schedule.customFields),
   },
   {
     block: "cost",
@@ -429,6 +432,11 @@ export type ReleaseReporting =
   | { version: string; notReported: string };
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
+  {
+    version: "1.22.0",
+    blocks: ["schedule"],
+    shows: "Custom fields: project field values with their indicator, and for each task field with a formula or indicators, how many tasks show each icon, how many show #ERROR, and the tasks showing the first rule's icon.",
+  },
   {
     version: "1.21.0",
     blocks: ["schedule", "cost"],

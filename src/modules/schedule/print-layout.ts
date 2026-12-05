@@ -96,6 +96,9 @@ export function scaleZoomFor(mmPerDay: number): GanttZoom {
 }
 
 export type PrintColumn = { key: GanttColumn; mm: number };
+/** A custom field column (1.22), after the built-in ones. */
+export type PrintFieldColumn = { key: string; mm: number };
+const FIELD_MM = 20;
 
 export type PrintPage = {
   /** 0-based; printed as `index + 1` of `pageCount`. */
@@ -125,6 +128,7 @@ export type PrintLayout = {
   innerHeightMm: number;
   taskMm: number;
   columns: PrintColumn[];
+  fields: PrintFieldColumn[];
   tableMm: number;
   /** Width the chart gets on each page. */
   timelineMm: number;
@@ -152,6 +156,8 @@ export function printLayout(input: {
   zoom: GanttZoom;
   fit: boolean;
   columns: readonly GanttColumn[];
+  /** Custom field keys shown as columns. */
+  fields?: readonly string[];
 }): PrintLayout {
   const paper = typeof input.paper === "string" ? PAPERS[input.paper] : input.paper;
   const k = paper.scale;
@@ -167,8 +173,9 @@ export function printLayout(input: {
     key,
     mm: COLUMN_MM[key] * k,
   }));
+  const fields = (input.fields ?? []).map((key) => ({ key, mm: FIELD_MM * k }));
   const taskMm = BASE.taskMm * k;
-  const tableMm = taskMm + columns.reduce((a, c) => a + c.mm, 0);
+  const tableMm = taskMm + [...columns, ...fields].reduce((a, c) => a + c.mm, 0);
   // The table may never take more than 60% of the sheet: leave the chart room.
   const timelineMm = Math.max(innerWidthMm * 0.4, innerWidthMm - tableMm);
 
@@ -231,6 +238,7 @@ export function printLayout(input: {
     innerHeightMm,
     taskMm,
     columns,
+    fields,
     tableMm,
     timelineMm,
     bodyMm,

@@ -77,6 +77,7 @@ export default async function ProjectGanttPopoutPage({ params }: Props) {
       initialOverallocation={data.overallocation}
       initialAtRiskReasons={data.atRiskReasons}
       initialSegments={data.segments}
+      initialFields={data.fields}
     />
     </ProjectAclProvider>
   );

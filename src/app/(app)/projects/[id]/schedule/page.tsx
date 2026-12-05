@@ -131,6 +131,7 @@ export default async function ProjectSchedulePage({
         initialOverallocation={data.overallocation}
         initialAtRiskReasons={data.atRiskReasons}
         initialSegments={data.segments}
+        initialFields={data.fields}
       />
     </PageShell>
   );

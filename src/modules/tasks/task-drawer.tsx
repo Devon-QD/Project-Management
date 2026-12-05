@@ -108,6 +108,7 @@ import { dueInfo, varianceDays } from "@/modules/tasks/overdue";
 import { TaskDateEditor } from "@/modules/tasks/task-date-editor";
 import { TaskResourcesEditor } from "@/modules/tasks/task-resources-editor";
 import { TaskSplitEditor } from "@/modules/tasks/task-split-editor";
+import { TaskFieldsSection } from "@/modules/custom-fields/task-fields-section";
 
 /** Timeline refresh after a live event or a task version bump (ms). */
 const ACTIVITY_REFRESH_MS = 350;
@@ -1195,41 +1196,26 @@ export function TaskDrawer({
               </select>
             </label>
           </div>
-          {task.custom_fields && Object.keys(task.custom_fields).length ? (
-            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
-              {Object.entries(task.custom_fields).map(([k, v]) => (
-                <div key={k} className="contents">
-                  <dt className="text-muted-foreground">{k}</dt>
-                  <dd>
-                    <Input
-                      defaultValue={v}
-                      aria-label={`Custom field ${k}`}
-                      className="h-7 rounded-md"
-                      disabled={!canEdit || pending}
-                      onBlur={(e) => {
-                        const value = e.target.value;
-                        if (value === v) return;
-                        start(async () => {
-                          const res = await updateTaskAction({
-                            taskId: task.id,
-                            version: task.version,
-                            custom_fields: {
-                              ...task.custom_fields,
-                              [k]: value,
-                            },
-                          });
-                          if (res.ok) {
-                            setTask(res.task);
-                            onUpdated(res.task);
-                          } else noteSaveError(res);
-                        });
-                      }}
-                    />
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          ) : null}
+          <TaskFieldsSection
+            taskId={task.id}
+            version={task.version}
+            stored={task.custom_fields}
+            canEdit={canEdit}
+            pending={pending}
+            onSave={(custom_fields) =>
+              start(async () => {
+                const res = await updateTaskAction({
+                  taskId: task.id,
+                  version: task.version,
+                  custom_fields,
+                });
+                if (res.ok) {
+                  setTask(res.task);
+                  onUpdated(res.task);
+                } else noteSaveError(res);
+              })
+            }
+          />
           {resources.length || canEdit ? (
             <div className="space-y-1" id="task-resources">
               <h4 className="text-muted-foreground text-xs font-semibold uppercase">

@@ -179,7 +179,7 @@ export async function getMasterGanttAction(id: string) {
   const allSegments: Awaited<ReturnType<typeof getGanttAction>>["segments"] = {};
 
   for (const { member, project } of visibleMemberProjects(session, id)) {
-    const data = await getGanttAction(project.id);
+    const data = await getGanttAction(project.id, { fields: false });
     const tasks = filterTasksByWbsPrefix(data.tasks, member.wbs_prefix);
     const showProcurement =
       procurementEnabled(project) &&

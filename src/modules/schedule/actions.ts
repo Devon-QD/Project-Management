@@ -4,15 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { logAudit } from "@/lib/audit/log";
-import {
-  addDaysIso,
-  computeCpm,
-  cpmConstraintOffset,
-  cpmDeadlineOffset,
-  cpmDurationDays,
-  cpmLinks,
-  durationDays,
-} from "@/lib/schedule/cpm";
+import { addDaysIso, cpmLinks, durationDays } from "@/lib/schedule/cpm";
 import { deadlineDate } from "@/lib/schedule/deadline";
 import { tzDateIso } from "@/lib/schedule/progress";
 import {
@@ -35,6 +27,8 @@ import { requireSession } from "@/modules/auth/actions";
 import { getProject, listProjects } from "@/modules/projects/store";
 import { createBaseline, listBaselines } from "@/modules/schedule/baselines";
 import { contractDeadlineDates } from "@/modules/schedule/deadlines";
+import { projectCpm } from "@/modules/schedule/project-cpm";
+import { ganttFields } from "@/modules/custom-fields/compute";
 import {
   getCalendar,
   listAssignments,
@@ -65,7 +59,7 @@ import {
   type Task,
 } from "@/modules/tasks/store";
 
-export async function getGanttAction(projectId: string) {
+export async function getGanttAction(projectId: string, opts?: { fields?: boolean }) {
   const session = await requireSession();
   await requirePermission(session, "schedule.view", { projectId });
   await reloadSqlCollections(
@@ -86,42 +80,9 @@ export async function getGanttAction(projectId: string) {
     const reason = atRiskReason(t, listStatusUpdates(t.id)[0] ?? null);
     if (reason) atRiskReasons[t.id] = reason;
   }
-  const origin = tasks
-    .map((t) => t.start_date)
-    .filter((d): d is string => Boolean(d))
-    .sort()[0];
-  const calFor = memoTaskWorkCalendar(projectId);
   /** Tasks generated from a contract deadline work to its date ("from contract"). */
   const contractDeadlines = contractDeadlineDates(tasks);
-  const cpm = computeCpm(
-    tasks.map((t) => ({
-      id: t.id,
-      duration_days: cpmDurationDays(
-        t.start_date,
-        t.end_date,
-        calFor(t.calendar_id)
-      ),
-      links: cpmLinks(t.dependencies),
-      constraint: {
-        type: t.constraint_type,
-        offset: origin
-          ? cpmConstraintOffset(
-              origin,
-              t.constraint_type,
-              t.constraint_date,
-              calFor(t.calendar_id)
-            )
-          : null,
-      },
-      deadline: origin
-        ? cpmDeadlineOffset(
-            origin,
-            deadlineDate(t, contractDeadlines),
-            calFor(t.calendar_id)
-          )
-        : null,
-    }))
-  );
+  const cpm = projectCpm(projectId, tasks, contractDeadlines);
   const overallocation = resourceOverallocation({
     tasks,
     resources: listResources(projectId),
@@ -138,6 +99,8 @@ export async function getGanttAction(projectId: string) {
     contractDeadlines,
     /** Split tasks' pieces by task id (lib/schedule/segments.ts). */
     segments: Object.fromEntries(segmentsByTask([projectId])) as Record<string, TaskSegment[]>,
+    /** Custom task fields with values worked out now (formulas are never stored). */
+    fields: opts?.fields === false ? null : ganttFields(projectId, tasks, { cpm, contractDeadlines }),
   };
 }
 

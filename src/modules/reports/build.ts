@@ -134,6 +134,7 @@ import {
   listSecurities,
 } from "@/modules/contracts/store";
 import { ensureContractLibrary } from "@/modules/contracts/library";
+import { customFieldsSnap } from "@/modules/custom-fields/report";
 
 const GANTT_MAX_ROWS = 28;
 
@@ -1005,6 +1006,7 @@ export function buildProjectReport(input: {
         const list = recurringSnaps({ projectId: pid, tasks, period: { from, to }, asOf });
         return list.length ? list : undefined;
       })(),
+      customFields: customFieldsSnap({ project, tasks, today: asOf, contractDeadlines }),
     },
     cost: {
       lines: ledger.lines,

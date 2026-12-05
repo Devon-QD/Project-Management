@@ -14,6 +14,10 @@ import { tzDateIso } from "@/lib/schedule/progress";
 import { dueCounts } from "@/modules/tasks/overdue";
 import { OverdueTile } from "@/modules/tasks/overdue-tile";
 import { listTasks } from "@/modules/tasks/store";
+import { computeProjectFieldValues } from "@/modules/custom-fields/compute";
+import { fieldCellView } from "@/modules/custom-fields/display";
+import { FieldCell } from "@/modules/custom-fields/indicator-icon";
+import { fieldDefsFor } from "@/modules/custom-fields/store";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -27,8 +31,12 @@ export default async function ProjectOverviewPage({ params }: Props) {
   const { id } = await params;
   const data = await getProjectWorkspaceAction(id);
   if (!data) notFound();
-  const { project, members, fieldDefs } = data;
+  const { project, members } = data;
   const tasks = listTasks(id);
+  const today = tzDateIso();
+  // Every project field: typed-in values and formulas worked out now.
+  const fieldDefs = fieldDefsFor("project");
+  const fieldValues = computeProjectFieldValues([project], () => tasks, { defs: fieldDefs, today })[project.id] ?? {};
   // Blank-template picker hint was historically copied onto imports — hide it.
   const description = isBlankTemplateHintDescription(project.description)
     ? ""
@@ -50,18 +58,25 @@ export default async function ProjectOverviewPage({ params }: Props) {
             <dt className="text-muted-foreground">End</dt>
             <dd>{project.end_date ?? "—"}</dd>
           </div>
-          {fieldDefs.map((f) => (
-            <div key={f.id} className="flex justify-between gap-4">
-              <dt className="text-muted-foreground">{f.label}</dt>
-              <dd>{project.custom_fields[f.key] || "—"}</dd>
-            </div>
-          ))}
+          {fieldDefs.map((f) => {
+            const view = fieldCellView(f, fieldValues[f.key], today);
+            return (
+              <div key={f.id} className="flex justify-between gap-4" data-field-key={f.key}>
+                <dt className="text-muted-foreground" title={f.formula ? `${f.label} = ${f.formula}` : undefined}>
+                  {f.label}
+                </dt>
+                <dd className="flex items-center gap-1.5">
+                  {view.text || view.icon ? <FieldCell view={view} testId={`project-field-${f.key}`} /> : "—"}
+                </dd>
+              </div>
+            );
+          })}
         </dl>
       </section>
       <section className="space-y-3">
         <h2 className="text-lg font-semibold">Snapshot</h2>
         <OverdueTile
-          counts={dueCounts(tasks, tzDateIso())}
+          counts={dueCounts(tasks, today)}
           href={`/projects/${id}/tasks?due=overdue`}
         />
         <ul className="text-sm">

@@ -16,6 +16,7 @@ import type {
 } from "@/modules/schedule/import/types";
 import { REPLACE_CONFIRM_TEXT } from "@/modules/schedule/import/types";
 import { isMspUnassignedResourceUid } from "@/modules/schedule/import/msp-xml";
+import { adoptImportedFields, fieldsAddedNote } from "@/modules/custom-fields/import";
 import { stashUnsupportedJson } from "@/modules/schedule/import/unsupported-stash";
 import {
   addAssignment,
@@ -184,9 +185,12 @@ export function applyCanonical(input: {
   /** When the file has no WBS, assign outline numbers from OutlineLevel. Default off at the API; wizard defaults on. */
   assignOutlineNumbers?: boolean;
 }): ApplyResult {
-  const { parsed, project_id, org_id } = input;
+  const { project_id, org_id } = input;
+  // Custom task fields in the file (1.22): add or match them, re-key values.
+  const adopted = adoptImportedFields(input.parsed);
+  const parsed = adopted.parsed;
   const mode: ImportMode = input.mode ?? "append";
-  const warnings = [...parsed.warnings];
+  const warnings = [...parsed.warnings, ...fieldsAddedNote(adopted.created)];
   const batchId = crypto.randomUUID();
   const tasksBefore = snapshotForChange(listTasks(project_id));
 

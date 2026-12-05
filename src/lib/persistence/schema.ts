@@ -156,16 +156,41 @@ export const ENTITY_SPECS: EntitySpec[] = [
     source: "src/modules/projects/store.ts (TEMPLATES)",
   },
   {
+    /**
+     * Custom field definitions (1.22: formula fields and graphic
+     * indicators). Org edits persist and are audited; before 1.22 the rows
+     * were code-defined reference data. Values stay in
+     * project_custom_field_values / task_custom_field_values by `key`;
+     * formula fields store none (worked out when a page loads).
+     */
     key: "custom_field_defs",
     table: "custom_field_defs",
     module: "projects",
     entityType: "custom_field_def",
     container: "array",
     pk: "id",
-    columns: { id: "text", key: "text", label: "text", field_type: "text" },
-    reference: true,
-    noAudit: true,
-    source: "src/modules/projects/store.ts (FIELD_DEFS)",
+    columns: {
+      id: "text",
+      key: "text",
+      label: "text",
+      /** text | number | cost | date | flag | list (a formula's result type when `formula` is set). */
+      field_type: "text",
+      /** project | task; null (rows from before 1.22) = project. */
+      scope: "text",
+      /** Microsoft Project formula syntax (lib/formula); null = a field people type in. */
+      formula: "text",
+      /** { rules: [{ op, value, icon }], otherwise, show_value } (lib/formula/indicators.ts). */
+      indicators: "json",
+      /** List fields: the choices, in order. */
+      options: "json",
+      /** Summary tasks: sum | max | min | average; null = own value. */
+      rollup: "text",
+      decimals: "int",
+    },
+    // Lookup rows: org edits persist, but they are not "live project data".
+    lookup: true,
+    label: (r) => s(r.label),
+    source: "src/modules/custom-fields/store.ts",
   },
   {
     key: "saved_views",

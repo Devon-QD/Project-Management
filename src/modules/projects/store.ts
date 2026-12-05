@@ -6,6 +6,7 @@ import { memberRemovalBlock } from "@/modules/projects/team-roles";
 import type { SiteLocation } from "@/modules/projects/site-pin";
 import type { ProjectCompletionSnapshot } from "@/modules/projects/complete";
 import { BLANK_TEMPLATE_ID } from "@/modules/projects/template-ids";
+import { enteredProjectFieldDefs } from "@/modules/custom-fields/store";
 
 export { BLANK_TEMPLATE_ID } from "@/modules/projects/template-ids";
 
@@ -98,12 +99,7 @@ export {
 } from "@/modules/projects/team-roles";
 export type { ProjectTeamRole } from "@/modules/projects/team-roles";
 
-export type CustomFieldDef = {
-  id: string;
-  key: string;
-  label: string;
-  field_type: string;
-};
+export type { CustomFieldDef } from "@/modules/custom-fields/store";
 
 export type SavedView = {
   id: string;
@@ -168,24 +164,6 @@ export function isBlankTemplateHintDescription(
   return (description ?? "").trim() === hint;
 }
 
-const FIELD_DEFS: CustomFieldDef[] = persistentArray<CustomFieldDef>(
-  "custom_field_defs",
-  () => [
-    {
-      id: "00000000-0000-4000-8000-000000000411",
-      key: "contract_no",
-      label: "Contract no.",
-      field_type: "text",
-    },
-    {
-      id: "00000000-0000-4000-8000-000000000412",
-      key: "ward",
-      label: "Ward / region",
-      field_type: "text",
-    },
-  ]
-);
-
 /**
  * Projects + members are DB-backed (see src/lib/persistence). The containers
  * are process-wide, so RSC and "use server" bundles share one instance.
@@ -210,8 +188,9 @@ export function listTemplates() {
   return TEMPLATES;
 }
 
+/** Project fields people type in (wizard, overview). Formula fields are worked out, not typed. */
 export function listCustomFieldDefs() {
-  return FIELD_DEFS;
+  return enteredProjectFieldDefs();
 }
 
 export function listSavedViews() {

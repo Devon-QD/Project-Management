@@ -944,3 +944,17 @@ html[data-motion="reduce"] .pm-report--screen .rpt-donut.rpt-chart--animate figc
     text-decoration: none;
   }
 }
+
+/* Custom fields (1.22): indicator icons with counts. */
+.rpt-icons {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+}
+.rpt-icon-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-variant-numeric: tabular-nums;
+}

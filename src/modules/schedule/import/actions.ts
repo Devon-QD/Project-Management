@@ -117,6 +117,8 @@ import {
   wouldNestUnderDescendant,
 } from "@/modules/tasks/store";
 import { fileHasWbsCodes } from "@/modules/tasks/wbs";
+import { ganttFields } from "@/modules/custom-fields/compute";
+import type { WireValue } from "@/lib/formula/indicators";
 
 function parseCsvRemap(raw: unknown): CsvRemap | undefined {
   if (!raw) return undefined;
@@ -819,6 +821,17 @@ export async function exportScheduleXmlAction(projectId: string) {
       overtime_hours: t.summary ? null : (overtimeByTask.get(t.id) ?? null),
     };
   });
+  // Custom task fields (1.22): definitions, and each task's values (formulas worked out now).
+  const fields = ganttFields(projectId, tasks, { contractDeadlines });
+  const fieldRow = new Map(fields.ids.map((id, i) => [id, i]));
+  const fieldValues: Record<string, Record<string, WireValue>> = {};
+  for (const t of tasks) {
+    const i = fieldRow.get(t.id);
+    if (i === undefined) continue;
+    const row: Record<string, WireValue> = {};
+    for (const [k, col] of Object.entries(fields.values)) row[k] = col[i] ?? null;
+    fieldValues[t.id] = row;
+  }
   const xml = exportMspXml({
     projectName: project.code
       ? `${project.code} · ${project.name}`
@@ -827,6 +840,7 @@ export async function exportScheduleXmlAction(projectId: string) {
     calendars,
     resources,
     assignments,
+    customFields: fields.defs.length ? { defs: fields.defs, values: fieldValues } : undefined,
   });
   const stamp = new Date().toISOString().slice(0, 10);
   const safe = (project.code || "schedule").replace(/[^A-Za-z0-9_-]/g, "");

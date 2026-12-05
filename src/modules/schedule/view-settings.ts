@@ -9,6 +9,7 @@
  */
 import { z } from "zod";
 
+import { INDICATOR_ICONS, INDICATOR_OPS } from "@/lib/formula/indicators";
 import type { QuickFilter } from "@/modules/schedule/gantt-filters";
 import type { GanttZoom, Span } from "@/modules/schedule/gantt-model";
 
@@ -44,6 +45,22 @@ export const GANTT_COLUMN_LABEL: Record<GanttColumn, string> = {
   deadline: "Deadline",
   duration: "Duration",
 };
+
+/** Custom field columns (1.22): their keys, in the order they were added. */
+export const MAX_FIELD_COLUMNS = 12;
+/** Width of one custom field column (px). */
+export const FIELD_COLUMN_PX = 96;
+
+/**
+ * Filter by a custom field: a comparison (the same tests as indicator
+ * rules), "shows this icon", or "shows #ERROR".
+ */
+export const FIELD_FILTER_OPS = [...INDICATOR_OPS, "icon", "error"] as const;
+export type FieldFilterOp = (typeof FIELD_FILTER_OPS)[number];
+export type GanttFieldFilter = { key: string; op: FieldFilterOp; value: string };
+
+/** Sort tasks among their siblings by a custom field. */
+export type GanttSort = { key: string; dir: "asc" | "desc" };
 
 /** On-screen grid widths (px), matching the Gantt's original fixed layout. */
 const COLUMN_PX: Record<GanttColumn, number> = {
@@ -97,6 +114,12 @@ export type GanttViewSettings = {
   links: GanttLinkMode;
   /** Resource load strip under the chart. */
   load: boolean;
+  /** Custom field columns (keys), after the built-in columns. */
+  fields: string[];
+  /** Custom field filter, on top of the quick filter; null = none. */
+  fieldFilter: GanttFieldFilter | null;
+  /** Custom field sort (within each summary); null = outline order. */
+  sort: GanttSort | null;
 };
 
 export const DEFAULT_VIEW_SETTINGS: GanttViewSettings = Object.freeze({
@@ -110,6 +133,9 @@ export const DEFAULT_VIEW_SETTINGS: GanttViewSettings = Object.freeze({
   deps: true,
   links: "all",
   load: true,
+  fields: [],
+  fieldFilter: null,
+  sort: null,
 }) as GanttViewSettings;
 
 export function defaultViewSettings(): GanttViewSettings {
@@ -117,6 +143,7 @@ export function defaultViewSettings(): GanttViewSettings {
     ...DEFAULT_VIEW_SETTINGS,
     columns: [...DEFAULT_VIEW_SETTINGS.columns],
     window: { ...DEFAULT_VIEW_SETTINGS.window },
+    fields: [],
   };
 }
 
@@ -136,6 +163,21 @@ const filterSchema = z.union([
     .transform((v) => v as `res:${string}`),
 ]);
 
+const fieldKey = z.string().trim().min(1).max(80);
+
+const fieldFilterSchema = z
+  .object({
+    key: fieldKey,
+    op: z.enum(FIELD_FILTER_OPS),
+    value: z.string().max(100),
+  })
+  .strict()
+  .refine((f) => f.op !== "icon" || (INDICATOR_ICONS as readonly string[]).includes(f.value), {
+    message: "Pick an indicator icon.",
+  });
+
+const sortSchema = z.object({ key: fieldKey, dir: z.enum(["asc", "desc"]) }).strict();
+
 /** Strict shape the server accepts when saving (after {@link parseViewSettings}). */
 export const viewSettingsSchema = z
   .object({
@@ -153,6 +195,9 @@ export const viewSettingsSchema = z
     deps: z.boolean(),
     links: z.enum(GANTT_LINK_MODES),
     load: z.boolean(),
+    fields: z.array(fieldKey).max(MAX_FIELD_COLUMNS),
+    fieldFilter: fieldFilterSchema.nullable(),
+    sort: sortSchema.nullable(),
   })
   .strict();
 
@@ -166,6 +211,20 @@ export function normalizeColumns(raw: unknown): GanttColumn[] {
   if (!Array.isArray(raw)) return [...DEFAULT_GANTT_COLUMNS];
   const want = new Set(raw.filter((c): c is GanttColumn => GANTT_COLUMNS.includes(c)));
   return GANTT_COLUMNS.filter((c) => want.has(c));
+}
+
+/** Custom field column keys: strings, no repeats, at most {@link MAX_FIELD_COLUMNS}. */
+export function normalizeFieldColumns(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const k of raw) {
+    if (typeof k !== "string") continue;
+    const key = k.trim();
+    if (!key || key.length > 80 || out.includes(key)) continue;
+    out.push(key);
+    if (out.length === MAX_FIELD_COLUMNS) break;
+  }
+  return out;
 }
 
 function normalizeWindow(raw: unknown): GanttDateWindow {
@@ -197,6 +256,9 @@ export function parseViewSettings(raw: unknown): GanttViewSettings {
     deps: pick(z.boolean(), r.deps, d.deps),
     links: pick(z.enum(GANTT_LINK_MODES), r.links, d.links),
     load: pick(z.boolean(), r.load, d.load),
+    fields: normalizeFieldColumns(r.fields),
+    fieldFilter: pick(fieldFilterSchema.nullable(), r.fieldFilter ?? null, d.fieldFilter),
+    sort: pick(sortSchema.nullable(), r.sort ?? null, d.sort),
   };
 }
 
@@ -214,10 +276,13 @@ export function settingsForSave(s: unknown): GanttViewSettings {
   return viewSettingsSchema.parse(parsed);
 }
 
-/** CSS grid template + min width for the Gantt table with these columns. */
-export function tableColumnsLayout(columns: readonly GanttColumn[]) {
+/**
+ * CSS grid template + min width for the Gantt table with these columns
+ * (and `fieldCount` custom field columns after them).
+ */
+export function tableColumnsLayout(columns: readonly GanttColumn[], fieldCount = 0) {
   const shown = normalizeColumns(columns);
-  const fixed = shown.map((c) => COLUMN_PX[c]);
+  const fixed = [...shown.map((c) => COLUMN_PX[c]), ...Array.from({ length: fieldCount }, () => FIELD_COLUMN_PX)];
   const template = [`minmax(${TASK_MIN_PX}px,1fr)`, ...fixed.map((w) => `${w}px`)].join(" ");
   const minWidth = TASK_MIN_PX + TABLE_SLACK_PX + fixed.reduce((a, w) => a + w, 0);
   return { columns: shown, template, minWidth };

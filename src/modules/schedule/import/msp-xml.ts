@@ -42,6 +42,15 @@ import {
   type RecomputedField,
   type UnsupportedField,
 } from "@/modules/schedule/import/types";
+import {
+  allocateMspFields,
+  canonicalFieldDefs,
+  extendedAttributesXml,
+  storedFromMsp,
+  taskExtendedAttributesXml,
+  type ExportFieldDef,
+} from "@/modules/schedule/import/msp-fields";
+import type { WireValue } from "@/lib/formula/indicators";
 
 const MSP_NS = "http://schemas.microsoft.com/project";
 
@@ -834,12 +843,25 @@ export function parseMspProject(text: string): CanonicalSchedule {
     ? num(tag(projectHead, "CalendarUID"))
     : null;
   collectUnsupported(
-    projectHead,
+    // Custom field definitions are read below (1.22).
+    projectHead.replace(/<ExtendedAttributes>[\s\S]*?<\/ExtendedAttributes>/g, ""),
     MAPPED_PROJECT,
     "project",
     unsupported,
     "Project"
   );
+  const fieldDefs = canonicalFieldDefs(
+    blocks(projectHead, "ExtendedAttribute").map((b) => ({
+      fieldId: tag(b, "FieldID"),
+      fieldName: tag(b, "FieldName"),
+      alias: tag(b, "Alias"),
+      formula: tag(b, "Formula"),
+      rollupType: tag(b, "RollupType"),
+      calculationType: tag(b, "CalculationType"),
+    })),
+    minutesPerDay
+  );
+  warnings.push(...fieldDefs.notes);
 
   const calendars = blocks(xml, "Calendar").map((b) => {
     collectUnsupported(b, MAPPED_CALENDAR, "calendar", unsupported, "Calendar");
@@ -1146,6 +1168,22 @@ export function parseMspProject(text: string): CanonicalSchedule {
 
   resolveLagNotes(tasks, unsupported);
 
+  // Values of defined custom fields go under the field's key, as pm-tu stores them.
+  if (fieldDefs.keyById.size) {
+    const defByKey = new Map(fieldDefs.defs.map((d) => [d.key, d]));
+    for (const t of tasks) {
+      const next: Record<string, string> = {};
+      for (const [k, v] of Object.entries(t.customFields)) {
+        const m = /^Field(\d+)$/.exec(k);
+        const key = m ? fieldDefs.keyById.get(m[1]!) : undefined;
+        const def = key ? defByKey.get(key) : undefined;
+        if (def) next[def.key] = storedFromMsp(def, v, minutesPerDay);
+        else next[k] = v;
+      }
+      t.customFields = next;
+    }
+  }
+
   return {
     format: "msp_xml",
     name,
@@ -1161,6 +1199,7 @@ export function parseMspProject(text: string): CanonicalSchedule {
     ),
     recomputed: RECOMPUTED,
     warnings,
+    ...(fieldDefs.defs.length ? { customFieldDefs: fieldDefs.defs } : {}),
   };
 }
 
@@ -1279,10 +1318,19 @@ export type ExportInput = {
      */
     splitDays?: { date: string; hours: number }[] | null;
   }[];
+  /**
+   * Custom task fields (1.22): written as `<ExtendedAttributes>`, with each
+   * task's values (typed-in, or worked out by the formula) keyed by task id.
+   */
+  customFields?: {
+    defs: ExportFieldDef[];
+    values: Readonly<Record<string, Readonly<Record<string, WireValue>>>>;
+  };
 };
 
 export function exportMspXml(input: ExportInput): string {
   const minutes = input.minutesPerDay ?? 480;
+  const fieldSlots = allocateMspFields(input.customFields?.defs ?? []).slots;
   const hours = minutes / 60;
   const calXml = input.calendars
     .map((c) => {
@@ -1411,7 +1459,7 @@ ${days}
         <PercentComplete>${Math.round(t.progress)}</PercentComplete>
         <Summary>${t.summary ? 1 : 0}</Summary>
         <Milestone>${t.milestone ? 1 : 0}</Milestone>${notes}${cal}${constraint}${deadline}${cost}${overtimeWork}${actual}
-${preds}${base}
+${preds}${base}${taskExtendedAttributesXml(fieldSlots, input.customFields?.values[t.id])}
       </Task>`;
     })
     .join("\n");
@@ -1502,7 +1550,7 @@ ${preds}${base}
   <CalendarUID>1</CalendarUID>
   <MinutesPerDay>${minutes}</MinutesPerDay>
   <HoursPerDay>${hours}</HoursPerDay>
-  <Calendars>
+${extendedAttributesXml(fieldSlots)}  <Calendars>
 ${calXml}
   </Calendars>
   <Tasks>

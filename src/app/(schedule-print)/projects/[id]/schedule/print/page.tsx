@@ -85,6 +85,7 @@ export default async function SchedulePrintPage({ params, searchParams }: Props)
       today={tzDateIso()}
       actorId={session.sub}
       views={views}
+      fields={data.fields}
       initial={{
         view: sp.view ?? null,
         screen,

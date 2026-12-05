@@ -30,6 +30,10 @@ import { deleteProjectsAction } from "@/modules/projects/actions";
 import { ProjectsRowMenu } from "@/modules/projects/projects-row-menu";
 import type { DueCounts } from "@/modules/tasks/overdue";
 import { OverdueTile } from "@/modules/tasks/overdue-tile";
+import type { CustomFieldDef } from "@/lib/formula/fields";
+import type { WireValue } from "@/lib/formula/indicators";
+import { fieldCellView } from "@/modules/custom-fields/display";
+import { FieldCell } from "@/modules/custom-fields/indicator-icon";
 
 export type ProjectsListRow = {
   id: string;
@@ -43,7 +47,12 @@ export type ProjectsListRow = {
   start_date: string | null;
   end_date: string | null;
   canDelete: boolean;
+  /** Project field values (1.22), worked out on the server. */
+  fields?: Record<string, WireValue>;
 };
+
+/** A project field shown as a portfolio column. */
+export type ProjectsListField = CustomFieldDef;
 
 const FILTER_STATUS: Record<PortfolioFilter, string> = {
   all: "all projects",
@@ -65,9 +74,14 @@ const checkboxClass =
 export function ProjectsList({
   rows,
   due,
+  fields = [],
+  today = "",
 }: {
   rows: ProjectsListRow[];
   due: DueCounts;
+  /** Project-scope custom fields, as extra columns before the actions. */
+  fields?: ProjectsListField[];
+  today?: string;
 }) {
   const router = useRouter();
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
@@ -254,6 +268,16 @@ export function ProjectsList({
               <th className={dataTableThClass}>Status</th>
               <th className={dataTableThClass}>Health</th>
               <th className={dataTableThClass}>Dates</th>
+              {fields.map((f) => (
+                <th
+                  key={f.key}
+                  className={dataTableThClass}
+                  title={f.formula ? `${f.label} = ${f.formula}` : undefined}
+                  data-testid={`projects-field-head-${f.key}`}
+                >
+                  {f.label}
+                </th>
+              ))}
               <th className={dataTableThClass}>
                 <span className="sr-only">Actions</span>
               </th>
@@ -262,7 +286,7 @@ export function ProjectsList({
           <tbody>
             {visible.length === 0 ? (
               <tr>
-                <td colSpan={8} className={dataTableEmptyClass}>
+                <td colSpan={8 + fields.length} className={dataTableEmptyClass}>
                   {rows.length === 0
                     ? "No projects yet. Use New project to start from a template or Custom / blank."
                     : "No projects match this filter."}
@@ -350,6 +374,14 @@ export function ProjectsList({
                   >
                     {formatDateRange(p.start_date, p.end_date)}
                   </td>
+                  {fields.map((f) => (
+                    <td key={f.key} className={`${dataTableTdClass} whitespace-nowrap`}>
+                      <FieldCell
+                        view={fieldCellView(f, p.fields?.[f.key], today)}
+                        testId={`projects-field-${f.key}-${p.code}`}
+                      />
+                    </td>
+                  ))}
                   <td
                     className={`${dataTableTdClass} text-right`}
                     data-row-action

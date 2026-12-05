@@ -164,6 +164,21 @@ export async function wizardMetaAction() {
   };
 }
 
+/**
+ * Typed-in project fields from the wizard (`cf:<key>`, or the field key
+ * itself for the two original fields). Formula fields are never stored.
+ */
+function wizardCustomFields(formData: FormData, legacy: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = { ...legacy };
+  for (const def of listCustomFieldDefs()) {
+    const raw = formData.get(`cf:${def.key}`) ?? formData.get(def.key);
+    if (raw === null) continue;
+    const value = String(raw).trim().slice(0, 500);
+    if (value || def.key in legacy) out[def.key] = value;
+  }
+  return out;
+}
+
 export async function createProjectAction(formData: FormData) {
   ensureDemoSeed();
   const session = await requireSession();
@@ -238,10 +253,10 @@ export async function createProjectAction(formData: FormData) {
       client_company_id: parsed.data.client_company_id || null,
       start_date: parsed.data.start_date || null,
       end_date: parsed.data.end_date || null,
-      custom_fields: {
+      custom_fields: wizardCustomFields(formData, {
         contract_no: parsed.data.contract_no ?? "",
         ward: parsed.data.ward ?? "",
-      },
+      }),
       procurement_enabled: formData.get("procurement_enabled") === "on",
       site_address: site.value.site_address,
       site_lat: site.value.site_lat,

@@ -242,3 +242,14 @@
     transition: none !important;
   }
 }
+
+/* Custom field columns (1.22): text and indicator icons, one line. */
+.sp-field,
+.sp-field-head {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sp-field svg {
+  vertical-align: -0.15em;
+}

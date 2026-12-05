@@ -238,6 +238,30 @@ Outlook/Google Scale “calendar” remains a different feature.
 
 Unknown FieldIDs still import as `Field{id}` rather than being dropped.
 
+**Formula fields (1.22).** The project's `<ExtendedAttributes>` definitions
+become task fields in `custom_field_defs` (`src/modules/schedule/import/msp-fields.ts`,
+`src/modules/custom-fields/import.ts`):
+
+| MSP definition                                   | PM-TU                                                                                     |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| `FieldName` Text/Number/Cost/Date/Start/Finish/Flag/Duration n | field type text / number / cost / date / date / date / yes-no / number (working days) |
+| `Alias`                                          | field name (else `Text1`…); task values are keyed by it                                   |
+| `Formula`                                        | kept when pm-tu can work it out; `[Text1]`-style names become the alias                   |
+| `CalculationType` 1 + `RollupType` 0/1/3/4/5     | summary tasks show max / min / sum / average / average                                    |
+| Resource fields (`205…`), outline codes, count roll-ups | not imported (said in the import summary)                                          |
+
+A formula with a function pm-tu does not have (DatePart, Nz, Rnd…) or an
+unknown field comes in as a typed-in field with the file's values, and the
+import summary says what to change. Project counts durations and ProjDateDiff
+in minutes, pm-tu in working days: `/480` after them is dropped and the
+summary says so. A field whose name matches an existing task field reuses
+it. Values: cost in hundredths, dates as `YYYY-MM-DD`, flags `1`/`0`.
+Formula values in the file are not stored (formulas are worked out on load).
+
+Export writes `<ExtendedAttributes>` (Text1–10, Number1–5, Cost1–3, Date1–10,
+Flag1–10 in order, with `Alias`, `Formula`, `CalculationType`, `RollupType`)
+and each task's values, formula results included.
+
 ### 4.9 Constraints
 
 MSP `ConstraintType` → `tasks.constraint_type` + `constraint_date`:

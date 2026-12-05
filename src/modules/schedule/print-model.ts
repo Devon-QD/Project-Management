@@ -16,6 +16,9 @@ import { keepWithAncestors, rowMatches } from "@/modules/schedule/gantt-filters"
 import { filterLookaheadTasks, lookaheadSpan } from "@/modules/schedule/lookahead";
 import { windowedRange, type GanttViewSettings } from "@/modules/schedule/view-settings";
 import type { Task } from "@/modules/tasks/store";
+import type { CustomFieldDef } from "@/lib/formula/fields";
+import type { WireValue } from "@/lib/formula/indicators";
+import { compareSortValues, fieldFilterMatches, fieldSortValue } from "@/modules/custom-fields/display";
 
 export function printRows(input: {
   tasks: Task[];
@@ -28,13 +31,46 @@ export function printRows(input: {
   resourceTasks?: Record<string, string[]>;
   /** The task's deadline, its contract's when it has one (`deadlineOf`). */
   deadline?: (task: Task) => string | null;
+  /** Custom task fields (1.22), for the view's field filter and sort. */
+  fields?: {
+    defs: readonly CustomFieldDef[];
+    value: (taskId: string, key: string) => WireValue | undefined;
+  };
 }): GanttRow[] {
   const { settings, today } = input;
   const base =
     settings.horizon === "lookahead"
       ? filterLookaheadTasks(input.tasks, dayToIso(today))
       : input.tasks;
-  if (!settings.filter) return buildGanttRows(base, new Set());
+  const fields = input.fields;
+  const defOf = (key: string) => fields?.defs.find((d) => d.key === key);
+  const sortDef = settings.sort ? defOf(settings.sort.key) : undefined;
+  const sort = settings.sort;
+  const order =
+    fields && sortDef && sort
+      ? (a: Task, b: Task) =>
+          compareSortValues(
+            fieldSortValue(sortDef, fields.value(a.id, sort.key)),
+            fieldSortValue(sortDef, fields.value(b.id, sort.key)),
+            sort.dir
+          )
+      : undefined;
+  const fieldFilter = settings.fieldFilter;
+  const filterDef = fieldFilter ? defOf(fieldFilter.key) : undefined;
+  if (!settings.filter && !filterDef) return buildGanttRows(base, new Set(), order);
+  const todayIso = dayToIso(today);
+  const matchesField = (taskId: string) =>
+    !fields || !filterDef || !fieldFilter
+      ? true
+      : fieldFilterMatches(filterDef, fields.value(taskId, fieldFilter.key), fieldFilter, todayIso);
+  if (!settings.filter) {
+    const ids = new Set(
+      buildGanttRows(base, new Set())
+        .filter((r) => matchesField(r.task.id))
+        .map((r) => r.task.id)
+    );
+    return buildGanttRows(keepWithAncestors(base, ids), new Set(), order);
+  }
   const resourceTaskIds = settings.filter.startsWith("res:")
     ? new Set(input.resourceTasks?.[settings.filter.slice(4)] ?? [])
     : undefined;
@@ -47,10 +83,10 @@ export function printRows(input: {
   };
   const ids = new Set(
     buildGanttRows(base, new Set())
-      .filter((r) => rowMatches(settings.filter!, r, ctx))
+      .filter((r) => rowMatches(settings.filter!, r, ctx) && matchesField(r.task.id))
       .map((r) => r.task.id)
   );
-  return buildGanttRows(keepWithAncestors(base, ids), new Set());
+  return buildGanttRows(keepWithAncestors(base, ids), new Set(), order);
 }
 
 /** The printed date range: the programme's (padded to the zoom) clipped to the window. */

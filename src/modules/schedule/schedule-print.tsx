@@ -43,6 +43,11 @@ import {
 import { linkEnds, linkGeometry, type BarBox } from "@/modules/schedule/gantt-links";
 import { formatLink, linkType } from "@/modules/tasks/dependencies";
 import type { Task } from "@/modules/tasks/store";
+import type { CustomFieldDef } from "@/lib/formula/fields";
+import type { WireValue } from "@/lib/formula/indicators";
+import type { GanttFields } from "@/modules/custom-fields/compute";
+import { fieldCellView } from "@/modules/custom-fields/display";
+import { FieldCell } from "@/modules/custom-fields/indicator-icon";
 
 import "./schedule-print.css";
 
@@ -70,6 +75,8 @@ type Props = {
   today: string;
   actorId: string;
   views: PrintViewOption[];
+  /** Custom task fields and values (getGanttAction), worked out today. */
+  fields?: GanttFields | null;
   initial: {
     view: string | null;
     /** Settings handed over from the Gantt (`?s=`), when no saved view was picked. */
@@ -161,6 +168,25 @@ export function SchedulePrint(props: Props) {
     (t: Task) => deadlineDate(t, contractDeadlines),
     [contractDeadlines]
   );
+  const fieldData = props.fields ?? null;
+  const fieldAccess = useMemo(() => {
+    if (!fieldData) return null;
+    const at = new Map(fieldData.ids.map((id, i) => [id, i]));
+    return {
+      defs: fieldData.defs,
+      value: (taskId: string, key: string) => {
+        const i = at.get(taskId);
+        return i === undefined ? undefined : fieldData.values[key]?.[i];
+      },
+    };
+  }, [fieldData]);
+  const shownFields = useMemo(
+    () =>
+      settings.fields
+        .map((k) => fieldData?.defs.find((d) => d.key === k))
+        .filter((d): d is CustomFieldDef => Boolean(d)),
+    [settings.fields, fieldData]
+  );
   const rows = useMemo(
     () =>
       printRows({
@@ -171,8 +197,9 @@ export function SchedulePrint(props: Props) {
         actorId: props.actorId,
         resourceTasks: props.resourceTasks,
         deadline: deadlineFor,
+        fields: fieldAccess ?? undefined,
       }),
-    [props.tasks, settings, dataDay, cpmMap, props.actorId, props.resourceTasks, deadlineFor]
+    [props.tasks, settings, dataDay, cpmMap, props.actorId, props.resourceTasks, deadlineFor, fieldAccess]
   );
   const range = useMemo(() => printRange(rows, settings, dataDay), [rows, settings, dataDay]);
   const layout = useMemo(
@@ -184,8 +211,9 @@ export function SchedulePrint(props: Props) {
         zoom: settings.zoom,
         fit,
         columns: settings.columns,
+        fields: shownFields.map((d) => d.key),
       }),
-    [paper, rows.length, range, settings.zoom, settings.columns, fit]
+    [paper, rows.length, range, settings.zoom, settings.columns, fit, shownFields]
   );
 
   useEffect(() => {
@@ -249,6 +277,9 @@ export function SchedulePrint(props: Props) {
     workCalendar: props.workCalendar,
     contractMilestones: props.contractMilestones,
     deadlineFor,
+    shownFields,
+    fieldValue: fieldAccess?.value ?? (() => undefined),
+    todayIso: props.today,
   };
 
   return (
@@ -409,14 +440,18 @@ type BandProps = {
   workCalendar: WorkCalendar | null;
   contractMilestones: { id: string; label: string; date: string }[];
   deadlineFor: (t: Task) => string | null;
+  /** Custom field columns and their values. */
+  shownFields: CustomFieldDef[];
+  fieldValue: (taskId: string, key: string) => WireValue | undefined;
+  todayIso: string;
 };
 
 function tableTemplate(layout: PrintLayout) {
-  return [`${layout.taskMm}mm`, ...layout.columns.map((c) => `${c.mm}mm`)].join(" ");
+  return [`${layout.taskMm}mm`, ...layout.columns.map((c) => `${c.mm}mm`), ...layout.fields.map((c) => `${c.mm}mm`)].join(" ");
 }
 
 /** Repeated on every page: the table's column names and the two-row timescale. */
-function HeaderBand({ layout, page, dataDay, workCalendar }: BandProps) {
+function HeaderBand({ layout, page, dataDay, workCalendar, shownFields }: BandProps) {
   const scale = useMemo(
     () => buildScale({ start: page.dayStart, end: page.dayEnd }, layout.scaleZoom, dataDay, workCalendar),
     [page.dayStart, page.dayEnd, layout.scaleZoom, dataDay, workCalendar]
@@ -458,6 +493,11 @@ function HeaderBand({ layout, page, dataDay, workCalendar }: BandProps) {
           {layout.columns.map((c) => (
             <span key={c.key} className={c.key === "duration" || c.key === "progress" ? "sp-num" : undefined}>
               {COLUMN_HEAD[c.key]}
+            </span>
+          ))}
+          {shownFields.map((d) => (
+            <span key={d.key} className="sp-field-head">
+              {d.label}
             </span>
           ))}
         </div>
@@ -502,7 +542,17 @@ function BodyBand(p: BandProps) {
   );
 }
 
-function TableRow({ row, layout, settings, cpmMap, dataDay, deadlineFor }: BandProps & { row: GanttRow }) {
+function TableRow({
+  row,
+  layout,
+  settings,
+  cpmMap,
+  dataDay,
+  deadlineFor,
+  shownFields,
+  fieldValue,
+  todayIso,
+}: BandProps & { row: GanttRow }) {
   const t = row.task;
   const deadline = deadlineFor(t);
   const deadlineDay = deadline ? isoToDay(deadline) : null;
@@ -562,6 +612,11 @@ function TableRow({ row, layout, settings, cpmMap, dataDay, deadlineFor }: BandP
       </span>
       {layout.columns.map((c) => (
         <Fragment key={c.key}>{cells[c.key]}</Fragment>
+      ))}
+      {shownFields.map((d) => (
+        <span key={d.key} className="sp-field" data-print-field={d.key}>
+          <FieldCell view={fieldCellView(d, fieldValue(t.id, d.key), todayIso)} hex />
+        </span>
       ))}
     </div>
   );

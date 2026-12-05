@@ -392,3 +392,192 @@ describe("export → re-import keeps what the Gantt shows", () => {
     expect(pick(back)).toEqual(pick(first));
   });
 });
+
+/** A Project file with custom fields: formulas, a rollup, every value type. */
+const FIELDS_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Project xmlns="http://schemas.microsoft.com/project">
+  <Name>Fields</Name>
+  <MinutesPerDay>480</MinutesPerDay>
+  <ExtendedAttributes>
+    <ExtendedAttribute>
+      <FieldID>188743731</FieldID>
+      <FieldName>Text1</FieldName>
+      <Alias>Schedule RAG</Alias>
+      <Formula>IIf([Total Slack] &lt; 0, "Late", IIf([Number1] &gt; 3, "Watch", "On time"))</Formula>
+      <CalculationType>2</CalculationType>
+    </ExtendedAttribute>
+    <ExtendedAttribute>
+      <FieldID>188743767</FieldID>
+      <FieldName>Number1</FieldName>
+      <Alias>Risk score</Alias>
+      <CalculationType>1</CalculationType>
+      <RollupType>3</RollupType>
+    </ExtendedAttribute>
+    <ExtendedAttribute>
+      <FieldID>188743768</FieldID>
+      <FieldName>Number2</FieldName>
+      <Alias>Days to go</Alias>
+      <Formula>ProjDateDiff([Current Date], [Finish]) / 480</Formula>
+    </ExtendedAttribute>
+    <ExtendedAttribute>
+      <FieldID>188743734</FieldID>
+      <FieldName>Text2</FieldName>
+      <Alias>Quarter</Alias>
+      <Formula>"Q" &amp; DatePart("q", [Finish])</Formula>
+    </ExtendedAttribute>
+    <ExtendedAttribute>
+      <FieldID>188743786</FieldID>
+      <FieldName>Cost1</FieldName>
+      <Alias>Contingency</Alias>
+    </ExtendedAttribute>
+    <ExtendedAttribute>
+      <FieldID>188743752</FieldID>
+      <FieldName>Flag1</FieldName>
+      <Alias>Long lead</Alias>
+    </ExtendedAttribute>
+    <ExtendedAttribute>
+      <FieldID>188743945</FieldID>
+      <FieldName>Date1</FieldName>
+      <Alias>Permit date</Alias>
+    </ExtendedAttribute>
+    <ExtendedAttribute>
+      <FieldID>205520904</FieldID>
+      <FieldName>Text1</FieldName>
+      <Alias>Trade</Alias>
+    </ExtendedAttribute>
+  </ExtendedAttributes>
+  <Calendars>
+    <Calendar><UID>1</UID><Name>Standard</Name><IsBaseCalendar>1</IsBaseCalendar></Calendar>
+  </Calendars>
+  <Tasks>
+    <Task>
+      <UID>1</UID><ID>1</ID><Name>Foundations</Name><OutlineLevel>1</OutlineLevel>
+      <Start>2026-03-02T08:00:00</Start><Finish>2026-03-13T17:00:00</Finish>
+      <ExtendedAttribute><FieldID>188743731</FieldID><Value>On time</Value></ExtendedAttribute>
+      <ExtendedAttribute><FieldID>188743767</FieldID><Value>4</Value></ExtendedAttribute>
+      <ExtendedAttribute><FieldID>188743734</FieldID><Value>Q1</Value></ExtendedAttribute>
+      <ExtendedAttribute><FieldID>188743786</FieldID><Value>150000</Value></ExtendedAttribute>
+      <ExtendedAttribute><FieldID>188743752</FieldID><Value>1</Value></ExtendedAttribute>
+      <ExtendedAttribute><FieldID>188743945</FieldID><Value>2026-02-20T08:00:00</Value></ExtendedAttribute>
+    </Task>
+    <Task>
+      <UID>2</UID><ID>2</ID><Name>Frame</Name><OutlineLevel>1</OutlineLevel>
+      <Start>2026-03-16T08:00:00</Start><Finish>2026-03-27T17:00:00</Finish>
+      <ExtendedAttribute><FieldID>188743767</FieldID><Value>1.5</Value></ExtendedAttribute>
+      <ExtendedAttribute><FieldID>188743752</FieldID><Value>0</Value></ExtendedAttribute>
+    </Task>
+  </Tasks>
+</Project>`;
+
+/** Field definitions and values as the importer reads them. */
+function fieldsOf(parsed: CanonicalSchedule) {
+  return {
+    defs: (parsed.customFieldDefs ?? []).map((d) => ({
+      label: d.label,
+      type: d.fieldType,
+      formula: d.formula,
+      rollup: d.rollup,
+    })),
+    values: parsed.tasks.map((t) => ({ name: t.name, ...t.customFields })),
+  };
+}
+
+/** Canonical schedule with custom fields → exporter input (values as pm-tu stores them). */
+function toExportWithFields(parsed: CanonicalSchedule): Parameters<typeof exportMspXml>[0] {
+  const defs = (parsed.customFieldDefs ?? []).map((d) => ({
+    key: d.key,
+    label: d.label,
+    field_type: d.fieldType,
+    formula: d.formula,
+    rollup: d.rollup === "none" ? null : d.rollup,
+  }));
+  const values: Record<string, Record<string, string | number | boolean | null>> = {};
+  for (const t of parsed.tasks) {
+    const row: Record<string, string | number | boolean | null> = {};
+    for (const d of defs) {
+      const v = t.customFields[d.key];
+      if (v == null) continue;
+      row[d.key] = d.field_type === "flag" ? v === "1" : d.field_type === "number" || d.field_type === "cost" ? Number(v) : v;
+    }
+    values[String(t.uid)] = row;
+  }
+  return { ...toExport(parsed), customFields: { defs, values } };
+}
+
+describe("custom fields (Project <ExtendedAttributes>) round trip", () => {
+  it("reads definitions, formulas, rollups and values", () => {
+    const first = parseMspProject(FIELDS_XML);
+    expect(fieldsOf(first).defs).toEqual([
+      {
+        label: "Schedule RAG",
+        type: "text",
+        // [Number1] is named by its alias in pm-tu.
+        formula: 'IIf([Total Slack] < 0, "Late", IIf([Risk score] > 3, "Watch", "On time"))',
+        rollup: "none",
+      },
+      { label: "Risk score", type: "number", formula: null, rollup: "sum" },
+      // Minutes per day taken out: pm-tu counts working days.
+      { label: "Days to go", type: "number", formula: "ProjDateDiff([Current Date], [Finish])", rollup: "none" },
+      // DatePart is not available: typed-in, with the file's values.
+      { label: "Quarter", type: "text", formula: null, rollup: "none" },
+      { label: "Contingency", type: "cost", formula: null, rollup: "none" },
+      { label: "Long lead", type: "flag", formula: null, rollup: "none" },
+      { label: "Permit date", type: "date", formula: null, rollup: "none" },
+    ]);
+    expect(fieldsOf(first).values).toEqual([
+      {
+        name: "Foundations",
+        "Schedule RAG": "On time",
+        "Risk score": "4",
+        Quarter: "Q1",
+        // Money in hundredths, like <Cost>.
+        Contingency: "1500",
+        "Long lead": "1",
+        "Permit date": "2026-02-20",
+      },
+      { name: "Frame", "Risk score": "1.5", "Long lead": "0" },
+    ]);
+    // The import report says what to change, in plain words.
+    const report = first.warnings.join("\n");
+    expect(report).toMatch(/“Quarter” \(Text2\): its formula uses DatePart, which pm-tu does not have\./);
+    expect(report).toMatch(/Use Year, Month, Day or Weekday instead of DatePart\./);
+    expect(report).toMatch(/“Days to go”: Microsoft Project counts durations in minutes; pm-tu counts working days, so “\/480” was taken out\./);
+    expect(report).toMatch(/1 resource or outline-code custom field\(s\) were not imported/);
+    // The definitions are read, not listed as unsupported project fields.
+    expect(first.unsupported.map((u) => u.field)).not.toContain("ExtendedAttributes");
+  });
+
+  it("writes definitions and values, and reads them back the same", () => {
+    const first = parseMspProject(FIELDS_XML);
+    const xml = exportMspXml(toExportWithFields(first));
+    expect(xml).toContain("<ExtendedAttributes>");
+    expect(xml).toContain("<FieldName>Text1</FieldName>");
+    expect(xml).toContain("<Alias>Schedule RAG</Alias>");
+    expect(xml).toContain(
+      "<Formula>IIf([Total Slack] &lt; 0, &quot;Late&quot;, IIf([Risk score] &gt; 3, &quot;Watch&quot;, &quot;On time&quot;))</Formula>"
+    );
+    // Risk score sums to summary tasks.
+    expect(xml).toMatch(/<Alias>Risk score<\/Alias>\s*<CalculationType>1<\/CalculationType>\s*<RollupType>3<\/RollupType>/);
+    // Cost back in hundredths; flags 1/0; dates with a time.
+    expect(xml).toMatch(/<FieldID>188743786<\/FieldID>\s*<Value>150000<\/Value>/);
+    expect(xml).toMatch(/<FieldID>188743752<\/FieldID>\s*<Value>0<\/Value>/);
+    expect(xml).toMatch(/<FieldID>188743945<\/FieldID>\s*<Value>2026-02-20T08:00:00<\/Value>/);
+    const again = parseMspProject(xml);
+    expect(fieldsOf(again)).toEqual(fieldsOf(first));
+    expect(again.warnings.join("\n")).not.toMatch(/does not have/);
+  });
+
+  it("goes through the whole importer the same way (parseSchedule)", () => {
+    const res = parseSchedule("fields.xml", new TextEncoder().encode(FIELDS_XML));
+    if (!res.ok) throw new Error(res.error);
+    expect(res.parsed.customFieldDefs?.map((d) => d.label)).toEqual([
+      "Schedule RAG",
+      "Risk score",
+      "Days to go",
+      "Quarter",
+      "Contingency",
+      "Long lead",
+      "Permit date",
+    ]);
+  });
+});

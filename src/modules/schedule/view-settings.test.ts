@@ -30,6 +30,9 @@ describe("view settings schema", () => {
       deps: true,
       links: "all",
       load: true,
+      fields: [],
+      fieldFilter: null,
+      sort: null,
     });
     // A fresh copy each time: changing one never changes the frozen default.
     const a = defaultViewSettings();
@@ -51,6 +54,9 @@ describe("view settings schema", () => {
       deps: false,
       links: "selected",
       load: false,
+      fields: ["schedule_rag", "Text1"],
+      fieldFilter: { key: "schedule_rag", op: "icon", value: "circle-red" },
+      sort: { key: "Text1", dir: "desc" },
     } as const;
     expect(parseViewSettings(s)).toEqual(s);
     expect(viewSettingsSchema.safeParse(s).success).toBe(true);
@@ -87,6 +93,33 @@ describe("view settings schema", () => {
     expect(parseViewSettings(null)).toEqual(defaultViewSettings());
     expect(parseViewSettings([1, 2])).toEqual(defaultViewSettings());
     expect(parseViewSettings("critical")).toEqual(defaultViewSettings());
+  });
+
+  it("keeps custom field columns, filter and sort (1.22)", () => {
+    const s = parseViewSettings({
+      fields: ["a", " a ", "b", 3, "", "x".repeat(81), ...Array.from({ length: 20 }, (_, i) => `f${i}`)],
+      fieldFilter: { key: "rag", op: "lt", value: "0" },
+      sort: { key: "rag", dir: "asc" },
+    });
+    expect(s.fields).toHaveLength(12);
+    expect(s.fields.slice(0, 3)).toEqual(["a", "b", "f0"]);
+    expect(s.fieldFilter).toEqual({ key: "rag", op: "lt", value: "0" });
+    expect(s.sort).toEqual({ key: "rag", dir: "asc" });
+    // Bad shapes fall back to none, without losing the rest of the view.
+    const bad = parseViewSettings({
+      zoom: "day",
+      fields: "rag",
+      fieldFilter: { key: "rag", op: "icon", value: "unicorn" },
+      sort: { key: "rag", dir: "sideways" },
+    });
+    expect(bad).toEqual({ ...defaultViewSettings(), zoom: "day" });
+    expect(parseViewSettings({ fieldFilter: { key: "", op: "eq", value: "" } }).fieldFilter).toBeNull();
+    expect(settingsForSave({ fields: ["rag"], fieldFilter: { key: "rag", op: "error", value: "" } })).toMatchObject({
+      fields: ["rag"],
+      fieldFilter: { key: "rag", op: "error", value: "" },
+      sort: null,
+    });
+    expect(viewSettingsSchema.safeParse({ ...defaultViewSettings(), sort: { key: "rag", dir: "up" } }).success).toBe(false);
   });
 
   it("keeps the links mode (all by default, or selected only)", () => {
@@ -182,6 +215,10 @@ describe("applying settings to the Gantt", () => {
     expect(slim.template).toBe("minmax(200px,1fr) 70px 70px");
     expect(slim.minWidth).toBe(430);
     expect(tableColumnsLayout([]).template).toBe("minmax(200px,1fr)");
+    // Custom field columns: 96px each, after the built-in ones.
+    const withFields = tableColumnsLayout(["finish"], 2);
+    expect(withFields.template).toBe("minmax(200px,1fr) 70px 96px 96px");
+    expect(withFields.minWidth).toBe(200 + 90 + 70 + 192);
   });
 
   it("clips the timeline to the date window, end by end", () => {

@@ -2,6 +2,7 @@ import Link from "next/link";
 import {
   ArrowLeftRight,
   Blocks,
+  Calculator,
   Hash,
   KeyRound,
   Mail,
@@ -112,6 +113,14 @@ const TILES: HubTile[] = [
     description: "Organisation catalogue for budgets and POs.",
     icon: Hash,
     permission: "budget.view",
+    group: "workspace",
+  },
+  {
+    href: "/settings/custom-fields",
+    label: "Custom fields",
+    description: "Your own task and project fields, formulas and coloured indicators.",
+    icon: Calculator,
+    permission: "schedule.view",
     group: "workspace",
   },
 ];

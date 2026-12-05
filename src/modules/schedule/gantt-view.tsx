@@ -165,9 +165,23 @@ import {
   windowedRange,
   type GanttColumn,
   type GanttDateWindow,
+  type GanttFieldFilter,
   type GanttLinkMode,
+  type GanttSort,
   type GanttViewSettings,
 } from "@/modules/schedule/view-settings";
+import { scopeOf, type CustomFieldDef } from "@/lib/formula/fields";
+import { INDICATOR_ICONS, type WireValue } from "@/lib/formula/indicators";
+import { taskFieldValuesAction } from "@/modules/custom-fields/actions";
+import type { GanttFields, TaskFieldValues } from "@/modules/custom-fields/compute";
+import {
+  compareSortValues,
+  fieldCellView,
+  fieldFilterMatches,
+  fieldSortValue,
+} from "@/modules/custom-fields/display";
+import { FieldCell, IndicatorIcon as IndicatorIconGlyphBase } from "@/modules/custom-fields/indicator-icon";
+import { fieldFilterLabel, GanttFieldControls } from "@/modules/custom-fields/gantt-field-controls";
 import {
   GanttDateWindowButton,
   GanttViewsMenu,
@@ -262,6 +276,13 @@ export type GanttMemberGroup = {
   packages: GanttPackage[];
 };
 
+function IndicatorIconGlyph({ icon }: { icon: string }) {
+  return INDICATOR_ICON_SET.has(icon) ? (
+    <IndicatorIconGlyphBase icon={icon as (typeof INDICATOR_ICONS)[number]} size={12} />
+  ) : null;
+}
+const INDICATOR_ICON_SET = new Set<string>(INDICATOR_ICONS);
+
 type Props = {
   projectId: string;
   initialTasks: Task[];
@@ -294,6 +315,8 @@ type Props = {
   initialCpmOverlay?: CpmOverlay[];
   interfacePicker?: InterfacePickerProject[];
   canManageLinks?: boolean;
+  /** Custom task fields and their values (getGanttAction); none on a master. */
+  initialFields?: GanttFields | null;
 };
 
 type Line =
@@ -453,6 +476,7 @@ export function GanttView({
   initialCpmOverlay = [],
   interfacePicker = [],
   canManageLinks = false,
+  initialFields = null,
 }: Props) {
   const [tasks, setTasks] = useState(initialTasks);
   const [undoEpoch, setUndoEpoch] = useState(0);
@@ -489,6 +513,7 @@ export function GanttView({
         initialCpmOverlay={initialCpmOverlay}
         interfacePicker={interfacePicker}
         canManageLinks={canManageLinks}
+        initialFields={initialFields}
       />
     </TaskUndoProvider>
   );
@@ -519,6 +544,7 @@ function GanttViewInner({
   initialCpmOverlay,
   interfacePicker,
   canManageLinks,
+  initialFields,
 }: {
   projectId: string;
   tasks: Task[];
@@ -544,6 +570,7 @@ function GanttViewInner({
   initialCpmOverlay: CpmOverlay[];
   interfacePicker: InterfacePickerProject[];
   canManageLinks: boolean;
+  initialFields: GanttFields | null;
 }) {
   const chartOnly = variant === "popout" || variant === "master-popout";
   const isMaster = variant === "master" || variant === "master-popout";
@@ -580,7 +607,46 @@ function GanttViewInner({
   const [dateWindow, setDateWindow] = useState<GanttDateWindow>({ from: null, to: null });
   /** Saved view picked from the Views menu; null = this browser's own default. */
   const [activeViewId, setActiveViewId] = useState<string | null>(null);
-  const tableLayout = useMemo(() => tableColumnsLayout(tableCols), [tableCols]);
+  /** Custom task fields (1.22): definitions and values worked out on the server. */
+  const [fieldDefs, setFieldDefs] = useState<CustomFieldDef[]>(() => initialFields?.defs ?? []);
+  const [fieldValues, setFieldValues] = useState<TaskFieldValues | null>(() =>
+    initialFields ? { ids: initialFields.ids, values: initialFields.values } : null
+  );
+  /** The task list the field values were worked out for (skip asking again). */
+  const fieldsForTasks = useRef<Task[] | null>(tasks);
+  /** Custom field columns, filter and sort (saved with views). */
+  const [fieldCols, setFieldCols] = useState<string[]>([]);
+  const [fieldFilter, setFieldFilterState] = useState<GanttFieldFilter | null>(null);
+  const [fieldSort, setFieldSort] = useState<GanttSort | null>(null);
+  const fieldDefByKey = useMemo(
+    () => new Map(fieldDefs.filter((d) => scopeOf(d) === "task").map((d) => [d.key, d])),
+    [fieldDefs]
+  );
+  const shownFields = useMemo(
+    () => fieldCols.map((k) => fieldDefByKey.get(k)).filter((d): d is CustomFieldDef => Boolean(d)),
+    [fieldCols, fieldDefByKey]
+  );
+  const fieldRowIndex = useMemo(
+    () => new Map((fieldValues?.ids ?? []).map((id, i) => [id, i])),
+    [fieldValues]
+  );
+  const fieldValue = useCallback(
+    (taskId: string, key: string): WireValue | undefined => {
+      const i = fieldRowIndex.get(taskId);
+      return i === undefined ? undefined : fieldValues?.values[key]?.[i];
+    },
+    [fieldRowIndex, fieldValues]
+  );
+  const setFieldState = useCallback((f: GanttFields | null | undefined, forTasks: Task[]) => {
+    if (!f) return;
+    fieldsForTasks.current = forTasks;
+    setFieldDefs(f.defs);
+    setFieldValues({ ids: f.ids, values: f.values });
+  }, []);
+  const tableLayout = useMemo(
+    () => tableColumnsLayout(tableCols, chartOnly ? 0 : shownFields.length),
+    [tableCols, shownFields.length, chartOnly]
+  );
   const [quickFilter, setQuickFilterState] = useState<QuickFilter | null>(null);
   const [filterResourceName, setFilterResourceName] = useState<string | null>(null);
   const [interfaceLinks, setInterfaceLinks] = useState(initialInterfaceLinks);
@@ -702,8 +768,10 @@ function GanttViewInner({
     if (!quickFilter?.startsWith("res:")) return undefined;
     return new Set(overallocation.resourceTasks?.[quickFilter.slice(4)] ?? []);
   }, [quickFilter, overallocation]);
+  /** The field filter, while its field still exists. */
+  const activeFieldFilter = fieldFilter && fieldDefByKey.has(fieldFilter.key) ? fieldFilter : null;
   const filtered = useMemo(() => {
-    if (!quickFilter) return { tasks: baseTasks, matches: 0 };
+    if (!quickFilter && !activeFieldFilter) return { tasks: baseTasks, matches: 0 };
     const ctx = {
       today: isoToDay(todayIso),
       critical: isCritical,
@@ -711,33 +779,80 @@ function GanttViewInner({
       resourceTaskIds,
       deadline: (t: Task) => deadlineFor(t)?.date ?? null,
     };
+    const fieldDef = activeFieldFilter ? fieldDefByKey.get(activeFieldFilter.key)! : null;
     const ids = new Set(
       baseAllRows
-        .filter((r) => rowMatches(quickFilter, r, ctx))
+        .filter((r) => !quickFilter || rowMatches(quickFilter, r, ctx))
+        .filter(
+          (r) =>
+            !activeFieldFilter ||
+            fieldFilterMatches(fieldDef!, fieldValue(r.task.id, activeFieldFilter.key), activeFieldFilter, todayIso)
+        )
         .map((r) => r.task.id)
     );
     return { tasks: keepWithAncestors(baseTasks, ids), matches: ids.size };
-  }, [quickFilter, baseTasks, baseAllRows, todayIso, isCritical, actorId, resourceTaskIds, deadlineFor]);
+  }, [
+    quickFilter,
+    activeFieldFilter,
+    fieldDefByKey,
+    fieldValue,
+    baseTasks,
+    baseAllRows,
+    todayIso,
+    isCritical,
+    actorId,
+    resourceTaskIds,
+    deadlineFor,
+  ]);
+  /** Sort siblings by a custom field (outline kept; WBS numbers stay). */
+  const activeSort = fieldSort && fieldDefByKey.has(fieldSort.key) ? fieldSort : null;
+  const rowOrder = useMemo(() => {
+    if (!activeSort || isMaster) return undefined;
+    const def = fieldDefByKey.get(activeSort.key)!;
+    return (a: Task, b: Task) =>
+      compareSortValues(
+        fieldSortValue(def, fieldValue(a.id, activeSort.key)),
+        fieldSortValue(def, fieldValue(b.id, activeSort.key)),
+        activeSort.dir
+      );
+  }, [activeSort, isMaster, fieldDefByKey, fieldValue]);
   const displayTasks = filtered.tasks;
   const collapsedBeforeFilter = useRef<Set<string> | null>(null);
   /** Filtering opens every branch (matches would hide under collapsed parents); clearing restores it. */
   const quickFilterRef = useRef<QuickFilter | null>(null);
   quickFilterRef.current = quickFilter;
+  const fieldFilterRef = useRef<GanttFieldFilter | null>(null);
+  fieldFilterRef.current = fieldFilter;
+  /** Open every branch when the first filter goes on; restore when the last goes off. */
+  const expandForFilter = useCallback((was: boolean, will: boolean) => {
+    if (!was && will) {
+      collapsedBeforeFilter.current = collapsedRef.current;
+      setCollapsed(new Set());
+    } else if (was && !will && collapsedBeforeFilter.current) {
+      setCollapsed(collapsedBeforeFilter.current);
+      collapsedBeforeFilter.current = null;
+    }
+  }, []);
   const setQuickFilter = useCallback(
     (next: QuickFilter | null, resourceName?: string) => {
       const prev = quickFilterRef.current;
-      if (prev === null && next !== null) {
-        collapsedBeforeFilter.current = collapsedRef.current;
-        setCollapsed(new Set());
-      } else if (prev !== null && next === null && collapsedBeforeFilter.current) {
-        setCollapsed(collapsedBeforeFilter.current);
-        collapsedBeforeFilter.current = null;
-      }
+      const other = fieldFilterRef.current !== null;
+      expandForFilter(prev !== null || other, next !== null || other);
       quickFilterRef.current = next;
       setQuickFilterState(next);
       setFilterResourceName(next?.startsWith("res:") ? (resourceName ?? null) : null);
     },
-    []
+    [expandForFilter]
+  );
+  const setFieldFilter = useCallback(
+    (next: GanttFieldFilter | null) => {
+      const prev = fieldFilterRef.current;
+      const other = quickFilterRef.current !== null;
+      expandForFilter(prev !== null || other, next !== null || other);
+      fieldFilterRef.current = next;
+      setFieldFilterState(next);
+    },
+    [expandForFilter]
   );
 
   useEffect(() => {
@@ -776,6 +891,9 @@ function GanttViewInner({
       if (typeof p.links === "string") out.links = s.links;
       if (Array.isArray(p.columns)) out.columns = normalizeColumns(p.columns);
       if (p.window) out.window = s.window;
+      if (Array.isArray(p.fields)) out.fields = s.fields;
+      if ("fieldFilter" in p) out.fieldFilter = s.fieldFilter;
+      if ("sort" in p) out.sort = s.sort;
       return out;
     } catch {
       /* private window / blocked storage: defaults are fine */
@@ -794,6 +912,9 @@ function GanttViewInner({
       if (p.load !== undefined) setLoadStripOpen(p.load);
       if (p.columns) setTableCols(p.columns);
       if (p.window) setDateWindow(p.window);
+      if (p.fields) setFieldCols(p.fields);
+      if (p.fieldFilter !== undefined) setFieldFilter(p.fieldFilter);
+      if (p.sort !== undefined) setFieldSort(p.sort);
     }
     setPrefsReadyFor(prefsKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -813,6 +934,9 @@ function GanttViewInner({
           load: loadStripOpen,
           columns: tableCols,
           window: dateWindow,
+          fields: fieldCols,
+          fieldFilter,
+          sort: fieldSort,
         })
       );
     } catch {
@@ -832,6 +956,9 @@ function GanttViewInner({
     loadStripOpen,
     tableCols,
     dateWindow,
+    fieldCols,
+    fieldFilter,
+    fieldSort,
   ]);
 
   /** What a saved view would keep of the Gantt as it is now. */
@@ -847,9 +974,15 @@ function GanttViewInner({
       deps: showDeps,
       links: linkMode,
       load: loadStripOpen,
+      fields: fieldCols,
+      fieldFilter,
+      sort: fieldSort,
     }),
     [
       quickFilter,
+      fieldCols,
+      fieldFilter,
+      fieldSort,
       horizon,
       zoom,
       tableCols,
@@ -896,7 +1029,7 @@ function GanttViewInner({
     ? memberGroups.flatMap((g) => g.packages)
     : packages;
   const rows = useMemo(() => {
-    if (!isMaster) return buildGanttRows(displayTasks, collapsed);
+    if (!isMaster) return buildGanttRows(displayTasks, collapsed, rowOrder);
     return memberGroups.flatMap((g) =>
       collapsed.has(masterProjectGroupId(g.projectId))
         ? []
@@ -905,16 +1038,16 @@ function GanttViewInner({
             collapsed
           )
     );
-  }, [isMaster, memberGroups, displayTasks, collapsed]);
+  }, [isMaster, memberGroups, displayTasks, collapsed, rowOrder]);
   const allRows = useMemo(() => {
-    if (!isMaster) return buildGanttRows(displayTasks, new Set());
+    if (!isMaster) return buildGanttRows(displayTasks, new Set(), rowOrder);
     return memberGroups.flatMap((g) =>
       buildGanttRows(
         displayTasks.filter((t) => t.project_id === g.projectId),
         new Set()
       )
     );
-  }, [isMaster, memberGroups, displayTasks]);
+  }, [isMaster, memberGroups, displayTasks, rowOrder]);
   const rowById = useMemo(
     () => new Map(allRows.map((r) => [r.task.id, r])),
     [allRows]
@@ -1128,6 +1261,9 @@ function GanttViewInner({
     setShowDeps(next.deps);
     setLinkMode(next.links);
     setLoadStripOpen(next.load);
+    setFieldCols(next.fields);
+    setFieldSort(next.sort);
+    setFieldFilter(next.fieldFilter);
     const resId = next.filter?.startsWith("res:") ? next.filter.slice(4) : null;
     const resName = resId
       ? overallocation.cells.find((c) => c.resourceId === resId)?.resourceName
@@ -1190,6 +1326,7 @@ function GanttViewInner({
         return;
       }
       const data = await getGanttAction(projectId);
+      setFieldState(data.fields, data.tasks);
       setTasks(data.tasks);
       setCpm(data.cpm);
       setContractDeadlines(data.contractDeadlines);
@@ -1199,6 +1336,22 @@ function GanttViewInner({
       setSegments(data.segments ?? {});
     });
   }
+
+  // Tasks changed here (an edit, a drag): ask for the field values again,
+  // so formula columns follow. A refresh above already brings them.
+  const hasTaskFields = fieldDefByKey.size > 0;
+  useEffect(() => {
+    if (isMaster || chartOnly || !hasTaskFields || fieldsForTasks.current === tasks) return;
+    const forTasks = tasks;
+    const t = window.setTimeout(() => {
+      taskFieldValuesAction(projectId)
+        .then((f) => setFieldState(f, forTasks))
+        .catch(() => {
+          /* keep the last values; the next refresh brings new ones */
+        });
+    }, 700);
+    return () => window.clearTimeout(t);
+  }, [tasks, projectId, isMaster, chartOnly, hasTaskFields, setFieldState]);
 
   useEffect(() => {
     if (undoEpoch === 0) return;
@@ -1244,6 +1397,7 @@ function GanttViewInner({
           return;
         }
         const data = await getGanttAction(projectId);
+        setFieldState(data.fields, data.tasks);
         setTasks(data.tasks);
         setCpm(data.cpm);
         setContractDeadlines(data.contractDeadlines);
@@ -2751,7 +2905,7 @@ function GanttViewInner({
   }
 
   /** One table row: the task cell, then the view's optional columns in order. */
-  function gridRow(task: ReactNode, cells: Record<GanttColumn, ReactNode>) {
+  function gridRow(task: ReactNode, cells: Record<GanttColumn, ReactNode>, taskId?: string) {
     return (
       <div
         className="grid h-full items-center text-xs"
@@ -2761,6 +2915,20 @@ function GanttViewInner({
         {tableLayout.columns.map((c) => (
           <Fragment key={c}>{cells[c]}</Fragment>
         ))}
+        {chartOnly
+          ? null
+          : shownFields.map((d) =>
+              taskId ? (
+                <span key={d.key} className="min-w-0 truncate pr-2" data-gantt-field={d.key}>
+                  <FieldCell
+                    view={fieldCellView(d, fieldValue(taskId, d.key), todayIso)}
+                    testId={`gantt-field-${d.key}-${taskId}`}
+                  />
+                </span>
+              ) : (
+                <span key={d.key} />
+              )
+            )}
       </div>
     );
   }
@@ -3044,7 +3212,8 @@ function GanttViewInner({
             {row.span ? `${st.calendarDays}d` : "—"}
           </span>
         ),
-      }
+      },
+      t.id
     );
   }
 
@@ -3707,6 +3876,18 @@ function GanttViewInner({
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
+            {dockedToPopout || isMaster || !fieldValues ? null : (
+              <GanttFieldControls
+                defs={[...fieldDefByKey.values()]}
+                columns={fieldCols.filter((k) => fieldDefByKey.has(k))}
+                onColumns={setFieldCols}
+                filter={activeFieldFilter}
+                onFilter={setFieldFilter}
+                sort={activeSort}
+                onSort={setFieldSort}
+                canManage={canEdit}
+              />
+            )}
             {showDeps && linkMode === "selected" && !selected && !dockedToPopout ? (
               <span className="text-muted-foreground hidden text-xs lg:inline">
                 Select a task to see its links
@@ -3851,7 +4032,22 @@ function GanttViewInner({
                   {filterLabel(quickFilter, filterResourceName ?? undefined)}
                 </span>
               ) : null}
-              {quickFilter ? (
+              {activeFieldFilter ? (
+                <button
+                  type="button"
+                  className="bg-primary text-primary-foreground flex h-7 items-center gap-1.5 px-2.5 text-xs"
+                  data-testid="gantt-field-filter-chip"
+                  title="Clear the field filter"
+                  onClick={() => setFieldFilter(null)}
+                >
+                  {activeFieldFilter.op === "icon" ? (
+                    <IndicatorIconGlyph icon={activeFieldFilter.value} />
+                  ) : null}
+                  {fieldFilterLabel(fieldDefByKey.get(activeFieldFilter.key)!, activeFieldFilter)}
+                  <span aria-hidden>×</span>
+                </button>
+              ) : null}
+              {quickFilter || activeFieldFilter ? (
                 <>
                   <span
                     className="text-muted-foreground text-xs tabular-nums"
@@ -3864,7 +4060,10 @@ function GanttViewInner({
                     type="button"
                     className="text-primary text-xs hover:underline"
                     data-testid="gantt-filter-clear"
-                    onClick={() => setQuickFilter(null)}
+                    onClick={() => {
+                      setQuickFilter(null);
+                      setFieldFilter(null);
+                    }}
                   >
                     Clear
                   </button>
@@ -4138,6 +4337,29 @@ function GanttViewInner({
                     {COLUMN_HEAD[c]}
                   </span>
                 ))}
+                {chartOnly
+                  ? null
+                  : shownFields.map((d) => {
+                      const dir = activeSort?.key === d.key ? activeSort.dir : null;
+                      return (
+                        <button
+                          key={d.key}
+                          type="button"
+                          className="hover:text-foreground flex min-w-0 items-end gap-0.5 truncate pr-2 text-left uppercase"
+                          title={`${d.label}${d.formula ? ` = ${d.formula}` : ""}. Click to sort.`}
+                          aria-sort={dir === "asc" ? "ascending" : dir === "desc" ? "descending" : undefined}
+                          data-testid={`gantt-field-head-${d.key}`}
+                          onClick={() =>
+                            setFieldSort(
+                              dir === null ? { key: d.key, dir: "asc" } : dir === "asc" ? { key: d.key, dir: "desc" } : null
+                            )
+                          }
+                        >
+                          <span className="truncate">{d.label}</span>
+                          {dir ? <span aria-hidden>{dir === "asc" ? "↑" : "↓"}</span> : null}
+                        </button>
+                      );
+                    })}
               </div>
               {lines.length === 0 ? (
                 <div

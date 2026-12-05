@@ -52,6 +52,7 @@ import {
   type TaskDependency,
 } from "@/modules/tasks/store";
 import { linkImportedSeries } from "@/modules/schedule/recurrence-store";
+import { adoptImportedFields, fieldsAddedNote } from "@/modules/custom-fields/import";
 
 export const DIFF_SELECTION_MODES = [
   "accept_all",
@@ -298,7 +299,10 @@ export function applyScheduleDiffSelection(input: {
     return emptyResult({ rejected: true, batchId: "" });
   }
 
-  const warnings: string[] = [...input.parsed.warnings];
+  // Custom task fields in the file (1.22): add or match them, re-key values.
+  const adopted = adoptImportedFields(input.parsed);
+  input = { ...input, parsed: adopted.parsed };
+  const warnings: string[] = [...input.parsed.warnings, ...fieldsAddedNote(adopted.created)];
   const appliedChangeIds: string[] = [];
   const skippedChangeIds: string[] = [];
 

@@ -237,6 +237,12 @@ export type ProjectReportData = {
      * there are none, and on older runs.
      */
     recurring?: RecurringSeriesSnap[];
+    /**
+     * Custom fields (1.22): project field values, and task fields with a
+     * formula or indicators summarised by icon. Absent when there are
+     * none, and on older runs.
+     */
+    customFields?: CustomFieldsSnap;
   };
   cost: {
     lines: LedgerLine[];
@@ -582,4 +588,34 @@ export type GanttRowSnap = {
   critical: boolean;
   atRisk?: boolean;
   summary: boolean;
+};
+
+/** A custom field value as the report shows it (1.22). */
+export type FieldValueSnap = {
+  text: string;
+  /** Indicator icon id (lib/formula/indicators), or null. */
+  icon: string | null;
+  /** Why the formula failed (#ERROR), or null. */
+  error: string | null;
+};
+
+export type CustomFieldsSnap = {
+  project: { label: string; formula: string | null; value: FieldValueSnap }[];
+  task: {
+    label: string;
+    formula: string | null;
+    /** Work tasks per icon shown. */
+    icons: { icon: string; label: string; count: number }[];
+    /** Work tasks showing #ERROR. */
+    errors: number;
+    /** Work tasks with a value or icon. */
+    withValue: number;
+    /** Tasks showing the first rule's icon (the one that flags trouble). */
+    flagged: {
+      icon: string;
+      tasks: { wbs: string | null; title: string; text: string }[];
+      /** How many more are not listed. */
+      more: number;
+    } | null;
+  }[];
 };

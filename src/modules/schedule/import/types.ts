@@ -278,6 +278,23 @@ export type CanonicalAssignment = {
   days?: { date: string; hours: number; overtime_hours?: number | null }[];
 };
 
+/** A custom task field from the file (MS Project `<ExtendedAttributes>`, 1.22). */
+export type CanonicalFieldDef = {
+  /** The key the tasks' values sit under (CanonicalTask.customFields). */
+  key: string;
+  label: string;
+  /** Project's own name for the field (Text1, Number3…). */
+  fieldName: string;
+  fieldType: "text" | "number" | "cost" | "date" | "flag" | "list";
+  /** Kept only when pm-tu can work it out; else null and `formulaNote` says why. */
+  formula: string | null;
+  rollup: "none" | "sum" | "max" | "min" | "average";
+  fieldId: string | null;
+  /** A Duration field: values are working days. */
+  duration?: boolean;
+  formulaNote?: string | null;
+};
+
 export type CanonicalSchedule = {
   format: ImportFormat;
   name: string;
@@ -291,6 +308,8 @@ export type CanonicalSchedule = {
   unsupported: UnsupportedField[];
   recomputed: RecomputedField[];
   warnings: string[];
+  /** Custom task fields defined in the file (MS Project XML). */
+  customFieldDefs?: CanonicalFieldDef[];
   /** Present for CSV/Excel so the Mapping step can remap headers. */
   csvHeaders?: string[];
   csvRemap?: CsvRemap;

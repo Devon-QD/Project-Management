@@ -15,6 +15,22 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.22.0",
+    date: "2026-12-05",
+    title: "Formula fields and indicators",
+    highlights: [
+      "Make your own fields in Settings → Custom fields, for tasks or for projects. A field can be typed in (text, number, cost, date, yes/no, or a list of choices) or worked out by a formula. For task fields, choose what summary tasks show: the sum, the largest, the smallest or the average of the tasks under them, or nothing.",
+      "Formulas are written the way Microsoft Project writes them, for example IIf([Total Slack] < 0, \"Late\", \"On time\"). They can use task fields such as [Finish], [Total Slack], [% Complete], [Cost], [Work], [Baseline Finish] and [Deadline], your other fields, and functions such as IIf, Switch, Round, Left, InStr, Format, ProjDateDiff and DateAdd. Durations and ProjDateDiff count working days on the project calendar.",
+      "The formula box checks the formula as you type and says plainly what is wrong and where. Before you save, it shows what the formula gives on 5 real tasks. Two formulas that would use each other in a loop cannot be saved.",
+      "Formulas are worked out each time a page opens, so they always use today's dates and figures; nothing is stored. When a formula cannot work something out for a task, the cell shows #ERROR, and hovering it says why, for example \"Division by zero\".",
+      "Graphic indicators: show a coloured icon instead of the value, or as well as it. Rules such as \"less than 0 → red circle\", tried in order, with an \"otherwise\" icon. Choose from coloured circles, flags, arrows, check and cross, and stars; the colours follow your theme, light or dark.",
+      "Task fields can be Gantt table columns: open Fields on the Gantt toolbar. Filter tasks by a field (for example only tasks showing the red circle, or only #ERROR), and sort by a field within each summary task, or click the column heading. Saved views keep the field columns, filter and sort.",
+      "Fields also show in the task panel (typed-in ones can be edited there), on the project page, as columns on the Projects list (formula fields and fields with indicators), in schedule printing and in generated reports, which count tasks by indicator and list the ones flagged.",
+      "Microsoft Project XML: custom fields come in with their names, formulas and summary roll-ups, and their values. A formula that uses something pm-tu does not have, such as DatePart, comes in as a typed-in field with the file's values, and the import summary says what to change. Exports write the fields, formulas and values back.",
+      "Every change to a field definition is saved in the audit log.",
+    ],
+  },
+  {
     version: "1.21.0",
     date: "2026-12-05",
     title: "Overtime and Recover the finish",

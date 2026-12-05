@@ -16,6 +16,9 @@ import { requireSession } from "@/modules/auth/actions";
 import { listProjectsAction } from "@/modules/projects/actions";
 import { canDeleteProject } from "@/modules/projects/can-delete";
 import { ProjectsList } from "@/modules/projects/projects-list";
+import { computeProjectFieldValues } from "@/modules/custom-fields/compute";
+import { fieldDefsFor } from "@/modules/custom-fields/store";
+import { isFormula } from "@/lib/formula/fields";
 import { dueCounts } from "@/modules/tasks/overdue";
 import { groupTasksByProject, listAllTasks } from "@/modules/tasks/store";
 
@@ -47,7 +50,16 @@ export default async function ProjectsPage({ searchParams }: Props) {
   const liveIds = new Set(projects.map((p) => p.id));
   const tasks = listAllTasks().filter((t) => liveIds.has(t.project_id));
   const byProject = groupTasksByProject(tasks);
-  const due = dueCounts(tasks, tzDateIso());
+  const today = tzDateIso();
+  const due = dueCounts(tasks, today);
+  // Project fields (1.22): typed-in and formula, worked out on each load.
+  // Formula fields and fields with indicators show as columns; plain typed-in
+  // ones (contract no., ward) stay on each project's page.
+  const allFieldDefs = fieldDefsFor("project");
+  const fieldDefs = allFieldDefs.filter((d) => isFormula(d) || d.indicators);
+  const fieldValues = fieldDefs.length
+    ? computeProjectFieldValues(projects, (id) => byProject.get(id) ?? [], { defs: allFieldDefs, today })
+    : {};
 
   return (
     <PageShell>
@@ -87,6 +99,8 @@ export default async function ProjectsPage({ searchParams }: Props) {
 
       <ProjectsList
         due={due}
+        fields={fieldDefs}
+        today={today}
         rows={projects.map((p) => {
           const projectTasks = byProject.get(p.id) ?? [];
           const kpis = projectKpis(projectTasks);
@@ -103,6 +117,7 @@ export default async function ProjectsPage({ searchParams }: Props) {
             start_date: dates.start_date,
             end_date: dates.end_date,
             canDelete: canDeleteProject(session, p),
+            fields: fieldValues[p.id],
           };
         })}
       />
