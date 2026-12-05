@@ -65,8 +65,11 @@ function daysInclusive(start: string, end: string): string[] {
  *   (Microsoft Project's rule).
  * - Only one has its own calendar: that one decides.
  * - Neither: the task's project calendar, else Monday–Friday.
+ *
+ * Levelling (`leveling.ts`) uses the same rule, so a moved task's load lands
+ * on the days this display counts.
  */
-function workingDayTest(
+export function workingDayTest(
   task: OverallocTask,
   res: OverallocResource,
   calendars: OverallocCalendars | undefined

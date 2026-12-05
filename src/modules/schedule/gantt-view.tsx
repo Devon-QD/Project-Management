@@ -122,7 +122,10 @@ import {
   timeLeftLabel,
   type QuickFilter,
 } from "@/modules/schedule/gantt-filters";
-import { RESOURCES_CHANGED_EVENT } from "@/modules/schedule/resource-events";
+import {
+  RESOURCES_CHANGED_EVENT,
+  WHATIF_REFRESH_EVENT,
+} from "@/modules/schedule/resource-events";
 import {
   GANTT_FILTER_EVENT,
   type GanttFilterDetail,
@@ -1017,6 +1020,26 @@ function GanttViewInner({
     return () => {
       cancelled = true;
     };
+  }, [projectId, isMaster]);
+
+  // The draft changed elsewhere (levelling preview, apply, discard): reload
+  // it and show the overlay while it moves anything.
+  useEffect(() => {
+    if (isMaster) return;
+    function onWhatIf(ev: Event) {
+      const id = (ev as CustomEvent<{ projectId?: string }>).detail?.projectId;
+      if (id && id !== projectId) return;
+      void getWhatIfAction({ projectId }).then((data) => {
+        const moving = data?.scenario
+          ? data.overlay.some((o) => o.wouldMove)
+          : false;
+        setWhatIfId(data?.scenario?.id ?? null);
+        setWhatIfOverlay(data?.scenario ? data.overlay : []);
+        setWhatIfOn(moving);
+      });
+    }
+    window.addEventListener(WHATIF_REFRESH_EVENT, onWhatIf);
+    return () => window.removeEventListener(WHATIF_REFRESH_EVENT, onWhatIf);
   }, [projectId, isMaster]);
 
   useEffect(() => {

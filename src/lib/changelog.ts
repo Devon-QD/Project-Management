@@ -15,6 +15,19 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.6.0",
+    date: "2026-12-05",
+    title: "Level resources, with a preview",
+    highlights: [
+      "Schedule → Resources → Level resources: when a person or crew is booked for more than they can do, tasks are moved later until everyone fits.",
+      "Choose \"Only within float\" to keep the finish date, or let the finish move. You can level the whole programme or just some dates and some resources.",
+      "Every move is shown on the Gantt first, with the reason in plain words, for example \"Delayed 3 working days: Crane crew busy on 'Pour slab L2'\". Nothing changes until you press Apply.",
+      "Tasks only ever move later, and links and lags are kept. Locked dates, contract deadlines, time-bar tasks and work already under way are never moved.",
+      "Time a person is booked on your other projects counts as taken.",
+      "Clashes that can't be fixed are listed with the reason, and each applied move is in the task's date history and the audit log.",
+    ],
+  },
+  {
     version: "1.5.0",
     date: "2026-12-05",
     title: "Crews, hours and resources",

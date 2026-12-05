@@ -83,6 +83,8 @@ export function ensureDraftScenario(input: {
   project_id?: string | null;
   master_id?: string | null;
   created_by: string;
+  /** Shown in reports ("what-if overlay “Resource levelling”"). */
+  name?: string;
 }): ScheduleScenario {
   const existing = getDraftScenario(input);
   if (existing) return existing;
@@ -92,7 +94,7 @@ export function ensureDraftScenario(input: {
     org_id: input.org_id,
     project_id: input.project_id ?? null,
     master_id: input.master_id ?? null,
-    name: "What-if",
+    name: input.name?.trim() || "What-if",
     created_by: input.created_by,
     created_at: ts,
     updated_at: ts,

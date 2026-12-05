@@ -18,6 +18,10 @@ import type {
   ScheduleCalendar,
   ScheduleResource,
 } from "@/modules/schedule/import/store";
+import {
+  LevelResourcesDialog,
+  type LevelPreview,
+} from "@/modules/schedule/level-resources-dialog";
 import { ResourceForm, type CostCodeOption } from "@/modules/schedule/resource-form";
 import { RESOURCE_TYPE_LABEL } from "@/modules/schedule/resource-schemas";
 
@@ -135,6 +139,9 @@ export function ResourcesDrawer({
   /** Resource id being edited, "new" for the add form. */
   const [editing, setEditing] = useState<string | null>(null);
   const [costCodes, setCostCodes] = useState<CostCodeOption[] | null>(null);
+  const [levelOpen, setLevelOpen] = useState(false);
+  /** Kept here so a levelling preview survives the dialog or drawer closing. */
+  const [levelPreview, setLevelPreview] = useState<LevelPreview | null>(null);
   const { byId: people } = useMentionDirectory();
   const startEditing = (id: string) => {
     setEditing(id);
@@ -166,8 +173,14 @@ export function ResourcesDrawer({
   }, [resources, q, peakById]);
   const otherCals = calendars.filter((c) => c !== projectCal);
   const overloaded = [...peakById.values()].filter((p) => p.peak > 1 + 1e-9).length;
+  const hasWork = resources.some((r) => r.type === "work");
+  const openLevelling = () => {
+    onOpenChange(false);
+    setLevelOpen(true);
+  };
 
   return (
+    <>
     <Drawer
       open={open}
       onOpenChange={onOpenChange}
@@ -255,6 +268,19 @@ export function ResourcesDrawer({
                   className="h-7 w-48 rounded-md text-xs"
                 />
               ) : null}
+              {canEditResources && hasWork ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={overloaded ? "default" : "outline"}
+                  className="h-7 rounded-md text-xs"
+                  data-testid="level-resources-open"
+                  title="Delay tasks so nobody is booked for more than they can do. Preview first."
+                  onClick={openLevelling}
+                >
+                  Level resources
+                </Button>
+              ) : null}
               {canEditResources && editing !== "new" ? (
                 <Button
                   type="button"
@@ -269,6 +295,22 @@ export function ResourcesDrawer({
               ) : null}
             </div>
           </div>
+          {levelPreview ? (
+            <div
+              className="bg-primary/10 border-primary/40 flex flex-wrap items-center justify-between gap-2 border p-2 text-xs"
+              role="status"
+              data-testid="level-pending"
+            >
+              <span>
+                Levelling preview: {levelPreview.result.moves.length} task
+                {levelPreview.result.moves.length === 1 ? "" : "s"} to delay
+                {levelPreview.scenarioId ? ", shown on the Gantt. Not applied yet." : "."}
+              </span>
+              <Button type="button" size="sm" className="h-7 rounded-md text-xs" onClick={openLevelling}>
+                Review
+              </Button>
+            </div>
+          ) : null}
           {editing === "new" ? (
             <ResourceForm
               projectId={projectId}
@@ -405,5 +447,18 @@ export function ResourcesDrawer({
         </section>
       </div>
     </Drawer>
+    {canEditResources ? (
+      <LevelResourcesDialog
+        open={levelOpen}
+        onOpenChange={setLevelOpen}
+        projectId={projectId}
+        resources={resources}
+        peaks={peakById}
+        canApply={canManage}
+        preview={levelPreview}
+        onPreviewChange={setLevelPreview}
+      />
+    ) : null}
+    </>
   );
 }

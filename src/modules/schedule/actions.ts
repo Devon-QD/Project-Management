@@ -1,5 +1,8 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+
 import { logAudit } from "@/lib/audit/log";
 import {
   addDaysIso,
@@ -9,20 +12,43 @@ import {
   dayDelta,
   durationDays,
 } from "@/lib/schedule/cpm";
-import { resourceOverallocation } from "@/lib/schedule/overallocation";
-import { reloadSqlCollections } from "@/lib/persistence/sync";
-import { requirePermission } from "@/lib/permissions/check";
+import {
+  LEVEL_MODES,
+  levelResources,
+  type LevelBooking,
+  type LevelResult,
+  type LevelTask,
+} from "@/lib/schedule/leveling";
+import {
+  resourceOverallocation,
+  workingDayTest,
+} from "@/lib/schedule/overallocation";
+import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
+import { hasPermission, requirePermission } from "@/lib/permissions/check";
+import { canViewProject, canWriteProject } from "@/lib/permissions/project-acl";
 import { requireSession } from "@/modules/auth/actions";
+import { getProject, listProjects } from "@/modules/projects/store";
 import { createBaseline, listBaselines } from "@/modules/schedule/baselines";
 import {
+  getCalendar,
   listAssignments,
+  listAssignmentsForProjects,
   listResources,
+  listResourcesForProjects,
   memoTaskWorkCalendar,
   overallocCalendars,
   projectWorkCalendar,
 } from "@/modules/schedule/import/store";
+import {
+  discardScenario,
+  ensureDraftScenario,
+  getDraftScenario,
+  overlayForScenario,
+  setScenarioDate,
+  type ScenarioOverlay,
+} from "@/modules/schedule/scenario-store";
 import { changeTaskDatesAction } from "@/modules/tasks/actions";
-import { getTask, listTasks } from "@/modules/tasks/store";
+import { getTask, listTasks, type Task } from "@/modules/tasks/store";
 
 export async function getGanttAction(projectId: string) {
   const session = await requireSession();
@@ -136,4 +162,242 @@ export async function saveBaselineAction(projectId: string, name: string) {
     project_id: projectId,
   });
   return { ok: true as const, baseline };
+}
+
+// ------------------------------------------------------------ levelling
+
+const isoDay = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2027-02-01");
+
+const levelSchema = z
+  .object({
+    projectId: z.string().min(1),
+    mode: z.enum(LEVEL_MODES),
+    from: isoDay.nullish().or(z.literal("")),
+    to: isoDay.nullish().or(z.literal("")),
+    resourceIds: z.array(z.string().min(1)).max(1000).nullish(),
+  })
+  .refine((d) => !d.from || !d.to || d.from <= d.to, {
+    message: "The end of the levelling dates is before the start.",
+    path: ["to"],
+  });
+
+/** The draft scenario's name while it holds a levelling preview. */
+const LEVEL_SCENARIO_NAME = "Resource levelling";
+
+function dayOf(value: string | Date | null | undefined): string | null {
+  if (value == null) return null;
+  if (value instanceof Date) {
+    return Number.isFinite(value.getTime()) ? value.toISOString().slice(0, 10) : null;
+  }
+  const s = String(value);
+  return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : null;
+}
+
+function levelTask(t: Task, calFor: ReturnType<typeof memoTaskWorkCalendar>): LevelTask {
+  return {
+    id: t.id,
+    title: t.title,
+    start: dayOf(t.start_date),
+    finish: dayOf(t.end_date),
+    parent_id: t.parent_id,
+    calendar: calFor(t.calendar_id),
+    ownCalendar: Boolean(t.calendar_id && getCalendar(t.calendar_id)),
+    links: cpmLinks(t.dependencies),
+    constraint_type: t.constraint_type ?? null,
+    constraint_date: dayOf(t.constraint_date),
+    priority: t.priority,
+    status: t.status,
+    progress: t.progress,
+    actual_start: dayOf(t.actual_start),
+    milestone: t.milestone ?? null,
+    date_locked: t.date_locked ?? null,
+    contract_deadline_id: t.contract_deadline_id ?? null,
+    is_time_bar: t.is_time_bar ?? null,
+  };
+}
+
+/**
+ * Days the people on this project are booked on the organisation's other
+ * projects (same directory person = same `user_id`, as `foldOrgResources`
+ * pools them). A project the user cannot open is named "another project".
+ */
+function otherProjectBookings(
+  session: Awaited<ReturnType<typeof requireSession>>,
+  projectId: string,
+  userIds: Set<string>,
+  fromDay: string | null
+): LevelBooking[] {
+  if (!userIds.size) return [];
+  const projects = listProjects().filter(
+    (p) => p.org_id === session.org_id && p.id !== projectId
+  );
+  if (!projects.length) return [];
+  const projectById = new Map(projects.map((p) => [p.id, p]));
+  const resources = listResourcesForProjects(projects.map((p) => p.id)).filter(
+    (r) => r.user_id && userIds.has(r.user_id) && (!r.type || r.type === "work")
+  );
+  if (!resources.length) return [];
+  const resById = new Map(resources.map((r) => [r.id, r]));
+  const assignments = listAssignmentsForProjects(projects.map((p) => p.id)).filter(
+    (a) => resById.has(a.resource_id)
+  );
+  const calendars = overallocCalendars();
+  const tasks = new Map<string, Task | null>();
+  const out: LevelBooking[] = [];
+  for (const a of assignments) {
+    if (!tasks.has(a.task_id)) tasks.set(a.task_id, getTask(a.task_id));
+    const t = tasks.get(a.task_id);
+    if (!t || t.status === "cancelled" || t.status === "na") continue;
+    const start = dayOf(t.start_date) ?? dayOf(t.end_date);
+    const end = dayOf(t.end_date) ?? start;
+    if (!start || !end || (fromDay && end < fromDay)) continue;
+    const res = resById.get(a.resource_id)!;
+    const project = projectById.get(t.project_id);
+    const visible = project && canViewProject(session, project.id);
+    const works = workingDayTest(
+      { id: t.id, start_date: start, end_date: end, calendar_id: t.calendar_id, project_id: t.project_id },
+      res,
+      calendars
+    );
+    const units = Number.isFinite(a.units) ? a.units : 1;
+    for (let d = start, guard = 0; d <= end && guard < 3660; d = addDaysIso(d, 1), guard++) {
+      if (!works(d)) continue;
+      out.push({
+        user_id: res.user_id!,
+        date: d,
+        units,
+        title: visible ? t.title : "a task",
+        project: visible ? `${project.code} · ${project.name}` : "another project",
+      });
+    }
+  }
+  return out;
+}
+
+export type LevelProjectResponse =
+  | {
+      ok: true;
+      result: LevelResult;
+      /** The draft holding the preview; null when nothing moves or the user can't apply. */
+      scenarioId: string | null;
+      overlay: ScenarioOverlay[];
+      /** schedule.manage: may Apply / Discard the preview. */
+      canApply: boolean;
+      /** Tasks an earlier what-if overlay had moved, now replaced. */
+      replaced: number;
+    }
+  | { ok: false; error: string };
+
+/**
+ * Level this project's resources and put the result in the what-if draft
+ * (stored dates unchanged). Apply = `promoteWhatIfAction` (audited date
+ * change per task); Discard = `discardWhatIfAction`.
+ */
+export async function levelProjectAction(input: {
+  projectId: string;
+  mode: (typeof LEVEL_MODES)[number];
+  from?: string | null;
+  to?: string | null;
+  resourceIds?: string[] | null;
+}): Promise<LevelProjectResponse> {
+  const session = await requireSession();
+  const parsed = levelSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the levelling options." };
+  }
+  const { projectId, mode } = parsed.data;
+  const project = getProject(projectId);
+  if (!project || project.org_id !== session.org_id) {
+    return { ok: false, error: "Project not found." };
+  }
+  await requirePermission(session, "schedule.edit", {
+    projectId,
+    entityType: "project",
+    entityId: projectId,
+  });
+  if (!canWriteProject(session, projectId)) {
+    return { ok: false, error: "You can view this project but not change its schedule." };
+  }
+  await reloadSqlCollections(new Set(["tasks", "task_dependencies"]), { force: true });
+  await reloadSqlCollections(
+    new Set([
+      "schedule_calendars",
+      "schedule_resources",
+      "schedule_assignments",
+      "schedule_scenarios",
+      "schedule_scenario_dates",
+    ])
+  );
+
+  const from = parsed.data.from || null;
+  const to = parsed.data.to || null;
+  const calFor = memoTaskWorkCalendar(projectId);
+  const tasks = listTasks(projectId).map((t) => levelTask(t, calFor));
+  const calendars = overallocCalendars();
+  const resources = listResources(projectId).map((r) => ({
+    id: r.id,
+    name: r.name,
+    type: r.type,
+    max_units: r.max_units,
+    user_id: r.user_id,
+    calendar: r.calendar_id ? calendars.byId(r.calendar_id) : null,
+  }));
+  const userIds = new Set(
+    resources
+      .filter((r) => r.user_id && (!r.type || r.type === "work"))
+      .map((r) => r.user_id!)
+  );
+  const earliest =
+    from ??
+    tasks
+      .map((t) => t.start)
+      .filter((d): d is string => Boolean(d))
+      .sort()[0] ??
+    null;
+  const result = levelResources({
+    tasks,
+    resources,
+    assignments: listAssignments(projectId).map((a) => ({
+      task_id: a.task_id,
+      resource_id: a.resource_id,
+      units: a.units,
+    })),
+    bookings: otherProjectBookings(session, projectId, userIds, earliest),
+    projectCalendar: projectWorkCalendar(projectId),
+    options: { mode, from, to, resourceIds: parsed.data.resourceIds ?? null },
+  });
+
+  // Preview in the what-if draft, for people who can also apply or discard it.
+  const canApply = hasPermission(session, "schedule.manage", { projectId });
+  let scenarioId: string | null = null;
+  let overlay: ScenarioOverlay[] = [];
+  let replaced = 0;
+  if (canApply && result.moves.length) {
+    const existing = getDraftScenario({ org_id: session.org_id, project_id: projectId });
+    if (existing) {
+      replaced = overlayForScenario(existing.id).filter((o) => o.wouldMove).length;
+      discardScenario(existing.id);
+    }
+    const scenario = ensureDraftScenario({
+      org_id: session.org_id,
+      project_id: projectId,
+      created_by: session.sub,
+      name: LEVEL_SCENARIO_NAME,
+    });
+    for (const m of result.moves) {
+      setScenarioDate({
+        scenario_id: scenario.id,
+        task_id: m.taskId,
+        start_date: m.to.start,
+        end_date: m.to.finish,
+      });
+    }
+    scenarioId = scenario.id;
+    overlay = overlayForScenario(scenario.id);
+    await flushPersistence(null);
+    revalidatePath(`/projects/${projectId}/schedule`);
+  }
+  return { ok: true, result, scenarioId, overlay, canApply, replaced };
 }

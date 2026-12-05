@@ -112,15 +112,29 @@ export async function discardWhatIfAction(scenarioId: string) {
   return { ok };
 }
 
+const taskReasonsSchema = z
+  .record(z.string().min(1), z.string().trim().max(500))
+  .optional();
+
+/** The shared reason, then this task's own ("Resource levelling: Delayed 3 …"). */
+function promoteReason(reason: string, own: string | undefined) {
+  const text = own?.trim() ? `${reason}: ${own.trim()}` : reason;
+  return text.length > 500 ? `${text.slice(0, 499)}…` : text;
+}
+
 export async function promoteWhatIfAction(input: {
   scenarioId: string;
   reason: string;
+  /** Per-task detail added to the reason (levelling explains each move). */
+  reasons?: Record<string, string>;
 }) {
   const session = await requireSession();
   await requirePermission(session, "schedule.manage");
   await hydrate();
   const reason = input.reason.trim();
   if (!reason) return { ok: false as const, error: "reason_required", promoted: 0 };
+  const parsedReasons = taskReasonsSchema.safeParse(input.reasons);
+  const reasons = parsedReasons.success ? (parsedReasons.data ?? {}) : {};
   const view = scenarioView(input.scenarioId);
   if (!view) return { ok: false as const, error: "not_found", promoted: 0 };
   let promoted = 0;
@@ -133,7 +147,7 @@ export async function promoteWhatIfAction(input: {
       version: task.version,
       start_date: row.start,
       end_date: row.finish,
-      reason,
+      reason: promoteReason(reason, reasons[row.task_id]),
       source: "what-if",
     });
     if (res.ok) promoted += 1;
