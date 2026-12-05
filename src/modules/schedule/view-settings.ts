@@ -63,6 +63,10 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export type GanttDateWindow = { from: string | null; to: string | null };
 
+/** Which links the Gantt draws: every link (resting, faint) or only the selected chain. */
+export const GANTT_LINK_MODES = ["all", "selected"] as const;
+export type GanttLinkMode = (typeof GANTT_LINK_MODES)[number];
+
 export type GanttViewSettings = {
   /** Quick filter (chip or `res:<resource id>`); null shows every task. */
   filter: QuickFilter | null;
@@ -76,6 +80,8 @@ export type GanttViewSettings = {
   baseline: boolean;
   critical: boolean;
   deps: boolean;
+  /** With deps on: all links, or only the selected / hovered task's chain. */
+  links: GanttLinkMode;
   /** Resource load strip under the chart. */
   load: boolean;
 };
@@ -89,6 +95,7 @@ export const DEFAULT_VIEW_SETTINGS: GanttViewSettings = Object.freeze({
   baseline: true,
   critical: true,
   deps: true,
+  links: "all",
   load: true,
 }) as GanttViewSettings;
 
@@ -131,6 +138,7 @@ export const viewSettingsSchema = z
     baseline: z.boolean(),
     critical: z.boolean(),
     deps: z.boolean(),
+    links: z.enum(GANTT_LINK_MODES),
     load: z.boolean(),
   })
   .strict();
@@ -174,6 +182,7 @@ export function parseViewSettings(raw: unknown): GanttViewSettings {
     baseline: pick(z.boolean(), r.baseline, d.baseline),
     critical: pick(z.boolean(), r.critical, d.critical),
     deps: pick(z.boolean(), r.deps, d.deps),
+    links: pick(z.enum(GANTT_LINK_MODES), r.links, d.links),
     load: pick(z.boolean(), r.load, d.load),
   };
 }

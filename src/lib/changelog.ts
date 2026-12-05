@@ -15,6 +15,20 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.10.0",
+    date: "2026-12-05",
+    title: "Gantt links",
+    highlights: [
+      "The Gantt now draws every link between tasks, not only the selected task's. Links rest faintly behind the bars so the plan stays easy to read. Show → Selected only brings back the old way: links appear only for the task you pick.",
+      "Links have softly rounded corners and small arrowheads, and join the right ends of the bars for all four kinds: finish to start, start to start, finish to finish and start to finish. Links that leave from a task's start are dashed. A link that points back in time (a lead) takes a short detour so it stays readable.",
+      "Hover over a task, or select it, and its whole chain lights up: everything it waits for and everything that waits on it, all the way along. A gentle flow runs along the lit links from each task to the next. With Animations off (Profile menu → Animations) the chain still lights up, it just does not move.",
+      "Hover over a link to see what it is, for example \"SS +2d\" (start to start, 2 days' lag), and the names of the two tasks it joins.",
+      "Links on the critical path have a soft coral glow that matches the breathing bars, in light and dark mode and in every organisation theme, Amber included.",
+      "Links between projects on a master programme stay dotted in the theme colour. Saved views remember All links or Selected only. Printed schedules get the same rounded links, without any movement.",
+      "Big schedules stay smooth: only the links near what is on screen are drawn, and scrolling the Gantt with a task open is quicker than before.",
+    ],
+  },
+  {
     version: "1.9.0",
     date: "2026-12-05",
     title: "Soft themes",

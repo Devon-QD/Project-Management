@@ -31,6 +31,8 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -143,6 +145,7 @@ import {
   windowedRange,
   type GanttColumn,
   type GanttDateWindow,
+  type GanttLinkMode,
   type GanttViewSettings,
 } from "@/modules/schedule/view-settings";
 import {
@@ -157,6 +160,20 @@ import {
 import type { ScenarioOverlay } from "@/modules/schedule/scenario-store";
 import styles from "@/modules/schedule/gantt.module.css";
 import {
+  GanttLinkLayer,
+  type GanttLinkShape,
+} from "@/modules/schedule/gantt-link-layer";
+import {
+  buildLinkGraph,
+  linkChain,
+  linkGeometry,
+  linkLabel,
+  linksInRows,
+  type BarBox,
+  type LinkChain,
+  type LinkEdge,
+} from "@/modules/schedule/gantt-links";
+import {
   InterfaceLinksPanel,
   type InterfacePickerProject,
 } from "@/modules/schedule/interface-links-panel";
@@ -164,7 +181,13 @@ import type {
   CpmOverlay,
   InterfaceLinkView,
 } from "@/modules/schedule/interface-links";
-import { formatLink, linkLag, linkType } from "@/modules/tasks/dependencies";
+import {
+  DEPENDENCY_LABEL,
+  dependencyList,
+  formatLink,
+  linkLag,
+  linkType,
+} from "@/modules/tasks/dependencies";
 import { DueBadge } from "@/modules/tasks/due-badge";
 import { dueInfo } from "@/modules/tasks/overdue";
 import { TaskDrawer } from "@/modules/tasks/task-drawer-lazy";
@@ -174,7 +197,7 @@ import {
   applyTaskUndoResult,
   useRecordTaskUndo,
 } from "@/modules/tasks/task-undo";
-import type { Task, TaskPriority } from "@/modules/tasks/store";
+import type { DependencyType, Task, TaskPriority } from "@/modules/tasks/store";
 
 export type GanttPackage = {
   id: string;
@@ -484,6 +507,8 @@ function GanttViewInner({
     () => new Set(defaultCollapsedParentIds(tasks))
   );
   const [showDeps, setShowDeps] = useState(true);
+  /** All links (faint at rest) or only the selected / hovered chain. */
+  const [linkMode, setLinkMode] = useState<GanttLinkMode>("all");
   const [showCritical, setShowCritical] = useState(true);
   const [showBaseline, setShowBaseline] = useState(true);
   const [showOverlay, setShowOverlay] = useState(true);
@@ -505,6 +530,12 @@ function GanttViewInner({
   const [whatIfOverlay, setWhatIfOverlay] = useState<ScenarioOverlay[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [hover, setHover] = useState<Hover | null>(null);
+  /** Connector under the mouse (tooltip + chain through that link). */
+  const [linkHover, setLinkHover] = useState<{
+    key: string;
+    x: number;
+    y: number;
+  } | null>(null);
   /** move = whole bar; start / end = edge handles (change one date). */
   const [drag, setDrag] = useState<{
     id: string;
@@ -647,6 +678,7 @@ function GanttViewInner({
       for (const k of ["deps", "critical", "baseline", "load"] as const) {
         if (typeof p[k] === "boolean") out[k] = s[k];
       }
+      if (typeof p.links === "string") out.links = s.links;
       if (Array.isArray(p.columns)) out.columns = normalizeColumns(p.columns);
       if (p.window) out.window = s.window;
       return out;
@@ -661,6 +693,7 @@ function GanttViewInner({
     if (p) {
       if (!initialZoom && p.zoom) setZoom(p.zoom);
       if (p.deps !== undefined) setShowDeps(p.deps);
+      if (p.links !== undefined) setLinkMode(p.links);
       if (p.critical !== undefined) setShowCritical(p.critical);
       if (p.baseline !== undefined) setShowBaseline(p.baseline);
       if (p.load !== undefined) setLoadStripOpen(p.load);
@@ -679,6 +712,7 @@ function GanttViewInner({
         JSON.stringify({
           zoom,
           deps: showDeps,
+          links: linkMode,
           critical: showCritical,
           baseline: showBaseline,
           load: loadStripOpen,
@@ -696,6 +730,7 @@ function GanttViewInner({
     activeViewId,
     zoom,
     showDeps,
+    linkMode,
     showCritical,
     showBaseline,
     loadStripOpen,
@@ -714,6 +749,7 @@ function GanttViewInner({
       baseline: showBaseline,
       critical: showCritical,
       deps: showDeps,
+      links: linkMode,
       load: loadStripOpen,
     }),
     [
@@ -725,6 +761,7 @@ function GanttViewInner({
       showBaseline,
       showCritical,
       showDeps,
+      linkMode,
       loadStripOpen,
     ]
   );
@@ -993,6 +1030,7 @@ function GanttViewInner({
     setShowBaseline(next.baseline);
     setShowCritical(next.critical);
     setShowDeps(next.deps);
+    setLinkMode(next.links);
     setLoadStripOpen(next.load);
     const resId = next.filter?.startsWith("res:") ? next.filter.slice(4) : null;
     const resName = resId
@@ -1520,100 +1558,147 @@ function GanttViewInner({
   }, [lines]);
   lineIndexRef.current = lineIndex;
 
-  const depPaths = useMemo(() => {
-    if (!showDeps || !selected) return [];
-    const paths: {
-      key: string;
-      d: string;
-      critical: boolean;
-      kind: ReturnType<typeof linkType>;
-      label: string | null;
-      lx: number;
-      ly: number;
-      iface: boolean;
-    }[] = [];
-    function pushPath(
-      predId: string,
-      succId: string,
-      type: ReturnType<typeof linkType>,
-      label: string | null,
-      iface: boolean
-    ) {
-      const pred = rowById.get(predId);
-      const succ = rowById.get(succId);
-      const pi = lineIndex.get(predId);
-      const si = lineIndex.get(succId);
-      if (pi === undefined || si === undefined || !pred?.span || !succ?.span)
-        return;
-      const fromEnd = type === "FS" || type === "FF";
-      const toStart = type === "FS" || type === "SS";
-      const x1 = fromEnd ? x(pred.span.end + 1) : x(pred.span.start);
-      const y1 = pi * ROW_H + ROW_H / 2;
-      const x2 = toStart ? x(succ.span.start) : x(succ.span.end + 1);
-      const y2 = si * ROW_H + ROW_H / 2;
-      const gap = 8;
-      const out = fromEnd ? x1 + gap : x1 - gap;
-      const inn = toStart ? x2 - gap : x2 + gap;
-      const mid = y2 - (y2 > y1 ? ROW_H / 2 : -ROW_H / 2);
-      const d =
-        type === "FS" && x2 - gap >= x1 + gap
-          ? `M${x1},${y1} H${x1 + gap} V${y2} H${x2}`
-          : `M${x1},${y1} H${out} V${mid} H${inn} V${y2} H${x2}`;
-      const critical =
-        !!cpmMap.get(predId)?.critical && !!cpmMap.get(succId)?.critical;
-      paths.push({
-        key: `${iface ? "if-" : ""}${predId}-${succId}`,
-        d,
-        critical,
-        kind: type,
-        label,
-        lx: inn,
-        ly: mid,
-        iface,
-      });
-    }
-    for (const line of lines) {
-      if (line.kind !== "task") continue;
-      const succ = line.row;
-      if (!succ.span) continue;
-      for (const link of succ.task.dependencies ?? []) {
-        const predId = link.depends_on_task_id;
-        if (predId !== selected && succ.task.id !== selected) continue;
-        const type = linkType(link);
-        const lag = linkLag(link);
-        pushPath(
-          predId,
-          succ.task.id,
-          type,
-          type !== "FS" || lag ? formatLink(link) : null,
-          false
-        );
+  /**
+   * Every link: task dependencies, plus interface links on a master. Built
+   * from all tasks (not just visible rows) so a chain runs through
+   * collapsed or filtered tasks.
+   */
+  const linkEdges = useMemo(() => {
+    const out: (LinkEdge & { type: DependencyType; lag: number; iface: boolean })[] = [];
+    for (const t of tasks) {
+      for (const link of dependencyList(t)) {
+        out.push({
+          key: `${link.depends_on_task_id}>${t.id}`,
+          pred: link.depends_on_task_id,
+          succ: t.id,
+          type: linkType(link),
+          lag: linkLag(link),
+          iface: false,
+        });
       }
     }
-    for (const link of interfaceLinks) {
-      if (link.pred_task_id !== selected && link.succ_task_id !== selected)
-        continue;
-      pushPath(
-        link.pred_task_id,
-        link.succ_task_id,
-        link.type,
-        link.label,
-        true
-      );
+    for (const l of interfaceLinks) {
+      out.push({
+        key: `if:${l.pred_task_id}>${l.succ_task_id}`,
+        pred: l.pred_task_id,
+        succ: l.succ_task_id,
+        type: linkType(l),
+        lag: linkLag(l),
+        iface: true,
+      });
     }
-    return paths;
-  }, [
-    showDeps,
-    selected,
-    lines,
-    lineIndex,
-    rowById,
-    x,
-    cpmMap,
-    interfaceLinks,
-  ]);
+    return out;
+  }, [tasks, interfaceLinks]);
+  const linkGraph = useMemo(() => buildLinkGraph(linkEdges), [linkEdges]);
+  const linkByKey = useMemo(
+    () => new Map(linkEdges.map((e) => [e.key, e])),
+    [linkEdges]
+  );
+
+  /**
+   * Geometry for every link whose two ends have rows, memoised on layout
+   * (rows, zoom, dates), not on scroll. Milestones join at the diamond.
+   */
+  const linkShapes = useMemo<GanttLinkShape[]>(() => {
+    if (!showDeps) return [];
+    const box = (row: GanttRow, idx: number): BarBox => {
+      const span = row.span!;
+      const y = idx * ROW_H + ROW_H / 2;
+      if (row.milestone) {
+        const cx = x(span.start) + px / 2;
+        return { left: cx - 8, right: cx + 8, y };
+      }
+      const left = x(span.start);
+      return { left, right: left + Math.max(px, (span.end - span.start + 1) * px), y };
+    };
+    const out: GanttLinkShape[] = [];
+    for (const e of linkEdges) {
+      const pi = lineIndex.get(e.pred);
+      const si = lineIndex.get(e.succ);
+      if (pi === undefined || si === undefined || pi === si) continue;
+      const pred = rowById.get(e.pred);
+      const succ = rowById.get(e.succ);
+      if (!pred?.span || !succ?.span) continue;
+      const g = linkGeometry(e.type, box(pred, pi), box(succ, si), {
+        rowHeight: ROW_H,
+      });
+      out.push({
+        ...e,
+        critical:
+          !!cpmMap.get(e.pred)?.critical && !!cpmMap.get(e.succ)?.critical,
+        d: g.d,
+        arrow: g.arrow,
+        labelX: g.labelX,
+        labelY: g.labelY,
+        labelAnchor: g.labelAnchor,
+        fromRow: pi,
+        toRow: si,
+      });
+    }
+    return out;
+  }, [showDeps, linkEdges, lineIndex, rowById, x, px, cpmMap]);
+
+  // The lit chain: a hovered connector, else a hovered bar that has links,
+  // else the selected task.
+  const hoverTaskId = hover?.kind === "task" ? hover.id : null;
+  const linkHoverKey = linkHover?.key ?? null;
+  const chain = useMemo<LinkChain | null>(() => {
+    if (!showDeps) return null;
+    const hovered = linkHoverKey ? linkByKey.get(linkHoverKey) : undefined;
+    if (hovered) return linkChain(linkGraph, { link: hovered });
+    const hasLinks = (id: string) =>
+      Boolean(linkGraph.in.get(id)?.length || linkGraph.out.get(id)?.length);
+    const focus =
+      hoverTaskId && hasLinks(hoverTaskId) ? hoverTaskId : selected;
+    return focus ? linkChain(linkGraph, { task: focus }) : null;
+  }, [showDeps, linkHoverKey, linkByKey, linkGraph, hoverTaskId, selected]);
+  const chainLinks = chain?.links ?? null;
+
+  /** Links to draw now: in the mode's pool and crossing the rendered rows. */
+  const drawnLinks = useMemo(() => {
+    const pool =
+      linkMode === "all"
+        ? linkShapes
+        : chainLinks
+          ? linkShapes.filter((l) => chainLinks.has(l.key))
+          : [];
+    return linksInRows(pool, virt.start, virt.end - 1);
+  }, [linkShapes, linkMode, chainLinks, virt.start, virt.end]);
+
+  const onLinkHover = useCallback((key: string, cx: number, cy: number) => {
+    setLinkHover((prev) =>
+      prev && prev.key === key && prev.x === cx && prev.y === cy
+        ? prev
+        : { key, x: cx, y: cy }
+    );
+  }, []);
+  const onLinkLeave = useCallback(() => setLinkHover(null), []);
 
   const hoverCard = hover ? renderHover(hover) : null;
+
+  /** The connector under the mouse, with both task names for its tooltip. */
+  const tipLink = useMemo(() => {
+    const e = linkHoverKey ? linkByKey.get(linkHoverKey) : undefined;
+    if (!e) return null;
+    const view = e.iface
+      ? interfaceLinks.find(
+          (l) => `if:${l.pred_task_id}>${l.succ_task_id}` === e.key
+        )
+      : undefined;
+    const name = (id: string, end?: { project_code: string; title: string }) =>
+      end
+        ? `${end.project_code} · ${end.title}`
+        : (taskById.get(id)?.title ?? "Unknown task");
+    return {
+      ...e,
+      critical:
+        showCritical &&
+        !!cpmMap.get(e.pred)?.critical &&
+        !!cpmMap.get(e.succ)?.critical,
+      predName: name(e.pred, view?.pred),
+      succName: name(e.succ, view?.succ),
+    };
+  }, [linkHoverKey, linkByKey, interfaceLinks, taskById, showCritical, cpmMap]);
 
   function renderHover(h: Hover) {
     if (h.kind === "task") {
@@ -2553,6 +2638,41 @@ function GanttViewInner({
     return undefined;
   }
 
+  // The task drawer changes with the selected task and the task list, not
+  // with scrolling or hovering: memoised so scroll frames on a long plan do
+  // not re-render it (and its successor lists) every time.
+  const drawer = useMemo(
+    () =>
+      selected && !chartOnly && !isMaster ? (
+        <TaskDrawer
+          key={selected}
+          taskId={selected}
+          role={role}
+          actorId={actorId}
+          today={todayIso}
+          projectTasks={tasks}
+          onClose={() => setSelected(null)}
+          onUpdated={(task) => {
+            setTasks((list) => list.map((t) => (t.id === task.id ? task : t)));
+            refresh();
+          }}
+          onCreated={(task) => {
+            setTasks((list) => [...list, task]);
+            refresh();
+          }}
+          onDeleted={(task) => {
+            setTasks((list) => list.filter((t) => t.id !== task.id));
+            setSelected(null);
+            setNotice(`Deleted ${task.title}`);
+            refresh();
+          }}
+        />
+      ) : null,
+    // Callbacks only use state setters and refresh(), whose inputs are stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selected, chartOnly, isMaster, role, actorId, todayIso, tasks]
+  );
+
   const hoverPos = hover
     ? {
         left: Math.min(
@@ -2880,6 +3000,29 @@ function GanttViewInner({
                   >
                     Dependency arrows
                   </DropdownMenuCheckboxItem>
+                  <DropdownMenuRadioGroup
+                    value={linkMode}
+                    onValueChange={(v) =>
+                      setLinkMode(v === "selected" ? "selected" : "all")
+                    }
+                  >
+                    <DropdownMenuRadioItem
+                      className="rounded-sm pl-5"
+                      value="all"
+                      disabled={!showDeps}
+                      data-testid="gantt-links-all"
+                    >
+                      All links
+                    </DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem
+                      className="rounded-sm pl-5"
+                      value="selected"
+                      disabled={!showDeps}
+                      data-testid="gantt-links-selected"
+                    >
+                      Selected only
+                    </DropdownMenuRadioItem>
+                  </DropdownMenuRadioGroup>
                   <DropdownMenuCheckboxItem
                     className="rounded-sm"
                     checked={showCritical}
@@ -2943,7 +3086,7 @@ function GanttViewInner({
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
-            {showDeps && !selected && !dockedToPopout ? (
+            {showDeps && linkMode === "selected" && !selected && !dockedToPopout ? (
               <span className="text-muted-foreground hidden text-xs lg:inline">
                 Select a task to see its links
               </span>
@@ -3305,6 +3448,7 @@ function GanttViewInner({
             }}
             onScroll={(e) => {
               if (hover) setHover(null);
+              if (linkHover) setLinkHover(null);
               syncPaneScroll(e.currentTarget, chartPane.current);
               noteVirt(e.currentTarget);
             }}
@@ -3428,6 +3572,7 @@ function GanttViewInner({
             data-testid="gantt-chart-pane"
             onScroll={(e) => {
               if (hover) setHover(null);
+              if (linkHover) setLinkHover(null);
               if (!chartOnly)
                 syncPaneScroll(e.currentTarget, tablePane.current);
               if (loadScroll.current)
@@ -3534,88 +3679,16 @@ function GanttViewInner({
                   })}
                 </div>
 
-                {depPaths.length ? (
-                  <svg
-                    aria-hidden
-                    className="pointer-events-none absolute top-0 z-[6] overflow-visible"
-                    style={{ left: 0 }}
-                    width={timelineW}
-                    height={lines.length * ROW_H}
-                  >
-                    <defs>
-                      <marker
-                        id="gantt-arrow"
-                        viewBox="0 0 8 8"
-                        refX="7"
-                        refY="4"
-                        markerWidth="6"
-                        markerHeight="6"
-                        orient="auto"
-                      >
-                        <path
-                          d="M0,0 L8,4 L0,8 z"
-                          fill="var(--muted-foreground)"
-                        />
-                      </marker>
-                      <marker
-                        id="gantt-arrow-crit"
-                        viewBox="0 0 8 8"
-                        refX="7"
-                        refY="4"
-                        markerWidth="6"
-                        markerHeight="6"
-                        orient="auto"
-                      >
-                        <path
-                          d="M0,0 L8,4 L0,8 z"
-                          fill="var(--health-delayed)"
-                        />
-                      </marker>
-                    </defs>
-                    {depPaths.map((p) => {
-                      const crit = showCritical && p.critical;
-                      return (
-                      <Fragment key={p.key}>
-                        <path
-                          d={p.d}
-                          fill="none"
-                          stroke={
-                            crit
-                              ? "var(--health-delayed)"
-                              : "var(--muted-foreground)"
-                          }
-                          strokeOpacity={crit ? 0.85 : 0.55}
-                          strokeWidth={crit ? 1.75 : 1.25}
-                          strokeDasharray={
-                            p.iface
-                              ? "2 3"
-                              : p.kind === "SS" || p.kind === "SF"
-                                ? "6 4"
-                                : undefined
-                          }
-                          data-interface={p.iface ? "true" : undefined}
-                          markerEnd={`url(#${crit ? "gantt-arrow-crit" : "gantt-arrow"})`}
-                        />
-                        {p.label ? (
-                          <text
-                            x={p.lx + 3}
-                            y={p.ly - 2}
-                            fontSize={9}
-                            fontWeight={700}
-                            fill={
-                              crit
-                                ? "var(--health-delayed)"
-                                : "var(--muted-foreground)"
-                            }
-                          >
-                            {p.label}
-                          </text>
-                        ) : null}
-                      </Fragment>
-                      );
-                    })}
-                  </svg>
-                ) : null}
+                <GanttLinkLayer
+                  links={drawnLinks}
+                  chain={chainLinks}
+                  mode={linkMode}
+                  showCritical={showCritical}
+                  width={timelineW}
+                  height={lines.length * ROW_H}
+                  onHover={onLinkHover}
+                  onLeave={onLinkLeave}
+                />
 
                 <div
                   style={{ height: lines.length * ROW_H }}
@@ -3704,31 +3777,63 @@ function GanttViewInner({
         </div>
       ) : null}
 
-      {selected && !chartOnly && !isMaster ? (
-        <TaskDrawer
-          key={selected}
-          taskId={selected}
-          role={role}
-          actorId={actorId}
-          today={todayIso}
-          projectTasks={tasks}
-          onClose={() => setSelected(null)}
-          onUpdated={(task) => {
-            setTasks((list) => list.map((t) => (t.id === task.id ? task : t)));
-            refresh();
+      {linkHover && tipLink ? (
+        <div
+          role="tooltip"
+          data-testid="gantt-link-tip"
+          data-link-key={tipLink.key}
+          className="bg-popover text-popover-foreground pointer-events-none fixed z-50 flex max-w-80 flex-col gap-1.5 border p-2.5 shadow-[var(--elevation-float-hover)]"
+          style={{
+            left: Math.min(
+              linkHover.x + 14,
+              (typeof window === "undefined" ? 1200 : window.innerWidth) - 340
+            ),
+            top: Math.min(
+              linkHover.y + 14,
+              (typeof window === "undefined" ? 800 : window.innerHeight) - 120
+            ),
           }}
-          onCreated={(task) => {
-            setTasks((list) => [...list, task]);
-            refresh();
-          }}
-          onDeleted={(task) => {
-            setTasks((list) => list.filter((t) => t.id !== task.id));
-            setSelected(null);
-            setNotice(`Deleted ${task.title}`);
-            refresh();
-          }}
-        />
+        >
+          <div className="flex items-center gap-2">
+            <span
+              data-testid="gantt-link-tip-type"
+              className={cn(
+                "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] leading-none font-bold whitespace-nowrap tabular-nums",
+                tipLink.critical
+                  ? "border-health-delayed bg-health-delayed/10 text-health-delayed"
+                  : "border-primary/40 bg-primary/10 text-primary"
+              )}
+            >
+              {linkLabel(tipLink.type, tipLink.lag)}
+            </span>
+            <span className="text-muted-foreground text-[11px] whitespace-nowrap">
+              {DEPENDENCY_LABEL[tipLink.type]}
+              {tipLink.lag > 0
+                ? ` · ${tipLink.lag}d lag`
+                : tipLink.lag < 0
+                  ? ` · ${-tipLink.lag}d lead`
+                  : ""}
+            </span>
+          </div>
+          <p className="text-xs leading-snug" data-testid="gantt-link-tip-names">
+            <span className="font-semibold">{tipLink.predName}</span>
+            <span className="text-muted-foreground"> → </span>
+            <span className="font-semibold">{tipLink.succName}</span>
+          </p>
+          {tipLink.iface || tipLink.critical ? (
+            <p className="text-muted-foreground text-[10px]">
+              {[
+                tipLink.iface ? "Interface link (another project)" : null,
+                tipLink.critical ? "On the critical path" : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          ) : null}
+        </div>
       ) : null}
+
+      {drawer}
     </div>
   );
 }
@@ -3831,6 +3936,23 @@ function Stat({
   );
 }
 
+/** Legend sample of a rounded connector (critical = coral halo). */
+function LinkSwatch({ critical = false }: { critical?: boolean }) {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 22 12"
+      className={cn("h-3 w-[22px] overflow-visible", styles.links)}
+    >
+      <g className={cn(styles.link, styles.linkLit, critical && styles.linkCrit)}>
+        {critical ? <path className={styles.linkGlow} d="M1,2 H5 Q8,2 8,5 V7 Q8,10 11,10 H17" /> : null}
+        <path className={styles.linkLine} d="M1,2 H5 Q8,2 8,5 V7 Q8,10 11,10 H17" />
+        <path className={styles.linkHead} d="M21,10 L15,6.8 Q17.4,10 15,13.2 Z" />
+      </g>
+    </svg>
+  );
+}
+
 function Legend({ master = false }: { master?: boolean }) {
   const items: { label: string; node: ReactNode }[] = [
     { label: "In progress", node: <span className="bg-primary h-2.5 w-5" /> },
@@ -3874,6 +3996,14 @@ function Legend({ master = false }: { master?: boolean }) {
       node: (
         <span className="text-destructive text-[10px] font-extrabold">+3d</span>
       ),
+    },
+    {
+      label: "Link (dashed: from a start)",
+      node: <LinkSwatch />,
+    },
+    {
+      label: "Critical link",
+      node: <LinkSwatch critical />,
     },
     { label: "Non-working day", node: <span className="bg-muted h-2.5 w-5" /> },
     { label: "Today", node: <span className="bg-primary h-3 w-0.5" /> },

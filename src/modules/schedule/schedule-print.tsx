@@ -39,6 +39,7 @@ import {
   type GanttColumn,
   type GanttViewSettings,
 } from "@/modules/schedule/view-settings";
+import { linkEnds, linkGeometry, type BarBox } from "@/modules/schedule/gantt-links";
 import { formatLink, linkType } from "@/modules/tasks/dependencies";
 import type { Task } from "@/modules/tasks/store";
 
@@ -659,39 +660,60 @@ function Chart({
 
   const links: ReactNode[] = [];
   if (settings.deps) {
+    // Same rounded connectors as the screen (gantt-links.ts), in mm and
+    // static: no flow, no hover. Every link on the page is drawn.
+    const rowOf = new Map(rows.map((row) => [row.task.id, row]));
+    const box = (row: GanttRow, i: number): BarBox => {
+      const span = row.span!;
+      const y = i * r + r / 2;
+      if (row.milestone) {
+        const cx = x(span.start) + layout.mmPerDay / 2;
+        return { left: cx - r * 0.3, right: cx + r * 0.3, y };
+      }
+      return { left: x(span.start), right: x(span.end + 1), y };
+    };
+    const opts = {
+      rowHeight: r,
+      gap: Math.min(1.5, r * 0.35),
+      radius: Math.min(0.9, r * 0.2),
+      arrowLength: 0.9,
+      arrowHalfWidth: 0.45,
+      precision: 3,
+    };
     for (const row of pageRows) {
       const to = rowIndex.get(row.task.id);
       const succ = row.span;
       if (to === undefined || !succ) continue;
       for (const d of row.task.dependencies ?? []) {
         const from = rowIndex.get(d.depends_on_task_id);
+        const predRow = rowOf.get(d.depends_on_task_id);
         const pred = spanOf.get(d.depends_on_task_id);
-        if (from === undefined || !pred) continue;
+        if (from === undefined || !pred || !predRow) continue;
         const kind = linkType(d);
-        const fromDay = kind === "SS" || kind === "SF" ? pred.start : pred.end + 1;
-        const toDay = kind === "FF" || kind === "SF" ? succ.end + 1 : succ.start;
+        const ends = linkEnds(kind);
+        const fromDay = ends.from === "start" ? pred.start : pred.end + 1;
+        const toDay = ends.to === "finish" ? succ.end + 1 : succ.start;
         if (fromDay < page.dayStart || fromDay > page.dayEnd + 1) continue;
         if (toDay < page.dayStart || toDay > page.dayEnd + 1) continue;
-        const x1 = x(fromDay);
-        const x2 = x(toDay);
-        const y1 = from * r + r / 2;
-        const y2 = to * r + r / 2;
+        if (from === to) continue;
+        const g = linkGeometry(kind, box(predRow, from), box(row, to), opts);
         const crit =
           settings.critical &&
           Boolean(cpmMap.get(row.task.id)?.critical && cpmMap.get(d.depends_on_task_id)?.critical);
-        const elbow = Math.max(x1 + 1, Math.min(x2 - 1, x1 + 1.5));
         links.push(
-          <path
-            key={`d-${d.depends_on_task_id}-${row.task.id}`}
-            d={`M ${x1} ${y1} H ${elbow} V ${y2} H ${x2}`}
-            fill="none"
-            stroke={crit ? CRIT : MUTED}
-            strokeOpacity={crit ? 0.9 : 0.6}
-            strokeWidth={crit ? 0.3 : 0.18}
-            markerEnd={crit ? "url(#sp-arrow-crit)" : "url(#sp-arrow)"}
-          >
+          <g key={`d-${d.depends_on_task_id}-${row.task.id}`} data-print-link={kind}>
             <title>{formatLink(d)}</title>
-          </path>
+            <path
+              d={g.d}
+              fill="none"
+              stroke={crit ? CRIT : MUTED}
+              strokeOpacity={crit ? 0.9 : 0.6}
+              strokeWidth={crit ? 0.3 : 0.18}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path d={g.arrow} fill={crit ? CRIT : MUTED} fillOpacity={crit ? 0.9 : 0.7} />
+          </g>
         );
       }
     }
@@ -706,14 +728,6 @@ function Chart({
       viewBox={`0 0 ${w} ${h}`}
       data-print-chart
     >
-      <defs>
-        <marker id="sp-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto">
-          <path d="M0,0 L8,4 L0,8 z" fill={MUTED} />
-        </marker>
-        <marker id="sp-arrow-crit" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto">
-          <path d="M0,0 L8,4 L0,8 z" fill={CRIT} />
-        </marker>
-      </defs>
       {offDays.map((d) => (
         <rect key={d} x={x(d)} y={0} width={layout.mmPerDay} height={h} fill="#f3f4f6" />
       ))}
@@ -801,8 +815,8 @@ function Legend({
       label: "Link",
       node: (
         <Swatch>
-          <path d="M 0 0.8 H 2 V 2.2 H 5.4" fill="none" stroke={MUTED} strokeWidth={0.25} />
-          <path d="M 5.2 1.6 L 6 2.2 L 5.2 2.8 z" fill={MUTED} />
+          <path d="M 0 0.8 H 1.6 Q 2 0.8 2 1.2 V 1.8 Q 2 2.2 2.4 2.2 H 5.2" fill="none" stroke={MUTED} strokeWidth={0.25} strokeLinecap="round" />
+          <path d="M 6 2.2 L 5.1 1.75 Q 5.46 2.2 5.1 2.65 Z" fill={MUTED} />
         </Swatch>
       ),
     });

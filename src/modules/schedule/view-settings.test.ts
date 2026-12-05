@@ -27,6 +27,7 @@ describe("view settings schema", () => {
       baseline: true,
       critical: true,
       deps: true,
+      links: "all",
       load: true,
     });
     // A fresh copy each time: changing one never changes the frozen default.
@@ -47,6 +48,7 @@ describe("view settings schema", () => {
       baseline: false,
       critical: true,
       deps: false,
+      links: "selected",
       load: false,
     } as const;
     expect(parseViewSettings(s)).toEqual(s);
@@ -75,6 +77,7 @@ describe("view settings schema", () => {
       baseline: "yes",
       critical: 1,
       deps: null,
+      links: "some",
       load: undefined,
       password: "hunter2",
     });
@@ -83,6 +86,14 @@ describe("view settings schema", () => {
     expect(parseViewSettings(null)).toEqual(defaultViewSettings());
     expect(parseViewSettings([1, 2])).toEqual(defaultViewSettings());
     expect(parseViewSettings("critical")).toEqual(defaultViewSettings());
+  });
+
+  it("keeps the links mode (all by default, or selected only)", () => {
+    expect(parseViewSettings({}).links).toBe("all");
+    expect(parseViewSettings({ links: "selected" }).links).toBe("selected");
+    expect(parseViewSettings({ links: "none" }).links).toBe("all");
+    expect(settingsForSave({ links: "selected" }).links).toBe("selected");
+    expect(viewSettingsSchema.safeParse({ ...defaultViewSettings(), links: "half" }).success).toBe(false);
   });
 
   it("accepts resource filters by id only", () => {

@@ -117,4 +117,20 @@ describe("schedule_views store", () => {
     expect(deleteScheduleView(v.id)).toBeNull();
     expect(updateScheduleView(v.id, { name: "Ghost" })).toBeNull();
   });
+
+  it("remembers All links / Selected only (views saved before 1.10.0 read as All)", () => {
+    const p = project();
+    const v = view(p, {
+      name: "Chain only",
+      owner: "ann",
+      shared: true,
+      settings: { ...defaultViewSettings(), links: "selected" },
+    });
+    expect(getScheduleView(v.id)!.settings.links).toBe("selected");
+    expect(updateScheduleView(v.id, { settings: { links: "all" } })!.settings.links).toBe("all");
+    const { links: _dropped, ...old } = defaultViewSettings();
+    void _dropped;
+    const legacy = view(p, { name: "Old view", owner: "ann", shared: true, settings: old });
+    expect(getScheduleView(legacy.id)!.settings.links).toBe("all");
+  });
 });
