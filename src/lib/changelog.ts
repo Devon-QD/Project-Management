@@ -29,6 +29,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       "Resource levelling can now split tasks. Turn on Let levelling split tasks in the Level resources dialog (it is off unless you turn it on). When a resource is busy for part of a task, levelling pauses the task on those days instead of delaying all of it, and says why, for example \"Paused 12–14 Jan: Crane crew on 'Pour slab L2'\". You choose the shortest piece (2 working days unless you change it) and the most pauses per task (2 unless you change it). Levelling never splits work that has already started before today and still respects deadlines. As before, you see the result in the what-if view first and nothing changes until you Apply.",
       "Microsoft Project XML: split tasks come in as split tasks. A stretch inside a task where no resource has any hours becomes a pause, and export writes the pauses back the same way, so splits survive a round trip. The import summary no longer lists splits as not imported.",
       "Schedule backups (.pmtu) keep each task's pieces and the reasons for its pauses. Tasks that are not split show exactly the same dates, hours and costs as before.",
+      "Fixed: the Gantt's choices (zoom, columns, which links to show, critical path, baseline, load strip and date window) could go back to their defaults when you reloaded the page. They now stay as you left them.",
     ],
   },
   {

@@ -745,7 +745,11 @@ function GanttViewInner({
   // window, overlays, load strip). Saved views (Views menu) sit on top: while
   // one is picked, changes stay with it and this default is left alone.
   const prefsKey = `pm-tu:gantt-prefs:${variant}:${projectId}`;
-  const prefsLoaded = useRef(false);
+  // The key whose saved choices are in state. State, not a ref: saving starts
+  // on the render that already holds them. With a ref the first pass saved the
+  // defaults over them, and a quick remount then read the defaults back (the
+  // choices were lost on reload); a new key waits for its own restore too.
+  const [prefsReadyFor, setPrefsReadyFor] = useState<string | null>(null);
   const [loadStripOpen, setLoadStripOpen] = useState(true);
   /** Gantt bars, or hours by day: task → assignments / resource → tasks. */
   const [usageView, setUsageView] = useState<"gantt" | "task" | "resource">("gantt");
@@ -782,11 +786,11 @@ function GanttViewInner({
       if (p.columns) setTableCols(p.columns);
       if (p.window) setDateWindow(p.window);
     }
-    prefsLoaded.current = true;
+    setPrefsReadyFor(prefsKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefsKey]);
   useEffect(() => {
-    if (chartOnly || !prefsLoaded.current || horizon === "lookahead") return;
+    if (chartOnly || prefsReadyFor !== prefsKey || horizon === "lookahead") return;
     if (activeViewId) return;
     try {
       window.localStorage.setItem(
@@ -807,6 +811,7 @@ function GanttViewInner({
     }
   }, [
     chartOnly,
+    prefsReadyFor,
     prefsKey,
     horizon,
     activeViewId,
