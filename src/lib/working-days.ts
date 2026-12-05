@@ -103,3 +103,114 @@ export function countWorkingDays(
   }
   return n;
 }
+
+function nextIso(iso: string, step: 1 | -1): string {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + step);
+  return ymd(d);
+}
+
+/**
+ * Working days in [from, to), negative when `to` is before `from`. This is
+ * the day offset CPM uses once durations are counted in working days.
+ */
+export function workingDaysBetween(
+  from: string,
+  to: string,
+  calendar?: WorkCalendar | null
+): number {
+  if (to === from) return 0;
+  if (to > from) return countWorkingDays(from, nextIso(to, -1), calendar);
+  return -countWorkingDays(to, nextIso(from, -1), calendar);
+}
+
+/** Longest walk an axis makes (about 55 years of days), so bad dates stay cheap. */
+const AXIS_MAX_STEPS = 20_000;
+
+export type WorkingDayAxis = {
+  /** Working days in [origin, date); negative before origin. */
+  index(date: string): number;
+  /** The working day at `index` (0 = first working day on or after origin). */
+  at(index: number): string;
+};
+
+/**
+ * Maps dates to working-day offsets from `origin` and back, for turning CPM
+ * day offsets into calendar dates. Walks each day once and caches, so a
+ * whole schedule costs one pass over its date range.
+ */
+export function workingDayAxis(
+  origin: string,
+  calendar?: WorkCalendar | null
+): WorkingDayAxis {
+  const valid = Boolean(calendar && calendar.weekdays.length === 7);
+  const exceptions = new Map(
+    valid ? calendar!.exceptions.map((e) => [e.date, e.working] as const) : []
+  );
+  const working = (iso: string): boolean => {
+    if (!valid) return isWorkingDay(iso, null);
+    const ex = exceptions.get(iso);
+    if (ex != null) return ex;
+    return Boolean(calendar!.weekdays[new Date(`${iso}T12:00:00Z`).getUTCDay()]);
+  };
+
+  // forward[k] = k-th working day on/after origin; back[k] = (k+1)-th before it.
+  const forward: string[] = [];
+  const back: string[] = [];
+  let fCursor = origin;
+  let bCursor = origin;
+  let steps = 0;
+
+  const growForward = () => {
+    while (steps++ < AXIS_MAX_STEPS) {
+      const day = fCursor;
+      fCursor = nextIso(fCursor, 1);
+      if (working(day)) {
+        forward.push(day);
+        return true;
+      }
+    }
+    return false;
+  };
+  const growBack = () => {
+    while (steps++ < AXIS_MAX_STEPS) {
+      bCursor = nextIso(bCursor, -1);
+      if (working(bCursor)) {
+        back.push(bCursor);
+        return true;
+      }
+    }
+    return false;
+  };
+
+  return {
+    index(date) {
+      if (date >= origin) {
+        while (fCursor <= date && growForward());
+        // Working days strictly before `date`.
+        let lo = 0;
+        let hi = forward.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if ((forward[mid] ?? "") < date) lo = mid + 1;
+          else hi = mid;
+        }
+        return lo;
+      }
+      while (bCursor > date && growBack());
+      // Working days in [date, origin).
+      let n = 0;
+      while (n < back.length && (back[n] ?? "") >= date) n += 1;
+      return -n;
+    },
+    at(index) {
+      if (index >= 0) {
+        while (forward.length <= index && growForward());
+        return forward[Math.min(index, forward.length - 1)] ?? origin;
+      }
+      const k = -index - 1;
+      while (back.length <= k && growBack());
+      return back[Math.min(k, back.length - 1)] ?? origin;
+    },
+  };
+}

@@ -7,9 +7,9 @@ import { logAudit } from "@/lib/audit/log";
 import {
   addDaysIso,
   computeCpm,
+  cpmConstraintOffset,
   cpmDurationDays,
   cpmLinks,
-  dayDelta,
   durationDays,
 } from "@/lib/schedule/cpm";
 import {
@@ -74,10 +74,14 @@ export async function getGanttAction(projectId: string) {
       links: cpmLinks(t.dependencies),
       constraint: {
         type: t.constraint_type,
-        offset:
-          origin && t.constraint_date
-            ? dayDelta(origin, t.constraint_date)
-            : null,
+        offset: origin
+          ? cpmConstraintOffset(
+              origin,
+              t.constraint_type,
+              t.constraint_date,
+              calFor(t.calendar_id)
+            )
+          : null,
       },
     }))
   );

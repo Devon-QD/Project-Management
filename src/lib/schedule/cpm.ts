@@ -1,4 +1,8 @@
-import { countWorkingDays, type WorkCalendar } from "@/lib/working-days";
+import {
+  countWorkingDays,
+  workingDaysBetween,
+  type WorkCalendar,
+} from "@/lib/working-days";
 
 export type CpmLink = {
   id: string;
@@ -18,6 +22,8 @@ export type CpmConstraint = {
 export type CpmTask = {
   id: string;
   duration_days: number;
+  /** Zero-length event: takes no days, so successors are not pushed a day. */
+  milestone?: boolean;
   /** Finish-to-start predecessors (used when `links` is absent). */
   depends_on?: string[];
   /** Typed predecessor links with lag (days). */
@@ -86,7 +92,10 @@ function clampLateFinish(t: CpmTask, finish: number, d: number) {
  */
 export function computeCpm(tasks: CpmTask[]): CpmResult[] {
   const byId = new Map(tasks.map((t) => [t.id, t]));
-  const dur = (id: string) => Math.max(1, byId.get(id)!.duration_days);
+  const dur = (id: string) => {
+    const t = byId.get(id)!;
+    return t.milestone ? 0 : Math.max(1, t.duration_days);
+  };
   const links = new Map(
     tasks.map((t) => [
       t.id,
@@ -255,6 +264,30 @@ export function cpmDurationDays(
   if (!calendar) return durationDays(start, end);
   if (!start || !end) return 1;
   return Math.max(1, countWorkingDays(start, end, calendar));
+}
+
+const FINISH_CONSTRAINTS = new Set(["FNET", "FNLT", "MFO"]);
+
+/**
+ * A constraint date as a CPM day offset from `origin`, in the same units as
+ * `cpmDurationDays` for that calendar. Without a calendar both are plain day
+ * deltas. With one, durations count working days including both ends, so a
+ * finish constraint lands after its date and a start constraint on it.
+ */
+export function cpmConstraintOffset(
+  origin: string,
+  type: string | null | undefined,
+  date: string | null | undefined,
+  calendar?: WorkCalendar | null
+): number | null {
+  if (!date) return null;
+  if (!calendar) return dayDelta(origin, date);
+  const finish = FINISH_CONSTRAINTS.has((type ?? "").toUpperCase());
+  return workingDaysBetween(
+    origin,
+    finish ? addDaysIso(date, 1) : date.slice(0, 10),
+    calendar
+  );
 }
 
 export function addDaysIso(start: string, days: number) {

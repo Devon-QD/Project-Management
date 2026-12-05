@@ -15,6 +15,16 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.8.1",
+    date: "2026-12-05",
+    title: "Truer date check when importing a schedule",
+    highlights: [
+      "Importing a schedule: the check that compares the file's dates with the critical path now counts working days on the file's calendar. A file that Microsoft Project or Primavera scheduled no longer shows nearly every task as \"would move\"; only tasks whose dates really disagree with their links are listed.",
+      "In that check, milestones take no time, summary rows are skipped (their links apply to the tasks under them), and work that has already started keeps its real start.",
+      "Critical path and float: \"start no earlier than\" and other constraint dates are now counted in working days on projects with a calendar, so constrained tasks show the right float.",
+    ],
+  },
+  {
     version: "1.8.0",
     date: "2026-12-05",
     title: "Saved views and printing the schedule",

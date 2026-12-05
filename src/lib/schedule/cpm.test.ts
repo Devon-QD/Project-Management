@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { computeCpm, cpmDurationDays, cpmLinks } from "@/lib/schedule/cpm";
+import {
+  computeCpm,
+  cpmConstraintOffset,
+  cpmDurationDays,
+  cpmLinks,
+} from "@/lib/schedule/cpm";
 import { addWorkingDays } from "@/lib/working-days";
 
 describe("computeCpm", () => {
@@ -91,5 +96,39 @@ describe("computeCpm", () => {
     expect(cpmLinks(undefined)).toEqual([]);
     expect(cpmLinks(null)).toEqual([]);
     expect(cpmLinks({ depends_on_task_id: "a" } as never)).toEqual([]);
+  });
+});
+
+const MON_FRI = {
+  weekdays: [false, true, true, true, true, true, false],
+  exceptions: [],
+};
+
+describe("computeCpm milestones", () => {
+  it("gives a milestone no length, so it does not push its successor", () => {
+    const [, m, c] = computeCpm([
+      { id: "a", duration_days: 5 },
+      { id: "m", duration_days: 1, milestone: true, links: [{ id: "a" }] },
+      { id: "c", duration_days: 5, links: [{ id: "m" }] },
+    ]);
+    expect([m.es, m.ef]).toEqual([5, 5]);
+    expect(c.es).toBe(5);
+    expect(c.critical).toBe(true);
+  });
+});
+
+describe("cpmConstraintOffset", () => {
+  // 2026-02-02 is a Monday.
+  it("keeps plain day deltas when there is no calendar", () => {
+    expect(cpmConstraintOffset("2026-02-02", "SNET", "2026-02-16", null)).toBe(14);
+    expect(cpmConstraintOffset("2026-02-02", "FNLT", "2026-02-16", null)).toBe(14);
+  });
+
+  it("counts working days with a calendar", () => {
+    // Two working weeks before Monday 16 Feb.
+    expect(cpmConstraintOffset("2026-02-02", "SNET", "2026-02-16", MON_FRI)).toBe(10);
+    // A finish on Friday 13 Feb ends after its 10th working day.
+    expect(cpmConstraintOffset("2026-02-02", "FNLT", "2026-02-13", MON_FRI)).toBe(10);
+    expect(cpmConstraintOffset("2026-02-02", "ASAP", null, MON_FRI)).toBeNull();
   });
 });

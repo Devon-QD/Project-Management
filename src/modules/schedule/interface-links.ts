@@ -1,4 +1,4 @@
-import { addDaysIso, computeCpm, cpmDurationDays, cpmLinks, dayDelta, type CpmResult } from "@/lib/schedule/cpm";
+import { addDaysIso, computeCpm, cpmDurationDays, cpmConstraintOffset, cpmLinks, type CpmResult } from "@/lib/schedule/cpm";
 import type { WorkCalendar } from "@/lib/working-days";
 import {
   DEPENDENCY_TYPES,
@@ -280,10 +280,14 @@ export function computeMasterCpm(
       links: cpmLinks(t.dependencies),
       constraint: {
         type: t.constraint_type,
-        offset:
-          origin && t.constraint_date
-            ? dayDelta(origin, t.constraint_date)
-            : null,
+        offset: origin
+          ? cpmConstraintOffset(
+              origin,
+              t.constraint_type,
+              t.constraint_date,
+              calendarOf?.(t) ?? null
+            )
+          : null,
       },
     }))
   );
