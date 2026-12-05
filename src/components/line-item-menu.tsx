@@ -53,12 +53,12 @@ export function LineItemMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
-        className="min-w-36 rounded-none"
+        className="min-w-36 rounded-md"
         data-testid={`${testId}-content`}
       >
         {canEdit && onEdit ? (
           <DropdownMenuItem
-            className="rounded-none"
+            className="rounded-md"
             data-testid={`${testId}-edit`}
             onClick={() => onEdit()}
           >
@@ -71,7 +71,7 @@ export function LineItemMenu({
         {canDelete && onDelete ? (
           <DropdownMenuItem
             variant="destructive"
-            className="rounded-none"
+            className="rounded-md"
             closeOnClick={false}
             data-testid={`${testId}-delete`}
             disabled={deleteDisabled}

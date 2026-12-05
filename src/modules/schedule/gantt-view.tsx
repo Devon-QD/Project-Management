@@ -1867,7 +1867,7 @@ function GanttViewInner({
           tabIndex={0}
           aria-label={aria}
           className={cn(
-            "border-border bg-muted absolute top-[7px] z-10 h-[20px] overflow-hidden rounded-none border",
+            "border-border bg-muted absolute top-[7px] z-10 h-[20px] overflow-hidden rounded-sm border",
             "soft-hover focus-visible:ring-ring hover:shadow-[var(--elevation-float-hover)] focus-visible:ring-2 focus-visible:outline-none",
             canEdit ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
             showCritical && meta?.critical && "border-health-delayed/70",
@@ -1886,7 +1886,7 @@ function GanttViewInner({
         >
           <span
             className={cn(
-              "absolute inset-y-0 left-0 rounded-none shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]",
+              "absolute inset-y-0 left-0 rounded-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]",
               "transition-[width] duration-[var(--motion-duration)] ease-[var(--motion-ease)]",
               TONE_FILL[tone],
               live && styles.fillPulse
@@ -2582,7 +2582,7 @@ function GanttViewInner({
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="rounded-none"
+                  className="rounded-sm"
                   onClick={scrollToToday}
                 >
                   Today
@@ -2597,7 +2597,7 @@ function GanttViewInner({
                     type="button"
                     className={cn(
                       buttonVariants({ variant: "outline", size: "sm" }),
-                      "rounded-none"
+                      "rounded-sm"
                     )}
                     data-testid="gantt-outline-menu"
                     disabled={
@@ -2609,15 +2609,15 @@ function GanttViewInner({
                 Outline
                 <ChevronDown className="size-3.5" aria-hidden />
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="min-w-44 rounded-none">
+              <DropdownMenuContent align="start" className="min-w-44 rounded-sm">
                 <DropdownMenuItem
-                  className="rounded-none"
+                  className="rounded-sm"
                   onClick={() => setCollapsed(new Set())}
                 >
                   Expand all
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  className="rounded-none"
+                  className="rounded-sm"
                   onClick={() =>
                     setCollapsed(
                       new Set([
@@ -2631,7 +2631,7 @@ function GanttViewInner({
                   Collapse all
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  className="rounded-none"
+                  className="rounded-sm"
                   data-gantt-wbs-level-2
                   disabled={!level2Collapsed.length && !memberGroups.length}
                   onClick={() =>
@@ -2655,7 +2655,7 @@ function GanttViewInner({
                       type="button"
                       className={cn(
                         buttonVariants({ variant: "outline", size: "sm" }),
-                        "rounded-none"
+                        "rounded-sm"
                       )}
                       data-testid="gantt-show-menu"
                     />
@@ -2664,16 +2664,16 @@ function GanttViewInner({
                   Show
                   <ChevronDown className="size-3.5" aria-hidden />
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="min-w-56 rounded-none">
+                <DropdownMenuContent align="start" className="min-w-56 rounded-sm">
                   <DropdownMenuCheckboxItem
-                    className="rounded-none"
+                    className="rounded-sm"
                     checked={showDeps}
                     onCheckedChange={(v) => setShowDeps(Boolean(v))}
                   >
                     Dependency arrows
                   </DropdownMenuCheckboxItem>
                   <DropdownMenuCheckboxItem
-                    className="rounded-none"
+                    className="rounded-sm"
                     checked={showCritical}
                     onCheckedChange={(v) => setShowCritical(Boolean(v))}
                     data-testid="gantt-critical-toggle"
@@ -2681,7 +2681,7 @@ function GanttViewInner({
                     Critical path
                   </DropdownMenuCheckboxItem>
                   <DropdownMenuCheckboxItem
-                    className="rounded-none"
+                    className="rounded-sm"
                     checked={showBaseline}
                     disabled={!hasBaseline}
                     onCheckedChange={(v) => setShowBaseline(Boolean(v))}
@@ -2695,7 +2695,7 @@ function GanttViewInner({
                   </DropdownMenuCheckboxItem>
                   {isMaster ? (
                     <DropdownMenuCheckboxItem
-                      className="rounded-none"
+                      className="rounded-sm"
                       checked={showOverlay}
                       disabled={!cpmOverlay.length}
                       onCheckedChange={(v) => setShowOverlay(Boolean(v))}
@@ -2706,7 +2706,7 @@ function GanttViewInner({
                   ) : null}
                   {overallocation.cells.length ? (
                     <DropdownMenuCheckboxItem
-                      className="rounded-none"
+                      className="rounded-sm"
                       checked={loadStripOpen}
                       onCheckedChange={(v) => setLoadStripOpen(Boolean(v))}
                     >
@@ -2730,7 +2730,7 @@ function GanttViewInner({
                   type="button"
                   size="sm"
                   variant={whatIfOn ? "default" : "outline"}
-                  className="rounded-none"
+                  className="rounded-sm"
                   data-testid="whatif-toggle"
                   aria-pressed={whatIfOn}
                   disabled={!(canEdit || canManageLinks) || pending}
@@ -2746,7 +2746,7 @@ function GanttViewInner({
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="rounded-none"
+                  className="rounded-sm"
                   disabled={pending}
                   title="Save today's dates as a baseline to compare slips against"
                   onClick={() =>
@@ -2769,7 +2769,7 @@ function GanttViewInner({
                 type="button"
                 size="sm"
                 variant="outline"
-                className="rounded-none"
+                className="rounded-sm"
                 data-testid="gantt-open-popout"
                 aria-label="Open Gantt on second screen"
                 title="Open Gantt on second screen"
@@ -2876,7 +2876,7 @@ function GanttViewInner({
                 type="button"
                 size="sm"
                 variant="outline"
-                className="rounded-none"
+                className="rounded-sm"
                 data-testid="whatif-plus-7"
                 disabled={pending || !whatIfId}
                 onClick={() => {
@@ -2910,7 +2910,7 @@ function GanttViewInner({
           if (!open) setPendingMove(null);
         }}
       >
-        <DialogContent className="rounded-none">
+        <DialogContent className="rounded-sm">
           <form
             className="grid gap-3"
             onSubmit={(e) => {
@@ -2964,7 +2964,7 @@ function GanttViewInner({
                 value={moveReason}
                 onChange={(e) => setMoveReason(e.target.value)}
                 placeholder="e.g. Crane availability pushed this a week"
-                className="border-input bg-background h-8 rounded-none border px-2 text-sm"
+                className="border-input bg-background h-8 rounded-sm border px-2 text-sm"
               />
             )}
             <DialogFooter>
@@ -2972,7 +2972,7 @@ function GanttViewInner({
                 type="button"
                 size="sm"
                 variant="outline"
-                className="rounded-none"
+                className="rounded-sm"
                 onClick={() => setPendingMove(null)}
               >
                 Cancel
@@ -2980,7 +2980,7 @@ function GanttViewInner({
               <Button
                 type="submit"
                 size="sm"
-                className="rounded-none"
+                className="rounded-sm"
                 disabled={pending || (!whatIfOn && !moveReason.trim())}
               >
                 {whatIfOn
@@ -3002,7 +3002,7 @@ function GanttViewInner({
           if (!open) setShiftOffer(null);
         }}
       >
-        <DialogContent className="rounded-none sm:max-w-xl">
+        <DialogContent className="rounded-sm sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>Shift successors?</DialogTitle>
             <DialogDescription>

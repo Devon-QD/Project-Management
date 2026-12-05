@@ -65,12 +65,12 @@ export function ProjectsRowMenu({
         </DropdownMenuTrigger>
         <DropdownMenuContent
           align="end"
-          className="min-w-36 rounded-none"
+          className="min-w-36 rounded-md"
           data-testid="projects-row-menu-content"
         >
           <DropdownMenuItem
             render={<Link href={`/projects/${projectId}/settings`} />}
-            className="rounded-none"
+            className="rounded-md"
             data-testid="projects-row-settings"
           >
             Settings
@@ -80,7 +80,7 @@ export function ProjectsRowMenu({
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 variant="destructive"
-                className="rounded-none"
+                className="rounded-md"
                 closeOnClick={false}
                 data-testid="projects-row-delete"
                 onClick={(event) => {

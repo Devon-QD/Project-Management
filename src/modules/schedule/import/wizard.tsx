@@ -591,7 +591,7 @@ export function ScheduleImportBar({
             <Button
               type="button"
               size="sm"
-              className="rounded-none"
+              className="rounded-md"
               data-projects-new-import="true"
               onClick={openWizard}
             >
@@ -606,7 +606,7 @@ export function ScheduleImportBar({
                   render={
                     <button
                       type="button"
-                      className={cn(menuBtn, "rounded-none")}
+                      className={cn(menuBtn, "rounded-md")}
                       data-testid="schedule-import-menu"
                       disabled={pending}
                     />
@@ -615,21 +615,21 @@ export function ScheduleImportBar({
                   Import
                   <ChevronDown className="size-3.5" aria-hidden />
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="min-w-60 rounded-none">
-                  <DropdownMenuItem className="rounded-none" onClick={openWizard}>
+                <DropdownMenuContent align="start" className="min-w-60 rounded-md">
+                  <DropdownMenuItem className="rounded-md" onClick={openWizard}>
                     <Upload className="size-3.5" />
                     Import schedule…
                     <span className="text-muted-foreground ml-auto pl-3 text-[10px]">MSP · P6 · Excel</span>
                   </DropdownMenuItem>
                   {last ? (
-                    <DropdownMenuItem className="rounded-none" data-msp-undo onClick={undoLast}>
+                    <DropdownMenuItem className="rounded-md" data-msp-undo onClick={undoLast}>
                       <Undo2 className="size-3.5" />
                       Undo last import
                     </DropdownMenuItem>
                   ) : null}
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
-                    className="rounded-none"
+                    className="rounded-md"
                     data-pmtu-restore
                     onClick={() => pmtuApi.current?.pickRestore()}
                   >
@@ -645,7 +645,7 @@ export function ScheduleImportBar({
                   render={
                     <button
                       type="button"
-                      className={cn(menuBtn, "rounded-none")}
+                      className={cn(menuBtn, "rounded-md")}
                       data-testid="schedule-export-menu"
                       disabled={pending}
                     />
@@ -654,9 +654,9 @@ export function ScheduleImportBar({
                   Export
                   <ChevronDown className="size-3.5" aria-hidden />
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="min-w-60 rounded-none">
+                <DropdownMenuContent align="start" className="min-w-60 rounded-md">
                   <DropdownMenuItem
-                    className="rounded-none"
+                    className="rounded-md"
                     data-msp-export
                     onClick={() => {
                       setExportOpen(true);
@@ -667,7 +667,7 @@ export function ScheduleImportBar({
                     MS Project / P6 file…
                   </DropdownMenuItem>
                   <DropdownMenuItem
-                    className="rounded-none"
+                    className="rounded-md"
                     data-pmtu-export
                     onClick={() => pmtuApi.current?.exportPmtu()}
                   >
@@ -681,7 +681,7 @@ export function ScheduleImportBar({
               type="button"
               size="sm"
               variant="outline"
-              className="rounded-none"
+              className="rounded-md"
               data-testid="schedule-resources-open"
               onClick={() => setResourcesOpen(true)}
             >
@@ -704,7 +704,7 @@ export function ScheduleImportBar({
                 type="button"
                 size="sm"
                 variant="ghost"
-                className="rounded-none"
+                className="rounded-md"
                 data-testid="schedule-history-open"
                 onClick={() => setHistoryOpen(true)}
               >
@@ -771,7 +771,7 @@ export function ScheduleImportBar({
       >
         <DialogContent
           scrollable
-          className="panel-float border-border bg-card/95 w-[min(56rem,100%)] max-w-none rounded-none shadow-[0_8px_32px_rgba(24,24,27,0.2)] backdrop-blur-[20px] sm:max-w-none"
+          className="panel-float border-border bg-card/95 w-[min(56rem,100%)] max-w-none rounded-md shadow-[0_8px_32px_rgba(24,24,27,0.2)] backdrop-blur-[20px] sm:max-w-none"
           data-msp-wizard
           data-testid="msp-import-wizard"
           data-msp-display-name={preview?.name || undefined}
@@ -841,7 +841,7 @@ export function ScheduleImportBar({
                     type="file"
                     accept=".xml,.csv,.xlsx,.xer,.mpp,.mpt,.mpx,.pp,.ppx,.gan,.planner,text/xml,application/xml,text/csv"
                     aria-label="Schedule file"
-                    className="rounded-none"
+                    className="rounded-md"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
                       if (f) onFile(f);
@@ -897,7 +897,7 @@ export function ScheduleImportBar({
                         <select
                           aria-label="Worksheet"
                           data-csv-sheet
-                          className="border-input bg-background h-7 rounded-none border px-1"
+                          className="border-input bg-background h-7 rounded-md border px-1"
                           value={csvRemap.sheet ?? ""}
                           onChange={(e) => applyRemap("sheet", e.target.value)}
                         >
@@ -914,7 +914,7 @@ export function ScheduleImportBar({
                       <select
                         aria-label="Date order"
                         data-csv-date-order
-                        className="border-input bg-background h-7 rounded-none border px-1"
+                        className="border-input bg-background h-7 rounded-md border px-1"
                         value={csvRemap.dateOrder ?? "dmy"}
                         onChange={(e) => applyRemap("dateOrder", e.target.value)}
                       >
@@ -953,7 +953,7 @@ export function ScheduleImportBar({
                             <select
                               aria-label={`Map ${m.target}`}
                               data-csv-remap={m.remapKey}
-                              className="border-input bg-background h-7 w-full rounded-none border px-1 font-mono"
+                              className="border-input bg-background h-7 w-full rounded-md border px-1 font-mono"
                               value={
                                 (m.remapKey ? csvRemap[m.remapKey] : "") ?? ""
                               }
@@ -1283,7 +1283,7 @@ export function ScheduleImportBar({
                       onChange={(e) => setReplaceConfirm(e.target.value)}
                       aria-label="Type REPLACE to confirm"
                       placeholder={REPLACE_CONFIRM_TEXT}
-                      className="rounded-none"
+                      className="rounded-md"
                       data-import-replace-confirm
                     />
                   </div>
@@ -1303,12 +1303,12 @@ export function ScheduleImportBar({
             ) : null}
           </DialogBody>
 
-          <DialogFooter className="rounded-none">
+          <DialogFooter className="rounded-md">
             {step > 0 ? (
               <Button
                 type="button"
                 variant="outline"
-                className="rounded-none"
+                className="rounded-md"
                 onClick={() => setStep((s) => s - 1)}
               >
                 Back
@@ -1317,7 +1317,7 @@ export function ScheduleImportBar({
             {step > 0 && step < 3 ? (
               <Button
                 type="button"
-                className="rounded-none"
+                className="rounded-md"
                 disabled={!preview || pending}
                 onClick={() => {
                   if (step === 1 && csvLike && preview) {
@@ -1351,7 +1351,7 @@ export function ScheduleImportBar({
             {step === 3 ? (
               <Button
                 type="button"
-                className="rounded-none"
+                className="rounded-md"
                 data-msp-import-confirm
                 disabled={
                   !preview ||
@@ -1505,7 +1505,7 @@ export function ScheduleImportBar({
       />
 
       <Dialog open={exportOpen} onOpenChange={setExportOpen}>
-        <DialogContent className="rounded-none sm:max-w-lg" data-export-confirm>
+        <DialogContent className="rounded-md sm:max-w-lg" data-export-confirm>
           <DialogHeader>
             <DialogTitle>Export schedule</DialogTitle>
             <DialogDescription>
@@ -1523,11 +1523,11 @@ export function ScheduleImportBar({
               ))}
             </ul>
           </div>
-          <DialogFooter className="rounded-none flex-wrap gap-2">
+          <DialogFooter className="rounded-md flex-wrap gap-2">
             <Button
               type="button"
               variant="outline"
-              className="rounded-none"
+              className="rounded-md"
               onClick={() => setExportOpen(false)}
             >
               Cancel
@@ -1535,7 +1535,7 @@ export function ScheduleImportBar({
             <Button
               type="button"
               variant="outline"
-              className="rounded-none"
+              className="rounded-md"
               data-export-confirm-xer
               disabled={pending}
               onClick={() => runExport("xer")}
@@ -1544,7 +1544,7 @@ export function ScheduleImportBar({
             </Button>
             <Button
               type="button"
-              className="rounded-none"
+              className="rounded-md"
               data-export-confirm-go
               disabled={pending}
               onClick={() => runExport("xml")}

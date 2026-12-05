@@ -53,7 +53,7 @@ export function ProfileMenu({ user, controlClass }: ProfileMenuProps) {
           <RoleAvatar
             name={user.fullName}
             role={user.roleName}
-            className="rounded-none"
+            className="rounded-md"
           />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-60">

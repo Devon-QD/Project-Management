@@ -102,7 +102,7 @@ export function MfaEnrollForm() {
           autoComplete="one-time-code"
           required
           placeholder="000000"
-          className="rounded-none"
+          className="rounded-md"
         />
       </div>
       {error ? (

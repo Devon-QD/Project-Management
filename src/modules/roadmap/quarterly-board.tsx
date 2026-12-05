@@ -111,7 +111,7 @@ export function QuarterlyBoard({
         </p>
       </div>
 
-      <div className="border-border overflow-x-auto rounded-none border">
+      <div className="border-border overflow-x-auto rounded-lg border">
         <div className="min-w-[720px]">
           <div
             className="border-border grid border-b"
@@ -217,7 +217,7 @@ export function QuarterlyBoard({
                       key={`bar-${item.kind}-${item.id}`}
                       title={item.title}
                       className={cn(
-                        "absolute top-1 h-4 rounded-none opacity-85",
+                        "absolute top-1 h-4 rounded-lg opacity-85",
                         item.at_risk || item.health === "amber"
                           ? "bg-health-at-risk"
                           : item.health === "red"

@@ -153,7 +153,7 @@ export function AddPODialog({
       }}
     >
       <DialogContent
-        className="gap-4 rounded-none p-4 sm:max-w-lg"
+        className="gap-4 rounded-md p-4 sm:max-w-lg"
         showCloseButton
         data-testid="add-po-dialog"
       >
@@ -189,7 +189,7 @@ export function AddPODialog({
                 setTaskId("");
               }}
               disabled={pending}
-              className="rounded-none"
+              className="rounded-md"
             >
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -209,7 +209,7 @@ export function AddPODialog({
                 value={supplierId}
                 onChange={(e) => setSupplierId(e.target.value)}
                 disabled={pending}
-                className="rounded-none"
+                className="rounded-md"
               >
                 {suppliers.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -226,7 +226,7 @@ export function AddPODialog({
                 value={currency}
                 onChange={(e) => setCurrency(e.target.value as "USD" | "TTD")}
                 disabled={pending}
-                className="rounded-none"
+                className="rounded-md"
               >
                 <option value="USD">USD (FX 6.8)</option>
                 <option value="TTD">TTD</option>
@@ -242,7 +242,7 @@ export function AddPODialog({
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               disabled={pending}
-              className="rounded-none"
+              className="rounded-md"
               data-testid="po-description"
             />
           </div>
@@ -258,7 +258,7 @@ export function AddPODialog({
                 value={qty}
                 onChange={(e) => setQty(e.target.value)}
                 disabled={pending}
-                className="rounded-none"
+                className="rounded-md"
                 aria-label="Quantity"
               />
             </div>
@@ -273,7 +273,7 @@ export function AddPODialog({
                 value={unitPrice}
                 onChange={(e) => setUnitPrice(e.target.value)}
                 disabled={pending}
-                className="rounded-none"
+                className="rounded-md"
                 aria-label="Unit price"
               />
             </div>
@@ -287,7 +287,7 @@ export function AddPODialog({
               value={costCodeId}
               onChange={(e) => setCostCodeId(e.target.value)}
               disabled={pending}
-              className="rounded-none"
+              className="rounded-md"
               aria-label="Cost code"
               data-testid="po-cost-code"
             >
@@ -310,7 +310,7 @@ export function AddPODialog({
                 value={taskId}
                 onChange={(e) => setTaskId(e.target.value)}
                 disabled={pending}
-                className="rounded-none"
+                className="rounded-md"
               >
                 <option value="">—</option>
                 {projectTasks.map((t) => (
@@ -329,12 +329,12 @@ export function AddPODialog({
                 value={expectedDelivery}
                 onChange={(e) => setExpectedDelivery(e.target.value)}
                 disabled={pending}
-                className="rounded-none"
+                className="rounded-md"
               />
             </div>
           </div>
         </form>
-        <DialogFooter className="rounded-none">
+        <DialogFooter className="rounded-md">
           <Button
             type="button"
             variant="outline"

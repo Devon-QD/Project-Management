@@ -143,7 +143,7 @@ export function TaskUndoControls({ className }: { className?: string }) {
         type="button"
         size="sm"
         variant="outline"
-        className="rounded-none"
+        className="rounded-md"
         aria-label={ctx.lastLabel ? `Undo · ${ctx.lastLabel}` : "Undo"}
         title={`${shortcut} · last-N local stack`}
         disabled={!ctx.canUndo}

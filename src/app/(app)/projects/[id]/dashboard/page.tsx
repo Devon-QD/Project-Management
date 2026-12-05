@@ -76,7 +76,7 @@ export default async function ProjectDashboardPage({ params }: Props) {
 
       <section>
         <h3 className="mb-3 text-sm font-semibold">Workforce (site diary)</h3>
-        <div className="flex h-32 items-end gap-1 rounded-none border p-3">
+        <div className="flex h-32 items-end gap-1 rounded-lg border p-3">
           {logs.length === 0 ? (
             <p className="text-muted-foreground text-sm">No logs yet.</p>
           ) : (
@@ -108,7 +108,7 @@ export default async function ProjectDashboardPage({ params }: Props) {
         <h3 className="mb-3 text-sm font-semibold">
           S-curve (planned vs actual, duration-weighted)
         </h3>
-        <div className="flex h-40 items-end gap-1 rounded-none border p-3">
+        <div className="flex h-40 items-end gap-1 rounded-lg border p-3">
           {curve.length === 0 ? (
             <p className="text-muted-foreground text-sm">
               No schedule data yet.
@@ -143,7 +143,7 @@ export default async function ProjectDashboardPage({ params }: Props) {
           <h3 className="mb-3 text-sm font-semibold">Photos</h3>
           <div className="grid grid-cols-2 gap-2">
             {photos.slice(0, 4).map((p) => (
-              <div key={p.id} className="rounded-none border p-2 text-xs">
+              <div key={p.id} className="rounded-lg border p-2 text-xs">
                 {p.file_id ? (
                   // eslint-disable-next-line @next/next/no-img-element -- auth-gated API image
                   <img

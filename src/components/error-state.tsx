@@ -21,12 +21,12 @@ export function ErrorState({
   return (
     <div
       className={cn(
-        "border-destructive/20 bg-card flex flex-col items-center justify-center rounded-none border px-6 py-16 text-center",
+        "border-destructive/20 bg-card flex flex-col items-center justify-center rounded-lg border px-6 py-16 text-center",
         className
       )}
       role="alert"
     >
-      <div className="bg-destructive/10 text-destructive mb-4 flex size-12 items-center justify-center rounded-none">
+      <div className="bg-destructive/10 text-destructive mb-4 flex size-12 items-center justify-center rounded-lg">
         <AlertCircle className="size-6" aria-hidden />
       </div>
       <h2 className="font-heading text-foreground text-lg font-semibold">

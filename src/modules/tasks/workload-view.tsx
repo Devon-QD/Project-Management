@@ -320,7 +320,7 @@ function WorkloadViewInner({
               type="button"
               size="sm"
               variant={grain === g.key ? "default" : "outline"}
-              className="rounded-none"
+              className="rounded-md"
               data-testid={`workload-grain-${g.key}`}
               onClick={() => {
                 setGrain(g.key);
@@ -336,7 +336,7 @@ function WorkloadViewInner({
             type="button"
             size="sm"
             variant="outline"
-            className="rounded-none"
+            className="rounded-md"
             aria-label="Previous period"
             onClick={() => {
               setAnchor((a) => shiftWorkloadAnchor(a, grain, -1));
@@ -349,7 +349,7 @@ function WorkloadViewInner({
             type="button"
             size="sm"
             variant="outline"
-            className="rounded-none"
+            className="rounded-md"
             onClick={() => {
               setAnchor(today);
               setActive(null);
@@ -361,7 +361,7 @@ function WorkloadViewInner({
             type="button"
             size="sm"
             variant="outline"
-            className="rounded-none"
+            className="rounded-md"
             aria-label="Next period"
             onClick={() => {
               setAnchor((a) => shiftWorkloadAnchor(a, grain, 1));

@@ -16,22 +16,6 @@ const inter = localFont({
   ],
 });
 
-const barlowHeading = localFont({
-  variable: "--font-heading",
-  src: [
-    {
-      path: "../fonts/barlow-semi-condensed-600.woff2",
-      weight: "600",
-      style: "normal",
-    },
-    {
-      path: "../fonts/barlow-semi-condensed-700.woff2",
-      weight: "700",
-      style: "normal",
-    },
-  ],
-});
-
 export const metadata: Metadata = {
   title: {
     default: APP_NAME,
@@ -47,7 +31,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#1a3a2a",
+  themeColor: "#184a50",
 };
 
 export default function RootLayout({
@@ -66,7 +50,7 @@ export default function RootLayout({
         />
       </head>
       <body
-        className={`${inter.variable} ${barlowHeading.variable} antialiased`}
+        className={`${inter.variable} antialiased`}
       >
         <Providers>{children}</Providers>
         <PwaRegister />

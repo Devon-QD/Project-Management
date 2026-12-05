@@ -88,7 +88,7 @@ export function ScaleClient({
         <select
           value={projectId}
           onChange={(e) => router.push(`/settings/scale?project=${e.target.value}&tab=${tab}`)}
-          className="border-input bg-background h-9 w-full rounded-none border px-2 text-sm"
+          className="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
           aria-label="Project for drafts, imports, safety and payment applications"
         >
           {projects.map((p) => (
@@ -138,7 +138,7 @@ export function ScaleClient({
                 name="kind"
                 defaultValue="daily_log"
                 aria-label="Draft type"
-                className="border-input bg-background h-9 w-32 rounded-none border px-3 text-sm"
+                className="border-input bg-background h-9 w-32 rounded-md border px-3 text-sm"
               >
                 <option value="daily_log">Daily log</option>
               </select>
@@ -343,7 +343,7 @@ export function ScaleClient({
               <Input name="filters" placeholder="status=in_progress" />
               <select
                 name="chart"
-                className="border-input bg-background h-9 rounded-none border px-2 text-sm"
+                className="border-input bg-background h-9 rounded-md border px-2 text-sm"
                 defaultValue="table"
               >
                 <option value="table">Table</option>
@@ -383,7 +383,7 @@ export function ScaleClient({
                 required
                 defaultValue=""
                 aria-label="Company"
-                className="border-input bg-background h-9 rounded-none border px-3 text-sm"
+                className="border-input bg-background h-9 rounded-md border px-3 text-sm"
               >
                 <option value="" disabled>
                   Company…
@@ -438,7 +438,7 @@ export function ScaleClient({
               <Input name="title" placeholder="Incident" required className="flex-1" />
               <select
                 name="severity"
-                className="border-input bg-background h-9 rounded-none border px-2 text-sm"
+                className="border-input bg-background h-9 rounded-md border px-2 text-sm"
                 defaultValue="medium"
               >
                 <option value="low">Low</option>
@@ -709,7 +709,7 @@ function IntegrationPanel({
             name="provider"
             defaultValue={row?.provider && providers.includes(row.provider) ? row.provider : providers[0]}
             aria-label="Provider"
-            className="border-input bg-background h-9 rounded-none border px-3 text-sm capitalize"
+            className="border-input bg-background h-9 rounded-md border px-3 text-sm capitalize"
           >
             {providers.map((p) => (
               <option key={p} value={p}>

@@ -53,7 +53,7 @@ export function DocumentsClient({
       {canEdit ? (
         <form
           key={`new-${formKey}`}
-          className="grid max-w-lg gap-2 rounded-none border p-4"
+          className="grid max-w-lg gap-2 rounded-lg border p-4"
           action={(fd) =>
             start(async () => {
               setError(null);
@@ -75,7 +75,7 @@ export function DocumentsClient({
           />
           <Input name="file" type="file" accept={ACCEPT} required aria-label="File" />
           <Input name="notes" placeholder="Notes (optional)" />
-          <Button type="submit" disabled={pending} className="rounded-none">
+          <Button type="submit" disabled={pending} className="rounded-md">
             {pending ? "Uploading…" : drawingsOnly ? "Add drawing" : "Upload document"}
           </Button>
           {error ? <p className="text-destructive text-xs">{error}</p> : null}
@@ -86,7 +86,7 @@ export function DocumentsClient({
         {shown.map((d) => {
           const linked = links.filter((l) => l.document_id === d.id);
           return (
-            <li key={d.id} className="rounded-none border p-4 text-sm">
+            <li key={d.id} className="rounded-md border p-4 text-sm">
               <div className="font-medium">
                 {d.title}{" "}
                 <span className="text-muted-foreground">
@@ -100,7 +100,7 @@ export function DocumentsClient({
                     <li
                       key={r.id}
                       className={cn(
-                        "relative overflow-hidden rounded-none border p-2 text-xs",
+                        "relative overflow-hidden rounded-md border p-2 text-xs",
                         !current && "bg-muted/40"
                       )}
                     >
@@ -186,7 +186,7 @@ export function DocumentsClient({
                         </option>
                       ))}
                     </Select>
-                    <Button type="submit" size="sm" className="rounded-none" disabled={pending}>
+                    <Button type="submit" size="sm" className="rounded-md" disabled={pending}>
                       Link
                     </Button>
                   </form>
@@ -216,7 +216,7 @@ export function DocumentsClient({
                           type="submit"
                           size="sm"
                           variant="outline"
-                          className="rounded-none"
+                          className="rounded-md"
                           disabled={pending}
                         >
                           Unlink{" "}
@@ -252,7 +252,7 @@ export function DocumentsClient({
                     className="w-56"
                   />
                   <Input name="notes" placeholder="Notes" className="min-w-40 flex-1" />
-                  <Button type="submit" size="sm" className="rounded-none" disabled={pending}>
+                  <Button type="submit" size="sm" className="rounded-md" disabled={pending}>
                     Add revision
                   </Button>
                 </form>

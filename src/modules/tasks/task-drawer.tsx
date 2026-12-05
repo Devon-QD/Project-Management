@@ -254,13 +254,13 @@ export function TaskDrawer({
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 aria-label="Task title"
-                className="rounded-none"
+                className="rounded-md"
                 maxLength={200}
               />
               <Button
                 type="submit"
                 size="sm"
-                className="rounded-none"
+                className="rounded-md"
                 disabled={pending}
               >
                 Save
@@ -303,7 +303,7 @@ export function TaskDrawer({
                 type="button"
                 size="sm"
                 variant="ghost"
-                className="h-7 rounded-none text-xs"
+                className="h-7 rounded-md text-xs"
                 onClick={() => {
                   setDescription(task.description);
                   setEditingDescription(true);
@@ -349,7 +349,7 @@ export function TaskDrawer({
                 <Button
                   type="submit"
                   size="sm"
-                  className="rounded-none"
+                  className="rounded-md"
                   disabled={pending}
                 >
                   Save
@@ -358,7 +358,7 @@ export function TaskDrawer({
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="rounded-none"
+                  className="rounded-md"
                   onClick={() => setEditingDescription(false)}
                 >
                   Cancel
@@ -407,7 +407,7 @@ export function TaskDrawer({
                   type="date"
                   aria-label="Actual start"
                   data-actual-start
-                  className="h-8 rounded-none"
+                  className="h-8 rounded-md"
                   key={`${task.id}-as-${task.version}`}
                   defaultValue={task.actual_start ?? ""}
                   disabled={pending}
@@ -436,7 +436,7 @@ export function TaskDrawer({
                   type="date"
                   aria-label="Actual finish"
                   data-actual-finish
-                  className="h-8 rounded-none"
+                  className="h-8 rounded-md"
                   key={`${task.id}-af-${task.version}`}
                   defaultValue={task.actual_finish ?? ""}
                   disabled={pending}
@@ -480,7 +480,7 @@ export function TaskDrawer({
                 type="button"
                 size="sm"
                 variant="outline"
-                className="rounded-none"
+                className="rounded-md"
                 disabled={Boolean(task.date_locked)}
                 onClick={() => setEditingDates(true)}
               >
@@ -531,7 +531,7 @@ export function TaskDrawer({
               </span>
               <select
                 aria-label="Priority"
-                className="border-input bg-background h-8 rounded-none border px-2"
+                className="border-input bg-background h-8 rounded-md border px-2"
                 value={task.priority}
                 disabled={!canEdit || pending}
                 onChange={(e) => {
@@ -564,7 +564,7 @@ export function TaskDrawer({
                 key={`${task.id}-wbs-${task.version}`}
                 defaultValue={task.wbs_code ?? ""}
                 aria-label="WBS code"
-                className="h-8 rounded-none"
+                className="h-8 rounded-md"
                 disabled={!canEdit || pending}
                 onBlur={(e) => {
                   const wbs_code = e.target.value.trim() || null;
@@ -589,7 +589,7 @@ export function TaskDrawer({
               </span>
               <select
                 aria-label="Parent task"
-                className="border-input bg-background h-8 rounded-none border px-2"
+                className="border-input bg-background h-8 rounded-md border px-2"
                 value={task.parent_id ?? ""}
                 disabled={!canEdit || pending}
                 onChange={(e) => {
@@ -624,7 +624,7 @@ export function TaskDrawer({
               </span>
               <select
                 aria-label="Task calendar"
-                className="border-input bg-background h-8 rounded-none border px-2"
+                className="border-input bg-background h-8 rounded-md border px-2"
                 value={task.calendar_id ?? ""}
                 disabled={!canEdit || pending || calendars.length === 0}
                 onChange={(e) => {
@@ -681,7 +681,7 @@ export function TaskDrawer({
               </span>
               <select
                 aria-label="Constraint type"
-                className="border-input bg-background h-8 rounded-none border px-2"
+                className="border-input bg-background h-8 rounded-md border px-2"
                 value={task.constraint_type ?? "ASAP"}
                 disabled={!canEdit || pending}
                 onChange={(e) => {
@@ -713,7 +713,7 @@ export function TaskDrawer({
               <Input
                 type="date"
                 aria-label="Constraint date"
-                className="h-8 rounded-none"
+                className="h-8 rounded-md"
                 key={`${task.id}-cd-${task.version}`}
                 defaultValue={task.constraint_date ?? ""}
                 disabled={!canEdit || pending}
@@ -744,7 +744,7 @@ export function TaskDrawer({
                 min={0}
                 step="0.01"
                 aria-label="Schedule cost"
-                className="h-8 rounded-none"
+                className="h-8 rounded-md"
                 key={`${task.id}-cost-${task.version}`}
                 defaultValue={task.cost_amount ?? ""}
                 disabled={!canEdit || pending}
@@ -776,7 +776,7 @@ export function TaskDrawer({
                     <Input
                       defaultValue={v}
                       aria-label={`Custom field ${k}`}
-                      className="h-7 rounded-none"
+                      className="h-7 rounded-md"
                       disabled={!canEdit || pending}
                       onBlur={(e) => {
                         const value = e.target.value;
@@ -878,7 +878,7 @@ export function TaskDrawer({
           <h3 className="text-sm font-semibold">Status</h3>
           <select
             aria-label="Task status"
-            className="border-input bg-background h-8 w-full rounded-none border px-2 text-sm"
+            className="border-input bg-background h-8 w-full rounded-md border px-2 text-sm"
             value={task.status}
             disabled={!canEdit || pending}
             onChange={(e) => changeStatus(e.target.value as TaskStatus)}
@@ -933,7 +933,7 @@ export function TaskDrawer({
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="rounded-none"
+                  className="rounded-md"
                   disabled={pending}
                   onClick={() =>
                     start(async () => {
@@ -988,7 +988,7 @@ export function TaskDrawer({
                   value={flagReason}
                   onChange={(e) => setFlagReason(e.target.value)}
                   placeholder="e.g. Contractor has not mobilised"
-                  className="border-input bg-background h-8 rounded-none border px-2 text-sm"
+                  className="border-input bg-background h-8 rounded-md border px-2 text-sm"
                   autoFocus
                 />
                 <div className="flex gap-2">
@@ -996,7 +996,7 @@ export function TaskDrawer({
                     type="submit"
                     size="sm"
                     variant="destructive"
-                    className="rounded-none"
+                    className="rounded-md"
                     disabled={pending || !flagReason.trim()}
                   >
                     Mark overdue
@@ -1005,7 +1005,7 @@ export function TaskDrawer({
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="rounded-none"
+                    className="rounded-md"
                     onClick={() => setFlagging(false)}
                   >
                     Cancel
@@ -1017,7 +1017,7 @@ export function TaskDrawer({
                 type="button"
                 size="sm"
                 variant="outline"
-                className="rounded-none"
+                className="rounded-md"
                 onClick={() => setFlagging(true)}
               >
                 Mark overdue…
@@ -1068,7 +1068,7 @@ export function TaskDrawer({
                 disabled={!canEdit || pending}
                 aria-label="Planned quantity"
                 data-testid="qty-planned"
-                className="rounded-none"
+                className="rounded-md"
                 onBlur={(e) => {
                   const raw = e.target.value.trim();
                   const n = raw === "" ? null : Number(raw);
@@ -1099,7 +1099,7 @@ export function TaskDrawer({
                 disabled={!canEdit || pending}
                 aria-label="Measured quantity"
                 data-testid="qty-measured"
-                className="rounded-none"
+                className="rounded-md"
                 onBlur={(e) => {
                   const raw = e.target.value.trim();
                   const n = raw === "" ? null : Number(raw);
@@ -1126,7 +1126,7 @@ export function TaskDrawer({
                 defaultValue={task.qty_unit ?? ""}
                 disabled={!canEdit || pending}
                 aria-label="Quantity unit"
-                className="rounded-none"
+                className="rounded-md"
                 placeholder="m³"
                 onBlur={(e) => {
                   const unit = e.target.value.trim() || null;
@@ -1153,7 +1153,7 @@ export function TaskDrawer({
             max={100}
             step={1}
             aria-label="Progress percent"
-            className="rounded-none"
+            className="rounded-md"
             defaultValue={task.progress}
             disabled={!canEdit || pending}
             onBlur={(e) => {
@@ -1219,7 +1219,7 @@ export function TaskDrawer({
                 type="button"
                 size="sm"
                 variant="outline"
-                className="rounded-none"
+                className="rounded-md"
                 onClick={() => setAddingSubtask(true)}
               >
                 Add subtask
@@ -1319,7 +1319,7 @@ export function TaskDrawer({
                   type="button"
                   size="sm"
                   variant="destructive"
-                  className="rounded-none"
+                  className="rounded-md"
                   disabled={pending}
                   data-testid="task-delete"
                   onClick={() => setDeleteOpen(true)}

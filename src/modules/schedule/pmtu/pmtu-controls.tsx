@@ -186,7 +186,7 @@ export function PmtuControls({
             type="button"
             size="sm"
             variant="outline"
-            className="rounded-none"
+            className="rounded-md"
             data-pmtu-export
             disabled={pending}
             onClick={runExport}
@@ -199,7 +199,7 @@ export function PmtuControls({
             type="button"
             size="sm"
             variant="outline"
-            className="rounded-none"
+            className="rounded-md"
             data-pmtu-restore
             disabled={pending}
             onClick={pickRestore}
@@ -227,7 +227,7 @@ export function PmtuControls({
       ) : null}
 
       <Dialog open={restoreOpen} onOpenChange={setRestoreOpen}>
-        <DialogContent className="rounded-none sm:max-w-md" data-pmtu-restore-dialog>
+        <DialogContent className="rounded-md sm:max-w-md" data-pmtu-restore-dialog>
           <DialogHeader>
             <DialogTitle>Restore .pmtu package</DialogTitle>
             <DialogDescription>
@@ -245,7 +245,7 @@ export function PmtuControls({
                 Type {REPLACE_CONFIRM_TEXT} to update this project
               </span>
               <Input
-                className="rounded-none"
+                className="rounded-md"
                 value={replaceConfirm}
                 onChange={(e) => setReplaceConfirm(e.target.value)}
                 autoComplete="off"
@@ -253,11 +253,11 @@ export function PmtuControls({
               />
             </label>
           </div>
-          <DialogFooter className="flex-wrap gap-2 rounded-none">
+          <DialogFooter className="flex-wrap gap-2 rounded-md">
             <Button
               type="button"
               variant="outline"
-              className="rounded-none"
+              className="rounded-md"
               onClick={() => setRestoreOpen(false)}
             >
               Cancel
@@ -265,7 +265,7 @@ export function PmtuControls({
             <Button
               type="button"
               variant="outline"
-              className="rounded-none"
+              className="rounded-md"
               disabled={pending}
               data-pmtu-restore-create
               onClick={() => runRestore("create")}
@@ -274,7 +274,7 @@ export function PmtuControls({
             </Button>
             <Button
               type="button"
-              className="rounded-none"
+              className="rounded-md"
               disabled={pending || replaceConfirm !== REPLACE_CONFIRM_TEXT}
               data-pmtu-restore-update
               onClick={() => runRestore("update")}

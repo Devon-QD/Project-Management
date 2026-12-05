@@ -75,7 +75,7 @@ export function Sidebar({
   function linkClass(active: boolean) {
     return cn(
       /* No left accent rail — wash + text only (coord prefs). */
-      "pm-sidebar-link flex items-center gap-3.5 rounded-none px-3.5 py-3 text-sm font-medium",
+      "pm-sidebar-link flex items-center gap-3.5 rounded-md px-3.5 py-3 text-sm font-medium",
       active
         ? "bg-sidebar-accent text-sidebar-accent-foreground"
         : "text-sidebar-foreground/90 hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground",
@@ -126,7 +126,7 @@ export function Sidebar({
   return (
     <aside
       className={cn(
-        "pm-sidebar text-sidebar-foreground border-sidebar-border flex h-full flex-col rounded-none border",
+        "pm-sidebar text-sidebar-foreground border-sidebar-border flex h-full flex-col rounded-xl border",
         collapsed ? "pm-sidebar--collapsed w-[72px]" : "w-72",
         className
       )}
@@ -172,7 +172,7 @@ export function Sidebar({
             />
             <TooltipContent side="right" sideOffset={8}>
               {collapsed ? "Expand sidebar" : "Collapse sidebar"}
-              <kbd className="text-muted-foreground ml-1.5 rounded-none border px-1 text-[10px]">
+              <kbd className="text-muted-foreground ml-1.5 rounded-md border px-1 text-[10px]">
                 Ctrl+[
               </kbd>
             </TooltipContent>

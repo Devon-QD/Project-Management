@@ -53,7 +53,7 @@ export function PackageCardMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
-        className="min-w-36 rounded-none"
+        className="min-w-36 rounded-md"
         data-testid="package-card-menu-content"
       >
         <DropdownMenuGroup
@@ -68,7 +68,7 @@ export function PackageCardMenu({
           ).map(([mode, label]) => (
             <DropdownMenuItem
               key={mode}
-              className="rounded-none"
+              className="rounded-md"
               data-testid={`package-view-${mode}`}
               onClick={() => onViewChange(mode)}
             >
@@ -84,7 +84,7 @@ export function PackageCardMenu({
             <DropdownMenuSeparator />
             <DropdownMenuItem
               variant="destructive"
-              className="rounded-none"
+              className="rounded-md"
               closeOnClick={false}
               data-testid="delete-package"
               disabled={deleteDisabled}

@@ -1,4 +1,5 @@
 import { normalizeHex } from "@/lib/color/hsv";
+import { themeForStored } from "@/lib/org/themes";
 
 /** Legacy swatch ids still stored for some orgs — resolved to hex at read time. */
 type LegacySwatch = { id: string; hex: string };
@@ -34,7 +35,16 @@ function mixHex(hex: string, pct: number, toward: "#000000" | "#ffffff") {
 
 /** CSS custom properties for light + dark sidebar theming. */
 export function sidebarBrandCssVars(stored: string | null | undefined) {
-  const hex = resolveSidebarHex(stored);
+  // A theme also sets the app's action colour; a custom (pre-theme) colour
+  // only tints the sidebar, as before.
+  const theme = themeForStored(stored);
+  const hex = theme ? theme.sidebar : resolveSidebarHex(stored);
+  const lightApp: Record<string, string> = theme
+    ? { "--primary": theme.primary, "--ring": theme.primary, "--brand": theme.primary, "--chart-1": theme.primary }
+    : {};
+  const darkApp: Record<string, string> = theme
+    ? { "--primary": theme.primaryDark, "--ring": theme.primaryDark, "--brand": theme.primaryDark, "--chart-1": theme.primaryDark }
+    : {};
   const deep = mixHex(hex, 0.22, "#000000");
   const darker = mixHex(hex, 0.45, "#000000");
   const accent = `color-mix(in srgb, ${hex} 36%, #18181b)`;
@@ -55,6 +65,7 @@ export function sidebarBrandCssVars(stored: string | null | undefined) {
       "--org-sidebar-logo-fg": hex,
       "--org-sidebar-active-fg": deep,
       "--org-sidebar-glow": hex,
+      ...lightApp,
     },
     dark: {
       "--sidebar": darkBase,
@@ -72,6 +83,7 @@ export function sidebarBrandCssVars(stored: string | null | undefined) {
       "--org-sidebar-active-fg": "#fafafa",
       "--org-sidebar-glow": hex,
       "--org-sidebar-active-bg": accent,
+      ...darkApp,
     },
-  } as const;
+  };
 }

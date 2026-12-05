@@ -226,7 +226,7 @@ export function ResourcesDrawer({
                 onChange={(e) => setQ(e.target.value)}
                 placeholder="Find a resource"
                 aria-label="Find a resource"
-                className="h-7 w-48 rounded-none text-xs"
+                className="h-7 w-48 rounded-md text-xs"
               />
             ) : null}
           </div>
@@ -257,7 +257,7 @@ export function ResourcesDrawer({
                             <Input
                               defaultValue={r.name}
                               aria-label={`Resource ${r.name}`}
-                              className="h-7 min-w-40 rounded-none text-xs"
+                              className="h-7 min-w-40 rounded-md text-xs"
                               onBlur={(e) => {
                                 const name = e.target.value.trim();
                                 if (name && name !== r.name) onResource(r.id, name);

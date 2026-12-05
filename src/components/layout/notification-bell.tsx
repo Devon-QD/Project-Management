@@ -296,7 +296,7 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
                   type="button"
                   size="sm"
                   variant="ghost"
-                  className="h-7 rounded-none text-xs"
+                  className="h-7 rounded-md text-xs"
                   disabled={unread === 0}
                   onClick={async () => {
                     pendingReadIds.current.clear();
@@ -336,7 +336,7 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
                           size="sm"
                         />
                       ) : (
-                        <span className="bg-muted text-muted-foreground inline-flex size-7 shrink-0 items-center justify-center rounded-none">
+                        <span className="bg-muted text-muted-foreground inline-flex size-7 shrink-0 items-center justify-center rounded-md">
                           <Bell className="size-3.5" />
                         </span>
                       )}

@@ -225,7 +225,7 @@ export function PurchaseOrdersClient({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search PO, supplier, or project"
             aria-label="Search purchase orders"
-            className="rounded-none pl-8"
+            className="rounded-md pl-8"
           />
         </div>
         <table className={dataTableCompactClass} data-testid="po-table">
@@ -392,7 +392,7 @@ export function PurchaseOrdersClient({
                     value={supplierId}
                     onChange={(e) => setSupplierId(e.target.value)}
                     disabled={pending || Boolean(updateBlocked)}
-                    className="rounded-none"
+                    className="rounded-md"
                   >
                     {suppliers.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -408,7 +408,7 @@ export function PurchaseOrdersClient({
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     disabled={pending || Boolean(updateBlocked)}
-                    className="rounded-none"
+                    className="rounded-md"
                     aria-label={`Edit description for ${selected.number}`}
                   />
                 </div>
@@ -423,7 +423,7 @@ export function PurchaseOrdersClient({
                       value={qty}
                       onChange={(e) => setQty(e.target.value)}
                       disabled={pending || Boolean(updateBlocked)}
-                      className="rounded-none"
+                      className="rounded-md"
                       aria-label="Quantity"
                     />
                   </div>
@@ -437,7 +437,7 @@ export function PurchaseOrdersClient({
                       value={unitPrice}
                       onChange={(e) => setUnitPrice(e.target.value)}
                       disabled={pending || Boolean(updateBlocked)}
-                      className="rounded-none"
+                      className="rounded-md"
                       aria-label="Unit price"
                     />
                   </div>
@@ -449,7 +449,7 @@ export function PurchaseOrdersClient({
                     value={costCodeId}
                     onChange={(e) => setCostCodeId(e.target.value)}
                     disabled={pending || Boolean(updateBlocked)}
-                    className="rounded-none"
+                    className="rounded-md"
                     aria-label="Cost code"
                   >
                     {codes.map((c) => (
@@ -466,7 +466,7 @@ export function PurchaseOrdersClient({
                     value={taskId}
                     onChange={(e) => setTaskId(e.target.value)}
                     disabled={pending || Boolean(updateBlocked)}
-                    className="rounded-none"
+                    className="rounded-md"
                   >
                     <option value="">—</option>
                     {projectTasks.map((t) => (
@@ -484,7 +484,7 @@ export function PurchaseOrdersClient({
                     value={expectedDelivery}
                     onChange={(e) => setExpectedDelivery(e.target.value)}
                     disabled={pending || Boolean(updateBlocked)}
-                    className="rounded-none"
+                    className="rounded-md"
                   />
                 </div>
                 <CardFooter>

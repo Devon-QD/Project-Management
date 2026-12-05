@@ -184,7 +184,7 @@ function BudgetLineRow({
             value={original}
             onChange={(e) => setOriginal(e.target.value)}
             aria-label={`Original ${line.code}`}
-            className="w-28 rounded-none text-right tabular-nums"
+            className="w-28 rounded-md text-right tabular-nums"
           />
         ) : (
           formatMoney(line.original)
@@ -217,7 +217,7 @@ function BudgetLineRow({
             onChange={(e) => setForecast(e.target.value)}
             aria-label={`Forecast ${line.code}`}
             className={cn(
-              "w-28 rounded-none text-right tabular-nums",
+              "w-28 rounded-md text-right tabular-nums",
               overForecast ? "text-destructive" : ""
             )}
           />
@@ -250,7 +250,7 @@ function BudgetLineRow({
               <Button
                 type="button"
                 size="sm"
-                className="rounded-none"
+                className="rounded-md"
                 disabled={pending || !dirty}
                 onClick={save}
                 aria-label={`Save ${line.code}`}

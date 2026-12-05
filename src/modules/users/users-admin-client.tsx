@@ -379,7 +379,7 @@ export function UsersAdminClient({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search name or email"
             aria-label="Search people"
-            className="rounded-none pl-8"
+            className="rounded-md pl-8"
           />
         </div>
         <ul
@@ -413,7 +413,7 @@ export function UsersAdminClient({
                       name={u.full_name}
                       role={u.role_name}
                       size="sm"
-                      className="rounded-none"
+                      className="rounded-md"
                     />
                     <span className="min-w-0 flex-1">
                       <span className="text-foreground block truncate text-sm font-medium">
@@ -556,7 +556,7 @@ export function UsersAdminClient({
           }
         }}
       >
-        <DialogContent className="gap-4 rounded-none p-4 sm:max-w-md" showCloseButton>
+        <DialogContent className="gap-4 rounded-md p-4 sm:max-w-md" showCloseButton>
           <DialogHeader>
             <DialogTitle>Set password</DialogTitle>
             <DialogDescription>
@@ -607,7 +607,7 @@ export function UsersAdminClient({
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   disabled={pending}
-                  className="rounded-none"
+                  className="rounded-md"
                 />
                 <p className="text-muted-foreground text-xs">
                   At least {PASSWORD_MIN_LENGTH} characters.
@@ -626,7 +626,7 @@ export function UsersAdminClient({
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   disabled={pending}
-                  className="rounded-none"
+                  className="rounded-md"
                 />
               </div>
               <DialogFooter className="-mx-4 -mb-4 mt-1">
@@ -783,7 +783,7 @@ function RoleChecklist({
               <label className="flex cursor-pointer items-center gap-2 text-sm">
                 <input
                   type="checkbox"
-                  className="border-input size-4 shrink-0 rounded-none border"
+                  className="border-input size-4 shrink-0 rounded-md border"
                   checked={checked}
                   disabled={disabled}
                   data-testid={`role-check-${r}`}
@@ -902,7 +902,7 @@ function CreatePanel({
             value={createName}
             onChange={(e) => onCreateName(e.target.value)}
             disabled={pending}
-            className="rounded-none"
+            className="rounded-md"
           />
         </div>
         <div className={formFieldClass}>
@@ -915,7 +915,7 @@ function CreatePanel({
             value={createEmail}
             onChange={(e) => onCreateEmail(e.target.value)}
             disabled={pending}
-            className="rounded-none"
+            className="rounded-md"
           />
         </div>
         <RoleChecklist
@@ -937,7 +937,7 @@ function CreatePanel({
             value={createPassword}
             onChange={(e) => onCreatePassword(e.target.value)}
             disabled={pending}
-            className="rounded-none"
+            className="rounded-md"
           />
           <p className="text-muted-foreground text-xs">
             At least {PASSWORD_MIN_LENGTH} characters. They can change this later.
@@ -955,13 +955,13 @@ function CreatePanel({
             value={createConfirm}
             onChange={(e) => onCreateConfirm(e.target.value)}
             disabled={pending}
-            className="rounded-none"
+            className="rounded-md"
           />
         </div>
         <label className="flex items-start gap-2.5 text-sm">
           <input
             type="checkbox"
-            className="border-input mt-0.5 size-4 shrink-0 rounded-none border"
+            className="border-input mt-0.5 size-4 shrink-0 rounded-md border"
             checked={sendInvite}
             onChange={(e) => onSendInvite(e.target.checked)}
             disabled={pending}
@@ -998,7 +998,7 @@ function CreatePanel({
               required
               value={inviteName}
               onChange={(e) => onInviteName(e.target.value)}
-              className="rounded-none"
+              className="rounded-md"
             />
           </div>
           <div className={formFieldClass}>
@@ -1010,7 +1010,7 @@ function CreatePanel({
               required
               value={inviteEmail}
               onChange={(e) => onInviteEmail(e.target.value)}
-              className="rounded-none"
+              className="rounded-md"
             />
           </div>
           <div className={formFieldClass}>
@@ -1020,7 +1020,7 @@ function CreatePanel({
               name="role_name"
               value={inviteRole}
               onChange={(e) => onInviteRole(e.target.value)}
-              className="rounded-none"
+              className="rounded-md"
             >
               {roles.map((r) => (
                 <option key={r} value={r}>
@@ -1042,7 +1042,7 @@ function CreatePanel({
         </summary>
         <div className="mt-3 grid gap-3">
           <Textarea
-            className="min-h-28 rounded-none font-mono text-xs"
+            className="min-h-28 rounded-md font-mono text-xs"
             value={csv}
             onChange={(e) => onCsv(e.target.value)}
             aria-label="Bulk invite CSV"
@@ -1121,7 +1121,7 @@ function EditPanel({
         <RoleAvatar
           name={user.full_name}
           role={user.role_name}
-          className="rounded-none"
+          className="rounded-md"
         />
         <div className="min-w-0">
           <h2 className="font-heading text-foreground text-base font-semibold">
@@ -1153,7 +1153,7 @@ function EditPanel({
               onChange={(e) => onEditName(e.target.value)}
               disabled={pending}
               aria-label={`Edit name for ${user.email}`}
-              className="min-w-48 flex-1 rounded-none"
+              className="min-w-48 flex-1 rounded-md"
             />
             <Button
               type="button"

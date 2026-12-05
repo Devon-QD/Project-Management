@@ -47,7 +47,7 @@ export function HubArchiveButton({
         type="button"
         variant={archived ? "outline" : "secondary"}
         size="sm"
-        className="rounded-none"
+        className="rounded-md"
         data-testid={archived ? "hub-unarchive" : "hub-archive"}
         onClick={(e) => {
           e.preventDefault();

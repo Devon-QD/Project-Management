@@ -71,7 +71,7 @@ export function NotificationPrefsForm({
         <div className="grid gap-2">
           <Label>Digest</Label>
           <select
-            className="border-input bg-background h-9 rounded-none border px-3 text-sm"
+            className="border-input bg-background h-9 rounded-md border px-3 text-sm"
             value={prefs.digest}
             onChange={(e) =>
               setPrefs((p) => ({

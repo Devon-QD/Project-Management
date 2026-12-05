@@ -20,9 +20,9 @@ type Props = {
 
 const fieldClass = "grid gap-2";
 const nativeControlClass =
-  "border-input bg-background h-9 w-full rounded-none border px-3 text-sm";
+  "border-input bg-background h-9 w-full rounded-md border px-3 text-sm";
 const nativeTextareaClass =
-  "border-input bg-background min-h-24 w-full rounded-none border px-3 py-2 text-sm";
+  "border-input bg-background min-h-24 w-full rounded-md border px-3 py-2 text-sm";
 
 export function ProjectWizard({ templates, fieldDefs, clients }: Props) {
   const [step, setStep] = useState(1);
@@ -103,7 +103,7 @@ export function ProjectWizard({ templates, fieldDefs, clients }: Props) {
           {templates.map((t) => (
             <label
               key={t.id}
-              className="hover:bg-muted/40 flex cursor-pointer gap-3 rounded-none border p-3"
+              className="hover:bg-muted/40 flex cursor-pointer gap-3 rounded-md border p-3"
             >
               <input
                 type="radio"
@@ -155,7 +155,7 @@ export function ProjectWizard({ templates, fieldDefs, clients }: Props) {
             ))}
           </select>
         </div>
-        <label className="flex cursor-pointer items-start gap-2 rounded-none border p-3 text-sm">
+        <label className="flex cursor-pointer items-start gap-2 rounded-md border p-3 text-sm">
           <input
             type="checkbox"
             name="procurement_enabled"
@@ -213,7 +213,7 @@ export function ProjectWizard({ templates, fieldDefs, clients }: Props) {
         </div>
 
         {isBlank ? (
-          <div className="grid gap-3 rounded-none border p-3">
+          <div className="grid gap-3 rounded-lg border p-3">
             <div>
               <h3 className="font-medium">Starter tasks</h3>
               <p className="text-muted-foreground text-xs">

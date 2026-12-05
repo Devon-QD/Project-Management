@@ -126,7 +126,7 @@ export function MasterForm({
             required
             maxLength={200}
             placeholder="2026 Housing Programme"
-            className="rounded-none"
+            className="rounded-md"
             data-testid="master-name"
           />
         </label>
@@ -139,7 +139,7 @@ export function MasterForm({
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             maxLength={2000}
-            className="rounded-none"
+            className="rounded-md"
             data-testid="master-description"
           />
         </label>
@@ -169,7 +169,7 @@ export function MasterForm({
                         type="checkbox"
                         checked={on}
                         onChange={(e) => toggle(p.id, e.target.checked)}
-                        className="border-input size-4 shrink-0 rounded-none border accent-primary"
+                        className="border-input size-4 shrink-0 rounded-md border accent-primary"
                         data-testid={`master-project-${p.id}`}
                       />
                       <span className="text-muted-foreground font-mono text-xs">
@@ -188,7 +188,7 @@ export function MasterForm({
                         }
                         placeholder="WBS prefix"
                         aria-label={`WBS prefix for ${p.code}`}
-                        className="h-7 w-28 rounded-none text-xs"
+                        className="h-7 w-28 rounded-md text-xs"
                       />
                     ) : null}
                   </li>

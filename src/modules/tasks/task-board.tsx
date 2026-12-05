@@ -165,7 +165,7 @@ function TaskBoardInner({
             <Button
               type="button"
               size="sm"
-              className="rounded-none"
+              className="rounded-md"
               onClick={() => setAdding(true)}
             >
               New task
@@ -199,7 +199,7 @@ function TaskBoardInner({
                   <button
                     type="button"
                     className={cn(
-                      "bg-card hover:bg-muted/50 w-full rounded-none border border-border p-3 text-left text-sm shadow-[0_1px_2px_rgba(24,24,27,0.06)]",
+                      "bg-card hover:bg-muted/50 w-full rounded-md border border-border p-3 text-left text-sm shadow-[0_1px_2px_rgba(24,24,27,0.06)]",
                       late && "border-destructive border-l-4",
                       dueRowClass(due)
                     )}

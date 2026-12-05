@@ -130,7 +130,7 @@ export function ImportHistory({
         Import history ({count})
       </button>}
       {open ? (
-        <div className={defaultOpen ? "rounded-none border" : "mt-2 rounded-none border"}>
+        <div className={defaultOpen ? "rounded-lg border" : "mt-2 rounded-lg border"}>
           {pending && !rows ? <p className="text-muted-foreground p-3 text-xs">Loading…</p> : null}
           <ul className="divide-y">
             {(rows ?? []).map((r) => (

@@ -56,7 +56,7 @@ export function PhotosClient({
       {canEdit ? (
         <form
           key={formKey}
-          className="grid gap-3 rounded-none border p-4"
+          className="grid gap-3 rounded-lg border p-4"
           action={(fd) =>
             start(async () => {
               setError(null);
@@ -108,7 +108,7 @@ export function PhotosClient({
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {photos.map((p) => (
-          <figure key={p.id} className="rounded-none border p-3 text-sm">
+          <figure key={p.id} className="rounded-lg border p-3 text-sm">
             {p.file_id ? (
               <a href={p.url} target="_blank" rel="noreferrer">
                 {/* eslint-disable-next-line @next/next/no-img-element -- auth-gated API image */}

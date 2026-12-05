@@ -247,7 +247,7 @@ export function ExtendClient({
             <select
               value={data.projectId}
               onChange={(e) => router.push(`/settings/extend?project=${e.target.value}&tab=${tab}`)}
-              className="border-input bg-background h-9 w-full rounded-none border px-2 text-sm"
+              className="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
               aria-label="Project for AI summaries"
             >
               {projects.map((p) => (

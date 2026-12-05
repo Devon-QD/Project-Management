@@ -104,7 +104,7 @@ export function DailyLogsClient({
             type="date"
             name="log_date"
             value={date}
-            className={cn("rounded-none", big)}
+            className={cn("rounded-md", big)}
             onChange={(e) => {
               const next = e.target.value;
               const row = logs.find((l) => l.log_date === next) ?? null;
@@ -156,7 +156,7 @@ export function DailyLogsClient({
                     setSource("manual");
                   }}
                   placeholder="Weather"
-                  className={cn("rounded-none", big)}
+                  className={cn("rounded-md", big)}
                   required
                 />
               </label>
@@ -166,7 +166,7 @@ export function DailyLogsClient({
                   value={temp}
                   onChange={(e) => setTemp(e.target.value)}
                   inputMode="decimal"
-                  className="rounded-none"
+                  className="rounded-md"
                 />
               </label>
               <label className="grid gap-1 text-sm">
@@ -175,14 +175,14 @@ export function DailyLogsClient({
                   value={wind}
                   onChange={(e) => setWind(e.target.value)}
                   inputMode="decimal"
-                  className="rounded-none"
+                  className="rounded-md"
                 />
               </label>
               <div className="flex items-end">
                 <Button
                   type="button"
                   variant="outline"
-                  className={cn("rounded-none", big)}
+                  className={cn("rounded-md", big)}
                   disabled={pending}
                   onClick={() =>
                     start(async () => {
@@ -237,7 +237,7 @@ export function DailyLogsClient({
                 onChange={(e) => setWorkforce(e.target.value)}
                 type="number"
                 min={0}
-                className={cn("rounded-none", big)}
+                className={cn("rounded-md", big)}
               />
             </label>
             <label className="flex items-center gap-2 text-sm">
@@ -245,7 +245,7 @@ export function DailyLogsClient({
               Copy from yesterday
             </label>
             <div className="flex flex-wrap items-center gap-2">
-              <Button type="submit" disabled={pending} className={cn("rounded-none", big)}>
+              <Button type="submit" disabled={pending} className={cn("rounded-md", big)}>
                 {current ? "Update diary" : "Save diary"}
               </Button>
               {current ? (
@@ -297,7 +297,7 @@ export function DailyLogsClient({
 
       <section className="space-y-2">
         <h2 className="text-sm font-semibold">Recent days</h2>
-        <ul className="divide-y rounded-none border" data-testid="diary-list">
+        <ul className="divide-y rounded-lg border" data-testid="diary-list">
           {logs.length === 0 ? (
             <li className="text-muted-foreground p-4 text-sm">No diary entries yet.</li>
           ) : (

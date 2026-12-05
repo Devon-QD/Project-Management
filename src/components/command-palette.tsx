@@ -186,7 +186,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                   role="option"
                   aria-selected={false}
                   className={cn(
-                    "pm-btn--bare motion-safe hover:bg-muted flex w-full items-center gap-3 rounded-none px-3 py-2.5 text-left text-sm"
+                    "pm-btn--bare motion-safe hover:bg-muted flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm"
                   )}
                   onClick={() => {
                     onOpenChange(false);
@@ -214,7 +214,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                   role="option"
                   aria-selected={false}
                   className={cn(
-                    "pm-btn--bare motion-safe hover:bg-muted flex w-full items-center gap-3 rounded-none px-3 py-2.5 text-left text-sm"
+                    "pm-btn--bare motion-safe hover:bg-muted flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm"
                   )}
                   onClick={() => {
                     onOpenChange(false);

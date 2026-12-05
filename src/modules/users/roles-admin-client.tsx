@@ -236,7 +236,7 @@ export function RolesAdminClient({ initialRoles, canEdit, canManage }: Props) {
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search roles or features"
             aria-label="Search roles or features"
-            className="rounded-none pl-8"
+            className="rounded-md pl-8"
           />
         </div>
         <ul className="flex flex-col" role="listbox" aria-label="Roles">
@@ -264,7 +264,7 @@ export function RolesAdminClient({ initialRoles, canEdit, canManage }: Props) {
                     name={role.name}
                     role={role.system_key}
                     size="sm"
-                    className="rounded-none"
+                    className="rounded-md"
                   />
                   <span className="min-w-0 flex-1">
                     <span className="text-foreground flex items-center gap-1.5 text-sm font-medium">
@@ -315,7 +315,7 @@ export function RolesAdminClient({ initialRoles, canEdit, canManage }: Props) {
               <RoleAvatar
                 name={name || selected.name}
                 role={selected.system_key}
-                className="rounded-none"
+                className="rounded-md"
               />
               <div className="min-w-0">
                 <h2 className="font-heading text-foreground text-base font-semibold">
@@ -351,7 +351,7 @@ export function RolesAdminClient({ initialRoles, canEdit, canManage }: Props) {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   disabled={pending}
-                  className="rounded-none"
+                  className="rounded-md"
                   aria-label="Role name"
                 />
               </div>
@@ -435,7 +435,7 @@ export function RolesAdminClient({ initialRoles, canEdit, canManage }: Props) {
                         <label className="text-muted-foreground mb-2 flex items-center gap-2 text-xs">
                           <input
                             type="checkbox"
-                            className="border-input size-4 rounded-none accent-current"
+                            className="border-input size-4 rounded-md accent-current"
                             checked={allOn}
                             onChange={(e) =>
                               setModuleAll(mod.id, e.target.checked)
@@ -460,7 +460,7 @@ export function RolesAdminClient({ initialRoles, canEdit, canManage }: Props) {
                               <label className="flex min-w-0 flex-1 items-center gap-2 text-sm">
                                 <input
                                   type="checkbox"
-                                  className="border-input size-4 rounded-none accent-current"
+                                  className="border-input size-4 rounded-md accent-current"
                                   checked={Boolean(hit)}
                                   disabled={!canEdit || pending || locked}
                                   data-testid={`perm-${k.key}`}
@@ -479,7 +479,7 @@ export function RolesAdminClient({ initialRoles, canEdit, canManage }: Props) {
                                 <Select
                                   value={hit.scope}
                                   aria-label={`Scope for ${k.key}`}
-                                  className="w-28 rounded-none"
+                                  className="w-28 rounded-md"
                                   disabled={pending || locked}
                                   onChange={(e) =>
                                     setKey(
@@ -587,12 +587,12 @@ function RoleMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
-        className="min-w-36 rounded-none"
+        className="min-w-36 rounded-md"
         data-testid={`role-menu-${role.system_key}-content`}
       >
         {canEdit ? (
           <DropdownMenuItem
-            className="rounded-none"
+            className="rounded-md"
             data-testid={`role-menu-${role.system_key}-edit`}
             onClick={() => onEdit()}
           >
@@ -602,7 +602,7 @@ function RoleMenu({
         {canEdit && canManage ? <DropdownMenuSeparator /> : null}
         {canManage ? (
           <DropdownMenuItem
-            className="rounded-none"
+            className="rounded-md"
             data-testid={`role-menu-${role.system_key}-reset`}
             onClick={() => {
               onReset();

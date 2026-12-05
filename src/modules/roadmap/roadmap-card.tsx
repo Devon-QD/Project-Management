@@ -48,7 +48,7 @@ export function RoadmapCard({
       }}
       data-testid={`roadmap-card-${item.kind}-${item.id}`}
       className={cn(
-        "border-border bg-card flex flex-col gap-2 rounded-none border p-3 text-left shadow-none",
+        "border-border bg-card flex flex-col gap-2 rounded-lg border p-3 text-left shadow-none",
         draggable && "cursor-grab active:cursor-grabbing",
         compact && "p-2"
       )}

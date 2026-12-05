@@ -1,7 +1,7 @@
-/* Top-bar search — flush in the bar, square, no card/float. */
+/* Top-bar search — flush in the bar, slightly rounded, no card/float. */
 
 .pm-header-search {
-  border-radius: 0;
+  border-radius: calc(var(--radius) * 0.8);
   box-shadow: none;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;

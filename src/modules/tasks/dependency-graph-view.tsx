@@ -380,7 +380,7 @@ export function DependencyGraphView({
         action={
           <Link
             href={`/projects/${projectId}/tasks`}
-            className={buttonVariants({ size: "sm", className: "rounded-none" })}
+            className={buttonVariants({ size: "sm", className: "rounded-md" })}
           >
             Open table
           </Link>
@@ -401,7 +401,7 @@ export function DependencyGraphView({
               className={buttonVariants({
                 size: "sm",
                 variant: "outline",
-                className: "rounded-none",
+                className: "rounded-md",
               })}
             >
               Table
@@ -411,7 +411,7 @@ export function DependencyGraphView({
               className={buttonVariants({
                 size: "sm",
                 variant: "outline",
-                className: "rounded-none",
+                className: "rounded-md",
               })}
             >
               Gantt
@@ -446,7 +446,7 @@ export function DependencyGraphView({
             type="button"
             size="sm"
             variant="outline"
-            className="rounded-none"
+            className="rounded-md"
             onClick={fit}
           >
             Fit
@@ -456,7 +456,7 @@ export function DependencyGraphView({
               type="button"
               size="sm"
               variant={linkFrom ? "default" : "outline"}
-              className="rounded-none"
+              className="rounded-md"
               data-testid="dep-graph-link-mode"
               onClick={() => {
                 setEdgeSel(null);
@@ -480,7 +480,7 @@ export function DependencyGraphView({
               type="button"
               size="sm"
               variant="destructive"
-              className="rounded-none"
+              className="rounded-md"
               disabled={pending}
               onClick={() => removeDependency(edgeSel)}
             >

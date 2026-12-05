@@ -46,7 +46,7 @@ export function ClaimsRegisterClient({
   return (
     <div className="space-y-8">
       <form
-        className="grid gap-3 rounded-none border p-4 sm:grid-cols-2"
+        className="grid gap-3 rounded-lg border p-4 sm:grid-cols-2"
         action={(fd) => {
           start(async () => {
             const res = await recordClaimAction(projectId, fd);
@@ -64,7 +64,7 @@ export function ClaimsRegisterClient({
         </Field>
         <Field label="Claimant">
           <select
-            className="border-input w-full rounded-none border px-2 py-1.5 text-sm"
+            className="border-input w-full rounded-md border px-2 py-1.5 text-sm"
             name="claimant"
             defaultValue={contract.our_side === "employer" ? "employer" : "contractor"}
           >
@@ -74,7 +74,7 @@ export function ClaimsRegisterClient({
         </Field>
         <Field label="Kind">
           <select
-            className="border-input w-full rounded-none border px-2 py-1.5 text-sm"
+            className="border-input w-full rounded-md border px-2 py-1.5 text-sm"
             name="kind"
             defaultValue="both"
           >

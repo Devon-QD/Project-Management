@@ -165,7 +165,7 @@ export default async function MyWorkPage({ searchParams }: Props) {
                 </Link>
               </div>
             </div>
-            <ul className="divide-y rounded-none border">
+            <ul className="divide-y rounded-lg border">
               {work.tasks.length === 0 ? (
                 <li className="text-muted-foreground p-4 text-sm">
                   {filter ? "No tasks match this filter." : "No open tasks assigned to you."}
@@ -214,7 +214,7 @@ export default async function MyWorkPage({ searchParams }: Props) {
           {work.prs.length > 0 || work.approvals.length > 0 ? (
             <section className="space-y-2" data-testid="my-work-procurement">
               <h2 className="text-sm font-semibold">Procurement</h2>
-              <ul className="divide-y rounded-none border">
+              <ul className="divide-y rounded-lg border">
                 {work.prs.map((pr) => (
                   <li key={pr.id} className="flex items-center justify-between gap-3 p-3 text-sm">
                     <div className="min-w-0">
@@ -263,7 +263,7 @@ export default async function MyWorkPage({ searchParams }: Props) {
           work.dailyLogs.length > 0 ? (
             <section className="space-y-2" data-testid="my-work-field">
               <h2 className="text-sm font-semibold">Field</h2>
-              <ul className="divide-y rounded-none border">
+              <ul className="divide-y rounded-lg border">
                 {work.rfis.map((r) => (
                   <li key={r.id} className="p-3 text-sm" data-testid="my-work-rfi">
                     <Link
@@ -353,7 +353,7 @@ export default async function MyWorkPage({ searchParams }: Props) {
                   Inbox
                 </Link>
               </div>
-              <ul className="divide-y rounded-none border">
+              <ul className="divide-y rounded-lg border">
                 {work.notifications.slice(0, 8).map((n) => (
                   <li
                     key={n.id}

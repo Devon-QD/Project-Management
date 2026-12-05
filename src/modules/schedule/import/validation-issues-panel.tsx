@@ -117,10 +117,10 @@ export function ValidationIssuesPanel({
         data-msp-validation-skeleton
         aria-busy="true"
       >
-        <Skeleton className="h-4 w-40 rounded-none" />
-        <Skeleton className="h-3 w-full rounded-none" />
-        <Skeleton className="h-3 w-5/6 rounded-none" />
-        <Skeleton className="h-3 w-2/3 rounded-none" />
+        <Skeleton className="h-4 w-40 rounded-md" />
+        <Skeleton className="h-3 w-full rounded-md" />
+        <Skeleton className="h-3 w-5/6 rounded-md" />
+        <Skeleton className="h-3 w-2/3 rounded-md" />
       </div>
     );
   }
@@ -174,7 +174,7 @@ export function ValidationIssuesPanel({
             type="button"
             size="sm"
             variant="outline"
-            className="h-7 rounded-none text-xs"
+            className="h-7 rounded-md text-xs"
             data-msp-validation-download="text"
             onClick={() => download("text")}
           >
@@ -184,7 +184,7 @@ export function ValidationIssuesPanel({
             type="button"
             size="sm"
             variant="outline"
-            className="h-7 rounded-none text-xs"
+            className="h-7 rounded-md text-xs"
             data-msp-validation-download="json"
             onClick={() => download("json")}
           >

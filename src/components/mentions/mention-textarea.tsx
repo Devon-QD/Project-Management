@@ -355,7 +355,7 @@ export function MentionTextarea({
         aria-describedby={aria["aria-describedby"]}
         className={cn(
           BOX,
-          "border-input focus-visible:border-ring focus-visible:ring-ring/50 caret-foreground placeholder:text-muted-foreground selection:bg-primary/25 relative block resize-none overflow-hidden rounded-none bg-transparent text-transparent outline-none focus-visible:ring-3 disabled:cursor-not-allowed"
+          "border-input focus-visible:border-ring focus-visible:ring-ring/50 caret-foreground placeholder:text-muted-foreground selection:bg-primary/25 relative block resize-none overflow-hidden rounded-md bg-transparent text-transparent outline-none focus-visible:ring-3 disabled:cursor-not-allowed"
         )}
         style={{ minHeight: `${rows * 20 + 18}px` }}
         onChange={(e) => {

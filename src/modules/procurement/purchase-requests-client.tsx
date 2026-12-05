@@ -207,7 +207,7 @@ export function PurchaseRequestsClient({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search title or project"
             aria-label="Search purchase requests"
-            className="rounded-none pl-8"
+            className="rounded-md pl-8"
           />
         </div>
         <table className={dataTableCompactClass} data-testid="pr-table">
@@ -349,7 +349,7 @@ export function PurchaseRequestsClient({
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                     disabled={pending || Boolean(blocked)}
-                    className="rounded-none"
+                    className="rounded-md"
                     aria-label="Title"
                   />
                 </div>
@@ -360,7 +360,7 @@ export function PurchaseRequestsClient({
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     disabled={pending || Boolean(blocked)}
-                    className="rounded-none"
+                    className="rounded-md"
                     aria-label="Line description"
                   />
                 </div>
@@ -375,7 +375,7 @@ export function PurchaseRequestsClient({
                       value={qty}
                       onChange={(e) => setQty(e.target.value)}
                       disabled={pending || Boolean(blocked)}
-                      className="rounded-none"
+                      className="rounded-md"
                       aria-label="Quantity"
                     />
                   </div>
@@ -386,7 +386,7 @@ export function PurchaseRequestsClient({
                       value={unit}
                       onChange={(e) => setUnit(e.target.value)}
                       disabled={pending || Boolean(blocked)}
-                      className="rounded-none"
+                      className="rounded-md"
                       aria-label="Unit"
                     />
                   </div>
@@ -401,7 +401,7 @@ export function PurchaseRequestsClient({
                     value={estPrice}
                     onChange={(e) => setEstPrice(e.target.value)}
                     disabled={pending || Boolean(blocked)}
-                    className="rounded-none"
+                    className="rounded-md"
                     aria-label="Estimated unit price TT$"
                   />
                 </div>
@@ -412,7 +412,7 @@ export function PurchaseRequestsClient({
                     value={costCodeId}
                     onChange={(e) => setCostCodeId(e.target.value)}
                     disabled={pending || Boolean(blocked)}
-                    className="rounded-none"
+                    className="rounded-md"
                     aria-label="Cost code"
                   >
                     {codes.map((c) => (

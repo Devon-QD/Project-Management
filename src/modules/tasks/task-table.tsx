@@ -178,7 +178,7 @@ function TaskTableInner({
             <Button
               type="button"
               size="sm"
-              className="rounded-none"
+              className="rounded-md"
               onClick={() => setAdding(true)}
             >
               New task
@@ -226,7 +226,7 @@ function TaskTableInner({
             aria-label="Sort tasks"
             value={sort}
             onChange={(e) => setParam("sort", e.target.value)}
-            className="border-input bg-background h-7 rounded-none border px-2 text-xs"
+            className="border-input bg-background h-7 rounded-md border px-2 text-xs"
           >
             {SORTS.map((s) => (
               <option key={s.key} value={s.key}>

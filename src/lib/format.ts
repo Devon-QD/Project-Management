@@ -63,3 +63,35 @@ export function formatIsoDate(iso: string | null | undefined): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
   return m ? `${m[3]}/${m[2]}/${m[1]}` : formatDate(iso);
 }
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function isoParts(iso: string | null | undefined) {
+  const m = iso ? /^(\d{4})-(\d{2})-(\d{2})/.exec(iso) : null;
+  return m ? { y: Number(m[1]), mo: Number(m[2]), d: Number(m[3]) } : null;
+}
+
+/** "YYYY-MM-DD" → "6 Jan 2026" (no timezone shift). */
+export function formatDayMonth(iso: string | null | undefined, withYear = true): string {
+  const p = isoParts(iso);
+  if (!p) return "—";
+  const base = `${p.d} ${MONTHS[p.mo - 1]}`;
+  return withYear ? `${base} ${p.y}` : base;
+}
+
+/**
+ * A readable span of two calendar dates: "6 Jan – 30 Apr 2026", or
+ * "6 Dec 2025 – 30 Apr 2026" across years. Missing ends read naturally.
+ */
+export function formatDateRange(
+  start: string | null | undefined,
+  end: string | null | undefined
+): string {
+  const s = isoParts(start);
+  const e = isoParts(end);
+  if (!s && !e) return "No dates yet";
+  if (s && !e) return `From ${formatDayMonth(start)}`;
+  if (!s && e) return `Until ${formatDayMonth(end)}`;
+  const sameYear = s!.y === e!.y;
+  return `${formatDayMonth(start, !sameYear)} – ${formatDayMonth(end)}`;
+}

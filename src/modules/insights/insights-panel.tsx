@@ -136,13 +136,13 @@ export function InsightsPanel({ insights }: Props) {
                   type="date"
                   value={targetDate}
                   onChange={(e) => setTargetDate(e.target.value)}
-                  className="rounded-none"
+                  className="rounded-md"
                 />
               </label>
               <Button
                 type="button"
                 size="sm"
-                className="rounded-none"
+                className="rounded-md"
                 disabled={pending}
                 onClick={runByDate}
               >

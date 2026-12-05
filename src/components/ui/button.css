@@ -1,10 +1,10 @@
-/* Buttons — same deeper float + frost as sidebar v1.0.43+. Square edges.
+/* Buttons — same deeper float + frost as sidebar v1.0.43+. Slightly rounded.
  * Own file (like sidebar.css) so unprefixed backdrop-filter survives the build.
  * Do not restyle .pm-sidebar.
  */
 
 .pm-btn {
-  border-radius: 0;
+  border-radius: calc(var(--radius) * 0.8);
 }
 
 .pm-btn:not(.pm-profile-badge):not(.pm-btn--link):not(.pm-btn--ghost):not(.pm-btn--bare) {

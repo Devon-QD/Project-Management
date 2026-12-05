@@ -360,7 +360,7 @@ export function ImportExportCentreClient({
             type="button"
             variant="ghost"
             size="sm"
-            className="rounded-none"
+            className="rounded-md"
             onClick={() => setShowDetails((v) => !v)}
             aria-expanded={showDetails}
           >
@@ -421,7 +421,7 @@ export function ImportExportCentreClient({
               <Button
                 type="button"
                 size="sm"
-                className="rounded-none"
+                className="rounded-md"
                 disabled={!ready || !canImportTarget || pending}
                 onClick={openWizardEmpty}
                 data-testid="centre-open-import"
@@ -435,7 +435,7 @@ export function ImportExportCentreClient({
                 type="button"
                 size="sm"
                 variant="outline"
-                className="rounded-none"
+                className="rounded-md"
                 disabled={!canExportTarget || pending}
                 onClick={runExport}
                 data-testid="centre-export-mspdi"
@@ -506,7 +506,7 @@ export function ImportExportCentreClient({
                 type="file"
                 accept={CENTRE_ACCEPT}
                 aria-label="Schedule file for import centre"
-                className="rounded-none"
+                className="rounded-md"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
                   if (f) queueFile(f);

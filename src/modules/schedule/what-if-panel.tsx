@@ -47,7 +47,7 @@ export function WhatIfPanel({
           type="button"
           size="sm"
           variant={active ? "default" : "outline"}
-          className="rounded-none"
+          className="rounded-md"
           data-testid="whatif-toggle"
           disabled={!canManage}
           onClick={onToggle}
@@ -71,7 +71,7 @@ export function WhatIfPanel({
             Promote reason
             <input
               data-testid="whatif-reason"
-              className="border-input bg-background h-8 rounded-none border px-2 text-sm"
+              className="border-input bg-background h-8 rounded-md border px-2 text-sm"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               maxLength={500}
@@ -81,7 +81,7 @@ export function WhatIfPanel({
           <Button
             type="button"
             size="sm"
-            className="rounded-none"
+            className="rounded-md"
             data-testid="whatif-promote"
             disabled={pending || !reason.trim()}
             onClick={() =>
@@ -104,7 +104,7 @@ export function WhatIfPanel({
             type="button"
             size="sm"
             variant="outline"
-            className="rounded-none"
+            className="rounded-md"
             data-testid="whatif-discard"
             disabled={pending}
             onClick={() =>

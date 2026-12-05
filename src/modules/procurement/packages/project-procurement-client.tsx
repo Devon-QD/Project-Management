@@ -522,7 +522,7 @@ export function ProjectProcurementClient({
               placeholder="Filter name, method, status"
               aria-label="Filter packages"
               data-testid="package-search"
-              className="border-input bg-background h-8 w-full rounded-none border px-2 text-sm"
+              className="border-input bg-background h-8 w-full rounded-md border px-2 text-sm"
             />
           ) : null}
           <div data-testid="package-list" className="space-y-0.5">
@@ -535,7 +535,7 @@ export function ProjectProcurementClient({
                   type="button"
                   onClick={() => setSelectedId(p.id)}
                   className={cn(
-                    "hover:bg-muted/60 w-full rounded-none px-2 py-2 text-left text-sm",
+                    "hover:bg-muted/60 w-full rounded-md px-2 py-2 text-left text-sm",
                     selected?.id === p.id && "bg-muted"
                   )}
                 >
@@ -611,7 +611,7 @@ export function ProjectProcurementClient({
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="mt-2 rounded-none"
+                  className="mt-2 rounded-md"
                   data-testid="complete-all-steps"
                   disabled={pending}
                   onClick={() => {
@@ -656,7 +656,7 @@ export function ProjectProcurementClient({
                         setOpenPhaseId(open ? null : phase.id)
                       }
                       className={cn(
-                        "border-border rounded-none border px-2 py-1 text-left",
+                        "border-border rounded-md border px-2 py-1 text-left",
                         open && "bg-muted",
                         pct >= 100 && "procurement-phase-complete"
                       )}
@@ -777,7 +777,7 @@ function CreatePackageForm({
           name="title"
           required
           placeholder="e.g. Electrical materials package"
-          className="border-input bg-background h-8 rounded-none border px-2 text-sm"
+          className="border-input bg-background h-8 rounded-md border px-2 text-sm"
         />
       </label>
       <label className="flex flex-col gap-1 text-xs">
@@ -785,7 +785,7 @@ function CreatePackageForm({
         <select
           name="method"
           defaultValue="RFQ"
-          className="border-input bg-background h-8 rounded-none border px-2 text-sm"
+          className="border-input bg-background h-8 rounded-md border px-2 text-sm"
         >
           <option value="ITT">ITT</option>
           <option value="RFP">RFP</option>
@@ -803,7 +803,7 @@ function CreatePackageForm({
           value={startDate}
           data-testid="package-start-date"
           onChange={(e) => setStartDate(e.target.value)}
-          className="border-input bg-background h-8 rounded-none border px-2 text-sm"
+          className="border-input bg-background h-8 rounded-md border px-2 text-sm"
         />
       </label>
       <label className="flex flex-col gap-1 text-xs">
@@ -813,7 +813,7 @@ function CreatePackageForm({
         <select
           name="task_id"
           defaultValue=""
-          className="border-input bg-background h-8 rounded-none border px-2 text-sm"
+          className="border-input bg-background h-8 rounded-md border px-2 text-sm"
         >
           <option value="">—</option>
           {meta.tasks.map((t) => (
@@ -830,7 +830,7 @@ function CreatePackageForm({
         <select
           name="cost_code_id"
           defaultValue=""
-          className="border-input bg-background h-8 rounded-none border px-2 text-sm"
+          className="border-input bg-background h-8 rounded-md border px-2 text-sm"
         >
           <option value="">—</option>
           {meta.costCodes.map((c) => (
@@ -934,7 +934,7 @@ function CreatePackageForm({
                               };
                             });
                           }}
-                          className="border-input bg-background h-7 rounded-none border px-1.5 text-xs"
+                          className="border-input bg-background h-7 rounded-md border px-1.5 text-xs"
                         />
                       </label>
                       <label className="flex items-center gap-1">
@@ -954,7 +954,7 @@ function CreatePackageForm({
                               },
                             }))
                           }
-                          className="border-input bg-background h-7 rounded-none border px-1.5 text-xs"
+                          className="border-input bg-background h-7 rounded-md border px-1.5 text-xs"
                         />
                       </label>
                       <span className="text-muted-foreground tabular-nums">
@@ -1099,7 +1099,7 @@ function PhasePanel({
               type="button"
               size="sm"
               variant="outline"
-              className="rounded-none"
+              className="rounded-md"
               data-testid={`uncomplete-phase-${phaseId}`}
               disabled={pending}
               onClick={onUncompletePhase}
@@ -1111,7 +1111,7 @@ function PhasePanel({
               type="button"
               size="sm"
               variant="outline"
-              className="rounded-none"
+              className="rounded-md"
               data-testid={`complete-phase-${phaseId}`}
               disabled={pending}
               onClick={onCompletePhase}
@@ -1219,7 +1219,7 @@ function PhasePanel({
                             };
                           });
                         }}
-                        className="border-input bg-background h-8 rounded-none border px-2 text-xs"
+                        className="border-input bg-background h-8 rounded-md border px-2 text-xs"
                       />
                     </label>
                     <label className="flex items-center gap-1.5 text-[11px]">
@@ -1242,7 +1242,7 @@ function PhasePanel({
                             },
                           }))
                         }
-                        className="border-input bg-background h-8 rounded-none border px-2 text-xs"
+                        className="border-input bg-background h-8 rounded-md border px-2 text-xs"
                       />
                     </label>
                     <p
@@ -1278,7 +1278,7 @@ function PhasePanel({
                           },
                         }))
                       }
-                      className="border-input bg-background h-8 rounded-none border px-2 text-xs"
+                      className="border-input bg-background h-8 rounded-md border px-2 text-xs"
                     >
                       {(Object.keys(STEP_STATUS_LABEL) as StepStatus[]).map(
                         (s) => (

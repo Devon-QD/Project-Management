@@ -102,7 +102,7 @@ export function AddCompanyDialog({
       }}
     >
       <DialogContent
-        className="gap-4 rounded-none p-4 sm:max-w-md"
+        className="gap-4 rounded-md p-4 sm:max-w-md"
         showCloseButton
         data-testid="add-company-dialog"
       >
@@ -130,7 +130,7 @@ export function AddCompanyDialog({
               value={name}
               onChange={(e) => setName(e.target.value)}
               disabled={pending}
-              className="rounded-none"
+              className="rounded-md"
             />
           </div>
           <div className={formFieldClass}>
@@ -141,7 +141,7 @@ export function AddCompanyDialog({
               value={companyType}
               onChange={(e) => setCompanyType(e.target.value as CompanyTypeOption)}
               disabled={pending}
-              className="rounded-none"
+              className="rounded-md"
             >
               {COMPANY_TYPE_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -160,7 +160,7 @@ export function AddCompanyDialog({
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 disabled={pending}
-                className="rounded-none"
+                className="rounded-md"
               />
             </div>
             <div className={formFieldClass}>
@@ -171,7 +171,7 @@ export function AddCompanyDialog({
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
                 disabled={pending}
-                className="rounded-none"
+                className="rounded-md"
               />
             </div>
           </div>
@@ -183,11 +183,11 @@ export function AddCompanyDialog({
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               disabled={pending}
-              className="rounded-none"
+              className="rounded-md"
             />
           </div>
         </form>
-        <DialogFooter className="rounded-none">
+        <DialogFooter className="rounded-md">
           <Button
             type="button"
             variant="outline"

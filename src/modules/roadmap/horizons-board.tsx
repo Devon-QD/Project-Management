@@ -122,7 +122,7 @@ export function HorizonsBoard({
                     }
                   }}
                   className={cn(
-                    "border-border bg-muted/20 flex min-h-48 flex-col gap-2 rounded-none border border-dashed p-2",
+                    "border-border bg-muted/20 flex min-h-48 flex-col gap-2 rounded-lg border border-dashed p-2",
                     over === dropKey && "border-primary bg-primary/5"
                   )}
                 >

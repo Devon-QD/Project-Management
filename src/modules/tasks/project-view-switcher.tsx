@@ -56,7 +56,7 @@ export function ProjectViewSwitcher({ projectId, availability }: Props) {
                   title="Coming soon"
                   aria-disabled="true"
                   className={cn(
-                    "text-muted-foreground/50 cursor-not-allowed rounded-none px-2.5 py-1.5 text-sm whitespace-nowrap",
+                    "text-muted-foreground/50 cursor-not-allowed rounded-md px-2.5 py-1.5 text-sm whitespace-nowrap",
                     "border border-transparent"
                   )}
                 >
@@ -79,7 +79,7 @@ export function ProjectViewSwitcher({ projectId, availability }: Props) {
                 data-active={isActive ? "true" : undefined}
                 aria-current={isActive ? "page" : undefined}
                 className={cn(
-                  "motion-safe rounded-none border px-2.5 py-1.5 text-sm whitespace-nowrap transition-colors duration-150",
+                  "motion-safe rounded-md border px-2.5 py-1.5 text-sm whitespace-nowrap transition-colors duration-150",
                   isActive
                     ? "border-foreground bg-foreground text-background font-medium"
                     : "border-transparent text-muted-foreground hover:border-foreground/25 hover:text-foreground"
@@ -125,7 +125,7 @@ function ProjectViewFilterStub({
       {chips.map((c) => (
         <span
           key={c.key}
-          className="border-border/80 bg-muted/40 rounded-none border px-1.5 py-0.5"
+          className="border-border/80 bg-muted/40 rounded-md border px-1.5 py-0.5"
         >
           {c.label}
         </span>

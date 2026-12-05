@@ -103,7 +103,7 @@ export function AddSupplierDialog({
       }}
     >
       <DialogContent
-        className="gap-4 rounded-none p-4 sm:max-w-md"
+        className="gap-4 rounded-md p-4 sm:max-w-md"
         showCloseButton
         data-testid="add-supplier-dialog"
       >
@@ -136,7 +136,7 @@ export function AddSupplierDialog({
               value={name}
               onChange={(e) => setName(e.target.value)}
               disabled={pending}
-              className="rounded-none"
+              className="rounded-md"
             />
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -149,7 +149,7 @@ export function AddSupplierDialog({
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 disabled={pending}
-                className="rounded-none"
+                className="rounded-md"
               />
             </div>
             <div className={formFieldClass}>
@@ -160,12 +160,12 @@ export function AddSupplierDialog({
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
                 disabled={pending}
-                className="rounded-none"
+                className="rounded-md"
               />
             </div>
           </div>
         </form>
-        <DialogFooter className="rounded-none">
+        <DialogFooter className="rounded-md">
           <Button
             type="button"
             variant="outline"

@@ -54,7 +54,7 @@ export function ReportSchedulePanel({
             type="button"
             size="sm"
             variant="outline"
-            className="rounded-none"
+            className="rounded-md"
             disabled={pending}
             onClick={() =>
               start(async () => {
@@ -72,7 +72,7 @@ export function ReportSchedulePanel({
             type="button"
             size="sm"
             variant="outline"
-            className="rounded-none"
+            className="rounded-md"
             disabled={pending || !team.length}
             data-generate-schedule
             onClick={() => {

@@ -23,7 +23,7 @@ export function HeaderSearch() {
       className={cn(
         "pm-header-search border-border text-muted-foreground hover:text-foreground",
         "focus-visible:border-ring focus-visible:ring-ring/40",
-        "inline-flex h-8 shrink-0 items-center rounded-none border print:hidden",
+        "inline-flex h-8 shrink-0 items-center rounded-md border print:hidden",
         "w-8 justify-center md:h-10 md:w-72 md:justify-start md:px-3.5 md:text-left md:text-sm",
         "focus-visible:ring-3 focus-visible:outline-none"
       )}
@@ -35,7 +35,7 @@ export function HeaderSearch() {
       <span className="hidden min-w-0 flex-1 truncate md:inline">
         Search or jump…
       </span>
-      <kbd className="border-border bg-muted/60 text-muted-foreground ml-2 hidden rounded-none border px-1.5 py-0.5 font-sans text-[10px] font-medium md:inline">
+      <kbd className="border-border bg-muted/60 text-muted-foreground ml-2 hidden rounded-md border px-1.5 py-0.5 font-sans text-[10px] font-medium md:inline">
         Ctrl+K
       </kbd>
     </button>

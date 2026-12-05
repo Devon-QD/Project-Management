@@ -166,7 +166,7 @@ export function ReportGenerateForm({
           value={from}
           max={to}
           onChange={(e) => setFrom(e.target.value)}
-          className="w-40 rounded-none"
+          className="w-40 rounded-md"
           required
         />
       </div>
@@ -180,11 +180,11 @@ export function ReportGenerateForm({
           value={to}
           min={from}
           onChange={(e) => setTo(e.target.value)}
-          className="w-40 rounded-none"
+          className="w-40 rounded-md"
           required
         />
       </div>
-      <Button type="submit" disabled={pending} className="rounded-none" data-generate-report>
+      <Button type="submit" disabled={pending} className="rounded-md" data-generate-report>
         <FileText aria-hidden />
         {pending ? "Generating…" : "Generate report"}
       </Button>
@@ -232,7 +232,7 @@ export function ReportRunActions({
   const [err, setErr] = useState<string | null>(null);
   const gen = useGenerateLoad();
   const pdf = usePdfLoad();
-  const outline = cn(buttonVariants({ variant: "outline" }), "rounded-none");
+  const outline = cn(buttonVariants({ variant: "outline" }), "rounded-md");
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -257,7 +257,7 @@ export function ReportRunActions({
       <Button
         type="button"
         variant="outline"
-        className="rounded-none"
+        className="rounded-md"
         disabled={pdf.load.open}
         data-generate-pdf
         onClick={() => {
@@ -330,7 +330,7 @@ export function ReportRunActions({
         <Button
           type="button"
           variant="outline"
-          className="rounded-none"
+          className="rounded-md"
           disabled={pending}
           data-generate-regenerate
           onClick={() => {

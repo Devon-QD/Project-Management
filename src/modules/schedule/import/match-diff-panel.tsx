@@ -122,10 +122,10 @@ export function MatchDiffPanel({
         data-msp-match-diff-skeleton
         aria-busy="true"
       >
-        <Skeleton className="h-4 w-48 rounded-none" />
-        <Skeleton className="h-8 w-full rounded-none" />
-        <Skeleton className="h-8 w-full rounded-none" />
-        <Skeleton className="h-8 w-5/6 rounded-none" />
+        <Skeleton className="h-4 w-48 rounded-md" />
+        <Skeleton className="h-8 w-full rounded-md" />
+        <Skeleton className="h-8 w-full rounded-md" />
+        <Skeleton className="h-8 w-5/6 rounded-md" />
       </div>
     );
   }
@@ -164,7 +164,7 @@ export function MatchDiffPanel({
       <EmptyState
         title="No differences"
         description="The file matches the live schedule for comparable fields."
-        className="rounded-none py-10"
+        className="rounded-md py-10"
       />
     );
   }
@@ -192,7 +192,7 @@ export function MatchDiffPanel({
             type="button"
             size="sm"
             variant="outline"
-            className="h-7 rounded-none text-xs"
+            className="h-7 rounded-md text-xs"
             data-msp-diff-accept-all
             onClick={() =>
               onAcceptedChange(new Set(actionable.map((c) => c.id)))
@@ -204,7 +204,7 @@ export function MatchDiffPanel({
             type="button"
             size="sm"
             variant="outline"
-            className="h-7 rounded-none text-xs"
+            className="h-7 rounded-md text-xs"
             data-msp-diff-reject-all
             onClick={() => onAcceptedChange(new Set())}
           >
@@ -266,7 +266,7 @@ export function MatchDiffPanel({
         <EmptyState
           title="Nothing in this filter"
           description="Try another filter or accept/reject group."
-          className="rounded-none py-8"
+          className="rounded-md py-8"
         />
       ) : (
         <div className="max-h-64 overflow-auto border" data-msp-diff-list>

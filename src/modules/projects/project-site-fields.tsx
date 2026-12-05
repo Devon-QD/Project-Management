@@ -17,7 +17,7 @@ import {
 } from "@/modules/projects/site-pin";
 
 const fieldClass = "grid gap-2";
-const inputClass = "rounded-none";
+const inputClass = "rounded-md";
 
 type Props = {
   defaultAddress?: string | null;

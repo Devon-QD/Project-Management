@@ -18,7 +18,7 @@ export function AuditChainBadge({ chain }: { chain: AuditChainReport }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-none px-2 py-0.5 text-xs font-medium",
+        "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium",
         chain.status === "intact" &&
           "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
         chain.status === "known_breaks" &&
@@ -46,7 +46,7 @@ export function AuditChainReportDetails({
   if (chain.status === "intact") return null;
   const purges = chain.purges.filter((p) => p.gaps > 0);
   return (
-    <details className="border-border border text-xs">
+    <details className="border-border rounded-md border text-xs">
       <summary className="cursor-pointer px-3 py-2 font-medium">
         {chain.status === "broken"
           ? "Unexplained breaks in the hash chain"

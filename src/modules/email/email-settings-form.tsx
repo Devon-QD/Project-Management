@@ -104,7 +104,7 @@ export function EmailSettingsForm({
               id="provider"
               name="provider"
               defaultValue={settings.provider}
-              className="border-input bg-background h-9 rounded-none border px-3 text-sm"
+              className="border-input bg-background h-9 rounded-md border px-3 text-sm"
             >
               <option value="stub">Stub (local / no SMTP)</option>
               <option value="smtp">SMTP</option>
@@ -138,7 +138,7 @@ export function EmailSettingsForm({
               defaultValue={settings.reply_to ?? ""}
             />
           </div>
-          <fieldset className="grid gap-3 rounded-none border p-4">
+          <fieldset className="grid gap-3 rounded-lg border p-4">
             <legend className="px-1 text-sm font-medium">SMTP</legend>
             <div className="grid gap-2 sm:grid-cols-2">
               <div className="grid gap-2">

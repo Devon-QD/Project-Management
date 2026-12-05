@@ -96,7 +96,7 @@ export default async function ProjectBudgetPage({ params }: Props) {
       </div>
       <ContractExposurePanel exposure={exposure} />
       {cashFlow.length ? (
-        <section className="space-y-2 rounded-none border p-4">
+        <section className="space-y-2 rounded-lg border p-4">
           <h2 className="text-sm font-semibold">Cash-flow</h2>
           <p className="text-muted-foreground text-xs">
             Planned from revised budget spread across project months. Committed

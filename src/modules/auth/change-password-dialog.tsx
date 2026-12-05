@@ -154,7 +154,7 @@ export function ChangePasswordDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-4 rounded-none p-4 sm:max-w-md" showCloseButton>
+      <DialogContent className="gap-4 rounded-md p-4 sm:max-w-md" showCloseButton>
         <DialogHeader>
           <DialogTitle>Change password</DialogTitle>
           <DialogDescription>

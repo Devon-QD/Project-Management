@@ -25,7 +25,7 @@ export default function ErrorPage({
         className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_bottom,_rgba(220,38,38,0.12),_transparent_55%)]"
       />
       <div className="relative z-10 max-w-md">
-        <div className="bg-secondary text-primary mx-auto mb-6 flex size-14 items-center justify-center rounded-none">
+        <div className="bg-secondary text-primary mx-auto mb-6 flex size-14 items-center justify-center rounded-lg">
           <HardHat className="size-7" aria-hidden />
         </div>
         <h1 className="font-heading text-foreground text-2xl font-semibold">

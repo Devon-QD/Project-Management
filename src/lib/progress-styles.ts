@@ -7,7 +7,7 @@
 export const PROGRESS_TRACK_H = "h-4";
 
 /** Square edges (prefs) — never pill / soft-round. */
-export const PROGRESS_RADIUS = "rounded-none";
+export const PROGRESS_RADIUS = "rounded-full";
 
 /** Extra-bold tabular percent label. */
 export const PROGRESS_LABEL =

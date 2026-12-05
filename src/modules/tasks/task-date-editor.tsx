@@ -12,7 +12,7 @@ import { useRecordTaskUndo } from "@/modules/tasks/task-undo";
 import type { Task, TaskDateChangeSource } from "@/modules/tasks/store";
 
 const fieldClass =
-  "border-input bg-background h-8 rounded-none border px-2 text-sm";
+  "border-input bg-background h-8 rounded-md border px-2 text-sm";
 
 type Props = {
   task: Task;
@@ -203,7 +203,7 @@ export function TaskDateEditor({
         <Button
           type="submit"
           size="sm"
-          className="rounded-none"
+          className="rounded-md"
           disabled={pending || !changed}
         >
           {pending ? "Saving…" : "Save dates"}
@@ -213,7 +213,7 @@ export function TaskDateEditor({
             type="button"
             size="sm"
             variant="outline"
-            className="rounded-none"
+            className="rounded-md"
             onClick={onCancel}
             disabled={pending}
           >

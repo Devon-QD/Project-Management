@@ -16,7 +16,7 @@ import { useRecordTaskUndo } from "@/modules/tasks/task-undo";
 import { orderTasksTree, type Task } from "@/modules/tasks/store";
 
 const fieldClass =
-  "border-input bg-background h-8 rounded-none border px-2 text-sm";
+  "border-input bg-background h-8 rounded-md border px-2 text-sm";
 
 type Props = {
   projectId: string;
@@ -46,7 +46,7 @@ export function NewTaskForm({
       className={cn(
         floatSurfaceClass,
         densePadClass,
-        "grid gap-3 rounded-none sm:grid-cols-2"
+        "grid gap-3 rounded-lg sm:grid-cols-2"
       )}
       action={(fd) =>
         start(async () => {
@@ -148,7 +148,7 @@ export function NewTaskForm({
         <Button
           type="submit"
           size="sm"
-          className="rounded-none"
+          className="rounded-md"
           disabled={pending}
         >
           {pending ? "Adding…" : parentId ? "Add subtask" : "Add task"}
@@ -157,7 +157,7 @@ export function NewTaskForm({
           type="button"
           size="sm"
           variant="outline"
-          className="rounded-none"
+          className="rounded-md"
           onClick={onCancel}
           disabled={pending}
         >
