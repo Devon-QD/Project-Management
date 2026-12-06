@@ -71,7 +71,14 @@ import {
 import {
   exportMspXml,
   tasksToExportShape,
+  type MspExportBaseline,
 } from "@/modules/schedule/import/msp-xml";
+import {
+  BASELINE_SLOTS,
+  baselineInSlot,
+  latestBaselineOf,
+  type BaselineTask,
+} from "@/modules/schedule/baselines";
 import { checkExportForProject } from "@/modules/schedule/import/project-check-server";
 import {
   addResource,
@@ -719,6 +726,55 @@ export async function exportScheduleXmlAction(projectId: string) {
       ) / 60
     );
   };
+  // Baselines (1.38): Baseline (0) is each task's own baseline dates with the
+  // figures of the baseline numbered 0 (else the newest baseline, as the Gantt
+  // compares with); Baseline 1–10 are the baselines saved or imported with
+  // those numbers. Summaries carry their subtasks' work and cost added up.
+  const baselineSets: { number: number; entries: Map<string, BaselineTask>; work: Record<string, number>; cost: Record<string, number> | null }[] = [];
+  for (const n of BASELINE_SLOTS) {
+    const b = n === 0 ? (baselineInSlot(projectId, 0) ?? latestBaselineOf(projectId)) : baselineInSlot(projectId, n);
+    if (!b) continue;
+    const ownWork: Record<string, number> = {};
+    const ownCost: Record<string, number> = {};
+    for (const e of b.tasks) {
+      if (typeof e.work === "number") ownWork[e.id] = e.work;
+      if (typeof e.cost === "number") ownCost[e.id] = e.cost;
+    }
+    baselineSets.push({
+      number: n,
+      entries: new Map(b.tasks.map((e) => [e.id, e])),
+      work: rollUpTaskCosts(tasks, ownWork),
+      cost: b.costs ? rollUpTaskCosts(tasks, ownCost) : null,
+    });
+  }
+  const baselinesOf = (
+    t: { id: string; baseline_start: string | null; baseline_due: string | null },
+    calendarId: string | null
+  ): MspExportBaseline[] => {
+    const own = t.baseline_start || t.baseline_due;
+    const out: MspExportBaseline[] = [];
+    for (const set of baselineSets) {
+      const e = set.entries.get(t.id);
+      const ownDates = set.number === 0 && own;
+      if (!e && !ownDates) continue;
+      const work = set.work[t.id] ?? (typeof e?.work === "number" ? e.work : null);
+      out.push({
+        number: set.number,
+        start: ownDates ? (t.baseline_start ?? t.baseline_due) : (e?.start_date ?? null),
+        finish: ownDates ? (t.baseline_due ?? t.baseline_start) : (e?.end_date ?? null),
+        duration_hours:
+          typeof e?.duration === "number"
+            ? Math.round(e.duration * taskHoursPerDay(projectId, calendarId) * 100) / 100
+            : null,
+        work_hours: work,
+        cost: set.cost ? (set.cost[t.id] ?? (e ? 0 : null)) : null,
+      });
+    }
+    if (own && !out.some((b) => b.number === 0)) {
+      out.push({ number: 0, start: t.baseline_start ?? t.baseline_due, finish: t.baseline_due ?? t.baseline_start });
+    }
+    return out;
+  };
   // Contract-generated tasks export their contract deadline, as the Gantt shows it.
   const contractDeadlines = contractDeadlineDates(tasks);
   const exportTasks = tasksToExportShape(tasks, idToUid).map((t) => {
@@ -746,6 +802,7 @@ export async function exportScheduleXmlAction(projectId: string) {
           : null,
       ...dayEdges(t, calendarId ?? null),
       ...(elapsed ? { elapsed: true } : {}),
+      baselines: baselinesOf(t, calendarId ?? null),
     };
   });
   // Custom task fields (1.22): definitions, and each task's values (formulas worked out now).

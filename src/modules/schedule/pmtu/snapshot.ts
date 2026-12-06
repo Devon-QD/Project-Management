@@ -125,6 +125,8 @@ export type PmtuBaselineRow = {
   name: string;
   created_at: string;
   kind: Baseline["kind"];
+  slot?: number | null;
+  costs?: Baseline["costs"];
   tasks: Baseline["tasks"];
 };
 
@@ -517,10 +519,16 @@ export function collectScheduleSnapshot(project: Project): PmtuScheduleSnapshot 
       name: b.name,
       created_at: b.created_at,
       kind: b.kind ?? "manual",
+      // Project baseline number and what was kept besides dates (1.38).
+      ...(b.slot != null ? { slot: b.slot } : {}),
+      ...(b.costs ? { costs: b.costs } : {}),
       tasks: b.tasks.map((t) => ({
         id: t.id,
         start_date: t.start_date,
         end_date: t.end_date,
+        ...(t.duration != null || t.work != null || t.cost != null
+          ? { duration: t.duration ?? null, work: t.work ?? null, cost: t.cost ?? null }
+          : {}),
       })),
     })),
     views: viewRows(projectId),

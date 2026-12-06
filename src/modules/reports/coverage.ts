@@ -433,6 +433,11 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.38.0",
+    blocks: ["cost"],
+    shows: "Earned value's planned cost and the baseline cost come from what the newest baseline kept when it was saved (from 1.38 on), not from its dates costed at today's rates; a baseline saved before keeps the old way.",
+  },
+  {
     version: "1.37.0",
     notReported: "About what the Gantt and its printout show: task fields as columns, filters with several conditions or highlighting, and Group by with totals. The figures they show are the ones the report already uses; nothing new to report.",
   },

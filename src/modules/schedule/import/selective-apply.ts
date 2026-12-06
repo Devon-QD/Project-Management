@@ -14,7 +14,7 @@ import {
   renameProject,
   setProjectDates,
 } from "@/modules/projects/store";
-import { createBaseline } from "@/modules/schedule/baselines";
+import { createImportBaselines } from "@/modules/schedule/import/file-baselines";
 import { constraintFromMsp } from "@/modules/schedule/constraints";
 import { ensureElapsedCalendar } from "@/modules/schedule/elapsed-calendar";
 import { findMatch, type ApplyResult } from "@/modules/schedule/import/apply";
@@ -653,13 +653,17 @@ export function applyScheduleDiffSelection(input: {
   let baseline = false;
   const baselineIds: string[] = [];
   if (liveTouched.some((t) => t.baseline_start || t.baseline_due)) {
-    const snap = createBaseline(
-      input.project_id,
-      `Imported · ${input.filename}`,
-      liveTouched
+    // Project's Baseline 1–10 too (1.38), and each task's duration, work and cost.
+    baselineIds.push(
+      ...createImportBaselines({
+        projectId: input.project_id,
+        filename: input.filename,
+        parsed: input.parsed,
+        idByUid,
+        live: liveTouched,
+      })
     );
     baseline = true;
-    baselineIds.push(snap.id);
   }
 
   addImportBatch({

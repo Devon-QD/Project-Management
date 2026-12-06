@@ -9,6 +9,7 @@ import {
   setProjectDates,
 } from "@/modules/projects/store";
 import { createBaseline, removeBaselines } from "@/modules/schedule/baselines";
+import { createImportBaselines } from "@/modules/schedule/import/file-baselines";
 import { constraintFromMsp } from "@/modules/schedule/constraints";
 import { ensureElapsedCalendar } from "@/modules/schedule/elapsed-calendar";
 import type {
@@ -650,13 +651,11 @@ export function applyCanonical(input: {
   const live = listTasks(project_id).filter((t) => touchedIds.has(t.id));
   let baseline = false;
   if (live.some((t) => t.baseline_start || t.baseline_due)) {
-    const snap = createBaseline(
-      project_id,
-      `Imported · ${input.filename}`,
-      live
+    // Project's Baseline 1–10 too (1.38), and each task's duration, work and cost.
+    baselineIds.push(
+      ...createImportBaselines({ projectId: project_id, filename: input.filename, parsed, idByUid, live })
     );
     baseline = true;
-    baselineIds.push(snap.id);
   }
 
   addImportBatch({

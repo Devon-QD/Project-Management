@@ -84,7 +84,6 @@ import {
   getGanttAction,
   rescheduleTaskAction,
   resizeTaskDatesAction,
-  saveBaselineAction,
 } from "@/modules/schedule/actions";
 import { getMasterGanttAction } from "@/modules/schedule/master-actions";
 import {
@@ -140,6 +139,7 @@ import {
 import { applyGridEditsAction, type GridEditResult, type GridOp } from "@/modules/schedule/grid-actions";
 import { progressLinePoints, type ProgressLineRow } from "@/modules/schedule/gantt-progress-line";
 import { UpdateProjectDialog, type UpdateProjectApplied } from "@/modules/schedule/update-project-dialog";
+import { SaveBaselineDialog } from "@/modules/schedule/save-baseline-dialog";
 import { formatPredecessorsCell, parsePasteBlock } from "@/modules/schedule/grid-entry";
 import {
   PRIORITY_LABEL,
@@ -842,6 +842,8 @@ function GanttViewInner({
   /** The task list the field values were worked out for (skip asking again). */
   const fieldsForTasks = useRef<Task[] | null>(tasks);
   /** Custom field columns, filter and sort (saved with views). */
+  /** Save baseline dialog (1.38: name and Project baseline number). */
+  const [saveBaselineOpen, setSaveBaselineOpen] = useState(false);
   const [fieldCols, setFieldCols] = useState<string[]>([]);
   /** Field conditions (1.37: several, And/Or, or highlight the matches). */
   const [fieldFilter, setFieldFilterState] = useState<GanttFilterSpec>(NO_FIELD_FILTER);
@@ -6346,22 +6348,28 @@ function GanttViewInner({
                   variant="outline"
                   className="rounded-sm"
                   disabled={busy}
-                  title="Save today's dates as a baseline to compare slips against"
-                  onClick={() =>
-                    start(async () => {
-                      const res = await saveBaselineAction(
-                        projectId,
-                        `Baseline ${baselines.length + 1}`
-                      );
-                      if (res.ok) {
-                        setBaselines((b) => [...b, res.baseline]);
-                        setNotice(`Saved ${res.baseline.name}`);
-                      }
-                    })
-                  }
+                  data-testid="gantt-save-baseline"
+                  title="Keep today's dates, durations, work and cost as a baseline to compare slips and spend against"
+                  onClick={() => setSaveBaselineOpen(true)}
                 >
                   Save baseline
                 </Button>
+              ) : null}
+              {canEdit && !isMaster && !dockedToPopout ? (
+                <SaveBaselineDialog
+                  open={saveBaselineOpen}
+                  onOpenChange={setSaveBaselineOpen}
+                  projectId={projectId}
+                  baselines={baselines}
+                  onSaved={(saved) => {
+                    // A number this one took is no longer the older baseline's.
+                    setBaselines((b) => [
+                      ...b.map((x) => (saved.slot != null && x.slot === saved.slot ? { ...x, slot: null } : x)),
+                      saved,
+                    ]);
+                    setNotice(`Saved ${saved.name}`);
+                  }}
+                />
               ) : null}
               <Button
                 type="button"

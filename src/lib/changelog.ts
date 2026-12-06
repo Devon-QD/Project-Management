@@ -15,6 +15,17 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.38.0",
+    date: "2026-12-06",
+    title: "Baselines keep duration, work and cost",
+    highlights: [
+      "Save baseline now keeps each task's duration, work and cost as well as its dates, and the cost spread day by day, as Microsoft Project's Set Baseline does. Earned value measures planned cost against what was kept, so changing crews or rates later no longer moves the baseline. The baseline made when an EOT is approved, and the one an import makes, keep them too. Baselines saved before this release have dates only and are costed as before.",
+      "New task fields from the latest baseline: Baseline Duration, Baseline Work, Baseline Cost, Cost Variance and Work Variance. Add them as Gantt columns from Fields, filter and group by them (groups total the work, cost and variances), or use them in formulas, as [Baseline Cost] and the rest.",
+      "Save baseline now asks for a name and, if you like, a Microsoft Project baseline number: Baseline, or Baseline 1 to 10. Giving a baseline a number another one has leaves the older one unnumbered, as in Project.",
+      "Microsoft Project XML: Baselines 1 to 10 in a file are now read, each becoming a baseline named after it (“Baseline 3 · plan.xml”) with its dates, duration, work and cost, and the file's Baseline keeps its duration, work and cost too. Imports used to keep the Baseline's dates only and list the rest as dropped. The export writes Baseline and Baselines 1 to 10 with all four; a task with no baseline dates of its own gets the newest baseline's, as the Gantt compares.",
+    ],
+  },
+  {
     version: "1.37.0",
     date: "2026-12-06",
     title: "Columns, filters and Group by",

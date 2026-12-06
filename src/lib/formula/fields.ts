@@ -113,6 +113,9 @@ export const TASK_FIELDS: readonly BuiltinField[] = [
   { id: "work", name: "Work", type: "number", help: "Planned hours" },
   { id: "baseline_start", name: "Baseline Start", type: "date", help: "Baseline start date" },
   { id: "baseline_finish", name: "Baseline Finish", type: "date", help: "Baseline finish date", endOfDay: true },
+  { id: "baseline_duration", name: "Baseline Duration", type: "number", help: "Working days in the latest baseline (blank for one saved before 1.38)" },
+  { id: "baseline_work", name: "Baseline Work", type: "number", help: "Planned hours in the latest baseline (blank for one saved before 1.38)" },
+  { id: "baseline_cost", name: "Baseline Cost", type: "number", help: "Cost as planned in the latest baseline (blank for one saved before 1.38)" },
   { id: "deadline", name: "Deadline", type: "date", help: "Deadline (a contract's when the task has one)", endOfDay: true },
   { id: "total_slack", name: "Total Slack", aliases: ["Total Float"], type: "number", help: "Working days the task can slip before the project finish moves (negative = late)" },
   { id: "free_slack", name: "Free Slack", aliases: ["Free Float"], type: "number", help: "Working days the task can slip before the next task moves" },
@@ -128,6 +131,8 @@ export const TASK_FIELDS: readonly BuiltinField[] = [
   { id: "outline_level", name: "Outline Level", type: "number", help: "1 for top-level tasks" },
   { id: "finish_variance", name: "Finish Variance", type: "number", help: "Working days the finish is after the baseline finish (negative = early)" },
   { id: "start_variance", name: "Start Variance", type: "number", help: "Working days the start is after the baseline start" },
+  { id: "cost_variance", name: "Cost Variance", type: "number", help: "Cost minus Baseline Cost (positive = over)" },
+  { id: "work_variance", name: "Work Variance", type: "number", help: "Work minus Baseline Work, in hours" },
   { id: "today", name: "Current Date", aliases: ["Status Date", "Today"], type: "date", help: "Today" },
 ];
 

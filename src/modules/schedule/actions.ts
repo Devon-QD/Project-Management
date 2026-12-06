@@ -28,7 +28,9 @@ import { canViewProject, canWriteProject } from "@/lib/permissions/project-acl";
 import { requireSession } from "@/modules/auth/actions";
 import { getProject, listProjects } from "@/modules/projects/store";
 import { createBaseline, listBaselines } from "@/modules/schedule/baselines";
+import { baselineFigures } from "@/modules/schedule/baseline-figures";
 import { contractDeadlineDates } from "@/modules/schedule/deadlines";
+import { projectStatusDate } from "@/modules/schedule/part-day-server";
 import { projectCpm } from "@/modules/schedule/project-cpm";
 import { ganttFields } from "@/modules/custom-fields/compute";
 import {
@@ -98,7 +100,12 @@ export async function getGanttAction(projectId: string, opts?: { fields?: boolea
   return {
     tasks,
     cpm,
-    baselines: listBaselines(projectId),
+    // Dates, number and kept figures; the cost by day stays on the server (1.38).
+    baselines: listBaselines(projectId).map((b) => ({
+      ...b,
+      costs: null,
+      tasks: b.tasks.map((t) => ({ id: t.id, start_date: t.start_date, end_date: t.end_date })),
+    })),
     workCalendar: projectWorkCalendar(projectId),
     /** Packed for the wire (6.3 MB → under 1 MB on a 5,000-task import); unpack to read cells. */
     overallocation: packOverallocation(overallocation),
@@ -174,11 +181,24 @@ export async function resizeTaskDatesAction(input: {
   });
 }
 
-export async function saveBaselineAction(projectId: string, name: string) {
+/**
+ * Save baseline: each task's dates, duration, work and cost, and the cost by
+ * day (1.38), optionally as one of Project's numbered baselines (0–10).
+ */
+export async function saveBaselineAction(projectId: string, name: string, slot: number | null = null) {
   const session = await requireSession();
   await requirePermission(session, "schedule.manage", { projectId });
+  if (slot != null && !(Number.isInteger(slot) && slot >= 0 && slot <= 10)) {
+    return { ok: false as const, error: "invalid", message: "Pick Baseline, or Baseline 1 to 10." };
+  }
+  const label = (typeof name === "string" ? name.trim() : "").slice(0, 120) || "Baseline";
+  await reloadSqlCollections(
+    new Set(["tasks", "task_dependencies", "schedule_assignments", "schedule_resources", "schedule_resource_rates", "schedule_baselines"]),
+    { force: true }
+  );
   const tasks = listTasks(projectId);
-  const baseline = createBaseline(projectId, name || "Baseline", tasks);
+  const figures = baselineFigures(projectId, tasks, { today: projectStatusDate(projectId).slice(0, 10) });
+  const baseline = createBaseline(projectId, label, tasks, { figures, slot });
   await logAudit({
     session,
     org_id: session.org_id,
@@ -188,7 +208,14 @@ export async function saveBaselineAction(projectId: string, name: string) {
     entity_label: baseline.name,
     project_id: projectId,
   });
-  return { ok: true as const, baseline };
+  return {
+    ok: true as const,
+    baseline: {
+      ...baseline,
+      costs: null,
+      tasks: baseline.tasks.map((t) => ({ id: t.id, start_date: t.start_date, end_date: t.end_date })),
+    },
+  };
 }
 
 // ------------------------------------------------------------ levelling

@@ -12,6 +12,7 @@ import {
 import {
   addBaselineSnapshot,
   createBaseline,
+  type BaselineTask,
 } from "@/modules/schedule/baselines";
 import {
   createProjectFromWizard,
@@ -510,11 +511,12 @@ export function restorePmtuPackage(input: {
           id,
           start_date: t.start_date,
           end_date: t.end_date,
+          ...(t.duration != null || t.work != null || t.cost != null
+            ? { duration: t.duration ?? null, work: t.work ?? null, cost: t.cost ?? null }
+            : {}),
         };
       })
-      .filter((x): x is { id: string; start_date: string | null; end_date: string | null } =>
-        Boolean(x)
-      );
+      .filter((x): x is BaselineTask => Boolean(x));
     if (!mapped.length) continue;
     addBaselineSnapshot({
       project_id,
@@ -522,6 +524,8 @@ export function restorePmtuPackage(input: {
       name: b.name,
       created_at: b.created_at,
       kind: b.kind ?? "manual",
+      slot: b.slot ?? null,
+      costs: b.costs ?? null,
       tasks: mapped,
     });
     baselines += 1;

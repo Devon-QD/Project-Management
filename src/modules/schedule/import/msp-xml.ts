@@ -49,6 +49,7 @@ import {
   type CanonicalRate,
   type CanonicalResource,
   type CanonicalSchedule,
+  type CanonicalBaseline,
   type CanonicalTask,
   type RecomputedField,
   type UnsupportedField,
@@ -456,6 +457,36 @@ export function mspMoney(raw: string | null | undefined): number | null {
   return Number.isFinite(n) ? Math.round(n) / 100 : null;
 }
 
+/** One of a task's baselines for the export (1.38). */
+export type MspExportBaseline = {
+  number: number;
+  start: string | null;
+  finish: string | null;
+  /** Working hours. */
+  duration_hours?: number | null;
+  work_hours?: number | null;
+  cost?: number | null;
+};
+
+/** A task's `<Baseline>` blocks, in the schema's order: Number, Start, Finish, Duration, DurationFormat, Work, Cost. */
+function baselinesXml(list: readonly MspExportBaseline[]): string {
+  return [...list]
+    .filter((b) => Number.isInteger(b.number) && b.number >= 0 && b.number <= 10)
+    .sort((a, b) => a.number - b.number)
+    .map((b) => {
+      const parts = [`\n          <Number>${b.number}</Number>`];
+      if (b.start) parts.push(`\n          <Start>${isoDateTime(b.start)}</Start>`);
+      if (b.finish) parts.push(`\n          <Finish>${isoDateTime(b.finish, "17:00:00")}</Finish>`);
+      if (b.duration_hours != null && Number.isFinite(b.duration_hours)) {
+        parts.push(`\n          <Duration>${mspWorkTag(b.duration_hours)}</Duration>\n          <DurationFormat>7</DurationFormat>`);
+      }
+      if (b.work_hours != null && Number.isFinite(b.work_hours)) parts.push(`\n          <Work>${mspWorkTag(b.work_hours)}</Work>`);
+      if (b.cost != null && Number.isFinite(b.cost)) parts.push(`\n          <Cost>${mspMoneyTag(b.cost)}</Cost>`);
+      return `\n        <Baseline>${parts.join("")}\n        </Baseline>`;
+    })
+    .join("");
+}
+
 /** Currency units → MSPDI hundredths. */
 export function mspMoneyTag(amount: number): string {
   return String(Math.round(amount * 100));
@@ -659,15 +690,6 @@ function noteMspTaskQuirks(
   if (tag(block, "Active") === "0") {
     bump(into, "task", "Inactive tasks (imported as normal tasks)", name);
   }
-  const extra = blocks(block, "Baseline").filter((b) => num(tag(b, "Number")) > 0);
-  if (extra.length) {
-    bump(
-      into,
-      "task",
-      "Baselines 1–10 (only Baseline 0 is kept)",
-      `${name}: Baseline ${extra.map((b) => tag(b, "Number")).join(", ")}`
-    );
-  }
 }
 
 function collectUnsupported(
@@ -836,7 +858,26 @@ function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
           : {}),
     };
   });
-  const baselineBlock = blocks(block, "Baseline")[0];
+  // Baseline (0) and Baseline 1–10 (1.38), each with dates, duration, work and cost.
+  const baselineBlocks = blocks(block, "Baseline");
+  const baselineBlock = baselineBlocks.find((b) => num(tag(b, "Number"), 0) === 0);
+  const baselines: CanonicalBaseline[] = [];
+  for (const b of baselineBlocks) {
+    const number = num(tag(b, "Number"), 0);
+    if (!Number.isInteger(number) || number < 0 || number > 10 || baselines.some((x) => x.number === number)) continue;
+    const entry: CanonicalBaseline = {
+      number,
+      start: toIsoDate(tag(b, "Start")),
+      finish: toIsoDate(tag(b, "Finish")),
+      durationHours: mspWorkHours(tag(b, "Duration"), minutesPerDay / 60),
+      workHours: mspWorkHours(tag(b, "Work"), minutesPerDay / 60),
+      cost: mspMoney(tag(b, "Cost")),
+    };
+    if (entry.start || entry.finish || entry.durationHours != null || entry.workHours != null || entry.cost != null) {
+      baselines.push(entry);
+    }
+  }
+  baselines.sort((a, b) => a.number - b.number);
   // Task-level only (`own`): <Baseline> blocks carry their own <Cost>.
   const costRaw = tag(own, "Cost") ?? tag(own, "FixedCost");
   const customFields: Record<string, string> = {};
@@ -875,6 +916,7 @@ function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
       tag(block, "BaselineFinish") ??
         (baselineBlock ? tag(baselineBlock, "Finish") : null)
     ),
+    ...(baselines.length ? { baselines } : {}),
     constraintType:
       tag(block, "ConstraintType") != null
         ? num(tag(block, "ConstraintType"))
@@ -1749,6 +1791,12 @@ export type ExportInput = {
     elapsed?: boolean;
     baseline_start: string | null;
     baseline_due: string | null;
+    /**
+     * Project's baselines (1.38): Baseline (0) and Baseline 1–10 with dates,
+     * duration (working hours), work and cost. When given, written in place
+     * of `baseline_start` / `baseline_due`.
+     */
+    baselines?: MspExportBaseline[];
     constraint_type?: string | null;
     constraint_date?: string | null;
     /** Deadline (YYYY-MM-DD); written as `<Deadline>` at the end of that day. */
@@ -1942,14 +1990,12 @@ ${days}
         (t.actual_finish
           ? `\n        <ActualFinish>${isoDateTime(t.actual_finish, timeTag(t.actual_finish_time, "17:00:00"))}</ActualFinish>`
           : "");
-      const base =
-        t.baseline_start || t.baseline_due
-          ? `\n        <Baseline>
-          <Number>0</Number>
-          <Start>${isoDateTime(t.baseline_start ?? t.baseline_due)}</Start>
-          <Finish>${isoDateTime(t.baseline_due ?? t.baseline_start, "17:00:00")}</Finish>
-        </Baseline>`
-          : "";
+      const base = baselinesXml(
+        t.baselines ??
+          (t.baseline_start || t.baseline_due
+            ? [{ number: 0, start: t.baseline_start ?? t.baseline_due, finish: t.baseline_due ?? t.baseline_start }]
+            : [])
+      );
       const effortType = t.effort_type ?? "fixed_duration";
       const work =
         t.work_hours != null && Number.isFinite(t.work_hours) && t.work_hours > 0

@@ -5,11 +5,14 @@ import { projectEvm } from "@/modules/budget/evm";
 import { projectScheduleCost } from "@/modules/budget/schedule-cost";
 import { listCostCodes, upsertBudgetLine } from "@/modules/budget/store";
 import { createProjectFromWizard } from "@/modules/projects/store";
-import { createBaseline } from "@/modules/schedule/baselines";
+import { computeBuiltinFieldValues } from "@/modules/custom-fields/compute";
+import { baselineFigures } from "@/modules/schedule/baseline-figures";
+import { baselineInSlot, createBaseline, latestBaselineOf, listBaselines } from "@/modules/schedule/baselines";
 import {
   addAssignment,
   addResource,
   seedResourceRates,
+  setResourceRates,
   type ScheduleResource,
 } from "@/modules/schedule/import/store";
 import { createTask, listTasks } from "@/modules/tasks/store";
@@ -60,7 +63,7 @@ function seed() {
   assign(pour.id, crew.id, 1);
   assign(supply.id, concrete.id, 50);
   assign(dropped.id, crew.id, 1);
-  return { project, a: a!, b: b!, pour, supply };
+  return { project, a: a!, b: b!, pour, supply, crew };
 }
 
 describe("schedule cost from the stores", () => {
@@ -115,5 +118,56 @@ describe("schedule cost from the stores", () => {
     expect(evm.method).toBe("duration");
     expect(evm.baselineName).toBe("Plain");
     expect(evm.baselineCost).toBeNull();
+  });
+
+  it("a baseline keeps its cost as planned: a rate rise later doesn't move earned value (1.38)", () => {
+    const { project, a, pour, supply, crew } = seed();
+    upsertBudgetLine({ org_id: ORG, project_id: project.id, cost_code_id: a.id, original_amount_base: 22_000 });
+    const tasks = listTasks(project.id);
+    createBaseline(project.id, "Kept", tasks, { figures: baselineFigures(project.id, tasks, { today: "2026-05-01" }) });
+    const kept = latestBaselineOf(project.id)!;
+    expect(kept.costs?.total).toBe(11_000);
+    // Duration as the Duration column shows it (working days on the project calendar).
+    const dur = computeBuiltinFieldValues(project.id, tasks, ["@duration"]);
+    const durationOf = (id: string) => dur.values["@duration"]?.[dur.ids.indexOf(id)];
+    expect(kept.tasks.find((t) => t.id === pour.id)).toMatchObject({ duration: durationOf(pour.id), cost: 10_000 });
+    expect(kept.tasks.find((t) => t.id === supply.id)).toMatchObject({ duration: durationOf(supply.id), cost: 1_000 });
+    expect(durationOf(pour.id)).toBeGreaterThanOrEqual(10);
+
+    // The crew now costs TT$300/h throughout: the schedule costs more, the baseline doesn't.
+    setResourceRates(crew, [{ effective_from: null, standard_rate: 300, overtime_rate: null }], "2026-05-01");
+    expect(projectScheduleCost(project.id, { today: "2026-05-01" }).total).toBe(25_000);
+    const evm = projectEvm(project.id, "2026-05-08");
+    expect(evm.method).toBe("cost_loaded");
+    expect(evm.baselineCost).toBe(11_000);
+    expect(evm.plannedCost).toBe(4_000);
+
+    // Baseline Cost and Cost Variance as fields (Gantt columns, formulas).
+    const live = listTasks(project.id);
+    const f = computeBuiltinFieldValues(project.id, live, ["@baseline_cost", "@cost_variance", "@baseline_duration", "@cost"], {
+      today: "2026-05-01",
+    });
+    const at = (key: string, id: string) => f.values[key]?.[f.ids.indexOf(id)];
+    expect(at("@baseline_cost", pour.id)).toBe(10_000);
+    expect(at("@cost", pour.id)).toBe(24_000);
+    expect(at("@cost_variance", pour.id)).toBe(14_000);
+    expect(at("@baseline_duration", pour.id)).toBe(durationOf(pour.id));
+  });
+
+  it("numbers baselines as Project does: a number moves to the newest, made in order", () => {
+    const { project } = seed();
+    const tasks = listTasks(project.id);
+    const first = createBaseline(project.id, "First", tasks, { slot: 1 });
+    const second = createBaseline(project.id, "Second", tasks, { slot: 1 });
+    const third = createBaseline(project.id, "Third", tasks, { slot: 0 });
+    expect(baselineInSlot(project.id, 1)?.id).toBe(second.id);
+    expect(listBaselines(project.id).find((b) => b.id === first.id)?.slot).toBeNull();
+    expect(baselineInSlot(project.id, 0)?.id).toBe(third.id);
+    // Made in one go, still in order: the newest is the last made.
+    expect(first.created_at < second.created_at && second.created_at < third.created_at).toBe(true);
+    expect(latestBaselineOf(project.id)?.id).toBe(third.id);
+    // Dates only: no figures were asked for.
+    expect(third.costs).toBeNull();
+    expect(third.tasks[0]).not.toHaveProperty("cost");
   });
 });

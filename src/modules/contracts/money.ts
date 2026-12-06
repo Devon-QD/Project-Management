@@ -17,6 +17,7 @@ import {
 import { nextSequence } from "@/lib/persistence/state";
 import { listTasks } from "@/modules/tasks/store";
 import { createBaseline } from "@/modules/schedule/baselines";
+import { baselineFigures } from "@/modules/schedule/baseline-figures";
 import type { ChangeOrder } from "@/modules/field-control/store";
 import type { PaymentApplication } from "@/modules/scale/store";
 
@@ -200,7 +201,8 @@ export function grantExtensionOfTime(input: {
     contract.project_id,
     `${number} approved (+${input.daysGranted} d)`,
     tasks,
-    { kind: "eot", contract_id: contract.id }
+    // The EOT programme keeps its durations, work and cost too (1.38).
+    { kind: "eot", contract_id: contract.id, figures: baselineFigures(contract.project_id, tasks) }
   );
 
   const row = upsertCompletionDate({

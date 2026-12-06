@@ -182,6 +182,18 @@ export type CanonicalPredecessor = {
   lagElapsed?: "ed" | "eh";
 };
 
+/** One of a task's Project baselines (1.38). */
+export type CanonicalBaseline = {
+  /** 0 = Baseline, 1–10 = Baseline 1 to Baseline 10. */
+  number: number;
+  start: string | null;
+  finish: string | null;
+  /** Working hours (Project's baseline duration). */
+  durationHours: number | null;
+  workHours: number | null;
+  cost: number | null;
+};
+
 export type CanonicalTask = {
   uid: number;
   id: number;
@@ -201,6 +213,12 @@ export type CanonicalTask = {
   predecessors: CanonicalPredecessor[];
   baselineStart: string | null;
   baselineFinish: string | null;
+  /**
+   * Microsoft Project's baselines (1.38): Baseline (0) and Baseline 1–10,
+   * each with what the file gives of its dates, duration, work and cost.
+   * Absent = the format has no numbered baselines.
+   */
+  baselines?: CanonicalBaseline[];
   constraintType: number | null;
   constraintDate: string | null;
   /**

@@ -13,7 +13,7 @@ import {
 } from "@/lib/schedule/progress";
 import { toTimedWorkCalendar } from "@/lib/schedule/working-time";
 import type { WorkCalendar } from "@/lib/working-days";
-import { listBaselines } from "@/modules/schedule/baselines";
+import { listBaselines, storedBaselineCost } from "@/modules/schedule/baselines";
 import {
   getCalendar,
   listAssignments,
@@ -105,20 +105,24 @@ export function projectScheduleCost(
 }
 
 /**
- * What the latest saved baseline costs: its dates, with today's resources
- * and rate tables. Null when there is no baseline or it carries no cost
- * (then earned value falls back to its duration-weighted % method).
+ * What the latest saved baseline costs. Since 1.38 a baseline keeps its cost
+ * as it was planned (by task and by day), and that is used. An older one
+ * has dates only: it is costed on its dates with today's resources and rate
+ * tables. Null when there is no baseline or it carries no cost (then earned
+ * value falls back to its duration-weighted % method).
  */
 export function projectBaselineCost(
   projectId: string,
   opts?: { today?: string; tasks?: Task[] }
-): { name: string; created_at: string; cost: CostLoadingResult } | null {
+): { name: string; created_at: string; cost: CostLoadingResult; kept: boolean } | null {
   const b = [...listBaselines(projectId)].sort((x, y) => y.created_at.localeCompare(x.created_at))[0];
   if (!b) return null;
+  const kept = storedBaselineCost(b);
+  if (kept) return kept.total > 0 ? { name: b.name, created_at: b.created_at, cost: kept, kept: true } : null;
   const dates: BaselineDates = new Map(
     b.tasks.map((t) => [t.id, { start: t.start_date, end: t.end_date }])
   );
   const cost = costLoad(scheduleCostInput(projectId, { ...opts, dates }));
   if (!(cost.total > 0)) return null;
-  return { name: b.name, created_at: b.created_at, cost };
+  return { name: b.name, created_at: b.created_at, cost, kept: false };
 }

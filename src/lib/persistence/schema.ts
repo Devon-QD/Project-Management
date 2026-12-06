@@ -999,6 +999,8 @@ export const ENTITY_SPECS: EntitySpec[] = [
       created_at: "ts",
       kind: "text",
       contract_id: "text",
+      slot: "int",
+      costs: "json",
     },
     children: [
       {
@@ -1006,7 +1008,7 @@ export const ENTITY_SPECS: EntitySpec[] = [
         field: "tasks",
         table: "schedule_baseline_tasks",
         parentColumn: "baseline_id",
-        columns: { id: "text", start_date: "date", end_date: "date" },
+        columns: { id: "text", start_date: "date", end_date: "date", duration: "float", work: "float", cost: "float" },
       },
     ],
     fks: [{ column: "project_id", ref: "projects", onDelete: "cascade" }],

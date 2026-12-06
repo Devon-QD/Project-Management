@@ -28,6 +28,7 @@ import { projectScheduleCost } from "@/modules/budget/schedule-cost";
 import { listFieldDefs, normalizeDef } from "@/modules/custom-fields/store";
 import type { Project } from "@/modules/projects/store";
 import { buildGanttRows, dayToIso, rollupTasks, STATUS_LABEL } from "@/modules/schedule/gantt-model";
+import { latestBaselineOf } from "@/modules/schedule/baselines";
 import { contractDeadlineDates } from "@/modules/schedule/deadlines";
 import {
   listAssignments,
@@ -128,6 +129,9 @@ export function taskRowSource(
   const finishes = lazy(() => dateCol(spanIso().map((x) => x.end), true));
   const baseStarts = lazy(() => dateCol(tasks.map((t) => t.baseline_start), false));
   const baseFinishes = lazy(() => dateCol(tasks.map((t) => t.baseline_due), true));
+  /** The latest baseline's entry for each task (1.38: duration, work and cost). */
+  const baseline = lazy(() => latestBaselineOf(projectId));
+  const baseEntry = lazy(() => new Map((baseline()?.tasks ?? []).map((e) => [e.id, e])));
   const depth = lazy(() => {
     const out = new Array<number>(n).fill(0);
     const walk = (i: number, seen: Set<number>): number => {
@@ -165,6 +169,22 @@ export function taskRowSource(
     return tasks.map((t) => rolled[t.id] ?? result.byTask[t.id] ?? 0);
   });
   const work = lazy(() => rolledSum((t) => (typeof t.work_hours === "number" ? t.work_hours : null)));
+  const baseWork = lazy(() =>
+    rolledSum((t) => {
+      const w = baseEntry().get(t.id)?.work;
+      return typeof w === "number" ? w : null;
+    })
+  );
+  /** Kept cost (1.38), summaries adding up their subtasks; null for an older baseline. */
+  const baseCost = lazy(() => {
+    const b = baseline();
+    if (!b?.costs) return tasks.map(() => null);
+    const own: Record<string, number> = {};
+    for (const e of b.tasks) if (typeof e.cost === "number") own[e.id] = e.cost;
+    const rolled = rollUpTaskCosts(tasks as Task[], own);
+    const has = baseEntry();
+    return tasks.map((t) => rolled[t.id] ?? (has.has(t.id) ? 0 : null));
+  });
   /** Assigned resources by name (as Project's Resource Names); the assignee when none. */
   const resourceNames = lazy(() => {
     const names = new Map(listResources(projectId).map((r) => [r.id, r.name]));
@@ -217,6 +237,34 @@ export function taskRowSource(
     baseline_finish: () => {
       const col = baseFinishes();
       return (i) => col[i]!;
+    },
+    baseline_duration: () => {
+      const e = baseEntry();
+      return (i) => {
+        const d = e.get(tasks[i]!.id)?.duration;
+        return typeof d === "number" ? d : null;
+      };
+    },
+    baseline_work: () => {
+      const get = baseWork();
+      return (i) => get(i);
+    },
+    baseline_cost: () => {
+      const col = baseCost();
+      return (i) => col[i]!;
+    },
+    cost_variance: () => {
+      const c = cost();
+      const b = baseCost();
+      return (i) => (b[i] == null ? null : Math.round((c[i]! - b[i]!) * 100) / 100);
+    },
+    work_variance: () => {
+      const w = work();
+      const b = baseWork();
+      return (i) => {
+        const base = b(i);
+        return base == null ? null : Math.round(((w(i) ?? 0) - base) * 100) / 100;
+      };
     },
     deadline: () => {
       const map = deadlines();

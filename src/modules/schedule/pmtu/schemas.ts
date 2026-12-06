@@ -220,11 +220,28 @@ export const pmtuBaselineSchema = z.object({
     .enum(["manual", "contract_programme", "eot"])
     .nullable()
     .optional(),
+  /** Project baseline number and what was kept besides dates (1.38); absent before. */
+  slot: z.number().int().min(0).max(10).nullable().optional(),
+  costs: z
+    .object({
+      total: z.number().finite(),
+      undated: z.number().finite(),
+      uncoded: z.number().finite(),
+      by_cost_code: z.record(z.string(), z.number().finite()),
+      by_day: z
+        .array(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), cost: z.number().finite() }))
+        .max(40_000),
+    })
+    .nullable()
+    .optional(),
   tasks: z.array(
     z.object({
       id: z.string().min(1),
       start_date: z.string().nullable(),
       end_date: z.string().nullable(),
+      duration: z.number().finite().nullable().optional(),
+      work: z.number().finite().nullable().optional(),
+      cost: z.number().finite().nullable().optional(),
     })
   ),
 });
