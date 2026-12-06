@@ -17,7 +17,9 @@
  *
  * The full answers (unrounded) were recorded from 1.24.1 (2728d08), before
  * part-day dates existed, in `__fixtures__/day-only.json`. They must stay
- * byte-for-byte the same.
+ * byte-for-byte the same. Since 1.32.0 the project header's critical tasks
+ * (`progress.critical`) come from the Gantt's critical path
+ * (lib/schedule/cpm-inputs.ts); on these projects the answers did not move.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -43,8 +45,8 @@ import {
 } from "@/lib/schedule/effort";
 import { levelResources } from "@/lib/schedule/leveling";
 import { resourceOverallocation, type OverallocAssignment } from "@/lib/schedule/overallocation";
+import { scheduleCpmInput } from "@/lib/schedule/cpm-inputs";
 import {
-  criticalTaskIds,
   isoDay,
   overdueTasks,
   plannedPctAt,
@@ -504,7 +506,17 @@ function engines(p: Project) {
     planned: days.map((d) => plannedPctAt(asTasks, isoDay(d))),
     curve: sCurve(asTasks, { asOf: p.status, maxPoints: 12 }),
     variance: scheduleVariance(asTasks, { asOf: p.status }),
-    critical: [...criticalTaskIds(asTasks, (t) => p.calOf(t.id))].sort(),
+    critical: (() => {
+      const run = scheduleCpmInput(asTasks, {
+        calendarFor: (_id, t) => p.calOf(t.id),
+        hoursPerDayFor: () => p.hpd,
+        lagHoursPerDay: p.hpd,
+      });
+      return computeCpm(run.tasks, run)
+        .filter((r) => r.critical)
+        .map((r) => r.id)
+        .sort();
+    })(),
     overdue: overdueTasks(asTasks, p.status).map((t) => t.id),
   };
 

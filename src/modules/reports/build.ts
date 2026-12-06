@@ -4,7 +4,6 @@ import path from "node:path";
 
 import {
   assessHealth,
-  criticalTaskIds,
   isoDay,
   overdueTasks,
   plannedPctAt,
@@ -60,6 +59,7 @@ import { buildGanttRows, dayToIso } from "@/modules/schedule/gantt-model";
 import { lookaheadLeaves } from "@/modules/schedule/lookahead";
 import { contractDeadlineDates } from "@/modules/schedule/deadlines";
 import { computeInterfaceOverlay } from "@/modules/schedule/interface-links";
+import { projectCriticalIds } from "@/modules/schedule/project-cpm";
 import {
   getMaster,
   listInterfaceLinks,
@@ -398,11 +398,8 @@ export function buildProjectReport(input: {
   const leaves = scheduleLeaves(tasks);
   const baseline = latestBaseline(pid);
   const contractDeadlines = contractDeadlineDates(tasks);
-  const critical = criticalTaskIds(
-    tasks,
-    (t) => taskWorkCalendar(t.project_id, t.calendar_id),
-    contractDeadlines
-  );
+  // The Gantt's critical path: each task on its own calendar (1.32.0).
+  const critical = projectCriticalIds(tasks, contractDeadlines);
   const sv = scheduleVariance(tasks, { asOf, baseline: baseline?.dates });
   const overdue = overdueTasks(tasks, asOf);
   const blocked = leaves.filter((t) => t.status === "blocked");

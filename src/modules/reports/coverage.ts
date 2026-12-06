@@ -433,6 +433,11 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.32.0",
+    blocks: ["schedule"],
+    shows: "Critical tasks follow each task's own calendar: the report's critical list, the overdue critical count and the high severity of late critical tasks come from the Gantt's critical path, where tasks on 5-, 6- and 7-day calendars meet through real dates and float is counted on each task's calendar. The report now always names the same critical tasks as the Gantt and the project header.",
+  },
+  {
     version: "1.31.0",
     notReported: "How the Gantt is drawn and navigated on screen (the second-screen planning studio, zoom, row density, link views, the overview strip, search) and how the two windows share data. Dates, links, the critical path and baselines are unchanged, so the report's schedule block already shows everything these views show.",
   },

@@ -1,12 +1,11 @@
 import { differenceImpactOf } from "@/modules/schedule/import/differences";
-import {
-  computeCpm,
-  cpmDurationDays,
-  dayDelta,
-  type CpmTask,
-} from "@/lib/schedule/cpm";
+import { computeCpm, dayDelta } from "@/lib/schedule/cpm";
+import { scheduleCpmInput, type CpmSourceTask } from "@/lib/schedule/cpm-inputs";
+import { toTimedWorkCalendar } from "@/lib/schedule/working-time";
+import type { WorkCalendar } from "@/lib/working-days";
 import { constraintFromMsp } from "@/modules/schedule/constraints";
 import type {
+  CanonicalCalendar,
   CanonicalSchedule,
   CanonicalTask,
   ImportPreviewStats,
@@ -228,32 +227,66 @@ function costTotalOf(tasks: CanonicalTask[]): number | null {
   return any ? Math.round(sum * 100) / 100 : null;
 }
 
+/**
+ * Critical tasks in the file, worked out as the Gantt will once it is
+ * imported (lib/schedule/cpm-inputs.ts): each task on its own calendar from
+ * the file (else the project calendar), with links, lags, constraints,
+ * deadlines and zero-length milestones.
+ */
 function criticalTaskCount(parsed: CanonicalSchedule): number {
-  const dates = parsed.tasks
-    .map((t) => t.start)
-    .filter((d): d is string => Boolean(d) && isValidIsoDate(d))
-    .sort();
-  const origin = dates[0];
-  if (!origin || !parsed.tasks.length) return 0;
-  const inputs: CpmTask[] = parsed.tasks.map((t) => {
-    const cstr = constraintFromMsp(t.constraintType);
-    return {
-      id: String(t.uid),
-      duration_days: cpmDurationDays(t.start, t.finish, null),
-      links: t.predecessors.map((p) => ({
-        id: String(p.uid),
-        type: p.type,
-        lag: p.lagDays,
-      })),
-      constraint: {
-        type: cstr,
-        offset: t.constraintDate ? dayDelta(origin, t.constraintDate) : null,
-      },
-      deadline: t.deadline ? dayDelta(origin, t.deadline) : null,
-    };
+  if (!parsed.tasks.length) return 0;
+  const calByUid = new Map(parsed.calendars.map((c) => [c.uid, c]));
+  // As apply: the file's project calendar, else the first one.
+  const projectRow = calByUid.get(parsed.projectCalendarUid ?? NaN) ?? parsed.calendars[0] ?? null;
+  const workCal = new Map<number, WorkCalendar>();
+  const calOf = (c: CanonicalCalendar): WorkCalendar => {
+    let w = workCal.get(c.uid);
+    if (!w) {
+      w = toTimedWorkCalendar({
+        weekdays: c.weekdays.map((working, day) => ({ day, working })),
+        exceptions: c.exceptions,
+        hours_per_day: c.hoursPerDay,
+        working_times: c.workingTimes ?? null,
+      });
+      workCal.set(c.uid, w);
+    }
+    return w;
+  };
+  const rowOf = (key: string | null | undefined) => {
+    const own = key ? calByUid.get(Number(key)) : undefined;
+    return own ?? projectRow;
+  };
+  const hoursOf = (c: CanonicalCalendar | null) => (c && c.hoursPerDay > 0 ? c.hoursPerDay : 8);
+  const rows: CpmSourceTask[] = parsed.tasks.map((t) => ({
+    id: String(t.uid),
+    status: "todo",
+    start_date: t.start && isValidIsoDate(t.start) ? t.start : null,
+    end_date: t.finish && isValidIsoDate(t.finish) ? t.finish : null,
+    start_time: t.startTime ?? null,
+    end_time: t.finishTime ?? null,
+    milestone: t.milestone,
+    calendar_id: t.calendarUid != null ? String(t.calendarUid) : null,
+    constraint_type: constraintFromMsp(t.constraintType),
+    constraint_date: t.constraintDate ?? null,
+    deadline: t.deadline ?? null,
+    dependencies: t.predecessors.map((p) => ({
+      depends_on_task_id: String(p.uid),
+      type: p.type,
+      lag_days: p.lagDays,
+      // As apply: an hour lag keeps its hours.
+      ...(p.lagHours != null ? { lag_unit: "h" as const, lag_hours: p.lagHours } : {}),
+    })),
+  }));
+  const input = scheduleCpmInput(rows, {
+    calendarFor: (key) => {
+      const c = rowOf(key);
+      return c ? calOf(c) : null;
+    },
+    hoursPerDayFor: (key) => hoursOf(rowOf(key)),
+    lagHoursPerDay: hoursOf(projectRow),
   });
   try {
-    return computeCpm(inputs).filter((r) => r.critical).length;
+    return computeCpm(input.tasks, input).filter((r) => r.critical).length;
   } catch {
     return 0;
   }

@@ -4,6 +4,7 @@ import { requireProjectOrNotFound } from "@/lib/live/resolve-project";
 import { PageShell } from "@/components/page-shell";
 import { tzDateIso } from "@/lib/schedule/progress";
 import { requireSession } from "@/modules/auth/actions";
+import { projectCpmContext } from "@/modules/schedule/project-cpm";
 import { DependencyGraphView } from "@/modules/tasks/dependency-graph-view";
 import { listTasks } from "@/modules/tasks/store";
 
@@ -28,6 +29,7 @@ export default async function TaskDependenciesPage({ params }: Props) {
         role={session.role_name}
         actorId={session.sub}
         today={tzDateIso()}
+        cpmContext={projectCpmContext(id, tasks)}
       />
     </PageShell>
   );

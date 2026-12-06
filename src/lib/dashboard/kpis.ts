@@ -1,6 +1,5 @@
 import {
   assessHealth,
-  criticalTaskIds,
   overdueTasks,
   type HealthKeyRag,
   sCurve,
@@ -10,9 +9,8 @@ import {
   weightedPctComplete,
   weightedPctExact,
 } from "@/lib/schedule/progress";
-import { contractDeadlineDates } from "@/modules/schedule/deadlines";
-import { memoTaskWorkCalendar } from "@/modules/schedule/import/store";
 import type { Project } from "@/modules/projects/store";
+import { projectCriticalIds } from "@/modules/schedule/project-cpm";
 import { isAtRisk } from "@/modules/tasks/at-risk";
 import type { Task } from "@/modules/tasks/store";
 
@@ -39,13 +37,8 @@ export function projectKpis(tasks: Task[], asOf = tzDateIso()): ProjectHealthKpi
   const inProgressCount = leaves.filter((t) => t.status === "in_progress").length;
   const blockedCount = leaves.filter((t) => t.status === "blocked").length;
   const overdue = overdueTasks(tasks, asOf);
-  const projectId = tasks[0]?.project_id;
-  const calFor = projectId ? memoTaskWorkCalendar(projectId) : () => null;
-  const critical = criticalTaskIds(
-    tasks,
-    (t) => calFor(t.calendar_id),
-    contractDeadlineDates(tasks)
-  );
+  // The Gantt's critical path (only needed when something is overdue).
+  const critical = overdue.length ? projectCriticalIds(tasks) : new Set<string>();
   const sv = scheduleVariance(tasks, { asOf });
   const { health, reasons } = assessHealth({
     taskCount,

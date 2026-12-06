@@ -15,6 +15,18 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.32.0",
+    date: "2026-12-06",
+    title: "Correct the critical path when calendars are mixed",
+    highlights: [
+      "The critical path is now right on projects where tasks work different calendars, such as 5-day, 6-day and 7-day crews. Each task's float is counted in working days on its own calendar, and a link between tasks on different calendars is followed through real dates, as Microsoft Project does: a Monday–Friday task that finishes on Friday lets a 7-day crew start on Saturday, and a Monday–Friday task start on Monday.",
+      "Before, every task was counted as if all crews shared one calendar, so the 400th working day of a 5-day crew was treated as the 400th working day of a 7-day crew, which on a long programme can be months apart. Tasks with spare time showed as critical, and some critical ones did not.",
+      "The Gantt, the project header and dashboards, the weekly report, formula fields ([Total Slack], [Free Slack] and [Critical]), the dependency graph and the import check now all use the same critical path, so they always show the same critical tasks. On the 5,000-task Orion test programme they used to disagree (4,336 critical tasks on the Gantt, 1,423 in the header, 631 in the import check); all of them now show 1,529.",
+      "What to expect: on a project where every task uses the same calendar, nothing changes. On a project with mixed calendars, float and the number of critical tasks will change, usually fewer critical tasks than before. Cancelled and N/A tasks no longer count as critical or hold up other tasks, and a milestone takes no time, as in Microsoft Project.",
+      "The dependency graph used to count every day of the week and ignore calendars, constraint dates and deadlines. It now uses the Gantt's critical path, so its critical links match the Schedule page.",
+    ],
+  },
+  {
     version: "1.31.0",
     date: "2026-12-06",
     title: "Schedule planning studio",

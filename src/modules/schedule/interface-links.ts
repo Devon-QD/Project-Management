@@ -1,5 +1,5 @@
-import { addDaysIso, computeCpm, cpmDurationDays, cpmConstraintOffset, cpmDeadlineOffset, cpmLinks, type CpmResult } from "@/lib/schedule/cpm";
-import { deadlineDate } from "@/lib/schedule/deadline";
+import { addDaysIso, computeCpm, type CpmResult } from "@/lib/schedule/cpm";
+import { scheduleCpmInput } from "@/lib/schedule/cpm-inputs";
 import type { WorkCalendar } from "@/lib/working-days";
 import {
   DEPENDENCY_TYPES,
@@ -267,40 +267,14 @@ export function computeMasterCpm(
   contractDeadlines?: Readonly<Record<string, string>> | null
 ): CpmResult[] {
   if (!tasks.length) return [];
-  const origin = tasks
-    .map((t) => t.start_date)
-    .filter((d): d is string => Boolean(d))
-    .sort()[0];
   const grafted = withInterfaceDeps(tasks, links);
-  return computeCpm(
-    grafted.map((t) => ({
-      id: t.id,
-      duration_days: cpmDurationDays(
-        t.start_date,
-        t.end_date,
-        calendarOf?.(t) ?? null
-      ),
-      links: cpmLinks(t.dependencies),
-      constraint: {
-        type: t.constraint_type,
-        offset: origin
-          ? cpmConstraintOffset(
-              origin,
-              t.constraint_type,
-              t.constraint_date,
-              calendarOf?.(t) ?? null
-            )
-          : null,
-      },
-      deadline: origin
-        ? cpmDeadlineOffset(
-            origin,
-            deadlineDate(t, contractDeadlines),
-            calendarOf?.(t) ?? null
-          )
-        : null,
-    }))
-  );
+  // The project Gantt's rules (lib/schedule/cpm-inputs.ts): each task on its
+  // own calendar, its project's, meeting other projects' tasks through dates.
+  const input = scheduleCpmInput(grafted, {
+    calendarFor: (_id, t) => calendarOf?.(t as Task) ?? null,
+    contractDeadlines,
+  });
+  return computeCpm(input.tasks, input);
 }
 
 /** File-style CPM dates from a shared origin (debug / compare). Not stored. */

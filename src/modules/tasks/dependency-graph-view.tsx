@@ -15,12 +15,8 @@ import {
 
 import { EmptyState } from "@/components/empty-state";
 import { Button, buttonVariants } from "@/components/ui/button";
-import {
-  computeCpm,
-  cpmLinks,
-  durationDays,
-  type CpmResult,
-} from "@/lib/schedule/cpm";
+import { computeCpm, type CpmResult } from "@/lib/schedule/cpm";
+import { cpmLookupsFrom, scheduleCpmInput, type CpmCalendarContext } from "@/lib/schedule/cpm-inputs";
 import { canEditTaskAs } from "@/lib/permissions/ui-scope";
 import { useProjectAcl } from "@/modules/projects/project-acl-context";
 import { setTaskDependenciesAction } from "@/modules/tasks/actions";
@@ -58,6 +54,8 @@ type Props = {
   role: string;
   actorId: string;
   today: string;
+  /** The project's calendars and hours: the same critical path as the Gantt (1.32.0). */
+  cpmContext: CpmCalendarContext;
 };
 
 type ViewBox = { x: number; y: number; w: number; h: number };
@@ -73,6 +71,7 @@ export function DependencyGraphView({
   role,
   actorId,
   today,
+  cpmContext,
 }: Props) {
   const [tasks, setTasks] = useLiveTaskList(projectId, initialTasks);
   const { canWrite } = useProjectAcl();
@@ -112,16 +111,13 @@ export function DependencyGraphView({
     return s;
   }, [cycles]);
 
+  // The Gantt's critical path: each task on its own calendar (lib/schedule/cpm-inputs.ts).
+  const cpmLookups = useMemo(() => cpmLookupsFrom(cpmContext), [cpmContext]);
   const cpmMap = useMemo(() => {
-    const results = computeCpm(
-      liveTasks.map((t) => ({
-        id: t.id,
-        duration_days: durationDays(t.start_date, t.end_date),
-        links: cpmLinks(t.dependencies),
-      }))
-    );
-    return new Map(results.map((r) => [r.id, r]));
-  }, [liveTasks]);
+    const input = scheduleCpmInput(liveTasks, cpmLookups);
+    const results = computeCpm(input.tasks, input);
+    return new Map<string, CpmResult>(results.map((r) => [r.id, r]));
+  }, [liveTasks, cpmLookups]);
 
   const edges = useMemo(() => {
     const out: {

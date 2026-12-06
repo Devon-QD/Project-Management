@@ -1,3 +1,4 @@
+import { cpmCalendarGroups, type CpmCalendarRef } from "@/lib/schedule/cpm-calendars";
 import { computeCpmFast } from "@/lib/schedule/cpm-graph";
 import { hasTimes, isHourLag, linkLagDays, spanWorkDays, workClock, type LagLike } from "@/lib/schedule/part-day";
 import {
@@ -24,7 +25,7 @@ export type CpmConstraint = {
   offset?: number | null;
 };
 
-export type CpmTask = {
+export type CpmTask = CpmCalendarRef & {
   id: string;
   /**
    * Working days from start to finish. A split task passes its span (first
@@ -48,12 +49,29 @@ export type CpmTask = {
   deadline?: number | null;
 };
 
+/**
+ * Options for a CPM run. With an `origin` (the date offset 0 counts from)
+ * and tasks on more than one calendar (`CpmTask.calendar`), each task's
+ * offsets count working days on its own calendar and links meet through
+ * dates (cpm-calendars.ts, 1.32.0). Without either, every offset is on one
+ * axis, as before.
+ */
+export type CpmOptions = {
+  origin?: string | null;
+};
+
+/**
+ * One task's CPM dates, as working-day offsets on the task's own calendar
+ * from the run's origin (exclusive finish), and its float in working days
+ * on that calendar.
+ */
 export type CpmResult = {
   id: string;
   es: number;
   ef: number;
   ls: number;
   lf: number;
+  /** Total float: late finish − early finish (negative past a deadline or "no later than" date). */
   slack: number;
   /** Days this task can slip without delaying any successor's early start. */
   freeFloat: number;
@@ -106,14 +124,15 @@ function clampLateFinish(t: CpmTask, finish: number, d: number) {
  * Forward/backward pass CPM on day offsets (0-based), with FS/SS/FF/SF links
  * and lag. Duration in whole days (fractional for part-day tasks); finish =
  * start + duration (exclusive end). Cycles are ignored (their members fall
- * back to offset 0).
+ * back to offset 0). Tasks on different calendars meet through dates when
+ * `opts.origin` is given (see `CpmOptions`).
  *
  * Runs on the graph engine (cpm-graph.ts: one ordered pass each way, linear
  * in tasks and links). `computeCpmSweeps` below is the original engine and
  * defines the answers: the graph engine is tested to match it field for field.
  */
-export function computeCpm(tasks: CpmTask[]): CpmResult[] {
-  return computeCpmFast(tasks);
+export function computeCpm(tasks: CpmTask[], opts?: CpmOptions): CpmResult[] {
+  return computeCpmFast(tasks, opts);
 }
 
 /**
@@ -121,8 +140,42 @@ export function computeCpm(tasks: CpmTask[]): CpmResult[] {
  * list out of link order). The reference the graph engine is tested against;
  * not for production use on large schedules.
  */
-export function computeCpmSweeps(tasks: CpmTask[]): CpmResult[] {
+export function computeCpmSweeps(tasks: CpmTask[], opts?: CpmOptions): CpmResult[] {
   const byId = new Map(tasks.map((t) => [t.id, t]));
+  // Calendars (1.32.0): each id's group, and the conversions a link makes.
+  const rowsById = [...byId.values()];
+  const cals = cpmCalendarGroups(rowsById, opts?.origin);
+  const groupOf = new Map(rowsById.map((t, i) => [t.id, cals ? cals.group[i]! : 0]));
+  const sameCal = (a: string, b: string) => !cals || groupOf.get(a) === groupOf.get(b);
+  /** Predecessor p's start (SS, SF) or finish (FS, FF) on successor s's calendar. */
+  const readOn = (p: string, s: string, type: string, pS: number, pF: number) => {
+    const fromStart = type === "SS" || type === "SF";
+    if (sameCal(p, s)) return fromStart ? pS : pF;
+    const a = groupOf.get(p)!;
+    const b = groupOf.get(s)!;
+    return fromStart ? cals!.set.start(a, b, pS) : cals!.set.finish(a, b, pF);
+  };
+  /** The latest start (SS, SF) or finish (FS, FF) of p that keeps s at `late`. */
+  const latest = (p: string, s: string, type: string, late: number) => {
+    if (sameCal(p, s)) return late;
+    const a = groupOf.get(s)!;
+    const b = groupOf.get(p)!;
+    return type === "SS" || type === "SF" ? cals!.set.backStart(a, b, late) : cals!.set.backFinish(a, b, late);
+  };
+  /** The latest of these finishes, read on each calendar group (Math.max(0, ...) on one). */
+  const endsOf = (ef: Map<string, number>): number[] => {
+    if (!cals) return [Math.max(0, ...ef.values())];
+    const own = new Array<number>(cals.set.count).fill(-Infinity);
+    for (const [id, v] of ef) {
+      if (Number.isNaN(v)) return own.map(() => NaN);
+      const k = groupOf.get(id)!;
+      own[k] = Math.max(own[k]!, v);
+    }
+    return own.map((_, c) =>
+      Math.max(0, ...own.flatMap((v, k) => (v === -Infinity ? [] : [k === c ? v : cals.set.finish(k, c, v)])))
+    );
+  };
+  const endOn = (ends: number[], id: string) => ends[cals ? groupOf.get(id)! : 0]!;
   const dur = (id: string) => {
     const t = byId.get(id)!;
     if (t.milestone) return 0;
@@ -148,16 +201,15 @@ export function computeCpmSweeps(tasks: CpmTask[]): CpmResult[] {
       const d = dur(id);
       let start = 0;
       for (const p of preds) {
-        const pS = es.get(p.id)!;
-        const pF = ef.get(p.id)!;
+        const at = readOn(p.id, id, p.type, es.get(p.id)!, ef.get(p.id)!);
         const req =
           p.type === "SS"
-            ? pS + p.lag
+            ? at + p.lag
             : p.type === "FF"
-              ? pF + p.lag - d
+              ? at + p.lag - d
               : p.type === "SF"
-                ? pS + p.lag - d
-                : pF + p.lag;
+                ? at + p.lag - d
+                : at + p.lag;
         start = Math.max(start, req);
       }
       start = clampEarlyStart(byId.get(id)!, start, d);
@@ -167,7 +219,7 @@ export function computeCpmSweeps(tasks: CpmTask[]): CpmResult[] {
     }
   }
 
-  const projectEnd = Math.max(0, ...[...ef.values()]);
+  const projectEnd = endsOf(ef);
   const lf = new Map<string, number>();
   const ls = new Map<string, number>();
 
@@ -190,18 +242,18 @@ export function computeCpmSweeps(tasks: CpmTask[]): CpmResult[] {
       const succs = successors.get(id) ?? [];
       if (succs.some((s) => !ls.has(s.id))) continue;
       const d = dur(id);
-      let finish = projectEnd;
+      let finish = endOn(projectEnd, id);
       for (const s of succs) {
         const sS = ls.get(s.id)!;
         const sF = lf.get(s.id)!;
         const req =
           s.type === "SS"
-            ? sS - s.lag + d
+            ? latest(id, s.id, s.type, sS - s.lag) + d
             : s.type === "FF"
-              ? sF - s.lag
+              ? latest(id, s.id, s.type, sF - s.lag)
               : s.type === "SF"
-                ? sF - s.lag + d
-                : sS - s.lag;
+                ? latest(id, s.id, s.type, sF - s.lag) + d
+                : latest(id, s.id, s.type, sS - s.lag);
         finish = Math.min(finish, req);
       }
       finish = clampLateFinish(byId.get(id)!, finish, d);
@@ -227,7 +279,7 @@ export function computeCpmSweeps(tasks: CpmTask[]): CpmResult[] {
     ef.set(t.id, lateF);
   }
 
-  const projectEndFinal = Math.max(0, ...[...ef.values()]);
+  const projectEndFinal = endsOf(ef);
 
   return tasks.map((t) => {
     const earlyS = es.get(t.id) ?? 0;
@@ -238,18 +290,21 @@ export function computeCpmSweeps(tasks: CpmTask[]): CpmResult[] {
     const succs = successors.get(t.id) ?? [];
     let free = succs.length
       ? Number.POSITIVE_INFINITY
-      : projectEndFinal - earlyF;
+      : endOn(projectEndFinal, t.id) - earlyF;
     for (const s of succs) {
+      // A successor without early dates (in a loop) reads this task's own dates.
+      const known = es.has(s.id);
       const sS = es.get(s.id) ?? earlyS;
       const sF = ef.get(s.id) ?? earlyF;
+      const on = (late: number) => (known ? latest(t.id, s.id, s.type, late) : late);
       const gap =
         s.type === "SS"
-          ? sS - s.lag - earlyS
+          ? on(sS - s.lag) - earlyS
           : s.type === "FF"
-            ? sF - s.lag - earlyF
+            ? on(sF - s.lag) - earlyF
             : s.type === "SF"
-              ? sF - s.lag - earlyS
-              : sS - s.lag - earlyF;
+              ? on(sF - s.lag) - earlyS
+              : on(sS - s.lag) - earlyF;
       free = Math.min(free, gap);
     }
     const freeFloat = Number.isFinite(free) ? Math.max(0, free) : 0;

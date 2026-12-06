@@ -16,7 +16,7 @@ import v8 from "node:v8";
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 
-import { fixtureAutoTasks, fixtureCpmInput, fixtureOverallocInput } from "@/lib/perf/engines";
+import { fixtureAutoTasks, fixtureCpm, fixtureOverallocInput } from "@/lib/perf/engines";
 import { FIXTURE_MATRIX, makeFixture, type FixtureSpec, type MatrixRow } from "@/lib/perf/fixtures";
 import { jsonBytes, ms, timeIt, type Timing } from "@/lib/perf/measure";
 import { autoSchedule, linkWarnings } from "@/lib/schedule/auto-schedule";
@@ -79,14 +79,15 @@ function bench(row: MatrixRow, opts: { runs?: number } = {}): BenchRow {
     return result;
   };
 
-  const cpmInput = stage("cpm input (calendars)", () => fixtureCpmInput(fx));
-  const cpm = stage("cpm full (sweeps)", () => computeCpmSweeps(cpmInput));
-  stage("cpm graph build", () => buildCpmGraph(cpmInput));
-  const state = stage("cpm full (graph)", () => cpmFull(cpmInput));
+  const cpmRun = stage("cpm input (calendars)", () => fixtureCpm(fx));
+  const cpmInput = cpmRun.tasks;
+  const cpm = stage("cpm full (sweeps)", () => computeCpmSweeps(cpmInput, cpmRun));
+  stage("cpm graph build", () => buildCpmGraph(cpmInput, cpmRun));
+  const state = stage("cpm full (graph)", () => cpmFull(cpmInput, cpmRun));
   // One task a day longer: the incremental pass from that task.
   const leaf = fx.tasks.find((t, i) => i > fx.tasks.length / 3 && t.parent_id && t.dependencies.length && !t.milestone)!;
   const edited = cpmInput.map((t) => (t.id === leaf.id ? { ...t, duration_days: t.duration_days + 1 } : t));
-  stage("cpm incremental (1 edit)", () => updateCpm(state, edited));
+  stage("cpm incremental (1 edit)", () => updateCpm(state, edited, cpmRun));
 
   const autoTasks = fixtureAutoTasks(fx);
   stage("digest (cpm input)", () => inputsDigest(cpmInput));
@@ -125,8 +126,8 @@ function bench(row: MatrixRow, opts: { runs?: number } = {}): BenchRow {
 
   const retained = gc
     ? {
-        "cpm results (sweeps)": retainedBytes(() => computeCpmSweeps(cpmInput)),
-        "cpm state (graph)": retainedBytes(() => cpmFull(cpmInput)),
+        "cpm results (sweeps)": retainedBytes(() => computeCpmSweeps(cpmInput, cpmRun)),
+        "cpm state (graph)": retainedBytes(() => cpmFull(cpmInput, cpmRun)),
         "resource load (day cells)": retainedBytes(() => resourceOverallocation(oaInput)),
         "resource load (intervals)": retainedBytes(() => intervalOverallocation(oaInput)),
         "resource load state (incremental)": retainedBytes(() => loadState(oaInput, { calendarsKey: "cal" })),

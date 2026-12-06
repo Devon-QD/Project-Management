@@ -5,13 +5,8 @@
  * both measure what the page runs.
  */
 import type { AutoTask } from "@/lib/schedule/auto-schedule";
-import {
-  cpmConstraintOffset,
-  cpmDeadlineOffset,
-  cpmDurationDays,
-  cpmLinks,
-  type CpmTask,
-} from "@/lib/schedule/cpm";
+import { cpmLinks, type CpmTask } from "@/lib/schedule/cpm";
+import { scheduleCpmInput, type ScheduleCpmInput } from "@/lib/schedule/cpm-inputs";
 import type {
   OverallocAssignment,
   OverallocCalendars,
@@ -30,23 +25,22 @@ export function fixtureCalendars(fx: Fixture) {
   return { byId, project, calFor };
 }
 
-/** `projectCpm`'s input for the fixture. */
-export function fixtureCpmInput(fx: Fixture, tasks: readonly FixtureTask[] = fx.tasks): CpmTask[] {
+/** `projectCpm`'s run for the fixture (lib/schedule/cpm-inputs.ts): tasks and origin. */
+export function fixtureCpm(fx: Fixture, tasks: readonly FixtureTask[] = fx.tasks): ScheduleCpmInput {
   const { calFor } = fixtureCalendars(fx);
-  const origin = tasks
-    .map((t) => t.start_date)
-    .filter((d): d is string => Boolean(d))
-    .sort()[0];
-  return tasks.map((t) => ({
-    id: t.id,
-    duration_days: cpmDurationDays(t.start_date, t.end_date, calFor(t.calendar_id)),
-    links: cpmLinks(t.dependencies),
-    constraint: {
-      type: t.constraint_type,
-      offset: origin ? cpmConstraintOffset(origin, t.constraint_type, t.constraint_date, calFor(t.calendar_id)) : null,
-    },
-    deadline: origin ? cpmDeadlineOffset(origin, t.deadline, calFor(t.calendar_id)) : null,
-  }));
+  const hoursById = new Map(fx.calendars.map((c) => [c.id, c.hours_per_day]));
+  const projectHours = fx.calendars[0]?.hours_per_day ?? 8;
+  const hours = (id: string | null | undefined) => (id ? hoursById.get(id) : undefined) ?? projectHours;
+  return scheduleCpmInput(tasks, {
+    calendarFor: (id) => calFor(id),
+    hoursPerDayFor: hours,
+    lagHoursPerDay: hours(null),
+  });
+}
+
+/** `projectCpm`'s input tasks for the fixture (run them with `fixtureCpm(fx).origin`). */
+export function fixtureCpmInput(fx: Fixture, tasks: readonly FixtureTask[] = fx.tasks): CpmTask[] {
+  return fixtureCpm(fx, tasks).tasks;
 }
 
 /** `autoTasksOf`'s output for the fixture. */

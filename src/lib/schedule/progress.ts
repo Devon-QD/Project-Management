@@ -1,11 +1,3 @@
-import {
-  computeCpm,
-  cpmDeadlineOffset,
-  cpmLinks,
-  cpmTaskDuration,
-} from "@/lib/schedule/cpm";
-import { deadlineDate } from "@/lib/schedule/deadline";
-import type { WorkCalendar } from "@/lib/working-days";
 import type { Task } from "@/modules/tasks/store";
 
 /**
@@ -355,41 +347,6 @@ export function scheduleVariance(
     svDays,
     spi: planned <= 0 ? 1 : actual / planned,
   };
-}
-
-/**
- * Same CPM call as the Schedule (Gantt) page, so both show one critical path.
- * `contractDeadlines` (task id → date) gives contract-generated tasks their
- * contract deadline, as on the Gantt.
- */
-export function criticalTaskIds(
-  tasks: Task[],
-  calendarFor?: (t: Task) => WorkCalendar | null,
-  contractDeadlines?: Readonly<Record<string, string>> | null
-): Set<string> {
-  const live = tasks.filter(
-    (t) => !t.deleted_at && !isExcludedFromScheduleWeight(t.status)
-  );
-  if (!live.length) return new Set();
-  const origin = live
-    .map((t) => t.start_date)
-    .filter((d): d is string => Boolean(d))
-    .sort()[0];
-  const cpm = computeCpm(
-    live.map((t) => ({
-      id: t.id,
-      duration_days: cpmTaskDuration(t, calendarFor?.(t) ?? null),
-      links: cpmLinks(t.dependencies),
-      deadline: origin
-        ? cpmDeadlineOffset(
-            origin,
-            deadlineDate(t, contractDeadlines),
-            calendarFor?.(t) ?? null
-          )
-        : null,
-    }))
-  );
-  return new Set(cpm.filter((r) => r.critical).map((r) => r.id));
 }
 
 export function overdueTasks(tasks: Task[], asOfIso: string): Task[] {

@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { fixtureCpmInput } from "@/lib/perf/engines";
+import { fixtureCpm, fixtureCpmInput } from "@/lib/perf/engines";
 import { makeFixture } from "@/lib/perf/fixtures";
 import { computeCpm, computeCpmSweeps, type CpmLink, type CpmResult, type CpmTask } from "@/lib/schedule/cpm";
 import { buildCpmGraph, computeCpmFast, cpmFull, diffCpmTasks, updateCpm } from "@/lib/schedule/cpm-graph";
@@ -142,6 +142,12 @@ describe("graph CPM matches the original sweep engine", () => {
     expectSame(computeCpmFast(input), computeCpmSweeps(input));
   }, 60_000);
 
+  it("an Orion-shaped programme on its five calendars (dates between calendars, 1.32.0)", () => {
+    const fx = makeFixture({ tasks: 5000, constraintRatio: 0.1, deadlineRatio: 0.1 });
+    const run = fixtureCpm(fx);
+    expectSame(computeCpmFast(run.tasks, run), computeCpmSweeps(run.tasks, run));
+  }, 60_000);
+
   it("a programme with loops of links", () => {
     const fx = makeFixture({ tasks: 800, loops: 6, seed: 9 });
     const input = fixtureCpmInput(fx);
@@ -213,15 +219,29 @@ describe("incremental CPM matches a full recalculation", () => {
     }
   }, 60_000);
 
+  it("random edits on an Orion-shaped programme on its five calendars", () => {
+    const fx = makeFixture({ tasks: 5000, seed: 5 });
+    const { origin } = fixtureCpm(fx);
+    let tasks = fixtureCpmInput(fx);
+    let state = cpmFull(tasks, { origin });
+    const rnd = rng(4);
+    for (let e = 0; e < 12; e++) {
+      tasks = randomEdit(rnd, tasks);
+      state = updateCpm(state, tasks, { origin });
+      expectSame(state.results, computeCpmSweeps(tasks, { origin }));
+    }
+  }, 60_000);
+
   it("a local edit recalculates a small part of a large programme", () => {
     const fx = makeFixture({ tasks: 5000, seed: 6 });
-    const tasks = fixtureCpmInput(fx);
-    const state = cpmFull(tasks);
+    // On its five calendars, as the Schedule page runs it.
+    const { tasks, origin } = fixtureCpm(fx);
+    const state = cpmFull(tasks, { origin });
     // A task early in the programme with float to spare: a day longer.
     const pick = state.results.find((r, i) => r.freeFloat >= 3 && i > 100 && i < 2000)!;
     const next = tasks.map((t) => (t.id === pick.id ? { ...t, duration_days: t.duration_days + 1 } : t));
-    const after = updateCpm(state, next);
-    expectSame(after.results, computeCpmSweeps(next));
+    const after = updateCpm(state, next, { origin });
+    expectSame(after.results, computeCpmSweeps(next, { origin }));
     expect(after.stats.mode).toBe("incremental");
     expect(after.stats.forward).toBeLessThan(50);
     expect(after.stats.results).toBeLessThan(200);
