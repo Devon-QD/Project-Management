@@ -210,6 +210,10 @@ export async function saveBaselineAction(projectId: string, name: string, slot: 
     entity_label: baseline.name,
     project_id: projectId,
   });
+  // Written before the reply (1.39.0): a Gantt refresh served by another
+  // worker reloads baselines from the database, and showed the number this
+  // one took as free when it got there first.
+  await flushPersistence(null);
   return {
     ok: true as const,
     baseline: {

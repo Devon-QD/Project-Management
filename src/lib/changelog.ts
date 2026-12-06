@@ -23,6 +23,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       "Export table to Excel or as CSV, from the Views menu: what the Gantt table shows now, as it shows it. That means the filter, sort, groups with their totals and the collapsed outline, with the table's columns in order and then the field columns. Numbers and costs arrive as numbers, so Excel can add them up.",
       "CSV files from the app (the Gantt table, task and resource usage) no longer let a name that starts with =, +, - or @ run as a formula when opened in Excel. It now shows as text, with an apostrophe in front.",
       "Reloading a schedule no longer leaves a second, hidden copy of the Gantt in the page (it doubled the page's size until it went away).",
+      "A baseline just saved keeps its number in Save baseline: a refresh could briefly show Baseline 1 as free again.",
     ],
   },
   {
