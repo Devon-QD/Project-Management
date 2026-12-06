@@ -433,6 +433,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.39.1",
+    notReported: "Material costs are corrected where the report already shows cost; the usage views only got faster. Nothing new to report.",
+  },
+  {
     version: "1.39.0",
     notReported: "About ways to look at and export the schedule: ready-made Gantt reports and the table to Excel or CSV. They show figures the report already uses; nothing new to report.",
   },

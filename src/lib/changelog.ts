@@ -15,6 +15,16 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.39.1",
+    date: "2026-12-06",
+    title: "Material priced by quantity, and faster usage views",
+    highlights: [
+      "Material from Microsoft Project is priced by the quantity used, as Project does, not by its rate per hour. On a large imported schedule the material cost had been a few percent of what the file says; the budget now equals the file's own task costs. Baselines saved from now on keep the right material cost; a baseline saved before this keeps the old figure until it is saved again.",
+      "Task usage and Resource usage open again without reloading everything when nothing has changed, and typing hours recalculates only the tasks you typed in.",
+      "The usage grid says how many material or cost assignments it leaves out.",
+    ],
+  },
+  {
     version: "1.39.0",
     date: "2026-12-06",
     title: "Standard reports, and the Gantt table to Excel",
