@@ -433,6 +433,11 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.30.0",
+    notReported:
+      "Faster scheduling on long programmes: the same dates, floats, hours and costs, worked out faster. Nothing a report shows changes.",
+  },
+  {
     version: "1.27.0",
     notReported: "How schedule files are uploaded and imported (larger files, progress, cancel, all-or-nothing saves, duplicate and ZIP checks). The imported tasks show in the report like any others; the import mechanics are not project status.",
   },
