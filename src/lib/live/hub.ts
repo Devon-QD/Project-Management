@@ -1,3 +1,4 @@
+import type { ImportProgressPush } from "@/lib/live/import-types";
 import type { PresencePush } from "@/lib/live/presence-types";
 import type { TalkPush } from "@/lib/live/talk-types";
 import type { LiveEvent } from "@/lib/live/types";
@@ -18,6 +19,11 @@ type SseClient = {
    * when it is not for them. Omitted = the connection gets no talk pushes.
    */
   talk?: (push: TalkPush) => string | null;
+  /**
+   * Schedule import progress (1.27.0): the SSE chunk for this connection,
+   * or null when the job is not theirs.
+   */
+  importJob?: (push: ImportProgressPush) => string | null;
 };
 
 const globalRef = globalThis as typeof globalThis & {
@@ -85,6 +91,20 @@ export function fanoutTalk(push: TalkPush) {
     if (!client.talk) continue;
     try {
       const chunk = client.talk(push);
+      if (chunk) client.enqueue(chunk);
+    } catch {
+      client.close();
+      subscribers().delete(client);
+    }
+  }
+}
+
+/** An import job moved on: tell this worker's streams (owner only). */
+export function fanoutImport(push: ImportProgressPush) {
+  for (const client of [...subscribers()]) {
+    if (!client.importJob) continue;
+    try {
+      const chunk = client.importJob(push);
       if (chunk) client.enqueue(chunk);
     } catch {
       client.close();

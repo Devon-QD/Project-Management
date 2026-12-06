@@ -145,7 +145,9 @@ Legend: **Full** = stored + import maps · **Partial** = model/CPM/UI yes but im
 
 ### Persistence note (import-relevant)
 
-After apply, import actions call **`flushPersistence(null)`** so multi-worker deployments see new rows. Write-behind without flush is a known failure mode. Cap: `MAX_IMPORT_TASKS = 500`, `MAX_IMPORT_BYTES = 8 MB` — truncation listed, never silent.
+After apply, import actions call **`flushPersistence(null)`** so multi-worker deployments see new rows. Write-behind without flush is a known failure mode. Caps (1.27.0) live in `src/modules/schedule/import/limits.ts` and come from env: 100 MB uploads by default (`PM_TU_IMPORT_MAX_MB`, at most 250), 32 MB for formats still read whole, 50,000 tasks (`PM_TU_IMPORT_MAX_TASKS`). Truncation is listed, never silent.
+
+Since 1.27.0 the wizard goes through `/api/import/*`: a chunked upload staged on the data volume (`staging.ts`), then a background job (`jobs.ts`, table `schedule_import_jobs`) that streams Project XML, unpacks a ZIP safely (`zip-extract.ts`) or converts an .mpp, and saves through `commitRamChange` in `sync.ts`: one transaction with batched inserts, rolled back in SQL and RAM on failure or cancel. Progress goes out on the live stream (`pm_tu_import`). The older server actions in `actions.ts` still work for small payloads.
 
 ---
 

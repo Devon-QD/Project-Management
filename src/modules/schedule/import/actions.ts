@@ -1,6 +1,5 @@
 "use server";
 
-import { describeDifferences } from "@/modules/schedule/import/differences";
 import { parseChangeSummary } from "@/modules/schedule/import/change-summary";
 import { canViewProject } from "@/lib/permissions/project-acl";
 import { preparePgRequest } from "@/lib/persistence/sync";
@@ -40,31 +39,28 @@ import {
 } from "@/modules/schedule/import/mpp-sidecar";
 import { parseSchedule } from "@/modules/schedule/import/parse";
 import {
+  attachResourceUids,
+  blockingValidationError,
+  parseCsvRemap,
+  previewFrom,
+} from "@/modules/schedule/import/preview";
+import {
   applyScheduleDiffSelection,
   scheduleDiffSelectionSchema,
   type ScheduleDiffSelection,
 } from "@/modules/schedule/import/selective-apply";
 import {
-  compareCanonicalToCpm,
-  cpmWouldMove,
-} from "@/modules/schedule/import/cpm-compare";
-import {
   assignExportMspUids,
   assignExportUids,
 } from "@/modules/schedule/import/stable-uid";
 import {
-  CSV_REMAP_KEYS,
   EXPORT_STAYS_IN_PMTU,
   IMPORT_MODES,
   REPLACE_CONFIRM_TEXT,
-  type CanonicalSchedule,
   type CsvRemap,
   type ImportMode,
 } from "@/modules/schedule/import/types";
-import {
-  summarizeValidationStats,
-  validateCanonicalSchedule,
-} from "@/modules/schedule/import/validate";
+import { validateCanonicalSchedule } from "@/modules/schedule/import/validate";
 import {
   formatValidationReportJson,
   formatValidationReportText,
@@ -120,134 +116,8 @@ import {
   updateTask,
   wouldNestUnderDescendant,
 } from "@/modules/tasks/store";
-import { fileHasWbsCodes } from "@/modules/tasks/wbs";
 import { ganttFields } from "@/modules/custom-fields/compute";
 import type { WireValue } from "@/lib/formula/indicators";
-
-function parseCsvRemap(raw: unknown): CsvRemap | undefined {
-  if (!raw) return undefined;
-  let obj: unknown = raw;
-  if (typeof raw === "string") {
-    const s = raw.trim();
-    if (!s) return undefined;
-    try {
-      obj = JSON.parse(s);
-    } catch {
-      return undefined;
-    }
-  }
-  if (!obj || typeof obj !== "object") return undefined;
-  const out: CsvRemap = {};
-  for (const key of CSV_REMAP_KEYS) {
-    const v = (obj as Record<string, unknown>)[key];
-    if (typeof v === "string" && v.trim()) out[key] = v.trim();
-  }
-  const order = (obj as Record<string, unknown>).dateOrder;
-  if (order === "dmy" || order === "mdy") out.dateOrder = order;
-  const sheet = (obj as Record<string, unknown>).sheet;
-  if (typeof sheet === "string" && sheet.trim()) out.sheet = sheet.trim().slice(0, 120);
-  return Object.keys(out).length ? out : undefined;
-}
-
-function previewFrom(
-  parsed: CanonicalSchedule,
-  filename: string,
-  payloadB64: string
-) {
-  const cpmDeltas = compareCanonicalToCpm(parsed);
-  const deltaByUid = new Map(cpmDeltas.map((d) => [d.uid, d]));
-  const moved = cpmDeltas.filter(cpmWouldMove);
-  const warnings = [...parsed.warnings];
-  if (moved.length) {
-    warnings.push(
-      `CPM would move start/finish on ${moved.length} task(s). File dates are kept; this is a warning overlay.`
-    );
-  }
-  const validation = validateCanonicalSchedule(parsed);
-  if (moved.length) {
-    validation.issues.push({
-      severity: "warning",
-      code: "cpm_overlay",
-      message: `CPM would move start/finish on ${moved.length} task(s). File dates are kept; this is a warning overlay.`,
-      area: "task",
-    });
-    validation.stats.warningCount += 1;
-  }
-  const errors = validation.issues.filter((i) => i.severity === "error");
-  const warnIssues = validation.issues.filter((i) => i.severity === "warning");
-  const infoIssues = validation.issues.filter((i) => i.severity === "info");
-  return {
-    filename,
-    name: parsed.name,
-    format: parsed.format,
-    payloadB64,
-    mapping: parsed.mapping,
-    csvHeaders: parsed.csvHeaders ?? [],
-    csvRemap: parsed.csvRemap ?? {},
-    csvSheets: parsed.csvSheets ?? [],
-    differences: describeDifferences(parsed),
-    csvDateOrderAmbiguous: parsed.csvDateOrderAmbiguous ?? false,
-    cpmDeltas,
-    tasks: parsed.tasks.map((t) => {
-      // Map lookup: .find() per task was O(n²) on 5k-task schedules.
-      const delta = deltaByUid.get(t.uid);
-      return {
-        uid: t.uid,
-        wbs: t.wbs,
-        outlineLevel: t.outlineLevel,
-        name: t.name,
-        start: t.start,
-        finish: t.finish,
-        percent: t.percent,
-        predecessors: t.predecessors
-          .map((p) => `${p.type}${p.lagDays ? `+${p.lagDays}d` : ""}:${p.uid}`)
-          .join(", "),
-        resourceUids: [] as number[],
-        baseline:
-          t.baselineStart || t.baselineFinish
-            ? `${t.baselineStart ?? "—"} → ${t.baselineFinish ?? "—"}`
-            : "",
-        milestone: t.milestone,
-        summary: t.summary,
-        constraint: t.constraintType
-          ? `C${t.constraintType}${t.constraintDate ? ` ${t.constraintDate}` : ""}`
-          : "",
-        cost: t.cost,
-        actualStart: t.actualStart ?? null,
-        actualFinish: t.actualFinish ?? null,
-        cpmStart: delta?.cpmStart ?? null,
-        cpmFinish: delta?.cpmFinish ?? null,
-        startShiftDays: delta?.startShiftDays ?? null,
-        finishShiftDays: delta?.finishShiftDays ?? null,
-      };
-    }),
-    calendars: parsed.calendars.map((c) => ({
-      name: c.name,
-      weekdays: c.weekdays,
-      exceptions: c.exceptions.length,
-    })),
-    resources: parsed.resources.map((r) => ({ name: r.name, type: r.type })),
-    assignments: parsed.assignments.length,
-    unsupported: parsed.unsupported,
-    recomputed: parsed.recomputed,
-    warnings,
-    /** Structured validation (errors block apply; warnings ≠ unsupported info). */
-    validation,
-    validationSummary: summarizeValidationStats(validation.stats),
-    blockingErrors: errors,
-    warningIssues: warnIssues,
-    infoIssues,
-    canApply: validation.stats.canApply,
-    hasFileWbs: fileHasWbsCodes(parsed.tasks),
-  };
-}
-
-function blockingValidationError(parsed: CanonicalSchedule): string | null {
-  const { stats, issues } = validateCanonicalSchedule(parsed);
-  if (stats.canApply) return null;
-  const first = issues.find((i) => i.severity === "error");
-  return first?.message ?? "Import failed validation.";
-}
 
 export async function previewScheduleImportAction(formData: FormData) {
   const session = await requireSession();
@@ -277,10 +147,7 @@ export async function previewScheduleImportAction(formData: FormData) {
   if (!parsed.ok) return { ok: false as const, error: parsed.error };
   const payloadB64 = Buffer.from(bytes).toString("base64");
   const preview = previewFrom(parsed.parsed, upload.name, payloadB64);
-  for (const a of parsed.parsed.assignments) {
-    const row = preview.tasks.find((t) => t.uid === a.taskUid);
-    if (row) row.resourceUids.push(a.resourceUid);
-  }
+  attachResourceUids(preview, parsed.parsed);
   return { ok: true as const, preview };
 }
 
@@ -371,10 +238,7 @@ export async function remapSchedulePreviewAction(input: {
   });
   if (!parsed.ok) return { ok: false as const, error: parsed.error };
   const preview = previewFrom(parsed.parsed, input.filename, input.payloadB64);
-  for (const a of parsed.parsed.assignments) {
-    const row = preview.tasks.find((t) => t.uid === a.taskUid);
-    if (row) row.resourceUids.push(a.resourceUid);
-  }
+  attachResourceUids(preview, parsed.parsed);
   return { ok: true as const, preview };
 }
 

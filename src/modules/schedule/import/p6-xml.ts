@@ -1,6 +1,6 @@
+import { maxImportTasks } from "@/modules/schedule/import/limits";
 import type { DependencyType } from "@/modules/tasks/store";
 import {
-  MAX_IMPORT_TASKS,
   P6_FIELD_MAP,
   type CanonicalSchedule,
   type CanonicalTask,
@@ -94,7 +94,7 @@ export function parseP6Xml(text: string): CanonicalSchedule {
   const byObjectId = new Map<string, CanonicalTask>();
 
   for (const b of activities) {
-    if (tasks.length >= MAX_IMPORT_TASKS) {
+    if (tasks.length >= maxImportTasks()) {
       truncated += 1;
       continue;
     }
@@ -169,12 +169,12 @@ export function parseP6Xml(text: string): CanonicalSchedule {
   }
 
   if (truncated) {
-    warnings.push(`Stopped at ${MAX_IMPORT_TASKS} tasks.`);
+    warnings.push(`Stopped at ${maxImportTasks()} tasks.`);
     bump(
       unsupported,
       "task",
       "truncated",
-      `${truncated} activities beyond the ${MAX_IMPORT_TASKS} cap were not imported`
+      `${truncated} activities beyond the ${maxImportTasks()} cap were not imported`
     );
   }
 

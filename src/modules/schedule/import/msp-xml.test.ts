@@ -353,16 +353,20 @@ describe("MSP XML parse/export", () => {
   });
 
   it("lists truncation at the task cap as unsupported", () => {
-    const tasks = Array.from({ length: MAX_IMPORT_TASKS + 2 }, (_, i) => {
+    // The default cap is 50,000 (PM_TU_IMPORT_MAX_TASKS); a small cap tests the same path.
+    expect(MAX_IMPORT_TASKS).toBe(50_000);
+    const cap = 25;
+    const tasks = Array.from({ length: cap + 2 }, (_, i) => {
       const n = i + 1;
       return `<Task><UID>${n}</UID><ID>${n}</ID><Name>T${n}</Name><OutlineLevel>1</OutlineLevel></Task>`;
     }).join("");
     const parsed = parseMspProject(
-      `<Project><Name>Cap</Name><Tasks>${tasks}</Tasks></Project>`
+      `<Project><Name>Cap</Name><Tasks>${tasks}</Tasks></Project>`,
+      { maxTasks: cap }
     );
-    expect(parsed.tasks).toHaveLength(MAX_IMPORT_TASKS);
+    expect(parsed.tasks).toHaveLength(cap);
     expect(parsed.unsupported.some((u) => u.field === "truncated")).toBe(true);
-    expect(parsed.warnings.some((w) => w.includes(String(MAX_IMPORT_TASKS)))).toBe(true);
+    expect(parsed.warnings.some((w) => w.includes(String(cap)))).toBe(true);
   });
 
   it("exports constraint type and cost", () => {

@@ -1,6 +1,6 @@
+import { maxImportTasks } from "@/modules/schedule/import/limits";
 import type { DependencyType } from "@/modules/tasks/store";
 import {
-  MAX_IMPORT_TASKS,
   P6_FIELD_MAP,
   type CanonicalAssignment,
   type CanonicalCalendar,
@@ -241,13 +241,13 @@ export function parseP6Xer(text: string): CanonicalSchedule {
       cost: null,
       customFields: { p6_wbs_id: wbsId },
     });
-    if (tasks.length >= MAX_IMPORT_TASKS) break;
+    if (tasks.length >= maxImportTasks()) break;
   }
 
   const activityRows = objs(byName.get("TASK"));
   let truncated = 0;
   for (const row of activityRows) {
-    if (tasks.length >= MAX_IMPORT_TASKS) {
+    if (tasks.length >= maxImportTasks()) {
       truncated += 1;
       continue;
     }
@@ -301,12 +301,12 @@ export function parseP6Xer(text: string): CanonicalSchedule {
     });
   }
   if (truncated) {
-    warnings.push(`Stopped at ${MAX_IMPORT_TASKS} tasks.`);
+    warnings.push(`Stopped at ${maxImportTasks()} tasks.`);
     bump(
       unsupported,
       "task",
       "truncated",
-      `${truncated} activities beyond the ${MAX_IMPORT_TASKS} cap were not imported`
+      `${truncated} activities beyond the ${maxImportTasks()} cap were not imported`
     );
   }
 

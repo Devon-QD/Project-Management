@@ -392,7 +392,7 @@ function addDays(isoDate: string | null, days: number) {
   return base.toISOString().slice(0, 10);
 }
 
-export function createTask(input: {
+export type CreateTaskInput = {
   org_id: string;
   project_id: string;
   title: string;
@@ -442,7 +442,9 @@ export function createTask(input: {
   actual_finish_time?: string | null;
   /** Who created the task (status event actor). */
   actor?: TaskStatusActor | null;
-}) {
+};
+
+export function createTask(input: CreateTaskInput) {
   const parentId = input.parent_id ?? null;
   if (parentId) {
     const parent = getTask(parentId);
@@ -459,6 +461,24 @@ export function createTask(input: {
           listTasks(input.project_id).filter((t) => t.parent_id === parentId),
           parentId ? (getTask(parentId)?.wbs_code ?? null) : null
         );
+  const row = buildTaskRow(input, wbsCode);
+  tasksMemory().tasks.push(row);
+  setTaskDependencies(row.id, input.dependencies ?? []);
+  setTaskChecklist(row.id, []);
+  recordTaskStatusChange({
+    task: row,
+    from_status: null,
+    to_status: row.status,
+    actor: input.actor ?? null,
+    changed_at: row.updated_at,
+  });
+  touch("tasks");
+  return row;
+}
+
+/** The row createTask stores (no lookups: the caller settled parent and WBS). */
+function buildTaskRow(input: CreateTaskInput, wbsCode: string | null, id?: string): Task {
+  const parentId = input.parent_id ?? null;
   const today = new Date().toISOString().slice(0, 10);
   const start = input.start_date === undefined ? today : input.start_date;
   const end =
@@ -469,8 +489,8 @@ export function createTask(input: {
     (progress >= 100 ? "done" : progress > 0 ? "in_progress" : "todo");
   const baselineStart = input.baseline_start ?? start;
   const baselineDue = input.baseline_due ?? end;
-  const row: Task = {
-    id: crypto.randomUUID(),
+  return {
+    id: id ?? crypto.randomUUID(),
     org_id: input.org_id,
     project_id: input.project_id,
     title: input.title.trim(),
@@ -527,18 +547,170 @@ export function createTask(input: {
     deleted_at: null,
     updated_at: new Date().toISOString(),
   };
-  tasksMemory().tasks.push(row);
-  setTaskDependencies(row.id, input.dependencies ?? []);
-  setTaskChecklist(row.id, []);
-  recordTaskStatusChange({
-    task: row,
-    from_status: null,
-    to_status: row.status,
-    actor: input.actor ?? null,
-    changed_at: row.updated_at,
-  });
+}
+
+/**
+ * Many tasks at once (schedule import, 1.27.0): the same rows, links and
+ * status events as calling createTask for each input in order, in one pass
+ * over the store. createTask looks the parent up and rewrites the task's
+ * links and checklist with scans of every task and link, which made a
+ * 25,000-task import take minutes.
+ *
+ * Each input may bring its id, so a parent can be named before its row is
+ * made, and must state its WBS code (imports always do). A parent must be a
+ * live task of the same project, existing or earlier in `inputs`.
+ */
+export function createTasksBulk(inputs: readonly (CreateTaskInput & { id?: string })[]): Task[] {
+  if (!inputs.length) return [];
+  const mem = tasksMemory();
+  const projectOf = new Map<string, string>();
+  for (const t of mem.tasks) if (!t.deleted_at) projectOf.set(t.id, t.project_id);
+  const rows: Task[] = [];
+  const depRows: TaskDependencyRow[] = [];
+  const events: TaskStatusEvent[] = [];
+  for (const input of inputs) {
+    if (input.wbs_code === undefined) throw new Error("createTasksBulk needs wbs_code");
+    const parentId = input.parent_id ?? null;
+    if (parentId && projectOf.get(parentId) !== input.project_id) {
+      throw new Error("invalid_parent");
+    }
+    const row = buildTaskRow(input, input.wbs_code || null, input.id);
+    if (projectOf.has(row.id)) throw new Error("duplicate_task_id");
+    projectOf.set(row.id, row.project_id);
+    const deps = (input.dependencies ?? []).map((d) => ({
+      id: crypto.randomUUID(),
+      task_id: row.id,
+      depends_on_task_id: d.depends_on_task_id,
+      type: d.type,
+      lag_days: d.lag_days,
+    }));
+    depRows.push(...deps);
+    row.dependencies = deps.map(depView);
+    events.push({
+      id: crypto.randomUUID(),
+      org_id: row.org_id,
+      project_id: row.project_id,
+      task_id: row.id,
+      from_status: null,
+      to_status: row.status,
+      changed_at: row.updated_at,
+      changed_by: input.actor?.id ?? null,
+      changed_by_name: input.actor?.name ?? null,
+    });
+    rows.push(row);
+  }
+  pushAll(mem.tasks, rows);
+  pushAll(mem.dependencies, depRows);
+  pushAll(mem.statusEvents, events);
+  touch("task_dependencies");
+  touch("task_checklist_items");
+  touch("task_status_events");
   touch("tasks");
-  return row;
+  return rows;
+}
+
+/** push(...rows) overflows the call stack past ~100k arguments. */
+function pushAll<T>(target: T[], rows: readonly T[]) {
+  for (let i = 0; i < rows.length; i += 10_000) {
+    target.push(...rows.slice(i, i + 10_000));
+  }
+}
+
+/**
+ * updateTask for many tasks (schedule import, 1.27.0): for each entry in
+ * order, the same change updateTask(id, patch) makes (fields, version,
+ * updated_at, links, status event), with the store indexed once instead of
+ * scanned per task. Ids that are not live tasks are skipped, as updateTask
+ * reports not_found. A checklist in a patch is not supported here.
+ */
+export function updateTasksBulk(
+  entries: readonly { id: string; patch: Partial<Task> }[],
+  meta?: { actor?: TaskStatusActor | null }
+): Task[] {
+  if (!entries.length) return [];
+  const mem = tasksMemory();
+  const byId = new Map<string, Task>();
+  for (const t of mem.tasks) if (!t.deleted_at) byId.set(t.id, t);
+  const wanted = new Set(entries.map((e) => e.id));
+  // getTask refreshes the read-model links and checklist before a write.
+  const deps = new Map<string, TaskDependencyRow[]>();
+  for (const d of mem.dependencies) {
+    if (!wanted.has(d.task_id)) continue;
+    const list = deps.get(d.task_id);
+    if (list) list.push(d);
+    else deps.set(d.task_id, [d]);
+  }
+  const checks = new Map<string, TaskChecklistItem[]>();
+  for (const c of mem.checklist) {
+    if (!wanted.has(c.task_id)) continue;
+    const list = checks.get(c.task_id);
+    if (list) list.push(c);
+    else checks.set(c.task_id, [c]);
+  }
+  const refreshed = new Set<string>();
+  const newLinks = new Map<string, TaskDependency[]>();
+  const out: Task[] = [];
+  for (const { id, patch } of entries) {
+    const task = byId.get(id);
+    if (!task) continue;
+    if (!refreshed.has(id)) {
+      refreshed.add(id);
+      task.dependencies = (deps.get(id) ?? []).map(depView);
+      task.checklist = (checks.get(id) ?? []).map((c) => ({ id: c.id, text: c.text, done: c.done }));
+    }
+    const cleaned = Object.fromEntries(
+      Object.entries(patch).filter(([, v]) => v !== undefined)
+    ) as Partial<Task>;
+    const withQty = applyQtyProgress(task, cleaned);
+    const { dependencies, checklist, ...rest } = withQty;
+    if (checklist) throw new Error("updateTasksBulk does not set checklists");
+    const fromStatus = task.status;
+    const toStatus =
+      rest.status !== undefined ? (rest.status as TaskStatus) : fromStatus;
+    Object.assign(task, rest, {
+      version: task.version + 1,
+      updated_at: new Date().toISOString(),
+    });
+    if (dependencies) newLinks.set(id, dependencies);
+    if (toStatus !== fromStatus) {
+      mem.statusEvents.push({
+        id: crypto.randomUUID(),
+        org_id: task.org_id,
+        project_id: task.project_id,
+        task_id: task.id,
+        from_status: fromStatus,
+        to_status: toStatus,
+        changed_at: task.updated_at,
+        changed_by: meta?.actor?.id ?? null,
+        changed_by_name: meta?.actor?.name ?? null,
+      });
+      touch("task_status_events");
+    }
+    out.push(task);
+  }
+  if (newLinks.size) {
+    // setTaskDependencies per task: drop the task's rows, append the new ones.
+    const keep = mem.dependencies.filter((d) => !newLinks.has(d.task_id));
+    const added: TaskDependencyRow[] = [];
+    for (const [taskId, list] of newLinks) {
+      const rows = list.map((d) => ({
+        id: crypto.randomUUID(),
+        task_id: taskId,
+        depends_on_task_id: d.depends_on_task_id,
+        type: d.type,
+        lag_days: d.lag_days,
+      }));
+      added.push(...rows);
+      const task = byId.get(taskId);
+      if (task) task.dependencies = rows.map(depView);
+    }
+    mem.dependencies.length = 0;
+    pushAll(mem.dependencies, keep);
+    pushAll(mem.dependencies, added);
+    touch("task_dependencies");
+  }
+  touch("tasks");
+  return out;
 }
 
 /** Depth-first WBS order for nested tasks. Orphans (missing parent) stay at root. */

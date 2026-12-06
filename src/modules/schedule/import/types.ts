@@ -1,3 +1,4 @@
+import { IMPORT_MAX_TASKS_DEFAULT } from "@/modules/schedule/import/limits";
 import type { EffortType } from "@/lib/schedule/effort";
 import type { Contour } from "@/lib/schedule/contours";
 import type { MspRecurringData } from "@/lib/schedule/recurrence";
@@ -606,9 +607,12 @@ export const MSP_FIELD_MAP: FieldMapRow[] = [
   },
 ];
 
-/** Large programmes (800–3,000 lines) are normal; the Gantt is virtualised. */
-export const MAX_IMPORT_TASKS = 5000;
-export const MAX_IMPORT_BYTES = 8 * 1024 * 1024;
+/**
+ * Default task cap (1.27.0: was 5,000). Enterprise programmes run to tens of
+ * thousands of lines; the Gantt is virtualised. The cap in force comes from
+ * PM_TU_IMPORT_MAX_TASKS (limits.ts); this is what the wizard shows.
+ */
+export const MAX_IMPORT_TASKS = IMPORT_MAX_TASKS_DEFAULT;
 
 /** Fields that stay in EdgeProjects on XML export (shown on the confirmation dialog). */
 export const EXPORT_STAYS_IN_PMTU = [

@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -236,4 +236,86 @@ export function convertMspdiToFormat(
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * Background-job convert (1.27.0): same MPXJ call as runMpxjConvert, but it
+ * does not block the worker, the JVM heap is capped, the timeout grows with
+ * the file, and cancelling kills the JVM. Output stays on disk for the
+ * streaming XML parser.
+ */
+export async function convertMpxjFileAsync(
+  inputPath: string,
+  outputPath: string,
+  opts: { signal?: AbortSignal; heapMb: number; inputBytes: number }
+): Promise<{ ok: true } | { ok: false; error: string; cancelled?: boolean }> {
+  const s = mppSidecarStatus();
+  if (!s.ready || !s.javaBin) return { ok: false, error: mppRefuseMessage("mpp") };
+  // 60 s base plus 3 s per MB, at most 15 minutes.
+  const timeoutMs = Math.min(
+    15 * 60_000,
+    60_000 + Math.ceil(opts.inputBytes / (1024 * 1024)) * 3_000
+  );
+  return new Promise((resolve) => {
+    const child = spawn(
+      s.javaBin!,
+      [
+        `-Xmx${opts.heapMb}m`,
+        "-jar",
+        s.jarPath,
+        "--in",
+        inputPath,
+        "--out",
+        outputPath,
+        "--format",
+        "mspdi",
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] }
+    );
+    let tail = "";
+    const keep = (b: Buffer) => {
+      tail = (tail + b.toString("utf8")).slice(-2000);
+    };
+    child.stdout.on("data", keep);
+    child.stderr.on("data", keep);
+    let settled = false;
+    const finish = (r: { ok: true } | { ok: false; error: string; cancelled?: boolean }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      opts.signal?.removeEventListener("abort", onAbort);
+      resolve(r);
+    };
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      finish({
+        ok: false,
+        error: `MPXJ convert took longer than ${Math.round(timeoutMs / 1000)} s and was stopped.`,
+      });
+    }, timeoutMs);
+    timer.unref?.();
+    const onAbort = () => {
+      child.kill("SIGKILL");
+      finish({ ok: false, error: "Cancelled", cancelled: true });
+    };
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
+    child.on("error", (err) => finish({ ok: false, error: `MPXJ convert failed (${err.message}).` }));
+    child.on("close", (code) => {
+      if (code !== 0) {
+        const detail = tail.trim().split("\n")[0]?.slice(0, 240) || `exit ${code}`;
+        finish({
+          ok: false,
+          error: /OutOfMemoryError/.test(tail)
+            ? `The .mpp file needs more memory than the converter is allowed (${opts.heapMb} MB). Save it as XML in Microsoft Project and import that, or ask an administrator to raise PM_TU_IMPORT_JAVA_HEAP_MB.`
+            : `MPXJ convert failed (${detail}). Try File → Save As → XML if the file is encrypted or an unsupported version.`,
+        });
+        return;
+      }
+      if (!fs.existsSync(outputPath)) {
+        finish({ ok: false, error: "MPXJ convert produced no output." });
+        return;
+      }
+      finish({ ok: true });
+    });
+  });
 }

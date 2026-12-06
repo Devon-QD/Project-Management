@@ -15,7 +15,7 @@ import type {
   ValidationIssue,
   ValidationSeverity,
 } from "@/modules/schedule/import/types";
-import { wouldCreateCycle } from "@/modules/tasks/dependencies";
+import { createCycleGuard } from "@/modules/tasks/dependencies";
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -163,20 +163,23 @@ export function findInvalidDates(tasks: CanonicalTask[]): InvalidDateHit[] {
 export function findCircularDeps(
   tasks: CanonicalTask[]
 ): { successorUid: number; predecessorUid: number; name: string }[] {
-  const graph = tasks.map((t) => ({
-    id: String(t.uid),
-    dependencies: [] as { depends_on_task_id: string; type: "FS"; lag_days: number }[],
-  }));
-  const byId = new Map(graph.map((g) => [g.id, g]));
+  const ids = new Set(tasks.map((t) => String(t.uid)));
   const nameByUid = new Map(tasks.map((t) => [t.uid, t.name]));
+  const candidates: [string, string][] = [];
+  for (const t of tasks) {
+    for (const p of t.predecessors) {
+      if (ids.has(String(p.uid))) candidates.push([String(t.uid), String(p.uid)]);
+    }
+  }
+  // Same answers as wouldCreateCycle per link in file order, without
+  // rebuilding the graph for every link (5,000+ task files took seconds).
+  const guard = createCycleGuard(candidates);
   const hits: { successorUid: number; predecessorUid: number; name: string }[] =
     [];
   for (const t of tasks) {
-    const succ = byId.get(String(t.uid));
-    if (!succ) continue;
     for (const p of t.predecessors) {
-      if (!byId.has(String(p.uid))) continue;
-      if (wouldCreateCycle(graph, String(t.uid), String(p.uid))) {
+      if (!ids.has(String(p.uid))) continue;
+      if (guard.wouldClose(String(t.uid), String(p.uid))) {
         hits.push({
           successorUid: t.uid,
           predecessorUid: p.uid,
@@ -184,11 +187,7 @@ export function findCircularDeps(
         });
         continue;
       }
-      succ.dependencies.push({
-        depends_on_task_id: String(p.uid),
-        type: "FS",
-        lag_days: p.lagDays,
-      });
+      guard.accept(String(t.uid), String(p.uid));
     }
   }
   return hits;

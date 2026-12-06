@@ -2,9 +2,11 @@ import { getDb } from "@/lib/persistence/db";
 import { reloadSqlCollections } from "@/lib/persistence/sync";
 import {
   consumeLocalLiveSeq,
+  fanoutImport,
   fanoutLiveEvent,
   fanoutPresence,
 } from "@/lib/live/hub";
+import { IMPORT_CHANNEL, parseImportPush } from "@/lib/live/import-types";
 import { PRESENCE_CHANNEL, parsePresencePush } from "@/lib/live/presence-types";
 import { receiveTalkPayload } from "@/lib/live/talk";
 import { TALK_CHANNEL } from "@/lib/live/talk-types";
@@ -128,7 +130,8 @@ export async function startLiveListener() {
         if (
           msg.channel !== LIVE_CHANNEL &&
           msg.channel !== PRESENCE_CHANNEL &&
-          msg.channel !== TALK_CHANNEL
+          msg.channel !== TALK_CHANNEL &&
+          msg.channel !== IMPORT_CHANNEL
         ) {
           return;
         }
@@ -136,6 +139,12 @@ export async function startLiveListener() {
         try {
           parsed = JSON.parse(msg.payload);
         } catch {
+          return;
+        }
+        if (msg.channel === IMPORT_CHANNEL) {
+          // Import job progress (1.27.0): straight to the owner's streams.
+          const push = parseImportPush(parsed);
+          if (push) fanoutImport(push);
           return;
         }
         if (msg.channel === TALK_CHANNEL) {
@@ -169,6 +178,7 @@ export async function startLiveListener() {
       await next.query(`LISTEN ${LIVE_CHANNEL}`);
       await next.query(`LISTEN ${PRESENCE_CHANNEL}`);
       await next.query(`LISTEN ${TALK_CHANNEL}`);
+      await next.query(`LISTEN ${IMPORT_CHANNEL}`);
       client = next;
       st.listening = true;
       st.lastError = null;

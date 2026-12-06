@@ -72,7 +72,9 @@ async function boot() {
 }
 
 describe("seed audit rows", () => {
-  it("writes each <entity>.seed row once, even when workers boot together", async () => {
+  // Boots PGlite with the full migration several times: 4–5 s alone, more
+  // when the whole suite shares the CPU.
+  it("writes each <entity>.seed row once, even when workers boot together", { timeout: 30_000 }, async () => {
     const { db, seedRows, flushAsStaleWorker, persistGlobal, ENTITY_SPECS } =
       await boot();
 

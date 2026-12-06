@@ -23,6 +23,7 @@ import {
   parsePresencePush,
   type ProjectViewer,
 } from "@/lib/live/presence-types";
+import { parseImportPush, type ImportProgressPush } from "@/lib/live/import-types";
 import { parseTalkMessage, type TalkMessage } from "@/lib/live/talk-types";
 import { parseLiveEvent, type LiveEvent } from "@/lib/live/types";
 
@@ -35,6 +36,8 @@ export type LiveMessage =
   | { type: "presence"; projectId: string; viewers: ProjectViewer[] }
   /** A comment, request, answer or notification was just saved (1.20.0). */
   | { type: "talk"; talk: TalkMessage }
+  /** One of my schedule imports moved on (1.27.0). */
+  | { type: "import"; job: ImportProgressPush }
   /** The stream is back after a gap: refetch, pushes may have been missed. */
   | { type: "resync" };
 
@@ -211,6 +214,14 @@ function runLeader(): Promise<void> {
         try {
           const talk = parseTalkMessage(JSON.parse((ev as MessageEvent).data));
           if (talk) emit({ type: "talk", talk });
+        } catch {
+          /* ignore */
+        }
+      });
+      es.addEventListener("import", (ev) => {
+        try {
+          const job = parseImportPush(JSON.parse((ev as MessageEvent).data));
+          if (job) emit({ type: "import", job });
         } catch {
           /* ignore */
         }

@@ -23,6 +23,7 @@ import {
   addCalendar,
   addImportBatch,
   addResource,
+  clearTaskAssignments,
   seedResourceRates,
   lastImportBatch,
   listAssignments,
@@ -33,17 +34,18 @@ import {
   removeCalendars,
   removeResources,
   setAssignmentDays,
-  setTaskAssignments,
   updateCalendar,
   type ScheduleCalendar,
   type ScheduleResource,
 } from "@/modules/schedule/import/store";
 import { listTaskSegments, setTaskSegments } from "@/modules/schedule/segments-store";
 import type { TaskSegment } from "@/lib/schedule/segments";
-import { wouldCreateCycle } from "@/modules/tasks/dependencies";
+import { createCycleGuard } from "@/modules/tasks/dependencies";
 import {
-  createTask,
+  createTasksBulk,
   forceSoftDeleteImportedTask,
+  updateTasksBulk,
+  type CreateTaskInput,
   listTasks,
   restoreTask,
   updateTask,
@@ -181,6 +183,32 @@ export function findMatch(
   return free.find((x) => x.import_uid === String(t.uid)) ?? null;
 }
 
+/**
+ * findMatch for a whole file (1.27.0): the same answers, with the live
+ * tasks indexed once. findMatch copies and scans every live task per file
+ * row, which is minutes for a 25,000-task re-import.
+ */
+export function createTaskMatcher(live: readonly Task[]) {
+  const byWbs = new Map<string, Task[]>();
+  const byUid = new Map<string, Task[]>();
+  const add = (map: Map<string, Task[]>, key: string, t: Task) => {
+    const list = map.get(key);
+    if (list) list.push(t);
+    else map.set(key, [t]);
+  };
+  for (const x of live) {
+    add(byWbs, (x.wbs_code ?? "").toLowerCase(), x);
+    if (typeof x.import_uid === "string") add(byUid, x.import_uid, x);
+  }
+  return (t: { uid: number; wbs: string }, claimed: Set<string>): Task | null => {
+    if (t.wbs) {
+      const hit = byWbs.get(t.wbs.toLowerCase())?.find((x) => !claimed.has(x.id));
+      if (hit) return hit;
+    }
+    return byUid.get(String(t.uid))?.find((x) => !claimed.has(x.id)) ?? null;
+  };
+}
+
 export function applyCanonical(input: {
   org_id: string;
   project_id: string;
@@ -191,6 +219,8 @@ export function applyCanonical(input: {
   replaceConfirm?: string;
   /** When the file has no WBS, assign outline numbers from OutlineLevel. Default off at the API; wizard defaults on. */
   assignOutlineNumbers?: boolean;
+  /** SHA-256 of the uploaded file, kept on the batch (1.27.0). */
+  fileSha256?: string | null;
 }): ApplyResult {
   const { project_id, org_id } = input;
   // Custom task fields in the file (1.22): add or match them, re-key values.
@@ -247,6 +277,7 @@ export function applyCanonical(input: {
   }
 
   const matchLive = mode === "match" ? listTasks(project_id) : [];
+  const matchTask = mode === "match" ? createTaskMatcher(matchLive) : null;
   const claimed = new Set<string>();
 
   const calIdByUid = new Map<number, string>();
@@ -351,6 +382,8 @@ export function applyCanonical(input: {
   const updatedSnapshots: Record<string, Record<string, unknown>> = {};
   const idByUid = new Map<number, string>();
   const stack: { level: number; id: string }[] = [];
+  const taskCreates: (CreateTaskInput & { id: string })[] = [];
+  const taskUpdates: { id: string; patch: Partial<Task> }[] = [];
   const importTasks = parsed.tasks.map((t) => ({ ...t }));
   /** The file has task times or hour lags (1.25): Part-day scheduling goes on. */
   let partDayFound = false;
@@ -372,7 +405,7 @@ export function applyCanonical(input: {
     // Part-day dates (1.25): the file's times, off the day's edges only.
     const times = importedTimes(project_id, calendar_id, { ...t, start, finish }, t.milestone);
     if (times && Object.values(times).some(Boolean)) partDayFound = true;
-    const match = mode === "match" ? findMatch(matchLive, t, claimed) : null;
+    const match = matchTask ? matchTask(t, claimed) : null;
     if (match) {
       claimed.add(match.id);
       updatedSnapshots[match.id] = snapshotTask(match);
@@ -383,7 +416,7 @@ export function applyCanonical(input: {
       const progress = t.percent;
       const status =
         progress >= 100 ? "done" : progress > 0 ? "in_progress" : match.status;
-      updateTask(match.id, {
+      taskUpdates.push({ id: match.id, patch: {
         title: t.name,
         description,
         progress,
@@ -416,14 +449,16 @@ export function applyCanonical(input: {
         import_uid: String(t.uid),
         source_type: parsed.format,
         source_id: batchId,
-      });
+      } });
       idByUid.set(t.uid, match.id);
       stack.push({ level: t.outlineLevel, id: match.id });
       updated.push(match);
       continue;
     }
 
-    const row = createTask({
+    const id = crypto.randomUUID();
+    taskCreates.push({
+      id,
       org_id,
       project_id,
       title: t.name,
@@ -455,27 +490,36 @@ export function applyCanonical(input: {
       source_id: batchId,
       import_uid: String(t.uid),
     });
-    idByUid.set(t.uid, row.id);
-    stack.push({ level: t.outlineLevel, id: row.id });
-    created.push(row);
+    idByUid.set(t.uid, id);
+    stack.push({ level: t.outlineLevel, id });
   }
+  // One pass over the store for every row (1.27.0); same rows as per-task calls.
+  updateTasksBulk(taskUpdates);
+  created.push(...createTasksBulk(taskCreates));
 
   // Build deps with cycle skip (doc: circular_link never applies silently).
-  const depGraph = [...idByUid.entries()].map(([, id]) => ({
-    id,
-    dependencies: [] as TaskDependency[],
-  }));
-  const depNode = new Map(depGraph.map((g) => [g.id, g]));
+  // The guard gives wouldCreateCycle's answers for links in file order
+  // without rebuilding the graph per link (1.27.0).
+  const linkCandidates: [string, string][] = [];
+  for (const t of parsed.tasks) {
+    const id = idByUid.get(t.uid);
+    if (!id) continue;
+    for (const p of t.predecessors) {
+      const predId = idByUid.get(p.uid);
+      if (predId && predId !== id) linkCandidates.push([id, predId]);
+    }
+  }
+  const cycleGuard = createCycleGuard(linkCandidates);
+  const linkUpdates: { id: string; patch: Partial<Task> }[] = [];
   for (const t of parsed.tasks) {
     const id = idByUid.get(t.uid);
     if (!id) continue;
     const deps: TaskDependency[] = [];
     const seen = new Set<string>();
-    const node = depNode.get(id);
     for (const p of t.predecessors) {
       const predId = idByUid.get(p.uid);
       if (!predId || predId === id || seen.has(predId)) continue;
-      if (wouldCreateCycle(depGraph, id, predId)) {
+      if (cycleGuard.wouldClose(id, predId)) {
         warnings.push(
           `Skipped circular link: UID ${p.uid} → UID ${t.uid} (“${t.name}”).`
         );
@@ -491,16 +535,18 @@ export function applyCanonical(input: {
       };
       if (p.lagHours != null) partDayFound = true;
       deps.push(link);
-      node?.dependencies.push(link);
+      cycleGuard.accept(id, predId);
     }
-    updateTask(id, { dependencies: deps });
+    linkUpdates.push({ id, patch: { dependencies: deps } });
   }
+  updateTasksBulk(linkUpdates);
 
   // Split tasks: the pieces the file shows (formats that cannot say keep ours).
+  const touchedIds = new Set([...created.map((c) => c.id), ...updated.map((u) => u.id)]);
   for (const t of parsed.tasks) {
     const id = idByUid.get(t.uid);
     if (!id || t.segments === undefined) continue;
-    if (!created.some((c) => c.id === id) && !updated.some((u) => u.id === id)) continue;
+    if (!touchedIds.has(id)) continue;
     setTaskSegments({ id, org_id, project_id }, t.segments.length >= 2 ? t.segments : []);
   }
 
@@ -509,6 +555,18 @@ export function applyCanonical(input: {
   const assignedTasks = new Set<string>();
   let skippedMissingResource = 0;
   const missingResourceUids = new Set<number>();
+  const resourceRowById = new Map(resourceRows.map((r) => [r.id, r]));
+  if (mode === "match") {
+    // setTaskAssignments(project, task, []) before each task's first file
+    // assignment, for every such task in one pass (1.27.0).
+    const cleared = new Set<string>();
+    for (const a of parsed.assignments) {
+      const taskId = idByUid.get(a.taskUid);
+      if (taskId && resIdByUid.get(a.resourceUid)) cleared.add(taskId);
+    }
+    clearTaskAssignments(cleared);
+    for (const id of cleared) assignedTasks.add(id);
+  }
   for (const a of parsed.assignments) {
     const taskId = idByUid.get(a.taskUid);
     const resourceId = resIdByUid.get(a.resourceUid);
@@ -517,10 +575,6 @@ export function applyCanonical(input: {
       skippedMissingResource += 1;
       if (missingResourceUids.size < 8) missingResourceUids.add(a.resourceUid);
       continue;
-    }
-    if (mode === "match" && !assignedTasks.has(taskId)) {
-      setTaskAssignments(project_id, taskId, []);
-      assignedTasks.add(taskId);
     }
     const row = addAssignment({
       id: crypto.randomUUID(),
@@ -532,10 +586,10 @@ export function applyCanonical(input: {
       ...(a.overtimeHours && a.overtimeHours > 0 ? { overtime_hours: a.overtimeHours } : {}),
       ...(a.contour && a.contour !== "flat" ? { contour: a.contour } : {}),
     });
-    if (a.days?.length) setAssignmentDays({ ...row, org_id }, a.days);
+    if (a.days?.length) setAssignmentDays({ ...row, org_id }, a.days, { fresh: true });
     assignmentIds.push(row.id);
     assignedTasks.add(taskId);
-    const res = resourceRows.find((r) => r.id === resourceId);
+    const res = resourceRowById.get(resourceId);
     // MSP unassigned sentinel is a schedule placeholder — never invent a user assignee.
     if (
       res?.type === "work" &&
@@ -550,15 +604,19 @@ export function applyCanonical(input: {
       `Skipped ${skippedMissingResource} assignment(s) with missing resource UID(s): ${[...missingResourceUids].join(", ")}.`
     );
   }
+  const assigneeUpdates: { id: string; patch: Partial<Task> }[] = [];
+  const usersById = firstWork.size ? new Map(listLocalUsers().map((u) => [u.id, u])) : null;
   for (const [taskId, res] of firstWork) {
-    const user = res.user_id
-      ? listLocalUsers().find((u) => u.id === res.user_id)
-      : null;
-    updateTask(taskId, {
-      assignee_id: user?.id ?? null,
-      assignee_name: user?.full_name ?? res.name,
+    const user = res.user_id ? (usersById?.get(res.user_id) ?? null) : null;
+    assigneeUpdates.push({
+      id: taskId,
+      patch: {
+        assignee_id: user?.id ?? null,
+        assignee_name: user?.full_name ?? res.name,
+      },
     });
   }
+  updateTasksBulk(assigneeUpdates);
 
   // Recurring tasks: each recurring summary becomes a series over the
   // occurrence subtasks the file has, keeping the file's dates.
@@ -580,10 +638,7 @@ export function applyCanonical(input: {
     }
   }
 
-  const live = listTasks(project_id).filter(
-    (t) =>
-      created.some((c) => c.id === t.id) || updated.some((u) => u.id === t.id)
-  );
+  const live = listTasks(project_id).filter((t) => touchedIds.has(t.id));
   let baseline = false;
   if (live.some((t) => t.baseline_start || t.baseline_due)) {
     const snap = createBaseline(
@@ -617,6 +672,7 @@ export function applyCanonical(input: {
     updated_snapshots: updatedSnapshots,
     unsupported_stash: stashUnsupportedJson(parsed.unsupported),
     change_summary: JSON.stringify(summarizeImportChange(tasksBefore, listTasks(project_id))),
+    file_sha256: input.fileSha256 ?? null,
   });
   const msp = parsed.format === "msp_xml" || parsed.format === "mpp";
   if (msp && parsed.name.trim() && (mode === "replace" || mode === "match")) {

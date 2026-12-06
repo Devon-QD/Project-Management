@@ -37,18 +37,22 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
-  applyScheduleDiffSelectionAction,
-  applyScheduleImportAction,
-  createProjectFromImportAction,
-  diffScheduleImportAction,
   exportScheduleXmlAction,
   exportScheduleXerAction,
-  previewScheduleImportAction,
-  remapSchedulePreviewAction,
   scheduleImportStateAction,
   undoScheduleImportAction,
   updateScheduleCalendarAction,
 } from "@/modules/schedule/import/actions";
+import {
+  describeJobProgress,
+  describeUploadProgress,
+  discardUpload,
+  ImportClientError,
+  runImportJob,
+  uploadScheduleFile,
+  type ImportJobKindClient,
+} from "@/modules/schedule/import/import-client";
+import type { SchedulePreview } from "@/modules/schedule/import/preview";
 import type { ScheduleImportDiff } from "@/modules/schedule/import/diff";
 import { MatchDiffPanel } from "@/modules/schedule/import/match-diff-panel";
 import {
@@ -77,10 +81,21 @@ import type {
 
 type DiffStatus = "idle" | "loading" | "ready" | "error" | "pending";
 
-type Preview = Extract<
-  Awaited<ReturnType<typeof previewScheduleImportAction>>,
-  { ok: true }
->["preview"];
+type DuplicateOf = {
+  batchId: string;
+  filename: string;
+  createdAt: string;
+  createdBy: string;
+  tasks: number;
+};
+
+/** Preview built by the import job (1.27.0): the file stays on the server. */
+type Preview = SchedulePreview & {
+  uploadId?: string;
+  fileSha256?: string | null;
+  duplicateOf?: DuplicateOf | null;
+  maxTasks?: number;
+};
 
 type LastImport = {
   id: string;
@@ -94,21 +109,25 @@ const STEPS = ["File", "Mapping", "Preview", "Summary"] as const;
 /** Preview table rows; the full file is still imported. Keeps the wizard snappy. */
 const PREVIEW_ROWS = 300;
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-type LoadPhase = "convert" | "parse" | "preview" | "apply";
+type LoadPhase = "upload" | "convert" | "parse" | "preview" | "apply";
 type ImportLoad = {
   open: boolean;
   phase: LoadPhase;
   pct: number;
   status: string;
   canCancel: boolean;
+  /** Server progress drives pct/status (1.27.0); no simulated creep. */
+  real?: boolean;
 };
 const LOAD_CAP: Record<LoadPhase, number> = {
+  upload: 40,
   convert: 22,
   parse: 68,
   preview: 92,
   apply: 99,
 };
 const LOAD_STATUS: Record<LoadPhase, string> = {
+  upload: "Uploading…",
   convert: "Converting via MPXJ…",
   parse: "Parsing schedule…",
   preview: "Building preview…",
@@ -179,6 +198,10 @@ export function ScheduleImportBar({
   const seedHandled = useRef(false);
   const csvRemapRef = useRef<CsvRemap>({});
   const previewRef = useRef<Preview | null>(null);
+  /** The running upload / job (1.27.0): Cancel aborts it. */
+  const opRef = useRef<AbortController | null>(null);
+  /** Staged upload behind the current preview; discarded on reset. */
+  const uploadRef = useRef<string | null>(null);
   const remapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState(0);
@@ -239,7 +262,7 @@ export function ScheduleImportBar({
     selectionNeedsRemovalConfirm(diff, acceptedIds);
 
   useEffect(() => {
-    if (!load.open) return;
+    if (!load.open || load.real) return;
     const tick = window.setInterval(() => {
       setLoad((cur) => {
         if (!cur.open) return cur;
@@ -249,10 +272,10 @@ export function ScheduleImportBar({
       });
     }, 180);
     return () => window.clearInterval(tick);
-  }, [load.open, load.phase]);
+  }, [load.open, load.phase, load.real]);
 
   useEffect(() => {
-    if (!load.open || load.phase !== "convert") return;
+    if (!load.open || load.real || load.phase !== "convert") return;
     const t = window.setTimeout(() => {
       setLoad((cur) =>
         cur.open && cur.phase === "convert"
@@ -266,7 +289,7 @@ export function ScheduleImportBar({
       );
     }, 700);
     return () => window.clearTimeout(t);
-  }, [load.open, load.phase]);
+  }, [load.open, load.phase, load.real]);
 
   // Progressive disclosure: only fetch compare when match mode + preview/summary.
   useEffect(() => {
@@ -283,7 +306,7 @@ export function ScheduleImportBar({
     createFlow,
     projectId,
     preview?.filename,
-    preview?.payloadB64,
+    preview?.uploadId,
     assignOutline,
   ]);
 
@@ -308,6 +331,10 @@ export function ScheduleImportBar({
     csvRemapRef.current = {};
     previewRef.current = null;
     cancelledRef.current = true;
+    opRef.current?.abort();
+    opRef.current = null;
+    void discardUpload(uploadRef.current);
+    uploadRef.current = null;
     resetDiffState();
     setLoad({
       open: false,
@@ -329,20 +356,24 @@ export function ScheduleImportBar({
     setDiffError(null);
     const snap = preview;
     start(async () => {
-      const res = await diffScheduleImportAction({
-        projectId,
-        filename: snap.filename,
-        payloadB64: snap.payloadB64,
-        csvRemap: csvLike ? csvRemap : undefined,
-        assignOutlineNumbers: Boolean(!snap.hasFileWbs && assignOutline),
-      });
+      const out = await runImportJob<{ diff: ScheduleImportDiff }>(
+        "diff",
+        {
+          uploadId: snap.uploadId,
+          projectId,
+          csvRemap: csvLike ? csvRemap : undefined,
+          assignOutlineNumbers: Boolean(!snap.hasFileWbs && assignOutline),
+        },
+        { signal: new AbortController().signal, onProgress: () => undefined }
+      );
       if (cancelledRef.current) return;
-      if (!res.ok) {
+      if (!out.ok || !out.data) {
         setDiff(null);
         setDiffStatus("error");
-        setDiffError(res.error);
+        setDiffError(out.ok ? "Compare failed." : out.error);
         return;
       }
+      const res = { diff: out.data.diff };
       setDiff(res.diff);
       setAcceptedIds(new Set(defaultAcceptedIds(res.diff)));
       setConfirmRemovals(false);
@@ -355,15 +386,45 @@ export function ScheduleImportBar({
     setLoad({
       open: true,
       phase,
-      pct: 4,
+      pct: phase === "upload" ? 0 : 4,
       status: LOAD_STATUS[phase],
       canCancel,
+      real: true,
     });
+  }
+
+  /** Server job progress → the load dialog (never moves backwards). */
+  function showJob(
+    job: Parameters<typeof describeJobProgress>[0],
+    flow: "preview" | "write",
+    phase: LoadPhase
+  ) {
+    if (cancelledRef.current && flow === "preview") return;
+    const d = describeJobProgress(job, flow);
+    setLoad((cur) => ({
+      ...cur,
+      open: true,
+      phase,
+      pct: Math.max(cur.phase === phase ? cur.pct : 0, d.pct),
+      status: d.status,
+      real: true,
+    }));
   }
 
   function cancelLoad() {
     if (!load.canCancel) return;
+    if (load.phase === "apply") {
+      // Writes roll back on the server: keep the dialog until it says so.
+      opRef.current?.abort();
+      setLoad((cur) => ({
+        ...cur,
+        canCancel: false,
+        status: "Cancelling — rolling back anything written…",
+      }));
+      return;
+    }
     cancelledRef.current = true;
+    opRef.current?.abort();
     setLoad({
       open: false,
       phase: "parse",
@@ -374,41 +435,63 @@ export function ScheduleImportBar({
   }
 
   function onFile(file: File) {
-    const fd = new FormData();
-    if (projectId) fd.set("project_id", projectId);
-    fd.set("file", file);
-    const needsConvert =
-      /\.(mpp|mpt|mpx|pp|ppx|gan|planner)$/i.test(file.name);
+    opRef.current?.abort();
+    const ac = new AbortController();
+    opRef.current = ac;
+    void discardUpload(uploadRef.current);
+    uploadRef.current = null;
     setOpen(true);
-    beginLoad(needsConvert ? "convert" : "parse", true);
+    beginLoad("upload", true);
+    const closeLoad = () =>
+      setLoad({
+        open: false,
+        phase: "parse",
+        pct: 0,
+        status: "",
+        canCancel: true,
+      });
     start(async () => {
       try {
-        const res = await previewScheduleImportAction(fd);
+        const up = await uploadScheduleFile(file, {
+          projectId,
+          signal: ac.signal,
+          onProgress: (sent, total) => {
+            if (cancelledRef.current) return;
+            const d = describeUploadProgress(sent, total);
+            setLoad((cur) => ({ ...cur, open: true, phase: "upload", pct: d.pct, status: d.status, real: true }));
+          },
+        });
+        if (cancelledRef.current) {
+          void discardUpload(up.uploadId);
+          return;
+        }
+        uploadRef.current = up.uploadId;
+        const res = await runImportJob<Preview>(
+          "preview",
+          { uploadId: up.uploadId, projectId },
+          { signal: ac.signal, onProgress: (job) => showJob(job, "preview", "parse") }
+        );
         if (cancelledRef.current) return;
-        if (!res.ok) {
-          setLoad({
-            open: false,
-            phase: "parse",
-            pct: 0,
-            status: "",
-            canCancel: true,
-          });
-          setError(res.error);
+        if (!res.ok || !res.data) {
+          closeLoad();
+          setError(res.ok ? "Import preview failed." : res.error);
           setPreview(null);
           return;
         }
-        const n = res.preview.tasks.length;
+        const nextPreview = res.data;
+        const n = nextPreview.tasks.length;
         setLoad({
           open: true,
           phase: "preview",
-          pct: 96,
-          status: `Parsed ${n} of ${n} tasks`,
+          pct: 98,
+          status: `Parsed ${n.toLocaleString("en")} of ${n.toLocaleString("en")} tasks`,
           canCancel: true,
+          real: true,
         });
         setError(null);
-        setPreview(res.preview);
-        previewRef.current = res.preview;
-        const detected = res.preview.csvRemap ?? {};
+        setPreview(nextPreview);
+        previewRef.current = nextPreview;
+        const detected = nextPreview.csvRemap ?? {};
         csvRemapRef.current = detected;
         setCsvRemap(detected);
         setStep(1);
@@ -418,27 +501,57 @@ export function ScheduleImportBar({
           open: false,
           phase: "preview",
           pct: 100,
-          status: `Parsed ${n} of ${n} tasks`,
+          status: `Parsed ${n.toLocaleString("en")} of ${n.toLocaleString("en")} tasks`,
           canCancel: true,
         });
       } catch (err) {
         if (cancelledRef.current) return;
-        setLoad({
-          open: false,
-          phase: "parse",
-          pct: 0,
-          status: "",
-          canCancel: true,
-        });
+        closeLoad();
         setPreview(null);
+        if (err instanceof ImportClientError && err.code === "cancelled") return;
         const msg = err instanceof Error ? err.message : String(err);
-        setError(
-          /Failed to find Server Action|older or newer deployment/i.test(msg)
-            ? "The app was updated. Hard-refresh this page (Ctrl+Shift+R), then choose the file again."
-            : msg || "Import preview failed."
-        );
+        setError(msg || "Import preview failed.");
       }
     });
+  }
+
+  /** CSV / Excel column remap: a fresh preview job on the same upload. */
+  async function remapPreview(snap: Preview, remap: CsvRemap) {
+    const res = await runImportJob<Preview>(
+      "preview",
+      { uploadId: snap.uploadId, projectId, csvRemap: remap },
+      { signal: new AbortController().signal, onProgress: () => undefined }
+    );
+    if (!res.ok || !res.data) {
+      return { ok: false as const, error: res.ok ? "Remap failed." : res.error };
+    }
+    return { ok: true as const, preview: res.data };
+  }
+
+  /**
+   * Apply / create as a background job with live progress (1.27.0). A file
+   * already imported here asks once before importing it again.
+   */
+  async function writeJob(kind: ImportJobKindClient, input: Record<string, unknown>) {
+    const ac = new AbortController();
+    opRef.current = ac;
+    const go = (extra: Record<string, unknown>) =>
+      runImportJob(kind, { ...input, ...extra }, {
+        signal: ac.signal,
+        onProgress: (job) => showJob(job, "write", "apply"),
+      });
+    let res = await go({});
+    if (!res.ok && res.code === "duplicate_file" && !ac.signal.aborted) {
+      if (window.confirm(`${res.error}\n\nImport it again anyway?`)) {
+        res = await go({ allowDuplicate: true });
+      } else {
+        return { ok: false as const, error: "Not imported: the same file was already imported.", cancelled: true };
+      }
+    }
+    if (opRef.current === ac) opRef.current = null;
+    return res.ok
+      ? { ok: true as const, result: (res.job.result ?? {}) as Record<string, unknown> }
+      : { ok: false as const, error: res.error, cancelled: res.cancelled };
   }
 
   useEffect(() => {
@@ -486,12 +599,7 @@ export function ScheduleImportBar({
       if (!snap) return;
       const remap = { ...csvRemapRef.current };
       start(async () => {
-        const res = await remapSchedulePreviewAction({
-          filename: snap.filename,
-          payloadB64: snap.payloadB64,
-          csvRemap: remap,
-          projectId,
-        });
+        const res = await remapPreview(snap, remap);
         if (!res.ok) {
           setError(res.error);
           return;
@@ -1026,7 +1134,7 @@ export function ScheduleImportBar({
                 )}
                 <p className="text-sm" data-msp-preview-stats>
                   {preview.validationSummary ??
-                    `${preview.tasks.length} tasks · ${preview.calendars.length} calendars · ${preview.resources.length} resources · ${preview.assignments} assignments${preview.tasks.length >= MAX_IMPORT_TASKS ? ` · cap ${MAX_IMPORT_TASKS}` : ""}`}
+                    `${preview.tasks.length} tasks · ${preview.calendars.length} calendars · ${preview.resources.length} resources · ${preview.assignments} assignments${preview.tasks.length >= (preview.maxTasks ?? MAX_IMPORT_TASKS) ? ` · cap ${(preview.maxTasks ?? MAX_IMPORT_TASKS).toLocaleString("en")}` : ""}`}
                 </p>
                 {preview.differences ? (
                   <DifferencesPanel items={preview.differences} />
@@ -1247,6 +1355,13 @@ export function ScheduleImportBar({
                         : " into this project"}
                       . They stay editable on the Gantt (dates, %, predecessors,
                       outline, calendars, resources, baselines).
+                      {preview.duplicateOf ? (
+                        <span className="mt-2 block text-amber-700 dark:text-amber-400" data-import-duplicate>
+                          This exact file was already imported here ({preview.duplicateOf.filename},{" "}
+                          {new Date(preview.duplicateOf.createdAt).toLocaleString()} by{" "}
+                          {preview.duplicateOf.createdBy}). Importing it again adds its tasks again.
+                        </span>
+                      ) : null}
                     </>
                   )}
                 </p>
@@ -1347,12 +1462,7 @@ export function ScheduleImportBar({
                     const snap = previewRef.current ?? preview;
                     const remap = { ...csvRemapRef.current };
                     start(async () => {
-                      const res = await remapSchedulePreviewAction({
-                        filename: snap.filename,
-                        payloadB64: snap.payloadB64,
-                        csvRemap: remap,
-                        projectId,
-                      });
+                      const res = await remapPreview(snap, remap);
                       if (!res.ok) {
                         setError(res.error);
                         return;
@@ -1400,12 +1510,11 @@ export function ScheduleImportBar({
                 }
                 onClick={() => {
                   if (!preview) return;
-                  beginLoad("apply", false);
+                  beginLoad("apply", true);
                   start(async () => {
                     if (createFlow) {
-                      const res = await createProjectFromImportAction({
-                        filename: preview.filename,
-                        payloadB64: preview.payloadB64,
+                      const res = await writeJob("create", {
+                        uploadId: preview.uploadId,
                         name: preview.name || undefined,
                         csvRemap: csvLike ? csvRemap : undefined,
                         assignOutlineNumbers: fileHasNoWbs && assignOutline,
@@ -1419,19 +1528,11 @@ export function ScheduleImportBar({
                           status: "",
                           canCancel: true,
                         });
-                        // Commit lag: project exists — go to list, never re-import.
-                        if (
-                          "openProjectsList" in res &&
-                          res.openProjectsList &&
-                          res.project?.id
-                        ) {
-                          setOpen(false);
-                          window.location.assign("/projects");
-                          return;
-                        }
-                        setError(res.error);
+                        if (res.cancelled) setNotice("Import cancelled. Nothing was saved.");
+                        else setError(res.error);
                         return;
                       }
+                      const createdProject = res.result.project as { id: string };
                       setLoad({
                         open: false,
                         phase: "apply",
@@ -1440,8 +1541,9 @@ export function ScheduleImportBar({
                         canCancel: true,
                       });
                       setOpen(false);
+                      uploadRef.current = null;
                       window.location.assign(
-                        `/projects/${res.project.id}/schedule`
+                        `/projects/${createdProject.id}/schedule`
                       );
                       return;
                     }
@@ -1453,10 +1555,9 @@ export function ScheduleImportBar({
                       diff != null;
 
                     const res = selective
-                      ? await applyScheduleDiffSelectionAction({
+                      ? await writeJob("selective", {
+                          uploadId: preview.uploadId,
                           projectId: projectId!,
-                          filename: preview.filename,
-                          payloadB64: preview.payloadB64,
                           selection: {
                             mode: "accept_selected",
                             changeIds: [...acceptedIds],
@@ -1465,10 +1566,9 @@ export function ScheduleImportBar({
                           csvRemap: csvLike ? csvRemap : undefined,
                           assignOutlineNumbers: fileHasNoWbs && assignOutline,
                         })
-                      : await applyScheduleImportAction({
+                      : await writeJob("apply", {
+                          uploadId: preview.uploadId,
                           projectId: projectId!,
-                          filename: preview.filename,
-                          payloadB64: preview.payloadB64,
                           mode,
                           replaceConfirm:
                             mode === "replace" ? replaceConfirm : undefined,
@@ -1484,9 +1584,12 @@ export function ScheduleImportBar({
                         status: "",
                         canCancel: true,
                       });
-                      setError(res.error);
+                      if (res.cancelled) setNotice("Import cancelled. Nothing was saved.");
+                      else setError(res.error);
                       return;
                     }
+                    // Applied: the server already removed the staged file.
+                    uploadRef.current = null;
                     setLoad({
                       open: false,
                       phase: "apply",
@@ -1516,8 +1619,10 @@ export function ScheduleImportBar({
         status={load.status || "Importing…"}
         description={
           load.phase === "apply"
-            ? "Writing the programme. This window stays until the Gantt is ready."
-            : "Stay on this page until the preview is ready."
+            ? "Writing the programme in one transaction. Cancel rolls everything back."
+            : load.phase === "upload"
+              ? "Large files upload in parts. Stay on this page until the preview is ready."
+              : "Stay on this page until the preview is ready."
         }
         pct={load.pct}
         canCancel={load.canCancel}

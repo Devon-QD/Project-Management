@@ -433,6 +433,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.27.0",
+    notReported: "How schedule files are uploaded and imported (larger files, progress, cancel, all-or-nothing saves, duplicate and ZIP checks). The imported tasks show in the report like any others; the import mechanics are not project status.",
+  },
+  {
     version: "1.26.0",
     notReported: "Safe on the internet: emailed invite and reset links, customer-install setup, the boot guard, trusted-proxy client IPs and the contract registers download check. Accounts and security, not project status.",
   },

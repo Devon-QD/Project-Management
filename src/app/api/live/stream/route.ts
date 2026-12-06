@@ -91,6 +91,11 @@ export async function GET(request: Request) {
         // bell / Needs my input. This replaces the per-worker bell nudge,
         // which never reached a stream held by another worker.
         talk: (push) => talkChunk(session, push),
+        // Schedule import progress (1.27.0): only the person who started it.
+        importJob: (push) =>
+          push.userId === session.sub && push.orgId === session.org_id
+            ? `event: import\ndata: ${JSON.stringify(push)}\n\n`
+            : null,
       });
       if (PRESENCE_ID_RE.test(browserId)) {
         unregisterPresence = registerPresenceBrowser(session.sub, browserId);

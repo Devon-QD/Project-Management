@@ -16,6 +16,7 @@ import {
   type EntitySpec,
 } from "@/lib/persistence/schema";
 import { LIVE_EVENTS_DDL } from "@/lib/live/ddl";
+import { IMPORT_JOBS_DDL } from "@/lib/persistence/import-jobs-ddl";
 import { publishLiveFromOps } from "@/lib/live/publish";
 import { publishTalk, takeQueuedTalk } from "@/lib/live/talk";
 import { topicFromCollection } from "@/lib/live/types";
@@ -476,6 +477,7 @@ async function migrateExclusive(cx: Exclusive) {
   // Boot DDL / backfills may rewrite rows: every worker reloads once.
   await cx.exec(`UPDATE collection_generations SET gen = gen + 1`);
   await cx.exec(LIVE_EVENTS_DDL);
+  await cx.exec(IMPORT_JOBS_DDL);
   await cx.exec(
     "ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS session_id text"
   );
@@ -1244,6 +1246,246 @@ async function applyOp(tx: Queryable, op: Op) {
   else await deleteRow(tx, op.spec, op.id);
 }
 
+// ---------------------------------------------------------------- batched writes
+
+/** Postgres allows 65,535 bind parameters per statement; stay well under. */
+const MAX_BIND_PARAMS = 60_000;
+/** Ids per `= ANY($1)` statement. */
+const ID_CHUNK = 10_000;
+
+type BatchStep = (rowsWritten: number) => void;
+
+function pgArrayType(type: ColType | undefined) {
+  return `${PG_TYPE[type ?? "text"]}[]`;
+}
+
+async function insertMany(
+  tx: Queryable,
+  table: string,
+  cols: string[],
+  rows: unknown[][],
+  suffix: string,
+  step: BatchStep
+) {
+  const per = Math.max(1, Math.floor(MAX_BIND_PARAMS / cols.length));
+  for (let s = 0; s < rows.length; s += per) {
+    const chunk = rows.slice(s, s + per);
+    const params: unknown[] = [];
+    const tuples = chunk.map((r) => {
+      const ph = r.map((v) => {
+        params.push(v);
+        return `$${params.length}`;
+      });
+      return `(${ph.join(", ")})`;
+    });
+    await tx.query(
+      `INSERT INTO ${q(table)} (${cols.map(q).join(", ")}) VALUES ${tuples.join(", ")}${suffix}`,
+      params
+    );
+    step(chunk.length);
+  }
+}
+
+async function deleteWhereIn(
+  tx: Queryable,
+  table: string,
+  column: string,
+  type: ColType | undefined,
+  ids: string[],
+  step: BatchStep
+) {
+  for (let s = 0; s < ids.length; s += ID_CHUNK) {
+    const chunk = ids.slice(s, s + ID_CHUNK);
+    await tx.query(
+      `DELETE FROM ${q(table)} WHERE ${q(column)} = ANY($1::${pgArrayType(type)})`,
+      [chunk]
+    );
+    step(0);
+  }
+}
+
+/** Parent id → sibling rows, built once per batch instead of a scan per row. */
+type SiblingIndex = Map<ChildSpec, Map<string, Row[]>>;
+
+function siblingRows(child: ChildSpec, parentId: string, index: SiblingIndex) {
+  let byParent = index.get(child);
+  if (!byParent) {
+    byParent = new Map();
+    const c = persistGlobal().containers.get(child.collectionKey!);
+    if (c?.kind === "array") {
+      for (const r of c.value) {
+        const pid = String(r[child.parentColumn]);
+        const list = byParent.get(pid);
+        if (list) list.push(r);
+        else byParent.set(pid, [r]);
+      }
+    }
+    index.set(child, byParent);
+  }
+  return byParent.get(parentId) ?? [];
+}
+
+/** Same value siblingField / row[child.field] gives upsertRow. */
+function childRaw(child: ChildSpec, row: Row, id: string, index: SiblingIndex) {
+  if (
+    !child.collectionKey ||
+    persistGlobal().containers.get(child.collectionKey)?.kind !== "array"
+  ) {
+    return row[child.field];
+  }
+  const rows = siblingRows(child, id, index);
+  if (child.kind === "scalar") return rows.map((r) => r[child.valueColumn]);
+  if (child.kind === "kv") {
+    return Object.fromEntries(
+      rows.map((r) => [String(r[child.keyColumn]), r[child.valueColumn] ?? ""])
+    );
+  }
+  return rows.map((r) => {
+    const o: Row = { ...r };
+    delete o[child.parentColumn];
+    return o;
+  });
+}
+
+function childInsertCols(child: ChildSpec): string[] {
+  if (child.kind === "kv") {
+    return [child.parentColumn, "position", child.keyColumn, child.valueColumn];
+  }
+  if (child.kind === "scalar") {
+    return [child.parentColumn, "position", child.valueColumn];
+  }
+  return [child.parentColumn, "position", ...Object.keys(child.columns), "extra"];
+}
+
+/** Rows upsertRow would insert for one parent, as bind-value tuples. */
+function childTuples(child: ChildSpec, id: string, raw: unknown): unknown[][] {
+  if (child.kind === "kv") {
+    return Object.entries((raw as Row) ?? {}).map(([k, v], i) => [
+      id,
+      i,
+      k,
+      encode("text", v),
+    ]);
+  }
+  const list = Array.isArray(raw) ? raw : [];
+  if (child.kind === "scalar") {
+    return list.map((item, i) => [id, i, encode(child.valueType, item)]);
+  }
+  const ccols = Object.keys(child.columns);
+  const ccolSet = new Set(ccols);
+  return list.map((item, i) => {
+    const obj = (item ?? {}) as Row;
+    return [
+      id,
+      i,
+      ...ccols.map((c) => encode(child.columns[c]!, obj[c])),
+      extraOf(obj, ccolSet),
+    ];
+  });
+}
+
+async function upsertMany(
+  tx: Queryable,
+  spec: EntitySpec,
+  ops: Extract<Op, { kind: "upsert" }>[],
+  index: SiblingIndex,
+  step: BatchStep
+) {
+  const cols = Object.keys(spec.columns);
+  const known = knownFields(spec);
+  const allCols = [...cols, "sort_order", "extra"];
+  const updates = allCols
+    .filter((c) => c !== spec.pk)
+    .map((c) => `${q(c)} = EXCLUDED.${q(c)}`);
+  await insertMany(
+    tx,
+    spec.table,
+    allCols,
+    ops.map((op) => [
+      ...cols.map((c) => encode(spec.columns[c]!, op.row[c])),
+      op.pos,
+      extraOf(op.row, known),
+    ]),
+    ` ON CONFLICT (${q(spec.pk)}) DO UPDATE SET ${updates.join(", ")}`,
+    step
+  );
+  for (const child of spec.children ?? []) {
+    const mine = ops.filter((op) => !op.fields || op.fields.includes(child.field));
+    if (!mine.length) continue;
+    // Replace, as upsertRow does: a "new" row may already be in SQL.
+    await deleteWhereIn(
+      tx,
+      child.table,
+      child.parentColumn,
+      "text",
+      mine.map((op) => op.id),
+      () => {}
+    );
+    const tuples: unknown[][] = [];
+    for (const op of mine) {
+      for (const t of childTuples(child, op.id, childRaw(child, op.row, op.id, index))) {
+        tuples.push(t);
+      }
+    }
+    await insertMany(tx, child.table, childInsertCols(child), tuples, "", () => {});
+  }
+}
+
+/**
+ * Write ops with multi-row statements: one INSERT … ON CONFLICT per few
+ * thousand rows, one DELETE … = ANY per child table, instead of several
+ * round trips per row (1.27.0). Same rows and order as applyOp per op.
+ * `step` runs after each statement batch; throw from it to abort.
+ */
+async function applyOpsBatched(
+  tx: Queryable,
+  ops: Op[],
+  step: BatchStep = () => {}
+) {
+  const index: SiblingIndex = new Map();
+  let i = 0;
+  while (i < ops.length) {
+    const first = ops[i]!;
+    let j = i + 1;
+    // A run of ops for one table that are all deletes or all writes.
+    while (
+      j < ops.length &&
+      ops[j]!.spec === first.spec &&
+      (ops[j]!.kind === "delete") === (first.kind === "delete")
+    ) {
+      j++;
+    }
+    const run = ops.slice(i, j);
+    const spec = first.spec;
+    const pkType = spec.columns[spec.pk];
+    if (first.kind === "delete") {
+      const ids = run.map((o) => o.id);
+      for (const child of spec.children ?? []) {
+        await deleteWhereIn(tx, child.table, child.parentColumn, "text", ids, () => {});
+      }
+      await deleteWhereIn(tx, spec.table, spec.pk, pkType, ids, () => {});
+      step(run.length);
+    } else {
+      const upserts = run.filter(
+        (o): o is Extract<Op, { kind: "upsert" }> => o.kind === "upsert"
+      );
+      const moves = run.filter(
+        (o): o is Extract<Op, { kind: "move" }> => o.kind === "move"
+      );
+      if (upserts.length) await upsertMany(tx, spec, upserts, index, step);
+      for (let s = 0; s < moves.length; s += ID_CHUNK) {
+        const chunk = moves.slice(s, s + ID_CHUNK);
+        await tx.query(
+          `UPDATE ${q(spec.table)} AS t SET sort_order = v.pos FROM unnest($1::${pgArrayType(pkType)}, $2::integer[]) AS v(id, pos) WHERE t.${q(spec.pk)} = v.id`,
+          [chunk.map((o) => o.id), chunk.map((o) => o.pos)]
+        );
+        step(chunk.length);
+      }
+    }
+    i = j;
+  }
+}
+
 // ---------------------------------------------------------------- audit rows
 
 export type RequestActor = {
@@ -1652,7 +1894,7 @@ async function runSyncInner(
   try {
     let bumped = new Map<string, number>();
     await db.transaction(async (tx) => {
-      for (const op of ops) await applyOp(tx, op);
+      await applyOpsBatched(tx, ops);
       bumped = await bumpGenerations(tx, ops.map((o) => o.spec.key));
       const claimed = await markInitialized(tx, seeded);
       // Last: holds the audit chain lock until COMMIT.
@@ -1826,6 +2068,215 @@ export async function flushPersistence(
   });
   st.running = wrapped;
   await mine;
+}
+
+// ---------------------------------------------------------------- atomic RAM change
+
+export type CommitRamChangeOpts = {
+  actor: RequestActor | null;
+  /** Abort between write batches: the transaction rolls back, RAM reverts. */
+  signal?: AbortSignal;
+  /** Rows written so far, out of the rows this change touched. */
+  onProgress?: (done: number, total: number) => void;
+  /** Called once the change is in RAM, before the SQL write starts. */
+  onWriteStart?: (total: number) => void;
+};
+
+export class RamChangeAbortedError extends Error {
+  constructor() {
+    super("Cancelled");
+    this.name = "AbortError";
+  }
+}
+
+function throwIfAborted(signal?: AbortSignal) {
+  if (signal?.aborted) throw new RamChangeAbortedError();
+}
+
+const opKey = (op: Op) => `${op.spec.key}\u0000${op.id}`;
+
+function restoreInPlace(target: Row, before: Row) {
+  for (const k of Object.keys(target)) delete target[k];
+  Object.assign(target, before);
+}
+
+/**
+ * Undo the RAM side of `ops` (computed against `st.synced`, so `before` is
+ * the last committed row): drop rows the change added, put changed rows
+ * back, re-insert deleted ones. Promoted sibling arrays (task dependencies,
+ * checklists…) come back from the shallow copies taken before the change.
+ */
+function revertRamOps(ops: Op[], siblings: Map<string, Row[]>) {
+  const g = persistGlobal();
+  const byKey = new Map<string, Op[]>();
+  for (const op of ops) {
+    const list = byKey.get(op.spec.key);
+    if (list) list.push(op);
+    else byKey.set(op.spec.key, [op]);
+  }
+  for (const [key, list] of byKey) {
+    const c = g.containers.get(key);
+    const spec = SPEC_BY_KEY.get(key);
+    if (!c || !spec) continue;
+    const added = new Set<string>();
+    const changed = new Map<string, Row>();
+    const deleted: { id: string; row: Row; pos: number }[] = [];
+    for (const op of list) {
+      if (op.kind === "upsert" && !op.before) added.add(op.id);
+      else if (op.kind === "upsert" && op.before) changed.set(op.id, op.before);
+      else if (op.kind === "delete") {
+        const pos = syncState().synced.get(key)?.get(op.id)?.pos ?? Infinity;
+        deleted.push({ id: op.id, row: op.before, pos });
+      }
+    }
+    if (c.kind === "array") {
+      const a = c.value;
+      let w = 0;
+      for (let r = 0; r < a.length; r++) {
+        const row = a[r]!;
+        const id = String(row?.[spec.pk]);
+        if (added.has(id)) continue;
+        const before = changed.get(id);
+        if (before) restoreInPlace(row, before);
+        a[w++] = row;
+      }
+      a.length = w;
+      deleted.sort((x, y) => x.pos - y.pos);
+      for (const d of deleted) a.splice(Math.min(d.pos, a.length), 0, d.row);
+    } else if (c.kind === "map") {
+      for (const id of added) c.value.delete(id);
+      for (const [id, before] of changed) {
+        const row = c.value.get(id);
+        if (row) restoreInPlace(row, before);
+        else c.value.set(id, before);
+      }
+      for (const d of deleted) c.value.set(d.id, d.row);
+    } else {
+      const before = changed.get("default");
+      if (before) {
+        const { [spec.pk]: _pk, ...rest } = before;
+        void _pk;
+        restoreInPlace(c.value, rest);
+      }
+    }
+  }
+  for (const [key, rows] of siblings) {
+    const c = g.containers.get(key);
+    if (c?.kind !== "array") continue;
+    c.value.length = 0;
+    for (const r of rows) c.value.push(r);
+  }
+}
+
+/**
+ * Apply a synchronous RAM change and write exactly what it changed in ONE
+ * transaction, with batched statements (1.27.0, large imports).
+ *
+ * - Holds this worker's flush chain, so no other flush writes the change's
+ *   rows outside the transaction. Changes already pending are written first.
+ * - If the write fails, or `signal` aborts between batches, the transaction
+ *   rolls back and RAM is put back as it was: no partial records in SQL or
+ *   RAM. The error is rethrown (`RamChangeAbortedError` on cancel).
+ * - Without a database (memory backend) it just runs `mutate`.
+ */
+export async function commitRamChange<T>(
+  mutate: () => T,
+  opts: CommitRamChangeOpts
+): Promise<T> {
+  const st = syncState();
+  const db = st.db;
+  throwIfAborted(opts.signal);
+  if (!db) return mutate();
+  const g = persistGlobal();
+  const prev = st.running ?? Promise.resolve();
+  let result!: T;
+  const mine = prev
+    .catch(() => undefined)
+    .then(async () => {
+      // Write what other requests left pending, so the import transaction
+      // holds only the import. A row that keeps failing stays out of it.
+      for (let n = 0; n < 3 && hasPendingPersistence(); n++) {
+        await runSync(opts.actor);
+      }
+      throwIfAborted(opts.signal);
+      const priorDiffAll = st.diffAll;
+      st.diffAll = true;
+      let pre: Set<string> | null = null;
+      if (hasPendingPersistence()) {
+        pre = new Set(computeOps().ops.map(opKey));
+      }
+      const siblings = new Map<string, Row[]>();
+      for (const key of PROMOTED_COLLECTION_KEYS) {
+        const c = g.containers.get(key);
+        if (c?.kind === "array") siblings.set(key, c.value.slice());
+      }
+      const initializedBefore = new Set(g.initialized);
+      const auditMark = g.pendingAudit.length;
+      // Synchronous from here to computeOps: nothing else can touch RAM.
+      result = mutate();
+      const annotations = g.pendingAudit.splice(auditMark);
+      st.diffAll = true;
+      const computed = computeOps();
+      st.diffAll = priorDiffAll;
+      const ops = orderOpsForForeignKeys(
+        pre ? computed.ops.filter((o) => !pre!.has(opKey(o))) : computed.ops
+      );
+      if (!ops.length && !annotations.length && !computed.seeded.length) return;
+      const audit = buildAuditRows(ops, annotations, opts.actor);
+      const total = ops.length;
+      let done = 0;
+      opts.onWriteStart?.(total);
+      try {
+        let bumped = new Map<string, number>();
+        await db.transaction(
+          async (tx) => {
+            await applyOpsBatched(tx, ops, (n) => {
+              done += n;
+              opts.onProgress?.(Math.min(done, total), total);
+              throwIfAborted(opts.signal);
+            });
+            bumped = await bumpGenerations(tx, ops.map((o) => o.spec.key));
+            const claimed = await markInitialized(tx, computed.seeded);
+            await appendAuditRows(tx, withSeedAuditRows(audit, claimed));
+            // Last chance to cancel before COMMIT.
+            throwIfAborted(opts.signal);
+          },
+          { orgId: opts.actor?.org_id }
+        );
+        noteOwnWrite(bumped);
+        for (const op of ops) {
+          markSynced(op);
+          st.failures.delete(`${op.spec.key}:${op.id}`);
+        }
+        st.lastOkAt = Date.now();
+        if (ops.length) {
+          await publishLiveFromOps(ops, opts.actor?.actor_id ?? null).catch(
+            (pubErr) =>
+              console.warn("[live] publish failed:", (pubErr as Error).message)
+          );
+        }
+      } catch (err) {
+        revertRamOps(ops, siblings);
+        g.initialized.clear();
+        for (const k of initializedBefore) g.initialized.add(k);
+        if (!(err instanceof RamChangeAbortedError)) {
+          st.lastErrorAt = Date.now();
+          console.warn(
+            "[persistence] atomic change rolled back:",
+            (err as Error).message
+          );
+        }
+        throw err;
+      }
+    });
+  const wrapped = mine
+    .catch(() => undefined)
+    .finally(() => {
+      if (st.running === wrapped) st.running = null;
+    });
+  st.running = wrapped;
+  await mine;
+  return result;
 }
 
 /**

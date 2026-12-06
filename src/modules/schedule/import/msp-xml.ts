@@ -40,8 +40,8 @@ import {
   constraintOf,
 } from "@/modules/schedule/constraints";
 import type { DependencyType, Task, TaskPriority } from "@/modules/tasks/store";
+import { maxImportTasks } from "@/modules/schedule/import/limits";
 import {
-  MAX_IMPORT_TASKS,
   MSP_FIELD_MAP,
   type CanonicalAssignment,
   type CanonicalCalendar,
@@ -252,6 +252,8 @@ const RECOMPUTED_TAGS = new Set([
 ]);
 
 function decodeXml(s: string) {
+  // Most values have no entities; skip seven regex passes (1.27.0).
+  if (!s.includes("&")) return s;
   return s
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
@@ -348,18 +350,27 @@ export function mspProjectDisplayName(
   return null;
 }
 
+/** Compiled once per tag name: a 25,000-task file asks for ~2 million tags. */
+const TAG_RE = new Map<string, RegExp>();
+const BLOCKS_RE = new Map<string, RegExp>();
+
 function tag(xml: string, name: string) {
-  const m = xml.match(
-    new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`)
-  );
+  let re = TAG_RE.get(name);
+  if (!re) {
+    re = new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`);
+    TAG_RE.set(name, re);
+  }
+  const m = xml.match(re);
   return m ? decodeXml(m[1]!.trim()) : null;
 }
 
 function blocks(xml: string, name: string) {
-  return (
-    xml.match(new RegExp(`<${name}(?:\\s[^>]*)?>[\\s\\S]*?</${name}>`, "g")) ??
-    []
-  );
+  let re = BLOCKS_RE.get(name);
+  if (!re) {
+    re = new RegExp(`<${name}(?:\\s[^>]*)?>[\\s\\S]*?</${name}>`, "g");
+    BLOCKS_RE.set(name, re);
+  }
+  return xml.match(re) ?? [];
 }
 
 function childTagNames(block: string) {
@@ -949,80 +960,92 @@ export function detectMspXml(text: string) {
   return /<Project[\s>]/.test(t) && /<Task[\s>]/.test(t);
 }
 
-export function parseMspProject(text: string): CanonicalSchedule {
-  const xml = stripXmlNs(text);
+/** One record block of the file, as the scanner cuts it out (namespaces stripped). */
+export type MspBlockKind = "Calendar" | "Task" | "Resource" | "Assignment";
+
+/** An Assignment reduced to what the import reads, so its XML can be dropped. */
+type SlimAssignment = {
+  taskUid: number;
+  resourceUid: number;
+  workHours: number | null;
+  otRaw: number | null;
+  unitsRaw: string | null;
+  contourRaw: string | null;
+  ranges: MspTimephasedRange[];
+};
+
+/**
+ * Builds a CanonicalSchedule from a Project XML file one record at a time
+ * (1.27.0): the project header, then each Calendar, Task, Resource and
+ * Assignment block, then `finish()`. Each record goes through the same code
+ * as before; only whole-file regex passes are gone, so a 25,000-task file
+ * never sits in memory as one string. `parseMspProject` (a string) and
+ * `parseMspProjectStream` (a file) both feed this.
+ */
+export function createMspBuilder(opts?: { maxTasks?: number }) {
+  const maxTasks = opts?.maxTasks ?? maxImportTasks();
   const warnings: string[] = [];
   const unsupported: UnsupportedField[] = [];
-  if (!/<Project[\s>]/.test(xml)) {
-    return {
-      format: "msp_xml",
-      name: "",
-      minutesPerDay: 480,
-      projectCalendarUid: null,
-      tasks: [],
-      calendars: [],
-      resources: [],
-      assignments: [],
-      mapping: MSP_FIELD_MAP,
-      unsupported,
-      recomputed: RECOMPUTED,
-      warnings: ["No <Project> root — is this an MS Project XML (MSPDI) file?"],
-    };
-  }
-
-  const projectHead = xml.replace(
-    /<(Calendars|Tasks|Resources|Assignments)>[\s\S]*$/i,
-    ""
-  );
-  const minutesPerDay = num(tag(projectHead, "MinutesPerDay"), 480) || 480;
-  const hoursPerDay =
-    num(tag(projectHead, "HoursPerDay"), minutesPerDay / 60) || 8;
-  const projectCalendarUid = tag(projectHead, "CalendarUID")
-    ? num(tag(projectHead, "CalendarUID"))
-    : null;
-  collectUnsupported(
-    // Custom field definitions are read below (1.22).
-    projectHead.replace(/<ExtendedAttributes>[\s\S]*?<\/ExtendedAttributes>/g, ""),
-    MAPPED_PROJECT,
-    "project",
-    unsupported,
-    "Project"
-  );
-  const fieldDefs = canonicalFieldDefs(
-    blocks(projectHead, "ExtendedAttribute").map((b) => ({
-      fieldId: tag(b, "FieldID"),
-      fieldName: tag(b, "FieldName"),
-      alias: tag(b, "Alias"),
-      formula: tag(b, "Formula"),
-      rollupType: tag(b, "RollupType"),
-      calculationType: tag(b, "CalculationType"),
-    })),
-    minutesPerDay
-  );
-  warnings.push(...fieldDefs.notes);
-
-  const calendars = blocks(xml, "Calendar").map((b) => {
-    collectUnsupported(b, MAPPED_CALENDAR, "calendar", unsupported, "Calendar");
-    return parseCalendar(b, hoursPerDay);
-  });
-  if (!calendars.length) {
-    calendars.push({
-      uid: 1,
-      name: "Standard",
-      isBase: true,
-      hoursPerDay,
-      weekdays: DEFAULT_WEEKDAYS.slice(),
-      exceptions: [],
-    });
-    warnings.push("No calendars in the file — using Mon–Fri Standard.");
-  }
-
+  let hasProject = false;
+  let projectHead = "";
+  let minutesPerDay = 480;
+  let hoursPerDay = 8;
+  let projectCalendarUid: number | null = null;
+  let fieldDefs: ReturnType<typeof canonicalFieldDefs> | null = null;
+  let headDone = false;
+  const calendars: CanonicalCalendar[] = [];
   const tasks: CanonicalTask[] = [];
   let truncated = 0;
-  for (const b of blocks(xml, "Task")) {
+  let taskBlocks = 0;
+  let tasksClosed = false;
+  const resources: CanonicalSchedule["resources"] = [];
+  const slimAssignments: SlimAssignment[] = [];
+
+  function head(text: string) {
+    if (headDone) return;
+    headDone = true;
+    projectHead = text;
+    hasProject = /<Project[\s>]/.test(text);
+    if (!hasProject) return;
+    minutesPerDay = num(tag(projectHead, "MinutesPerDay"), 480) || 480;
+    hoursPerDay = num(tag(projectHead, "HoursPerDay"), minutesPerDay / 60) || 8;
+    projectCalendarUid = tag(projectHead, "CalendarUID")
+      ? num(tag(projectHead, "CalendarUID"))
+      : null;
+    collectUnsupported(
+      // Custom field definitions are read below (1.22).
+      projectHead.replace(/<ExtendedAttributes>[\s\S]*?<\/ExtendedAttributes>/g, ""),
+      MAPPED_PROJECT,
+      "project",
+      unsupported,
+      "Project"
+    );
+    fieldDefs = canonicalFieldDefs(
+      blocks(projectHead, "ExtendedAttribute").map((b) => ({
+        fieldId: tag(b, "FieldID"),
+        fieldName: tag(b, "FieldName"),
+        alias: tag(b, "Alias"),
+        formula: tag(b, "Formula"),
+        rollupType: tag(b, "RollupType"),
+        calculationType: tag(b, "CalculationType"),
+      })),
+      minutesPerDay
+    );
+    warnings.push(...fieldDefs.notes);
+  }
+
+  function calendar(b: string) {
+    if (!hasProject) return;
+    collectUnsupported(b, MAPPED_CALENDAR, "calendar", unsupported, "Calendar");
+    calendars.push(parseCalendar(b, hoursPerDay));
+  }
+
+  function task(b: string) {
+    if (!hasProject) return;
+    taskBlocks += 1;
     collectUnsupported(b, MAPPED_TASK, "task", unsupported, "Task");
     const t = parseTask(b, minutesPerDay);
-    if (!t) continue;
+    if (!t) return;
     noteMspTaskQuirks(b, t.name, unsupported);
     if (
       t.constraintType != null &&
@@ -1036,204 +1059,129 @@ export function parseMspProject(text: string): CanonicalSchedule {
         t.constraintDate
       );
     }
-    if (tasks.length >= MAX_IMPORT_TASKS) {
+    if (tasks.length >= maxTasks) {
       truncated += 1;
-      continue;
+      return;
     }
     tasks.push(t);
   }
-  // A recurring task is a summary over its occurrences. Project (and MPXJ)
-  // also flag the occurrences themselves; those are normal tasks here. A
-  // recurring row with no occurrences under it imports as a normal task.
-  const flagged = tasks.map((t) => Boolean(t.recurring));
-  tasks.forEach((t, i) => {
-    if (!t.recurring) return;
-    const next = tasks[i + 1];
-    if (next && next.outlineLevel > t.outlineLevel) return;
-    t.recurring = false;
-    delete t.recurringData;
-    let parent = i - 1;
-    while (parent >= 0 && tasks[parent]!.outlineLevel >= t.outlineLevel) parent -= 1;
-    if (parent >= 0 && flagged[parent]) return;
-    bump(unsupported, "task", "Recurring tasks without occurrences (imported as one task)", t.name);
-  });
-  if (truncated) {
-    warnings.push(`Stopped at ${MAX_IMPORT_TASKS} tasks.`);
-    bump(
-      unsupported,
-      "task",
-      "truncated",
-      `${truncated} tasks beyond the ${MAX_IMPORT_TASKS} cap were not imported`
-    );
-  }
-  if (!tasks.length) warnings.push("No tasks found in the XML.");
-  const held = holdUnlinkedAutoStarts(tasks);
-  if (held) {
-    warnings.push(
-      `${held} automatic ${held === 1 ? "task has" : "tasks have"} nothing before ${held === 1 ? "it" : "them"}: ${held === 1 ? "it keeps its" : "they keep their"} start from the file as "Start no earlier than", so ${held === 1 ? "it does" : "they do"} not move to this project's start.`
-    );
-  }
-  if (
-    tasks.length &&
-    tasks.every((t) => !t.baselineStart && !t.baselineFinish)
-  ) {
-    warnings.push(
-      "No BaselineStart/Finish in the file — current dates will be stored as the baseline. Slip appears after a date moves."
-    );
-  }
 
-  const resources = blocks(xml, "Resource").flatMap((b) => {
-    const uid = num(tag(b, "UID"));
-    const isNull = tag(b, "IsNull") === "1";
-    // UID 0 / IsNull stubs are MSP chrome — do not inflate unsupported appendix.
-    // Keep the unassigned sentinel (−65535) even when IsNull=1.
-    const skipStub =
-      uid === 0 || (isNull && !isMspUnassignedResourceUid(uid));
-    if (!skipStub) {
-      collectUnsupported(
-        b,
-        MAPPED_RESOURCE,
-        "resource",
+  /** What the old parser did right after its task pass (before resources). */
+  function closeTasks() {
+    if (tasksClosed) return;
+    tasksClosed = true;
+    if (!calendars.length) {
+      calendars.push({
+        uid: 1,
+        name: "Standard",
+        isBase: true,
+        hoursPerDay,
+        weekdays: DEFAULT_WEEKDAYS.slice(),
+        exceptions: [],
+      });
+      warnings.push("No calendars in the file — using Mon–Fri Standard.");
+    }
+    // A recurring task is a summary over its occurrences. Project (and MPXJ)
+    // also flag the occurrences themselves; those are normal tasks here. A
+    // recurring row with no occurrences under it imports as a normal task.
+    const flagged = tasks.map((t) => Boolean(t.recurring));
+    tasks.forEach((t, i) => {
+      if (!t.recurring) return;
+      const next = tasks[i + 1];
+      if (next && next.outlineLevel > t.outlineLevel) return;
+      t.recurring = false;
+      delete t.recurringData;
+      let parent = i - 1;
+      while (parent >= 0 && tasks[parent]!.outlineLevel >= t.outlineLevel) parent -= 1;
+      if (parent >= 0 && flagged[parent]) return;
+      bump(unsupported, "task", "Recurring tasks without occurrences (imported as one task)", t.name);
+    });
+    if (truncated) {
+      warnings.push(`Stopped at ${maxTasks} tasks.`);
+      bump(
         unsupported,
-        "Resource"
+        "task",
+        "truncated",
+        `${truncated} tasks beyond the ${maxTasks} cap were not imported`
       );
     }
-    if (skipStub) return [];
-    if (isMspUnassignedResourceUid(uid)) {
-      return [makeUnassignedResource()];
+    if (!tasks.length) warnings.push("No tasks found in the XML.");
+    const held = holdUnlinkedAutoStarts(tasks);
+    if (held) {
+      warnings.push(
+        `${held} automatic ${held === 1 ? "task has" : "tasks have"} nothing before ${held === 1 ? "it" : "them"}: ${held === 1 ? "it keeps its" : "they keep their"} start from the file as "Start no earlier than", so ${held === 1 ? "it does" : "they do"} not move to this project's start.`
+      );
     }
-    const own = resourceOwnTags(b);
-    const typeRaw = tag(own, "Type");
-    const typeNum = num(typeRaw, 1);
-    const rName = mspResourceDisplayName(
-      tag(own, "Name"),
-      tag(own, "Initials"),
-      typeRaw,
-      typeNum,
-      uid
-    );
-    const rates = parseRateTable(b) ?? [];
-    const overtime = tag(own, "OvertimeRate");
-    return [
-      {
-        uid,
-        name: rName,
-        type: (typeNum === 0
-          ? "material"
-          : typeNum === 2
-            ? "cost"
-            : "work") as CanonicalSchedule["resources"][number]["type"],
-        calendarUid: tag(own, "CalendarUID") ? num(tag(own, "CalendarUID")) : null,
-        maxUnits:
-          tag(own, "MaxUnits") != null ? num(tag(own, "MaxUnits"), 1) : null,
-        standardRate:
-          tag(own, "StandardRate") != null ? num(tag(own, "StandardRate")) : null,
-        overtimeRate: overtime != null && overtime !== "" ? num(overtime) : null,
-        costPerUse: mspMoney(tag(own, "CostPerUse")),
-        ...(rates.length ? { rates } : {}),
-      },
-    ];
-  });
+    if (
+      tasks.length &&
+      tasks.every((t) => !t.baselineStart && !t.baselineFinish)
+    ) {
+      warnings.push(
+        "No BaselineStart/Finish in the file — current dates will be stored as the baseline. Slip appears after a date moves."
+      );
+    }
+  }
 
-  const resourceUids = new Set(resources.map((r) => r.uid));
-  // Hours by day: read on the days the app will spread the assignment on
-  // (lib/schedule/overallocation.ts workingDayTest, with these calendars).
-  const calByUid = new Map(calendars.map((c) => [c.uid, c]));
-  const projectCal =
-    (projectCalendarUid != null ? calByUid.get(projectCalendarUid) : undefined) ??
-    calendars.find((c) => c.isBase) ??
-    calendars[0] ??
-    null;
-  const resCalByUid = new Map(resources.map((r) => [r.uid, r.calendarUid]));
-  const taskByUid = new Map(tasks.map((t) => [t.uid, t]));
-  const worksFor = (task: CanonicalTask, resourceUid: number) => {
-    const resCalUid = resCalByUid.get(resourceUid);
-    const res = resCalUid != null ? (calByUid.get(resCalUid) ?? null) : null;
-    const own = task.calendarUid != null ? (calByUid.get(task.calendarUid) ?? null) : null;
-    if (res && own) return (d: string) => isWorkingDay(d, res) && isWorkingDay(d, own);
-    if (res) return (d: string) => isWorkingDay(d, res);
-    const cal = own ?? projectCal;
-    return (d: string) => isWorkingDay(d, cal);
-  };
-  const rangesOf = (b: string): MspTimephasedRange[] =>
-    blocks(b, "TimephasedData").map((td) => ({
-      type: num(tag(td, "Type"), 0),
-      start: tag(td, "Start") ?? "",
-      finish: tag(td, "Finish") ?? "",
-      hours: mspWorkHours(tag(td, "Value"), hoursPerDay) ?? 0,
+  function resource(b: string) {
+    if (!hasProject) return;
+    closeTasks();
+    resources.push(...[b].flatMap((b) => {
+      const uid = num(tag(b, "UID"));
+      const isNull = tag(b, "IsNull") === "1";
+      // UID 0 / IsNull stubs are MSP chrome — do not inflate unsupported appendix.
+      // Keep the unassigned sentinel (−65535) even when IsNull=1.
+      const skipStub =
+        uid === 0 || (isNull && !isMspUnassignedResourceUid(uid));
+      if (!skipStub) {
+        collectUnsupported(
+          b,
+          MAPPED_RESOURCE,
+          "resource",
+          unsupported,
+          "Resource"
+        );
+      }
+      if (skipStub) return [];
+      if (isMspUnassignedResourceUid(uid)) {
+        return [makeUnassignedResource()];
+      }
+      const own = resourceOwnTags(b);
+      const typeRaw = tag(own, "Type");
+      const typeNum = num(typeRaw, 1);
+      const rName = mspResourceDisplayName(
+        tag(own, "Name"),
+        tag(own, "Initials"),
+        typeRaw,
+        typeNum,
+        uid
+      );
+      const rates = parseRateTable(b) ?? [];
+      const overtime = tag(own, "OvertimeRate");
+      return [
+        {
+          uid,
+          name: rName,
+          type: (typeNum === 0
+            ? "material"
+            : typeNum === 2
+              ? "cost"
+              : "work") as CanonicalSchedule["resources"][number]["type"],
+          calendarUid: tag(own, "CalendarUID") ? num(tag(own, "CalendarUID")) : null,
+          maxUnits:
+            tag(own, "MaxUnits") != null ? num(tag(own, "MaxUnits"), 1) : null,
+          standardRate:
+            tag(own, "StandardRate") != null ? num(tag(own, "StandardRate")) : null,
+          overtimeRate: overtime != null && overtime !== "" ? num(overtime) : null,
+          costPerUse: mspMoney(tag(own, "CostPerUse")),
+          ...(rates.length ? { rates } : {}),
+        },
+      ];
     }));
-  // Split tasks: a stretch inside a task where no assignment has any work is
-  // a pause (timephased-xml.ts piecesFromTimephased). Only tasks whose every
-  // assignment with work has hours by day that add up can say; the rest
-  // stay as the file's dates say (segments absent).
-  const hoursByTask = new Map<
-    number,
-    { works: (d: string) => boolean; days: { date: string; hours: number }[] }[] | null
-  >();
-  for (const b of blocks(xml, "Assignment")) {
-    const taskUid = num(tag(b, "TaskUID"));
-    const resourceUid = num(tag(b, "ResourceUID"));
-    const task = taskByUid.get(taskUid);
-    if (!task?.start || resourceUid === 0 || hoursByTask.get(taskUid) === null) continue;
-    const workHours = mspWorkHours(tag(ownTags(b), "Work"), hoursPerDay);
-    if (!(workHours != null && workHours > 0)) continue;
-    const ranges = rangesOf(b);
-    if (!ranges.length || !timephasedMatchesWork(rangesTotal(ranges), workHours)) {
-      hoursByTask.set(taskUid, null);
-      continue;
-    }
-    const works = worksFor(task, resourceUid);
-    const list = hoursByTask.get(taskUid) ?? [];
-    list.push({ works, days: rangesToDays(ranges, works) });
-    hoursByTask.set(taskUid, list);
   }
-  for (const [uid, list] of hoursByTask) {
-    const task = taskByUid.get(uid);
-    if (!task?.start || !list || task.summary || task.milestone) continue;
-    const own = task.calendarUid != null ? (calByUid.get(task.calendarUid) ?? null) : null;
-    const taskCal = own ?? projectCal;
-    task.segments = piecesFromTimephased(
-      { start: task.start, finish: task.finish },
-      (d) => isWorkingDay(d, taskCal),
-      list
-    );
-  }
-  let timephasedMismatch = 0;
-  const shapeOf = (
-    b: string,
-    taskUid: number,
-    resourceUid: number,
-    workHours: number | null
-  ): { contour?: Contour; days?: { date: string; hours: number }[] } => {
-    const contour = contourFromMsp(
-      tag(ownTags(b), "WorkContour") != null ? num(tag(ownTags(b), "WorkContour"), -1) : null
-    );
-    const out: { contour?: Contour; days?: { date: string; hours: number }[] } =
-      contour && contour !== "flat" ? { contour } : {};
-    const ranges = rangesOf(b);
-    const task = taskByUid.get(taskUid);
-    if (!ranges.length || !task?.start) return out;
-    if (!timephasedMatchesWork(rangesTotal(ranges), workHours)) {
-      if (rangesTotal(ranges) > 0) timephasedMismatch += 1;
-      return out;
-    }
-    const works = worksFor(task, resourceUid);
-    // A split task's hours fall only in its pieces.
-    const { working } = assignmentDays(
-      { start: task.start, finish: task.finish, segments: task.segments?.length ? task.segments : null },
-      works
-    );
-    const days = typedDaysFromTimephased(rangesToDays(ranges, works), {
-      contour: contourOf(contour),
-      working,
-    });
-    if (days.length) out.days = days;
-    return out;
-  };
-  let droppedMissingResource = 0;
-  const missingResourceSamples = new Set<number>();
-  let unassignedAssignmentCount = 0;
-  const assignments = blocks(xml, "Assignment").flatMap((b) => {
+
+  function assignment(b: string) {
+    if (!hasProject) return;
+    closeTasks();
     collectUnsupported(
       b.replace(/<TimephasedData(?:\s[^>]*)?>[\s\S]*?<\/TimephasedData>/g, "<TimephasedData></TimephasedData>"),
       MAPPED_ASSIGNMENT,
@@ -1241,110 +1189,431 @@ export function parseMspProject(text: string): CanonicalSchedule {
       unsupported,
       "Assignment"
     );
-    const taskUid = num(tag(b, "TaskUID"));
-    const resourceUid = num(tag(b, "ResourceUID"));
-    const workHours = mspWorkHours(tag(ownTags(b), "Work"), hoursPerDay);
-    const otRaw = mspWorkHours(tag(ownTags(b), "OvertimeWork"), hoursPerDay);
-    const overtime =
-      otRaw != null && otRaw > 0 ? { overtimeHours: workHours != null ? Math.min(otRaw, workHours) : otRaw } : {};
-    // ResourceUID 0 is junk; −65535 is the unassigned sentinel (truthy — keep).
-    if (!taskUid || resourceUid === 0) return [];
-    if (isMspUnassignedResourceUid(resourceUid)) {
-      unassignedAssignmentCount += 1;
-      if (!resourceUids.has(MSP_UNASSIGNED_RESOURCE_UID)) {
-        resources.push(makeUnassignedResource());
-        resourceUids.add(MSP_UNASSIGNED_RESOURCE_UID);
+    const own = ownTags(b);
+    const contour = tag(own, "WorkContour");
+    slimAssignments.push({
+      taskUid: num(tag(b, "TaskUID")),
+      resourceUid: num(tag(b, "ResourceUID")),
+      workHours: mspWorkHours(tag(own, "Work"), hoursPerDay),
+      otRaw: mspWorkHours(tag(own, "OvertimeWork"), hoursPerDay),
+      unitsRaw: tag(b, "Units"),
+      contourRaw: contour,
+      ranges: blocks(b, "TimephasedData").map((td) => ({
+        type: num(tag(td, "Type"), 0),
+        start: tag(td, "Start") ?? "",
+        finish: tag(td, "Finish") ?? "",
+        hours: mspWorkHours(tag(td, "Value"), hoursPerDay) ?? 0,
+      })),
+    });
+  }
+
+  function finish(): CanonicalSchedule {
+    if (!headDone) head("");
+    if (!hasProject) {
+      return {
+        format: "msp_xml",
+        name: "",
+        minutesPerDay: 480,
+        projectCalendarUid: null,
+        tasks: [],
+        calendars: [],
+        resources: [],
+        assignments: [],
+        mapping: MSP_FIELD_MAP,
+        unsupported: [],
+        recomputed: RECOMPUTED,
+        warnings: ["No <Project> root — is this an MS Project XML (MSPDI) file?"],
+      };
+    }
+    closeTasks();
+    const resourceUids = new Set(resources.map((r) => r.uid));
+    // Hours by day: read on the days the app will spread the assignment on
+    // (lib/schedule/overallocation.ts workingDayTest, with these calendars).
+    const calByUid = new Map(calendars.map((c) => [c.uid, c]));
+    const projectCal =
+      (projectCalendarUid != null ? calByUid.get(projectCalendarUid) : undefined) ??
+      calendars.find((c) => c.isBase) ??
+      calendars[0] ??
+      null;
+    const resCalByUid = new Map(resources.map((r) => [r.uid, r.calendarUid]));
+    const taskByUid = new Map(tasks.map((t) => [t.uid, t]));
+    const worksFor = (task: CanonicalTask, resourceUid: number) => {
+      const resCalUid = resCalByUid.get(resourceUid);
+      const res = resCalUid != null ? (calByUid.get(resCalUid) ?? null) : null;
+      const own = task.calendarUid != null ? (calByUid.get(task.calendarUid) ?? null) : null;
+      if (res && own) return (d: string) => isWorkingDay(d, res) && isWorkingDay(d, own);
+      if (res) return (d: string) => isWorkingDay(d, res);
+      const cal = own ?? projectCal;
+      return (d: string) => isWorkingDay(d, cal);
+    };
+    // Split tasks: a stretch inside a task where no assignment has any work is
+    // a pause (timephased-xml.ts piecesFromTimephased). Only tasks whose every
+    // assignment with work has hours by day that add up can say; the rest
+    // stay as the file's dates say (segments absent).
+    const hoursByTask = new Map<
+      number,
+      { works: (d: string) => boolean; days: { date: string; hours: number }[] }[] | null
+    >();
+    for (const b of slimAssignments) {
+      const taskUid = b.taskUid;
+      const resourceUid = b.resourceUid;
+      const task = taskByUid.get(taskUid);
+      if (!task?.start || resourceUid === 0 || hoursByTask.get(taskUid) === null) continue;
+      const workHours = b.workHours;
+      if (!(workHours != null && workHours > 0)) continue;
+      const ranges = b.ranges;
+      if (!ranges.length || !timephasedMatchesWork(rangesTotal(ranges), workHours)) {
+        hoursByTask.set(taskUid, null);
+        continue;
+      }
+      const works = worksFor(task, resourceUid);
+      const list = hoursByTask.get(taskUid) ?? [];
+      list.push({ works, days: rangesToDays(ranges, works) });
+      hoursByTask.set(taskUid, list);
+    }
+    for (const [uid, list] of hoursByTask) {
+      const task = taskByUid.get(uid);
+      if (!task?.start || !list || task.summary || task.milestone) continue;
+      const own = task.calendarUid != null ? (calByUid.get(task.calendarUid) ?? null) : null;
+      const taskCal = own ?? projectCal;
+      task.segments = piecesFromTimephased(
+        { start: task.start, finish: task.finish },
+        (d) => isWorkingDay(d, taskCal),
+        list
+      );
+    }
+    let timephasedMismatch = 0;
+    const shapeOf = (
+      b: SlimAssignment,
+      taskUid: number,
+      resourceUid: number,
+      workHours: number | null
+    ): { contour?: Contour; days?: { date: string; hours: number }[] } => {
+      const contour = contourFromMsp(
+        b.contourRaw != null ? num(b.contourRaw, -1) : null
+      );
+      const out: { contour?: Contour; days?: { date: string; hours: number }[] } =
+        contour && contour !== "flat" ? { contour } : {};
+      const ranges = b.ranges;
+      const task = taskByUid.get(taskUid);
+      if (!ranges.length || !task?.start) return out;
+      if (!timephasedMatchesWork(rangesTotal(ranges), workHours)) {
+        if (rangesTotal(ranges) > 0) timephasedMismatch += 1;
+        return out;
+      }
+      const works = worksFor(task, resourceUid);
+      // A split task's hours fall only in its pieces.
+      const { working } = assignmentDays(
+        { start: task.start, finish: task.finish, segments: task.segments?.length ? task.segments : null },
+        works
+      );
+      const days = typedDaysFromTimephased(rangesToDays(ranges, works), {
+        contour: contourOf(contour),
+        working,
+      });
+      if (days.length) out.days = days;
+      return out;
+    };
+    let droppedMissingResource = 0;
+    const missingResourceSamples = new Set<number>();
+    let unassignedAssignmentCount = 0;
+    const assignments = slimAssignments.flatMap((b) => {
+      const taskUid = b.taskUid;
+      const resourceUid = b.resourceUid;
+      const workHours = b.workHours;
+      const otRaw = b.otRaw;
+      const overtime =
+        otRaw != null && otRaw > 0 ? { overtimeHours: workHours != null ? Math.min(otRaw, workHours) : otRaw } : {};
+      // ResourceUID 0 is junk; −65535 is the unassigned sentinel (truthy — keep).
+      if (!taskUid || resourceUid === 0) return [];
+      if (isMspUnassignedResourceUid(resourceUid)) {
+        unassignedAssignmentCount += 1;
+        if (!resourceUids.has(MSP_UNASSIGNED_RESOURCE_UID)) {
+          resources.push(makeUnassignedResource());
+          resourceUids.add(MSP_UNASSIGNED_RESOURCE_UID);
+        }
+        return [
+          {
+            taskUid,
+            resourceUid: MSP_UNASSIGNED_RESOURCE_UID,
+            units: num(b.unitsRaw, 1) || 1,
+            workHours,
+            ...overtime,
+            ...shapeOf(b, taskUid, MSP_UNASSIGNED_RESOURCE_UID, workHours),
+          },
+        ];
+      }
+      if (!resourceUids.has(resourceUid)) {
+        droppedMissingResource += 1;
+        if (missingResourceSamples.size < 8) {
+          missingResourceSamples.add(resourceUid);
+        }
+        return [];
       }
       return [
         {
           taskUid,
-          resourceUid: MSP_UNASSIGNED_RESOURCE_UID,
-          units: num(tag(b, "Units"), 1) || 1,
+          resourceUid,
+          units: num(b.unitsRaw, 1) || 1,
           workHours,
           ...overtime,
-          ...shapeOf(b, taskUid, MSP_UNASSIGNED_RESOURCE_UID, workHours),
+          ...shapeOf(b, taskUid, resourceUid, workHours),
         },
       ];
+    });
+    shareMspOvertime(tasks, resources, assignments);
+    if (unassignedAssignmentCount > 0) {
+      warnings.push(
+        `${unassignedAssignmentCount} assignment(s) use Microsoft Project’s unassigned resource (ResourceUID ${MSP_UNASSIGNED_RESOURCE_UID}); imported as schedule resource “${MSP_UNASSIGNED_RESOURCE_NAME}” (units kept; no user assignee).`
+      );
     }
-    if (!resourceUids.has(resourceUid)) {
-      droppedMissingResource += 1;
-      if (missingResourceSamples.size < 8) {
-        missingResourceSamples.add(resourceUid);
-      }
-      return [];
+    if (timephasedMismatch > 0) {
+      warnings.push(
+        `${timephasedMismatch} assignment(s) have hours by day that do not add up to their work; their contour is used instead.`
+      );
     }
-    return [
-      {
-        taskUid,
-        resourceUid,
-        units: num(tag(b, "Units"), 1) || 1,
-        workHours,
-        ...overtime,
-        ...shapeOf(b, taskUid, resourceUid, workHours),
-      },
-    ];
-  });
-  shareMspOvertime(tasks, resources, assignments);
-  if (unassignedAssignmentCount > 0) {
-    warnings.push(
-      `${unassignedAssignmentCount} assignment(s) use Microsoft Project’s unassigned resource (ResourceUID ${MSP_UNASSIGNED_RESOURCE_UID}); imported as schedule resource “${MSP_UNASSIGNED_RESOURCE_NAME}” (units kept; no user assignee).`
-    );
-  }
-  if (timephasedMismatch > 0) {
-    warnings.push(
-      `${timephasedMismatch} assignment(s) have hours by day that do not add up to their work; their contour is used instead.`
-    );
-  }
-  if (droppedMissingResource > 0) {
-    const sample = [...missingResourceSamples].join(", ");
-    warnings.push(
-      `${droppedMissingResource} assignment(s) reference missing resource UID(s): ${sample}. Those assignments were skipped (not the MSP unassigned sentinel ${MSP_UNASSIGNED_RESOURCE_UID}).`
-    );
-  }
+    if (droppedMissingResource > 0) {
+      const sample = [...missingResourceSamples].join(", ");
+      warnings.push(
+        `${droppedMissingResource} assignment(s) reference missing resource UID(s): ${sample}. Those assignments were skipped (not the MSP unassigned sentinel ${MSP_UNASSIGNED_RESOURCE_UID}).`
+      );
+    }
 
-  tasks.sort((a, b) => a.id - b.id || a.uid - b.uid);
-  const name =
-    mspProjectDisplayName(
-      tag(projectHead, "Title"),
-      tag(projectHead, "Name"),
-      mspOutlineDisplayName(tasks)
-    ) ?? "";
+    tasks.sort((a, b) => a.id - b.id || a.uid - b.uid);
+    const name =
+      mspProjectDisplayName(
+        tag(projectHead, "Title"),
+        tag(projectHead, "Name"),
+        mspOutlineDisplayName(tasks)
+      ) ?? "";
 
-  resolveLagNotes(tasks, unsupported);
+    resolveLagNotes(tasks, unsupported);
 
-  // Values of defined custom fields go under the field's key, as pm-tu stores them.
-  if (fieldDefs.keyById.size) {
-    const defByKey = new Map(fieldDefs.defs.map((d) => [d.key, d]));
-    for (const t of tasks) {
-      const next: Record<string, string> = {};
-      for (const [k, v] of Object.entries(t.customFields)) {
-        const m = /^Field(\d+)$/.exec(k);
-        const key = m ? fieldDefs.keyById.get(m[1]!) : undefined;
-        const def = key ? defByKey.get(key) : undefined;
-        if (def) next[def.key] = storedFromMsp(def, v, minutesPerDay);
-        else next[k] = v;
+    // Values of defined custom fields go under the field's key, as pm-tu stores them.
+    if (fieldDefs?.keyById.size) {
+      const defByKey = new Map(fieldDefs.defs.map((d) => [d.key, d]));
+      for (const t of tasks) {
+        const next: Record<string, string> = {};
+        for (const [k, v] of Object.entries(t.customFields)) {
+          const m = /^Field(\d+)$/.exec(k);
+          const key = m ? fieldDefs.keyById.get(m[1]!) : undefined;
+          const def = key ? defByKey.get(key) : undefined;
+          if (def) next[def.key] = storedFromMsp(def, v, minutesPerDay);
+          else next[k] = v;
+        }
+        t.customFields = next;
       }
-      t.customFields = next;
+    }
+
+    return {
+      format: "msp_xml",
+      name,
+      minutesPerDay,
+      projectCalendarUid,
+      tasks,
+      calendars,
+      resources,
+      assignments,
+      mapping: MSP_FIELD_MAP,
+      unsupported: unsupported.sort(
+        (a, b) => b.count - a.count || a.field.localeCompare(b.field)
+      ),
+      recomputed: RECOMPUTED,
+      warnings,
+      ...(fieldDefs?.defs.length ? { customFieldDefs: fieldDefs.defs } : {}),
+    };
+  }
+
+  return {
+    head,
+    block(kind: MspBlockKind, b: string) {
+      if (kind === "Calendar") calendar(b);
+      else if (kind === "Task") task(b);
+      else if (kind === "Resource") resource(b);
+      else assignment(b);
+    },
+    finish,
+    /** Task blocks seen so far (progress). */
+    taskCount: () => taskBlocks,
+  };
+}
+
+const MSP_HEAD_END = /<(Calendars|Tasks|Resources|Assignments)>/i;
+const MSP_BLOCK_OPEN = /<(Calendar|Task|Resource|Assignment)(?:\s[^>]*)?>/g;
+/** A Project XML header past this is not a header (a file with no sections). */
+const MSP_HEAD_MAX_CHARS = 64 * 1024 * 1024;
+/** One record past this is refused (a real Task or Assignment is kilobytes). */
+const MSP_BLOCK_MAX_CHARS = 64 * 1024 * 1024;
+
+/**
+ * Cuts Project XML text into the header and record blocks, as it arrives
+ * (1.27.0). Finds exactly what the old whole-file regexes found: the header
+ * is everything before the first <Calendars>/<Tasks>/<Resources>/
+ * <Assignments>; a block runs from <Task …> to the first </Task> after it.
+ * Text is namespace-stripped in pieces that never split a tag, so
+ * `<msp:Task>` reads as `<Task>` wherever a chunk boundary falls.
+ */
+export function createMspScanner(sink: {
+  head(text: string): void;
+  block(kind: MspBlockKind, text: string): void;
+}) {
+  let pending = "";
+  let buf = "";
+  let started = false;
+  let headDone = false;
+  /** Where to resume looking for the header end / the open block's close. */
+  let searchFrom = 0;
+  let open: { kind: MspBlockKind; at: number; bodyFrom: number } | null = null;
+
+  const fail = (msg: string) => {
+    throw new Error(msg);
+  };
+
+  function scanBlocks(text: string, from: number): number {
+    // Returns the index up to which `text` is consumed.
+    let pos = from;
+    for (;;) {
+      if (open) {
+        const close = `</${open.kind}>`;
+        const k = text.indexOf(close, Math.max(open.bodyFrom, searchFrom));
+        if (k < 0) {
+          if (text.length - open.at > MSP_BLOCK_MAX_CHARS) {
+            fail(`A <${open.kind}> record in this file is larger than ${MSP_BLOCK_MAX_CHARS / 1024 / 1024} MB.`);
+          }
+          searchFrom = Math.max(open.bodyFrom, text.length - close.length);
+          return open.at;
+        }
+        sink.block(open.kind, text.slice(open.at, k + close.length));
+        pos = k + close.length;
+        open = null;
+        searchFrom = 0;
+        continue;
+      }
+      MSP_BLOCK_OPEN.lastIndex = pos;
+      const m = MSP_BLOCK_OPEN.exec(text);
+      if (!m) return text.length;
+      open = { kind: m[1] as MspBlockKind, at: m.index, bodyFrom: m.index + m[0].length };
+      searchFrom = 0;
+    }
+  }
+
+  function pump(final: boolean) {
+    if (!headDone) {
+      const m = MSP_HEAD_END.exec(buf);
+      if (!m) {
+        if (!final) {
+          if (buf.length > MSP_HEAD_MAX_CHARS) {
+            fail("This XML has no <Tasks> section in its first 64 MB. Is it a Microsoft Project XML file?");
+          }
+          return;
+        }
+        // No sections at all: the whole text is the header, and the old
+        // parser still found records anywhere in it.
+        headDone = true;
+        sink.head(buf);
+        scanBlocks(buf, 0);
+        buf = "";
+        return;
+      }
+      headDone = true;
+      const headText = buf.slice(0, m.index);
+      sink.head(headText);
+      // Stray records before the first section (the old regexes saw them too).
+      if (MSP_BLOCK_OPEN.test(headText)) {
+        open = null;
+        scanBlocks(headText, 0);
+        open = null;
+      }
+      buf = buf.slice(m.index);
+    }
+    const used = scanBlocks(buf, 0);
+    // Keep only an unfinished block; rebase its offsets.
+    if (open) {
+      const shift = open.at;
+      buf = buf.slice(shift);
+      open = { ...open, at: 0, bodyFrom: open.bodyFrom - shift };
+      searchFrom = Math.max(0, searchFrom - shift);
+    } else {
+      buf = buf.slice(used);
     }
   }
 
   return {
-    format: "msp_xml",
-    name,
-    minutesPerDay,
-    projectCalendarUid,
-    tasks,
-    calendars,
-    resources,
-    assignments,
-    mapping: MSP_FIELD_MAP,
-    unsupported: unsupported.sort(
-      (a, b) => b.count - a.count || a.field.localeCompare(b.field)
-    ),
-    recomputed: RECOMPUTED,
-    warnings,
-    ...(fieldDefs.defs.length ? { customFieldDefs: fieldDefs.defs } : {}),
+    feed(chunk: string) {
+      if (!chunk) return;
+      let text = chunk;
+      if (!started) {
+        started = true;
+        text = text.replace(/^﻿/, "");
+      }
+      pending += text;
+      // Strip namespaces only up to the last tag that is complete.
+      const lt = pending.lastIndexOf("<");
+      const cut = lt >= 0 && pending.indexOf(">", lt) < 0 ? lt : pending.length;
+      if (cut === 0) return;
+      buf += pending.slice(0, cut).replace(/(<\/?)[\w.-]+:/g, "$1");
+      pending = pending.slice(cut);
+      pump(false);
+    },
+    end() {
+      if (pending) {
+        buf += pending.replace(/(<\/?)[\w.-]+:/g, "$1");
+        pending = "";
+      }
+      pump(true);
+      // An open block with no close is not a record (the old regex skipped it).
+      open = null;
+      buf = "";
+    },
   };
+}
+
+export function parseMspProject(
+  text: string,
+  opts?: { maxTasks?: number }
+): CanonicalSchedule {
+  const builder = createMspBuilder(opts);
+  const scanner = createMspScanner(builder);
+  scanner.feed(text);
+  scanner.end();
+  return builder.finish();
+}
+
+/** Decoder for a Project XML byte stream (UTF-8, or UTF-16 by its BOM). */
+export function mspTextDecoder(firstBytes: Uint8Array) {
+  if (firstBytes[0] === 0xff && firstBytes[1] === 0xfe) return new TextDecoder("utf-16le");
+  if (firstBytes[0] === 0xfe && firstBytes[1] === 0xff) return new TextDecoder("utf-16be");
+  return new TextDecoder("utf-8");
+}
+
+/**
+ * Parse Project XML from a byte stream (a file on disk) without holding it
+ * whole (1.27.0). Yields to the event loop between chunks so other requests
+ * on this worker keep being served; `signal` stops it between chunks.
+ */
+export async function parseMspProjectStream(
+  source: AsyncIterable<Uint8Array>,
+  opts?: {
+    maxTasks?: number;
+    signal?: AbortSignal;
+    onProgress?: (p: { bytes: number; tasks: number }) => void;
+  }
+): Promise<CanonicalSchedule> {
+  const builder = createMspBuilder(opts);
+  const scanner = createMspScanner(builder);
+  let decoder: TextDecoder | null = null;
+  let bytes = 0;
+  for await (const chunk of source) {
+    opts?.signal?.throwIfAborted();
+    decoder ??= mspTextDecoder(chunk);
+    bytes += chunk.byteLength;
+    scanner.feed(decoder.decode(chunk, { stream: true }));
+    opts?.onProgress?.({ bytes, tasks: builder.taskCount() });
+  }
+  if (decoder) scanner.feed(decoder.decode());
+  scanner.end();
+  opts?.signal?.throwIfAborted();
+  return builder.finish();
 }
 
 function isoDateTime(iso: string | null, hours = "08:00:00") {

@@ -282,6 +282,8 @@ export function applyScheduleDiffSelection(input: {
   assignOutlineNumbers?: boolean;
   /** Optional precomputed diff; recomputed when omitted. */
   diff?: ScheduleImportDiff;
+  /** SHA-256 of the uploaded file, kept on the batch (1.27.0). */
+  fileSha256?: string | null;
 }): SelectiveApplyResult {
   const parsedSelection = scheduleDiffSelectionSchema.safeParse(input.selection);
   if (!parsedSelection.success) {
@@ -675,6 +677,7 @@ export function applyScheduleDiffSelection(input: {
     change_summary: JSON.stringify(
       summarizeImportChange(tasksBefore, listTasks(input.project_id))
     ),
+    file_sha256: input.fileSha256 ?? null,
   });
 
   const msp =

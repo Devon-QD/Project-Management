@@ -1,3 +1,4 @@
+import { maxImportTasks } from "@/modules/schedule/import/limits";
 import { strFromU8, unzipSync } from "fflate";
 
 import {
@@ -8,7 +9,6 @@ import {
 import type { DependencyType } from "@/modules/tasks/store";
 import {
   CSV_FIELD_MAP,
-  MAX_IMPORT_TASKS,
   type CanonicalAssignment,
   type CanonicalResource,
   type CanonicalSchedule,
@@ -493,7 +493,7 @@ function rowsToCanonical(
   for (const r of body) {
     const name = String(r[idx.title] ?? "").trim();
     if (!name) continue;
-    if (tasks.length >= MAX_IMPORT_TASKS) {
+    if (tasks.length >= maxImportTasks()) {
       truncated += 1;
       continue;
     }
@@ -589,12 +589,12 @@ function rowsToCanonical(
   }
 
   if (truncated) {
-    warnings.push(`Stopped at ${MAX_IMPORT_TASKS} tasks.`);
+    warnings.push(`Stopped at ${maxImportTasks()} tasks.`);
     bump(
       unsupported,
       "task",
       "truncated",
-      `${truncated} tasks beyond the ${MAX_IMPORT_TASKS} cap were not imported`
+      `${truncated} tasks beyond the ${maxImportTasks()} cap were not imported`
     );
   }
 

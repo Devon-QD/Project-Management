@@ -170,6 +170,8 @@ export type ScheduleImportBatch = {
   unsupported_stash?: string | null;
   /** JSON ImportChangeSummary: what this import added/moved/removed. */
   change_summary?: string | null;
+  /** SHA-256 of the uploaded file (1.27.0): warns before importing it twice. */
+  file_sha256?: string | null;
 };
 
 const calendars: ScheduleCalendar[] = persistentArray<ScheduleCalendar>(
@@ -666,6 +668,25 @@ export function setTaskAssignments(
   return created;
 }
 
+/**
+ * setTaskAssignments(project, task, []) for many tasks in one pass (match
+ * import, 1.27.0): their assignments and typed days go.
+ */
+export function clearTaskAssignments(taskIds: ReadonlySet<string>) {
+  if (!taskIds.size) return;
+  const removed = new Set<string>();
+  for (let i = assignments.length - 1; i >= 0; i--) {
+    const a = assignments[i]!;
+    if (taskIds.has(a.task_id)) removed.add(a.id);
+  }
+  if (!removed.size) return;
+  const keep = assignments.filter((a) => !removed.has(a.id));
+  assignments.length = 0;
+  for (let i = 0; i < keep.length; i += 10_000) assignments.push(...keep.slice(i, i + 10_000));
+  dropDaysFor(removed);
+  kick();
+}
+
 export function removeAssignments(ids: string[]) {
   const set = new Set(ids);
   for (let i = assignments.length - 1; i >= 0; i--) {
@@ -697,9 +718,11 @@ export function updateAssignment(
 
 function dropDaysFor(assignmentIds: ReadonlySet<string>) {
   if (!assignmentIds.size) return;
-  for (let i = assignmentDays.length - 1; i >= 0; i--) {
-    if (assignmentIds.has(assignmentDays[i]!.assignment_id)) assignmentDays.splice(i, 1);
-  }
+  // One filter, not a splice per row (a big re-import drops thousands).
+  const keep = assignmentDays.filter((d) => !assignmentIds.has(d.assignment_id));
+  if (keep.length === assignmentDays.length) return;
+  assignmentDays.length = 0;
+  for (let i = 0; i < keep.length; i += 10_000) assignmentDays.push(...keep.slice(i, i + 10_000));
 }
 
 const dayHours = (d: ScheduleAssignmentDay): DayHours => ({
@@ -740,10 +763,14 @@ export function listProjectAssignmentDays(projectId: string): ScheduleAssignment
  */
 export function setAssignmentDays(
   assignment: Pick<ScheduleAssignment, "id" | "org_id" | "project_id">,
-  days: readonly DayHours[]
+  days: readonly DayHours[],
+  /** The assignment was just made and has no days yet: skip the scan for old ones. */
+  opts?: { fresh?: boolean }
 ) {
-  for (let i = assignmentDays.length - 1; i >= 0; i--) {
-    if (assignmentDays[i]!.assignment_id === assignment.id) assignmentDays.splice(i, 1);
+  if (!opts?.fresh) {
+    for (let i = assignmentDays.length - 1; i >= 0; i--) {
+      if (assignmentDays[i]!.assignment_id === assignment.id) assignmentDays.splice(i, 1);
+    }
   }
   const byDate = new Map<string, DayHours>();
   for (const d of days) byDate.set(d.date.slice(0, 10), d);
@@ -811,4 +838,14 @@ export function listRecentImportBatches(opts: {
     if (out.length >= limit) break;
   }
   return out;
+}
+
+/** Live (not undone) import of this exact file into the project, if any. */
+export function findImportBatchBySha(projectId: string, sha256: string) {
+  if (!sha256) return null;
+  return (
+    listImportBatches(projectId).find(
+      (b) => b.file_sha256 === sha256 && !b.undone_at
+    ) ?? null
+  );
 }

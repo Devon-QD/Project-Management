@@ -15,6 +15,23 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.27.0",
+    date: "2026-12-05",
+    title: "Large schedule imports",
+    highlights: [
+      "Import schedule now takes Microsoft Project files up to 100 MB (it was 8 MB) and up to 50,000 tasks (it was 5,000): .mpp, Project XML, or a .zip with one of them inside. Whoever runs the server can set the size limit anywhere up to 250 MB. Spreadsheets and Primavera files are read whole and stay capped, now at 32 MB.",
+      "The file uploads in 4 MB pieces, and the dialog shows how many MB have gone up. A piece that fails on a shaky connection is sent again on its own. The import then runs on the server, and the dialog shows each step as it happens: unpacking the ZIP, converting the .mpp, reading the file, checking the tasks, comparing with the project, and saving \"12,000 of 31,000 records\".",
+      "Imports are all or nothing. The whole schedule is saved in one go, so if anything goes wrong, or the server restarts partway, nothing is saved and the project stays as it was. You never get half an import.",
+      "Cancel works at every step, including while saving. Cancelling a save puts everything back and nothing is kept. After a cancel during the save, the uploaded file is kept for a while, so trying again does not need another upload.",
+      "Large imports take turns. By default one runs at a time on the server, and anyone else importing sees \"Waiting for 1 other import to finish…\" until theirs starts. Clicking Import twice runs it once.",
+      "The same file twice: the preview warns when this exact file (matched by content, even if renamed) was already imported into the project, and the app asks before importing it again.",
+      "ZIP files are checked before anything is unpacked. A ZIP is refused, with the reason, when it has no Project file or more than one, holds paths that point outside the folder or links, is password protected or split, or would unpack to far more than its size (a \"ZIP bomb\"). Mac extras such as __MACOSX are ignored.",
+      "Clearer messages when a file cannot be imported, for example when an .mpp file is too large to convert, the conversion takes too long, or the file has more tasks than allowed.",
+      "Measured on a test server (one Project XML each, create a new project): 688 tasks, preview 0.4 s and import 0.7 s; 5,000 tasks (9 MB), 1.2 s and 3.8 s; 10,000 tasks (19 MB), 1.9 s and 7.6 s; 25,000 tasks (47 MB), 4.7 s and 27 s. Server memory stayed under 620 MB for the largest.",
+      "Everything else about importing works as before: Compare & match, choosing which changes to bring in, the differences list, replacing a schedule, and the audit log entries.",
+    ],
+  },
+  {
     version: "1.26.0",
     date: "2026-12-05",
     title: "Safe on the internet",

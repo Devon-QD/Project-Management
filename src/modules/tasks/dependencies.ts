@@ -78,6 +78,127 @@ export function wouldCreateCycle(
 }
 
 /**
+ * `wouldCreateCycle` for many links added one at a time (schedule import),
+ * with the same answers, in near-linear time.
+ *
+ * A link can only close a loop when both ends sit in one strongly connected
+ * component of the graph with every candidate link in it, so one pass of
+ * Tarjan's algorithm over the candidates settles every other link. Links
+ * inside a component are checked by a walk over the links accepted so far,
+ * as `wouldCreateCycle` does. The walk only meets tasks of that component
+ * (anything reachable from it and back is in it), so it stays small. A
+ * schedule without loops costs one pass, however long its chains are.
+ *
+ * `candidates` are every link that may be offered, as [successor,
+ * predecessor] ids. Offering a link not among them is allowed (it is
+ * checked by a full walk).
+ */
+export function createCycleGuard(candidates: Iterable<readonly [string, string]>) {
+  // successor → its predecessors (the direction wouldCreateCycle walks)
+  const all = new Map<string, string[]>();
+  for (const [succ, pred] of candidates) {
+    const list = all.get(succ);
+    if (list) list.push(pred);
+    else all.set(succ, [pred]);
+  }
+  const component = stronglyConnected(all);
+  /** Links accepted so far, successor → predecessors. */
+  const accepted = new Map<string, string[]>();
+
+  /** `within`: only tasks of this component can be on a path back. */
+  const walk = (successorId: string, predecessorId: string, within: number | null) => {
+    const seen = new Set<string>();
+    const stack = [predecessorId];
+    while (stack.length) {
+      const id = stack.pop()!;
+      if (id === successorId) return true;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      for (const p of accepted.get(id) ?? []) {
+        if (within != null && component.get(p) !== within) continue;
+        stack.push(p);
+      }
+    }
+    return false;
+  };
+
+  return {
+    /** Same answer as wouldCreateCycle over the accepted links. */
+    wouldClose(successorId: string, predecessorId: string) {
+      if (successorId === predecessorId) return true;
+      const a = component.get(successorId);
+      const b = component.get(predecessorId);
+      // Both are candidates' ends in different components: no path back.
+      if (a != null && b != null && a !== b) return false;
+      // Same component: a path between them never leaves it. An end that is
+      // in no candidate (a link that was not offered up front): full walk.
+      return walk(successorId, predecessorId, a != null && a === b ? a : null);
+    },
+    accept(successorId: string, predecessorId: string) {
+      const list = accepted.get(successorId);
+      if (list) list.push(predecessorId);
+      else accepted.set(successorId, [predecessorId]);
+    },
+  };
+}
+
+/** Component number for every id in the graph (iterative Tarjan: no deep recursion). */
+function stronglyConnected(graph: Map<string, string[]>): Map<string, number> {
+  const index = new Map<string, number>();
+  const low = new Map<string, number>();
+  const onStack = new Set<string>();
+  const stack: string[] = [];
+  const comp = new Map<string, number>();
+  let next = 0;
+  let compNo = 0;
+  const nodes = new Set<string>();
+  for (const [s, preds] of graph) {
+    nodes.add(s);
+    for (const p of preds) nodes.add(p);
+  }
+  for (const root of nodes) {
+    if (index.has(root)) continue;
+    const work: { id: string; i: number }[] = [{ id: root, i: 0 }];
+    index.set(root, next);
+    low.set(root, next);
+    next += 1;
+    stack.push(root);
+    onStack.add(root);
+    while (work.length) {
+      const frame = work[work.length - 1]!;
+      const edges = graph.get(frame.id) ?? [];
+      if (frame.i < edges.length) {
+        const to = edges[frame.i++]!;
+        if (!index.has(to)) {
+          index.set(to, next);
+          low.set(to, next);
+          next += 1;
+          stack.push(to);
+          onStack.add(to);
+          work.push({ id: to, i: 0 });
+        } else if (onStack.has(to)) {
+          low.set(frame.id, Math.min(low.get(frame.id)!, index.get(to)!));
+        }
+        continue;
+      }
+      work.pop();
+      const parent = work[work.length - 1];
+      if (parent) low.set(parent.id, Math.min(low.get(parent.id)!, low.get(frame.id)!));
+      if (low.get(frame.id) === index.get(frame.id)) {
+        let id: string;
+        do {
+          id = stack.pop()!;
+          onStack.delete(id);
+          comp.set(id, compNo);
+        } while (id !== frame.id);
+        compNo += 1;
+      }
+    }
+  }
+  return comp;
+}
+
+/**
  * Distinct simple cycles already present in predecessor links
  * (walk successor → predecessor). Caps paths so huge SCCs stay usable.
  */

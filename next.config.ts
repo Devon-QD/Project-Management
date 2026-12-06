@@ -115,6 +115,8 @@ const nextConfig: NextConfig = {
       dynamic: 0,
       static: 0,
     },
+    // Schedule imports (1.27.0) never send a whole file in one body: they
+    // upload 4 MB chunks to /api/import/uploads, so these stay as they are.
     serverActions: {
       bodySizeLimit: "30mb",
       allowedOrigins: actionOrigins(),
