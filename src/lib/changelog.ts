@@ -15,6 +15,16 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.44.0",
+    date: "2026-12-06",
+    title: "Network diagram for whole programmes",
+    highlights: [
+      "The Dependencies view is now the Network view, like Microsoft Project's Network Diagram. Each box shows the task's start, finish, duration and total float, with the critical path in red.",
+      "It is no longer limited to 500 tasks. A big programme opens grouped by summary task: one box stands for a whole phase, with its dates and least float, and one line joins phases however many links run between them. + on a box opens that phase, and Show picks the outline level or every task.",
+      "Only the boxes on screen are drawn, so programmes of thousands of tasks pan and zoom smoothly. Zoomed far out, boxes are drawn plain.",
+    ],
+  },
+  {
     version: "1.43.0",
     date: "2026-12-06",
     title: "Sign in with Microsoft 365 or Google",

@@ -433,6 +433,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.44.0",
+    notReported: "About how the network diagram draws large schedules (grouped by summary task, only what is on screen). It shows the same dates, links and float the report already has; nothing new to report.",
+  },
+  {
     version: "1.43.0",
     notReported: "About how people sign in (Microsoft 365 or Google). Sign-ins, accounts created and roles changed from groups are in the sign-in and audit logs, which the Audit page already shows; nothing new to report.",
   },

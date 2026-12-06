@@ -116,7 +116,7 @@ Flow:
 4. **Preview** — WBS tree, dates, %, predecessor labels (`FS+2d`), resource names, calendar name, constraint, cost, baseline dates, **per-task CPM vs file dates** (`same` or `S+Nd F+Nd`). File dates are kept.
 5. **Unsupported** — grouped list with counts and a sample. **Apply is disabled until the user acknowledges.** Truncation at 500 is listed here. Nothing in the file is dropped without appearing here. Apply **stashes** the same list (size-capped JSON) on `schedule_import_batches.unsupported_stash`.
 6. **Mode** — default **Append**. **Match by WBS / UID** updates existing tasks in place (WBS first, then stored `import_uid`). **Replace schedule** requires typing `REPLACE` and a named baseline. **Every mode** writes a JSON snapshot to `file_objects` (`pre-{mode}-…json`) before mutating. Live `.data` is never wiped.
-7. **Apply** — creates or updates tasks (parents first), then links, resources, assignments, calendars, optional named baseline. Audit `schedule_imported`. Cap 500.
+7. **Apply** — creates or updates tasks (parents first), then links, resources, assignments, calendars, optional named baseline. Audit `schedule_imported`. Cap 50,000 tasks by default (`PM_TU_IMPORT_MAX_TASKS`).
 
 Undo last import remains: deletes created tasks, restores match snapshots, restores replace-deleted tasks.
 
@@ -308,7 +308,7 @@ Always reported when present in the file:
 - Priority 0–1000 (PM-TU uses low/medium/high/critical; no silent map)
 - Physical % vs % complete mismatch
 - Currency other than TTD
-- Truncation at 500 tasks (listed as unsupported `truncated`, never a silent drop)
+- Truncation past the task cap (50,000 by default; listed as unsupported `truncated`, never a silent drop)
 
 CSV/XLSX files list every missing optional column (WBS, predecessors, %, resource, constraint) plus calendars and baselines, which those files do not carry. Headers can be remapped on the Mapping step.
 
@@ -391,7 +391,7 @@ Square edges, shared AppShell, no new nav chrome.
 6. **Calendars** are working _days_ for **CPM only**. FIDIC clocks stay calendar days. No hour-by-hour shifts. `clndr_data` weekday bitmaps in XER are listed, not parsed.
 7. **One XML baseline** on import. Extra MSP baselines are listed, not applied.
 8. **Append is default.** Match updates by WBS/UID. Replace is explicit (`REPLACE` + named baseline). **All modes** snapshot JSON to `file_objects` before mutate. Duplicate appends still duplicate.
-9. **500-task cap** — truncation listed as unsupported.
+9. **Task cap** (50,000 by default, `PM_TU_IMPORT_MAX_TASKS`) — truncation listed as unsupported.
 10. **P6 XER/XML subset.** Activity/WBS/relationships/calendars/resources round-trip a small fixture; remaining quirks listed.
 11. **No silent field maps** for priority, physical %, overtime, or currency.
 12. **Live data:** never wipe `.data`. Schema migrates in place. Demo seed still skips when live rows exist.

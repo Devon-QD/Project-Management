@@ -21,7 +21,7 @@ describe("matchProjectView", () => {
     });
     expect(matchProjectView(`${root}/tasks/dependencies`)).toEqual({
       id: "dependencies",
-      label: "Dependencies",
+      label: "Network",
     });
     expect(matchProjectView(`${root}/tasks/workload`)).toEqual({
       id: "workload",

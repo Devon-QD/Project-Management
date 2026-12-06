@@ -36,7 +36,7 @@ export const PROJECT_VIEWS: readonly ProjectViewDef[] = [
   { id: "gantt", label: "Gantt", suffixes: ["schedule"] },
   {
     id: "dependencies",
-    label: "Dependencies",
+    label: "Network",
     suffixes: ["tasks/dependencies", "schedule/dependencies"],
   },
   {

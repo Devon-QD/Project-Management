@@ -268,7 +268,7 @@ Why this first:
 - Avoids Centre chrome theatre and format sprawl before planners can safely re-import.
 - Leaves in-image JRE / MSPDI / wizard intact.
 
-**Explicitly out of the next step:** new MPXJ formats, `.pmtu`, Centre page shell, Docker/compose changes, raising the 500-task cap without a concurrency story, any DB reset or volume disruption.
+**Explicitly out of the next step:** new MPXJ formats, `.pmtu`, Centre page shell, Docker/compose changes, raising the task cap past 100,000 without a concurrency story, any DB reset or volume disruption.
 
 ---
 

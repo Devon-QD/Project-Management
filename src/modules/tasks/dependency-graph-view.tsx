@@ -15,8 +15,10 @@ import {
 
 import { EmptyState } from "@/components/empty-state";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { formatDayMonth } from "@/lib/format";
 import { computeCpm, type CpmResult } from "@/lib/schedule/cpm";
 import { cpmLookupsFrom, scheduleCpmInput, type CpmCalendarContext } from "@/lib/schedule/cpm-inputs";
+import { formatDuration } from "@/lib/schedule/part-day";
 import { canEditTaskAs } from "@/lib/permissions/ui-scope";
 import { useProjectAcl } from "@/modules/projects/project-acl-context";
 import { setTaskDependenciesAction } from "@/modules/tasks/actions";
@@ -28,12 +30,17 @@ import {
   wouldCreateCycle,
 } from "@/modules/tasks/dependencies";
 import {
+  boxInView,
+  DEP_GRAPH_COMFORT_NODES,
   DEP_GRAPH_MAX_NODES,
   DEP_GRAPH_NODE_H,
   DEP_GRAPH_NODE_W,
+  type DepGraphLayoutNode,
   edgePath,
   layoutDependencyGraph,
+  linkInView,
 } from "@/modules/tasks/dependency-graph-layout";
+import { collapseNetwork, defaultCollapseLevel, linksBetweenBoxes } from "@/modules/tasks/network-collapse";
 import { initials, STATUS_LABEL } from "@/modules/schedule/gantt-model";
 import { TaskDrawer } from "@/modules/tasks/task-drawer-lazy";
 import { useLiveTaskList } from "@/modules/tasks/use-live-task-list";
@@ -65,6 +72,48 @@ type EdgeSel = {
   predecessorId: string;
 };
 
+type TaskLink = {
+  from: string;
+  to: string;
+  type: DependencyType;
+  lag: number;
+  lagHours?: number | null;
+  critical: boolean;
+};
+
+/** What a closed summary's box shows: its tasks' span, work time and least float (1.44). */
+type GroupFacts = {
+  count: number;
+  start: string | null;
+  finish: string | null;
+  duration: number | null;
+  slack: number | null;
+  critical: boolean;
+};
+
+/** Below this zoom boxes are drawn plain (no text), so a whole programme stays smooth. */
+const DETAIL_SCALE = 0.45;
+/** Draw this far past the edge of the view, so panning does not show gaps. */
+const VIEW_MARGIN = 240;
+
+/** "6 Jan 27". */
+function shortDate(iso: string | null | undefined) {
+  if (!iso) return "—";
+  return `${formatDayMonth(iso, false)} ${iso.slice(2, 4)}`;
+}
+
+/** Plain dependency pairs from tasks, before CPM (for the opening level). */
+function plainLinks(tasks: readonly Task[]) {
+  const ids = new Set(tasks.map((t) => t.id));
+  const out: { from: string; to: string }[] = [];
+  for (const t of tasks) {
+    for (const d of dependencyList(t)) if (ids.has(d.depends_on_task_id)) out.push({ from: d.depends_on_task_id, to: t.id });
+  }
+  return out;
+}
+
+const isLive = (t: Task) => t.status !== "cancelled" && t.status !== "na";
+
 export function DependencyGraphView({
   projectId,
   initialTasks,
@@ -86,11 +135,15 @@ export function DependencyGraphView({
   const [edgeSel, setEdgeSel] = useState<EdgeSel | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
   const [showCritical, setShowCritical] = useState(true);
+  // Grouped by summary task (1.44): big programmes open at the deepest outline
+  // level that keeps the diagram readable.
+  const [level, setLevel] = useState(() => {
+    const live = initialTasks.filter(isLive);
+    return defaultCollapseLevel(live, plainLinks(live), DEP_GRAPH_COMFORT_NODES);
+  });
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
 
-  const liveTasks = useMemo(
-    () => tasks.filter((t) => t.status !== "cancelled" && t.status !== "na"),
-    [tasks]
-  );
+  const liveTasks = useMemo(() => tasks.filter(isLive), [tasks]);
 
   function setParam(key: string, value: string | null) {
     const next = new URLSearchParams(searchParams.toString());
@@ -113,21 +166,17 @@ export function DependencyGraphView({
 
   // The Gantt's critical path: each task on its own calendar (lib/schedule/cpm-inputs.ts).
   const cpmLookups = useMemo(() => cpmLookupsFrom(cpmContext), [cpmContext]);
-  const cpmMap = useMemo(() => {
+  const { cpmMap, durationById } = useMemo(() => {
     const input = scheduleCpmInput(liveTasks, cpmLookups);
     const results = computeCpm(input.tasks, input);
-    return new Map<string, CpmResult>(results.map((r) => [r.id, r]));
+    return {
+      cpmMap: new Map<string, CpmResult>(results.map((r) => [r.id, r])),
+      durationById: new Map(input.tasks.map((t) => [t.id, { days: t.duration_days, hpd: t.hoursPerDay ?? null }])),
+    };
   }, [liveTasks, cpmLookups]);
 
-  const edges = useMemo(() => {
-    const out: {
-      from: string;
-      to: string;
-      type: DependencyType;
-      lag: number;
-      lagHours?: number | null;
-      critical: boolean;
-    }[] = [];
+  const taskLinks = useMemo(() => {
+    const out: TaskLink[] = [];
     const byId = new Set(liveTasks.map((t) => t.id));
     for (const t of liveTasks) {
       for (const d of dependencyList(t)) {
@@ -147,13 +196,32 @@ export function DependencyGraphView({
     return out;
   }, [liveTasks, cpmMap]);
 
+  const network = useMemo(
+    () => collapseNetwork(liveTasks, taskLinks, { level, expanded }),
+    [liveTasks, taskLinks, level, expanded]
+  );
+  // One line per pair of boxes; critical when any link it stands for is.
+  const edges = useMemo(
+    () =>
+      linksBetweenBoxes(taskLinks, network.boxOf).map((b) => ({
+        from: b.from,
+        to: b.to,
+        links: b.links,
+        critical: b.links.some((l) => l.critical),
+      })),
+    [taskLinks, network.boxOf]
+  );
+  const tooMany = network.visible.length > DEP_GRAPH_MAX_NODES;
+
   const layout = useMemo(
     () =>
-      layoutDependencyGraph(
-        liveTasks.map((t) => t.id),
-        edges.map((e) => ({ from: e.from, to: e.to }))
-      ),
-    [liveTasks, edges]
+      tooMany
+        ? { nodes: [], width: 0, height: 0 }
+        : layoutDependencyGraph(
+            network.visible,
+            edges.map((e) => ({ from: e.from, to: e.to }))
+          ),
+    [network.visible, edges, tooMany]
   );
 
   const nodeById = useMemo(
@@ -165,6 +233,34 @@ export function DependencyGraphView({
     [liveTasks]
   );
 
+  const groupFacts = useMemo(() => {
+    const out = new Map<string, GroupFacts>();
+    for (const [id, members] of network.groups) {
+      let count = 0;
+      let start: string | null = taskById.get(id)?.start_date ?? null;
+      let finish: string | null = taskById.get(id)?.end_date ?? null;
+      let es = Infinity;
+      let ef = -Infinity;
+      let slack: number | null = null;
+      let critical = false;
+      for (const m of members) {
+        const t = taskById.get(m);
+        if (!t || network.summaries.has(m)) continue;
+        count++;
+        if (t.start_date && (!start || t.start_date < start)) start = t.start_date;
+        if (t.end_date && (!finish || t.end_date > finish)) finish = t.end_date;
+        const c = cpmMap.get(m);
+        if (!c) continue;
+        es = Math.min(es, c.es);
+        ef = Math.max(ef, c.ef);
+        slack = slack == null ? c.slack : Math.min(slack, c.slack);
+        critical ||= c.critical;
+      }
+      out.set(id, { count, start, finish, duration: Number.isFinite(es) ? ef - es : null, slack, critical });
+    }
+    return out;
+  }, [network, taskById, cpmMap]);
+
   const viewportRef = useRef<HTMLDivElement>(null);
   const [vb, setVb] = useState<ViewBox>({ x: 0, y: 0, w: 800, h: 480 });
   const panRef = useRef<{
@@ -173,7 +269,17 @@ export function DependencyGraphView({
     ox: number;
     oy: number;
   } | null>(null);
-  const fittedRef = useRef(false);
+  const [vpWidth, setVpWidth] = useState(800);
+  const hasTasks = liveTasks.length > 0;
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setVpWidth(el.clientWidth || 800));
+    ro.observe(el);
+    setVpWidth(el.clientWidth || 800);
+    return () => ro.disconnect();
+  }, [tooMany, hasTasks]);
 
   const fit = useCallback(() => {
     const el = viewportRef.current;
@@ -194,16 +300,59 @@ export function DependencyGraphView({
     });
   }, [layout.height, layout.width]);
 
-  useEffect(() => {
-    if (fittedRef.current) return;
-    if (!liveTasks.length) return;
-    fittedRef.current = true;
-    fit();
-  }, [fit, liveTasks.length]);
+  /**
+   * Open where it can be read: the whole diagram when it fits at a readable
+   * size, else the start of the programme (top left) at nearly full size.
+   */
+  const home = useCallback(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const cw = el.clientWidth || 800;
+    const ch = el.clientHeight || 480;
+    const pad = 32;
+    const scale = Math.min(cw / Math.max(layout.width + pad * 2, 1), ch / Math.max(layout.height + pad * 2, 1));
+    if (scale >= 0.6) {
+      fit();
+      return;
+    }
+    const z = 0.9;
+    setVb({ x: -8, y: -8, w: cw / z, h: ch / z });
+  }, [fit, layout.height, layout.width]);
 
+  // Open at home once per project and outline level; opening a summary
+  // keeps the view, centred on what it opened.
+  const homedRef = useRef<string | null>(null);
+  const focusRef = useRef<string | null>(null);
   useEffect(() => {
-    fittedRef.current = false;
-  }, [projectId]);
+    if (!layout.nodes.length) return;
+    const key = `${projectId}|${level}`;
+    if (homedRef.current !== key) {
+      homedRef.current = key;
+      focusRef.current = null;
+      home();
+      return;
+    }
+    const focus = focusRef.current;
+    if (!focus) return;
+    focusRef.current = null;
+    const inside = (id: string) => {
+      let p = taskById.get(id)?.parent_id ?? null;
+      for (let guard = 0; p && guard < 64; guard++) {
+        if (p === focus) return true;
+        p = taskById.get(p)?.parent_id ?? null;
+      }
+      return false;
+    };
+    // Its first box (leftmost, then topmost): bring it into view if it is not.
+    let first: DepGraphLayoutNode | null = null;
+    for (const n of layout.nodes) {
+      if (!inside(n.id)) continue;
+      if (!first || n.x < first.x || (n.x === first.x && n.y < first.y)) first = n;
+    }
+    if (!first) return;
+    const target = first;
+    setVb((cur) => (boxInView(target, cur) ? cur : { ...cur, x: target.x - 40, y: target.y - 40 }));
+  }, [home, layout.nodes, projectId, level, taskById]);
 
   function onWheel(e: ReactWheelEvent) {
     e.preventDefault();
@@ -213,7 +362,7 @@ export function DependencyGraphView({
     const mx = ((e.clientX - rect.left) / rect.width) * vb.w + vb.x;
     const my = ((e.clientY - rect.top) / rect.height) * vb.h + vb.y;
     const factor = e.deltaY > 0 ? 1.12 : 1 / 1.12;
-    const nw = Math.min(Math.max(vb.w * factor, 120), layout.width * 8);
+    const nw = Math.min(Math.max(vb.w * factor, 120), Math.max(layout.width, layout.height, 800) * 2);
     const nh = (nw / vb.w) * vb.h;
     setVb({
       x: mx - ((mx - vb.x) / vb.w) * nw,
@@ -372,7 +521,41 @@ export function DependencyGraphView({
   const hoverCpm: CpmResult | null = hoverId
     ? (cpmMap.get(hoverId) ?? null)
     : null;
+  const hoverGroup = hoverId ? (groupFacts.get(hoverId) ?? null) : null;
   const selected = selectedId ? tasks.find((t) => t.id === selectedId) : null;
+
+  // Only what is in sight (plus a margin) is drawn (1.44).
+  const scale = vpWidth / Math.max(vb.w, 1);
+  const detail = scale >= DETAIL_SCALE;
+  const drawnNodes = layout.nodes.filter((n) => boxInView(n, vb, VIEW_MARGIN));
+  const drawnEdges = edges.filter((e) => {
+    const a = nodeById.get(e.from);
+    const b = nodeById.get(e.to);
+    return Boolean(a && b && linkInView(a, b, vb, VIEW_MARGIN));
+  });
+
+  function openGroup(id: string) {
+    focusRef.current = id;
+    setExpanded((cur) => new Set(cur).add(id));
+  }
+  function closeGroup(id: string) {
+    setExpanded((cur) => {
+      const next = new Set(cur);
+      next.delete(id);
+      // Anything opened inside it closes with it.
+      for (const x of cur) {
+        let p = taskById.get(x)?.parent_id ?? null;
+        for (let guard = 0; p && guard < 64; guard++) {
+          if (p === id) {
+            next.delete(x);
+            break;
+          }
+          p = taskById.get(p)?.parent_id ?? null;
+        }
+      }
+      return next;
+    });
+  }
 
   if (!tasks.length || !liveTasks.length) {
     return (
@@ -395,46 +578,36 @@ export function DependencyGraphView({
     );
   }
 
-  if (liveTasks.length > DEP_GRAPH_MAX_NODES) {
-    return (
-      <EmptyState
-        title="Too many tasks for the graph"
-        description={`This project has ${liveTasks.length} active tasks. The dependency graph renders up to ${DEP_GRAPH_MAX_NODES} nodes so the canvas stays usable. Use Table, Board, or Gantt for the full set.`}
-        action={
-          <div className="flex flex-wrap justify-center gap-2">
-            <Link
-              href={`/projects/${projectId}/tasks`}
-              className={buttonVariants({
-                size: "sm",
-                variant: "outline",
-                className: "rounded-md",
-              })}
-            >
-              Table
-            </Link>
-            <Link
-              href={`/projects/${projectId}/schedule`}
-              className={buttonVariants({
-                size: "sm",
-                variant: "outline",
-                className: "rounded-md",
-              })}
-            >
-              Gantt
-            </Link>
-          </div>
-        }
-      />
-    );
-  }
-
   const criticalCount = [...cpmMap.values()].filter((r) => r.critical).length;
+  const openedHere = level > 0 ? [...expanded].filter((id) => taskById.has(id)) : [];
 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold">Dependencies</h2>
+        <h2 className="text-lg font-semibold">Network diagram</h2>
         <div className="flex flex-wrap items-center gap-2 text-xs">
+          {network.maxSummaryLevel > 0 ? (
+            <label className="flex items-center gap-1.5">
+              Show
+              <select
+                className="border-input bg-background h-8 rounded-md border px-2 text-xs"
+                value={level}
+                data-testid="dep-graph-level"
+                onChange={(e) => {
+                  setLevel(Number(e.target.value));
+                  setExpanded(new Set());
+                  setEdgeSel(null);
+                }}
+              >
+                <option value={0}>All tasks</option>
+                {Array.from({ length: network.maxSummaryLevel }, (_, i) => i + 1).map((l) => (
+                  <option key={l} value={l}>
+                    {l === 1 ? "Top-level summaries" : `Outline level ${l}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <label className="flex items-center gap-1.5">
             <input
               type="checkbox"
@@ -497,9 +670,35 @@ export function DependencyGraphView({
       </div>
 
       <p className="text-muted-foreground text-sm">
-        Same predecessors as the Gantt and task drawer. Critical path ★ from CPM
-        (zero slack). Pan · scroll-zoom · Fit. Open a node for the task drawer.
+        Each box shows the task&apos;s start, finish, duration and total float; the
+        same predecessors as the Gantt. Critical path ★ from CPM (zero float).
+        {network.maxSummaryLevel > 0
+          ? " A summary box stands for every task under it: + opens it."
+          : ""}{" "}
+        Pan · scroll-zoom · Fit. Open a box for the task drawer.
       </p>
+
+      {openedHere.length ? (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs" data-testid="dep-graph-opened">
+          <span className="text-muted-foreground">Opened:</span>
+          {openedHere.map((id) => (
+            <button
+              key={id}
+              type="button"
+              className="border-border hover:bg-muted rounded-md border px-2 py-0.5"
+              onClick={() => closeGroup(id)}
+              aria-label={`Close ${taskById.get(id)?.title ?? "summary"}`}
+            >
+              {truncate(taskById.get(id)?.title ?? "Summary", 32)} ×
+            </button>
+          ))}
+          {openedHere.length > 1 ? (
+            <button type="button" className="text-primary px-1 underline-offset-2 hover:underline" onClick={() => setExpanded(new Set())}>
+              Close all
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       {cycles.length ? (
         <div
@@ -522,6 +721,30 @@ export function DependencyGraphView({
       ) : null}
       {notice ? <p className="text-muted-foreground text-xs">{notice}</p> : null}
 
+      {tooMany ? (
+        <EmptyState
+          title="Too many boxes to draw"
+          description={`${network.visible.length.toLocaleString()} boxes at this level; the network diagram draws up to ${DEP_GRAPH_MAX_NODES.toLocaleString()}.${
+            network.maxSummaryLevel > 0 ? " Show fewer outline levels above, or use" : " Use"
+          } Table or Gantt for the full set.`}
+          action={
+            <div className="flex flex-wrap justify-center gap-2">
+              <Link
+                href={`/projects/${projectId}/tasks`}
+                className={buttonVariants({ size: "sm", variant: "outline", className: "rounded-md" })}
+              >
+                Table
+              </Link>
+              <Link
+                href={`/projects/${projectId}/schedule`}
+                className={buttonVariants({ size: "sm", variant: "outline", className: "rounded-md" })}
+              >
+                Gantt
+              </Link>
+            </div>
+          }
+        />
+      ) : (
       <div
         ref={viewportRef}
         className="border-border bg-background relative h-[min(70vh,720px)] min-h-[360px] w-full touch-none overflow-hidden border"
@@ -536,7 +759,10 @@ export function DependencyGraphView({
           className="size-full"
           viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`}
           role="img"
-          aria-label="Task dependency graph"
+          aria-label="Network diagram"
+          data-testid="dep-graph-svg"
+          data-boxes={layout.nodes.length}
+          data-drawn={drawnNodes.length}
         >
           <defs>
             <marker
@@ -563,23 +789,27 @@ export function DependencyGraphView({
             </marker>
           </defs>
 
-          {edges.map((e) => {
-            const a = nodeById.get(e.from);
-            const b = nodeById.get(e.to);
-            if (!a || !b) return null;
+          {drawnEdges.map((e) => {
+            const a = nodeById.get(e.from)!;
+            const b = nodeById.get(e.to)!;
             const crit = showCritical && e.critical;
+            const single = e.links.length === 1 ? e.links[0]! : null;
             const edgeActive =
               edgeSel?.predecessorId === e.from &&
               edgeSel?.successorId === e.to;
             const d = edgePath(a, b);
             const midX = (a.x + DEP_GRAPH_NODE_W + b.x) / 2;
             const midY = (a.y + b.y) / 2 + DEP_GRAPH_NODE_H / 2;
-            const label = formatLink({
-              depends_on_task_id: e.from,
-              type: e.type,
-              lag_days: e.lag,
-              ...(e.lagHours != null ? { lag_unit: "h" as const, lag_hours: e.lagHours } : {}),
-            });
+            const label = single
+              ? DEPENDENCY_TYPES.includes(single.type)
+                ? formatLink({
+                    depends_on_task_id: single.from,
+                    type: single.type,
+                    lag_days: single.lag,
+                    ...(single.lagHours != null ? { lag_unit: "h" as const, lag_hours: single.lagHours } : {}),
+                  })
+                : "FS"
+              : `${e.links.length} links`;
             return (
               <g
                 key={`${e.from}->${e.to}`}
@@ -588,6 +818,13 @@ export function DependencyGraphView({
                 onClick={(ev) => {
                   ev.stopPropagation();
                   setLinkFrom(null);
+                  if (!single || single.from !== e.from || single.to !== e.to) {
+                    setEdgeSel(null);
+                    setNotice(
+                      `${e.links.length === 1 ? "This link joins" : `${e.links.length} links join`} tasks inside a summary box: open it (+) to change ${e.links.length === 1 ? "it" : "them"}.`
+                    );
+                    return;
+                  }
                   setEdgeSel({
                     predecessorId: e.from,
                     successorId: e.to,
@@ -614,35 +851,56 @@ export function DependencyGraphView({
                   strokeWidth={crit || edgeActive ? 2 : 1.25}
                   markerEnd={`url(#${crit ? "dep-arrow-crit" : "dep-arrow"})`}
                 />
-                <text
-                  x={midX}
-                  y={midY - 4}
-                  textAnchor="middle"
-                  fontSize={9}
-                  fontWeight={600}
-                  fill={
-                    crit ? "var(--health-delayed)" : "var(--muted-foreground)"
-                  }
-                  className="pointer-events-none"
-                >
-                  {DEPENDENCY_TYPES.includes(e.type) ? label : "FS"}
-                </text>
+                {detail ? (
+                  <text
+                    x={midX}
+                    y={midY - 4}
+                    textAnchor="middle"
+                    fontSize={9}
+                    fontWeight={600}
+                    fill={
+                      crit ? "var(--health-delayed)" : "var(--muted-foreground)"
+                    }
+                    className="pointer-events-none"
+                  >
+                    {label}
+                  </text>
+                ) : null}
               </g>
             );
           })}
 
-          {layout.nodes.map((n) => {
+          {drawnNodes.map((n) => {
             const task = taskById.get(n.id);
             if (!task) return null;
+            const group = groupFacts.get(n.id) ?? null;
             const cpm = cpmMap.get(n.id);
-            const crit = showCritical && Boolean(cpm?.critical);
+            const critical = group ? group.critical : Boolean(cpm?.critical);
+            const crit = showCritical && critical;
             const inCycle = cycleIds.has(n.id);
             const open = selectedId === n.id;
             const linking = linkFrom === n.id;
+            const stroke =
+              open || linking
+                ? "var(--primary)"
+                : crit
+                  ? "var(--health-delayed)"
+                  : inCycle
+                    ? "var(--health-at-risk)"
+                    : "var(--border)";
+            const dur = durationById.get(n.id);
+            const start = group ? group.start : task.start_date;
+            const finish = group ? group.finish : task.end_date;
+            const duration = group ? group.duration : (dur?.days ?? null);
+            const slack = group ? group.slack : (cpm?.slack ?? null);
+            const hpd = dur?.hpd ?? null;
             return (
               <g
                 key={n.id}
                 data-node
+                data-task-id={n.id}
+                data-group={group ? group.count : undefined}
+                data-testid="dep-graph-node"
                 transform={`translate(${n.x},${n.y})`}
                 className="cursor-pointer"
                 onMouseEnter={() => setHoverId(n.id)}
@@ -659,55 +917,90 @@ export function DependencyGraphView({
                   onNodeClick(task);
                 }}
               >
+                {group ? (
+                  // A stack: the box stands for several tasks.
+                  <>
+                    <rect x={6} y={6} width={DEP_GRAPH_NODE_W} height={DEP_GRAPH_NODE_H} className="fill-card" stroke="var(--border)" />
+                    <rect x={3} y={3} width={DEP_GRAPH_NODE_W} height={DEP_GRAPH_NODE_H} className="fill-card" stroke="var(--border)" />
+                  </>
+                ) : null}
                 <rect
                   width={DEP_GRAPH_NODE_W}
                   height={DEP_GRAPH_NODE_H}
                   className="fill-card"
-                  stroke={
-                    open || linking
-                      ? "var(--primary)"
-                      : crit
-                        ? "var(--health-delayed)"
-                        : inCycle
-                          ? "var(--health-at-risk)"
-                          : "var(--border)"
-                  }
+                  stroke={stroke}
                   strokeWidth={open || linking || crit ? 1.75 : 1}
                 />
                 <rect
                   width={4}
                   height={DEP_GRAPH_NODE_H}
-                  fill={STATUS_FILL[task.status]}
+                  fill={group ? "var(--foreground)" : STATUS_FILL[task.status]}
                 />
-                <text
-                  x={10}
-                  y={18}
-                  fontSize={11}
-                  fontWeight={600}
-                  fill="var(--foreground)"
-                  className="pointer-events-none"
-                >
-                  {truncate(task.title, 22)}
-                  {crit ? " ★" : ""}
-                </text>
-                <text
-                  x={10}
-                  y={34}
-                  fontSize={9}
-                  fill="var(--muted-foreground)"
-                  className="pointer-events-none"
-                >
-                  {STATUS_LABEL[task.status]}
-                  {task.assignee_name
-                    ? ` · ${initials(task.assignee_name) || task.assignee_name.slice(0, 8)}`
-                    : " · —"}
-                </text>
+                {detail ? (
+                  <>
+                    <text x={10} y={16} fontSize={11} fontWeight={600} fill="var(--foreground)" className="pointer-events-none">
+                      {truncate(task.title, group ? 22 : 27)}
+                      {crit ? " ★" : ""}
+                    </text>
+                    <text x={10} y={30} fontSize={9} fill="var(--muted-foreground)" className="pointer-events-none">
+                      {[
+                        task.wbs_code || null,
+                        group ? `${group.count} task${group.count === 1 ? "" : "s"}` : STATUS_LABEL[task.status],
+                        group ? null : task.assignee_name ? initials(task.assignee_name) || task.assignee_name.slice(0, 8) : "—",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </text>
+                    <line x1={4} x2={DEP_GRAPH_NODE_W} y1={37} y2={37} stroke="var(--border)" />
+                    <text x={10} y={52} fontSize={9.5} fill="var(--foreground)" className="pointer-events-none" data-field="start">
+                      <tspan fill="var(--muted-foreground)">Start </tspan>
+                      {shortDate(start)}
+                    </text>
+                    <text x={DEP_GRAPH_NODE_W / 2 + 4} y={52} fontSize={9.5} fill="var(--foreground)" className="pointer-events-none" data-field="finish">
+                      <tspan fill="var(--muted-foreground)">Finish </tspan>
+                      {shortDate(finish)}
+                    </text>
+                    <text x={10} y={68} fontSize={9.5} fill="var(--foreground)" className="pointer-events-none" data-field="duration">
+                      <tspan fill="var(--muted-foreground)">Dur </tspan>
+                      {duration == null ? "—" : formatDuration(duration, hpd)}
+                    </text>
+                    <text
+                      x={DEP_GRAPH_NODE_W / 2 + 4}
+                      y={68}
+                      fontSize={9.5}
+                      fontWeight={slack != null && slack <= 0 ? 600 : 400}
+                      fill={slack != null && slack < 0 ? "var(--health-delayed)" : "var(--foreground)"}
+                      className="pointer-events-none"
+                      data-field="float"
+                    >
+                      <tspan fill="var(--muted-foreground)" fontWeight={400}>Float </tspan>
+                      {slack == null ? "—" : formatDuration(slack, hpd)}
+                    </text>
+                    {group ? (
+                      <g
+                        data-testid="dep-graph-open-group"
+                        role="button"
+                        aria-label={`Open ${task.title}`}
+                        transform={`translate(${DEP_GRAPH_NODE_W - 26},4)`}
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          openGroup(n.id);
+                        }}
+                      >
+                        <rect width={22} height={18} rx={3} className="fill-muted" stroke="var(--border)" />
+                        <text x={11} y={13} fontSize={13} fontWeight={700} textAnchor="middle" fill="var(--foreground)">
+                          +
+                        </text>
+                      </g>
+                    ) : null}
+                  </>
+                ) : null}
               </g>
             );
           })}
         </svg>
 
-        {hoverCpm && hoverId ? (
+        {hoverId && (hoverCpm || hoverGroup) ? (
           <div
             className="bg-popover text-popover-foreground pointer-events-none absolute top-2 right-2 max-w-xs border px-2 py-1.5 text-[11px] shadow-sm"
             data-testid="dep-graph-slack-tooltip"
@@ -716,12 +1009,14 @@ export function DependencyGraphView({
               {taskById.get(hoverId)?.title ?? "Task"}
             </div>
             <div className="text-muted-foreground">
-              Slack {hoverCpm.slack}d · free float {hoverCpm.freeFloat}d
-              {hoverCpm.critical ? " · critical path" : ""}
+              {hoverGroup
+                ? `${hoverGroup.count} task${hoverGroup.count === 1 ? "" : "s"} · least float ${hoverGroup.slack == null ? "—" : `${round2(hoverGroup.slack)}d`}${hoverGroup.critical ? " · critical path" : ""}`
+                : `Slack ${round2(hoverCpm!.slack)}d · free float ${round2(hoverCpm!.freeFloat)}d${hoverCpm!.critical ? " · critical path" : ""}`}
             </div>
           </div>
         ) : null}
       </div>
+      )}
 
       {selected ? (
         <TaskDrawer
@@ -742,6 +1037,10 @@ export function DependencyGraphView({
       ) : null}
     </div>
   );
+}
+
+function round2(n: number) {
+  return Math.round(n * 100) / 100;
 }
 
 function truncate(s: string, n: number) {

@@ -1,12 +1,25 @@
-/** Dense left→right layered layout for task dependency graphs (no dagre). */
+/**
+ * Dense left→right layered layout for task dependency graphs (no dagre).
+ *
+ * Network diagram for whole programmes (1.44): boxes carry dates, duration
+ * and float, so they are bigger; layering is linear (Kahn), and the view
+ * draws only the boxes and links in sight (`inView`), so thousands of boxes
+ * stay smooth. Summary tasks can stand in for everything under them
+ * (network-collapse.ts).
+ */
 
-export const DEP_GRAPH_NODE_W = 168;
-export const DEP_GRAPH_NODE_H = 48;
+export const DEP_GRAPH_NODE_W = 200;
+export const DEP_GRAPH_NODE_H = 76;
 export const DEP_GRAPH_H_GAP = 56;
-export const DEP_GRAPH_V_GAP = 16;
+export const DEP_GRAPH_V_GAP = 18;
 export const DEP_GRAPH_PAD = 24;
-/** Honest UX ceiling — beyond this we refuse to render the canvas. */
-export const DEP_GRAPH_MAX_NODES = 500;
+/**
+ * Most boxes drawn one by one. Larger schedules start grouped by summary
+ * task; a flat schedule past this is refused (Table and Gantt show it all).
+ */
+export const DEP_GRAPH_MAX_NODES = 5000;
+/** Above this many boxes the diagram opens grouped by summary task. */
+export const DEP_GRAPH_COMFORT_NODES = 300;
 
 export type DepGraphEdgeInput = {
   /** Predecessor task id. */
@@ -40,48 +53,51 @@ function uniqueIds(ids: string[]) {
   return out;
 }
 
-/** Longest-path layering; cycle members get a best-effort layer after a guard. */
+/**
+ * Longest-path layering in linear time (Kahn). Tasks in a loop (and those
+ * after them) go one layer past everything else, in id order.
+ */
 export function assignLayers(
   nodeIds: string[],
   edges: DepGraphEdgeInput[]
 ): Map<string, number> {
   const ids = uniqueIds(nodeIds);
   const idSet = new Set(ids);
-  const preds = new Map<string, string[]>();
   const succs = new Map<string, string[]>();
+  const indegree = new Map<string, number>();
   for (const id of ids) {
-    preds.set(id, []);
     succs.set(id, []);
+    indegree.set(id, 0);
   }
+  const seen = new Set<string>();
   for (const e of edges) {
     if (!idSet.has(e.from) || !idSet.has(e.to) || e.from === e.to) continue;
-    preds.get(e.to)!.push(e.from);
+    const key = `${e.from}\u0000${e.to}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
     succs.get(e.from)!.push(e.to);
+    indegree.set(e.to, indegree.get(e.to)! + 1);
   }
 
   const layer = new Map<string, number>();
-  const remaining = new Set(ids);
-  let guard = 0;
-  while (remaining.size && guard++ < ids.length * 3) {
-    let progressed = false;
-    for (const id of [...remaining]) {
-      const ps = preds.get(id)!;
-      if (ps.some((p) => remaining.has(p) && !layer.has(p))) continue;
-      const known = ps.filter((p) => layer.has(p));
-      const L = known.length ? Math.max(...known.map((p) => layer.get(p)!)) + 1 : 0;
-      layer.set(id, L);
-      remaining.delete(id);
-      progressed = true;
+  const queue: string[] = [];
+  for (const id of ids) if (indegree.get(id) === 0) queue.push(id);
+  const level = new Map<string, number>();
+  for (let head = 0; head < queue.length; head++) {
+    const id = queue[head]!;
+    const L = level.get(id) ?? 0;
+    layer.set(id, L);
+    for (const s of succs.get(id)!) {
+      if (L + 1 > (level.get(s) ?? 0)) level.set(s, L + 1);
+      const left = indegree.get(s)! - 1;
+      indegree.set(s, left);
+      if (left === 0) queue.push(s);
     }
-    if (!progressed) {
-      // Cycle residue: pin remaining at current max + 1 in stable id order.
-      const maxL = Math.max(0, ...[...layer.values()]);
-      const stuck = [...remaining].sort();
-      for (const id of stuck) {
-        layer.set(id, maxL + 1);
-        remaining.delete(id);
-      }
-    }
+  }
+  if (layer.size < ids.length) {
+    // Cycle residue: pin remaining at current max + 1 in stable id order.
+    const maxL = Math.max(0, ...layer.values());
+    for (const id of ids.filter((x) => !layer.has(x)).sort()) layer.set(id, maxL + 1);
   }
   return layer;
 }
@@ -137,7 +153,10 @@ export function layoutDependencyGraph(
     list.push(id);
     byLayer.set(L, list);
   }
-  for (const list of byLayer.values()) list.sort();
+  // Input order (the outline) first, so unlinked tasks read top to bottom.
+  const order = new Map(ids.map((id, i) => [id, i]));
+  const byOrder = (a: string, b: string) => order.get(a)! - order.get(b)!;
+  for (const list of byLayer.values()) list.sort(byOrder);
 
   const layerKeys = [...byLayer.keys()].sort((a, b) => a - b);
   const orderIndex = new Map<string, number>();
@@ -149,14 +168,16 @@ export function layoutDependencyGraph(
   }
   reindex();
 
-  for (let pass = 0; pass < 4; pass++) {
+  // Fewer sweeps on very large graphs: each one sorts every layer.
+  const passes = ids.length > 2000 ? 2 : 4;
+  for (let pass = 0; pass < passes; pass++) {
     // Forward: order by predecessor barycenters.
     for (const L of layerKeys) {
       const list = byLayer.get(L)!;
       list.sort((a, b) => {
         const ba = barycenter(a, preds.get(a)!, orderIndex);
         const bb = barycenter(b, preds.get(b)!, orderIndex);
-        return ba - bb || a.localeCompare(b);
+        return ba - bb || byOrder(a, b);
       });
     }
     reindex();
@@ -167,7 +188,7 @@ export function layoutDependencyGraph(
       list.sort((a, b) => {
         const ba = barycenter(a, succs.get(a)!, orderIndex);
         const bb = barycenter(b, succs.get(b)!, orderIndex);
-        return ba - bb || a.localeCompare(b);
+        return ba - bb || byOrder(a, b);
       });
     }
     reindex();
@@ -219,4 +240,38 @@ export function edgePath(
   const y2 = to.y + nodeH / 2;
   const dx = Math.max(24, (x2 - x1) * 0.45);
   return `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`;
+}
+
+export type ViewRect = { x: number; y: number; w: number; h: number };
+
+/** Does a box at (x, y) touch the view, widened by `margin` on every side? */
+export function boxInView(
+  n: { x: number; y: number },
+  view: ViewRect,
+  margin = 0,
+  nodeW = DEP_GRAPH_NODE_W,
+  nodeH = DEP_GRAPH_NODE_H
+): boolean {
+  return (
+    n.x + nodeW >= view.x - margin &&
+    n.x <= view.x + view.w + margin &&
+    n.y + nodeH >= view.y - margin &&
+    n.y <= view.y + view.h + margin
+  );
+}
+
+/** Does a link between two boxes cross the view? (Its bounding box does.) */
+export function linkInView(
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+  view: ViewRect,
+  margin = 0,
+  nodeW = DEP_GRAPH_NODE_W,
+  nodeH = DEP_GRAPH_NODE_H
+): boolean {
+  const x0 = Math.min(a.x + nodeW, b.x);
+  const x1 = Math.max(a.x + nodeW, b.x);
+  const y0 = Math.min(a.y, b.y);
+  const y1 = Math.max(a.y, b.y) + nodeH;
+  return x1 >= view.x - margin && x0 <= view.x + view.w + margin && y1 >= view.y - margin && y0 <= view.y + view.h + margin;
 }
