@@ -79,6 +79,8 @@ import type {
   ScheduleCalendar,
   ScheduleResource,
 } from "@/modules/schedule/import/store";
+import type { ProjectCheck } from "@/modules/schedule/import/project-check";
+import { ProjectCheckNote } from "@/modules/schedule/import/project-check-note";
 
 type DiffStatus = "idle" | "loading" | "ready" | "error" | "pending";
 
@@ -209,6 +211,7 @@ export function ScheduleImportBar({
   const [step, setStep] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [projectCheck, setProjectCheck] = useState<ProjectCheck | null>(null);
   const [pending, start] = useTransition();
   const [preview, setPreview] = useState<Preview | null>(null);
   const [drag, setDrag] = useState(false);
@@ -621,6 +624,7 @@ export function ScheduleImportBar({
     if (!projectId) return;
     const id = projectId;
     start(async () => {
+      setProjectCheck(null);
       const res =
         kind === "xer"
           ? await exportScheduleXerAction(id)
@@ -630,6 +634,7 @@ export function ScheduleImportBar({
         setExportOpen(false);
         return;
       }
+      if ("projectCheck" in res) setProjectCheck(res.projectCheck);
       const body = kind === "xer" && "xer" in res ? res.xer : "xml" in res ? res.xml : "";
       const mime =
         kind === "xer"
@@ -863,6 +868,7 @@ export function ScheduleImportBar({
           {notice}
         </p>
       ) : null}
+      {projectCheck ? <ProjectCheckNote check={projectCheck} /> : null}
 
       {projectId ? (
         <ResourcesDrawer

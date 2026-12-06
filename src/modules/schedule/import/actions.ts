@@ -71,6 +71,7 @@ import {
   exportMspXml,
   tasksToExportShape,
 } from "@/modules/schedule/import/msp-xml";
+import { checkExportForProject } from "@/modules/schedule/import/project-check-server";
 import {
   addResource,
   currentStandardRate,
@@ -750,12 +751,14 @@ export async function exportScheduleXmlAction(projectId: string) {
     for (const [k, col] of Object.entries(fields.values)) row[k] = col[i] ?? null;
     fieldValues[t.id] = row;
   }
+  const projectCalendar = cals.find((c) => c.is_project_calendar) ?? cals[0];
   const xml = exportMspXml({
     projectName: project.code
       ? `${project.code} · ${project.name}`
       : project.name,
     tasks: exportTasks,
     calendars,
+    projectCalendarUid: projectCalendar ? calUidByRow.get(projectCalendar.id) : undefined,
     resources,
     assignments,
     customFields: fields.defs.length ? { defs: fields.defs, values: fieldValues } : undefined,
@@ -767,6 +770,8 @@ export async function exportScheduleXmlAction(projectId: string) {
     xml,
     filename: `${safe}-${stamp}.xml`,
     staysInPmTu: [...EXPORT_STAYS_IN_PMTU],
+    // Will Microsoft Project open it cleanly? (1.34) Checked on the file as downloaded.
+    projectCheck: checkExportForProject(xml),
   };
 }
 

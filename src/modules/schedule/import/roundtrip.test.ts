@@ -17,6 +17,7 @@ import {
   shareMspOvertime,
 } from "@/modules/schedule/import/msp-xml";
 import { loadMspdiSchema, validateMspdi } from "@/modules/schedule/import/mspdi-schema";
+import { checkForProject } from "@/modules/schedule/import/project-check";
 import { parseSchedule } from "@/modules/schedule/import/parse";
 import { parseP6Xer } from "@/modules/schedule/import/p6-xer";
 import type { CanonicalSchedule } from "@/modules/schedule/import/types";
@@ -34,6 +35,8 @@ const MSPDI = loadMspdiSchema(path.join(process.cwd(), "vendor/mpxj-convert.jar"
 function exportMspXml(input: Parameters<typeof writeMspXml>[0]): string {
   const xml = writeMspXml(input);
   expect(validateMspdi(xml, MSPDI)).toEqual([]);
+  // And Project's own rules (1.34): outline, links, calendars, date range.
+  expect(checkForProject(xml).problems.filter((p) => p.level === "error")).toEqual([]);
   return xml;
 }
 
@@ -49,6 +52,7 @@ function toExport(parsed: CanonicalSchedule): Parameters<typeof exportMspXml>[0]
     projectName: parsed.name || "Round trip",
     minutesPerDay: parsed.minutesPerDay,
     calendars: parsed.calendars,
+    projectCalendarUid: parsed.projectCalendarUid ?? undefined,
     resources: parsed.resources.map((r) => ({
       uid: r.uid,
       name: r.name,
@@ -134,6 +138,49 @@ const SAMPLES = [
   "csv/us-msproject-export.csv",
   "csv/programme-two-sheets.xlsx",
 ];
+
+/**
+ * Exports kept for opening in Project desktop (docs/project-desktop-check.md):
+ * each file must be what the exporter writes today. After an export change,
+ * write them again with UPDATE_PROJECT_CHECK=1.
+ */
+const PROJECT_CHECK_FILES: Record<string, () => Parameters<typeof exportMspXml>[0]> = {
+  "tt-programme.xml": () => toExport(load("csv/tt-programme.csv")),
+  "house-building.xml": () => toExport(load("mpxj/HouseBuildingSample.gan")),
+  "task-links-2019.xml": () => toExport(load("mpxj/task-links-project2019-mspdi.xml")),
+  // The programme with 5-, 6- and 7-day crews: Project must schedule each
+  // task on its own calendar (they used to arrive as resource calendars).
+  "mixed-calendars.xml": () => {
+    const input = toExport(load("csv/tt-programme.csv"));
+    const week = (days: number) => [days === 7, true, true, true, true, true, days >= 6];
+    input.calendars = [
+      { uid: 1, name: "5-day", isBase: true, hoursPerDay: 8, weekdays: week(5), exceptions: [{ date: "2026-04-03", name: "Good Friday", working: false }] },
+      { uid: 2, name: "6-day crew", isBase: false, hoursPerDay: 8, weekdays: week(6), exceptions: [] },
+      { uid: 3, name: "7-day pours", isBase: false, hoursPerDay: 8, weekdays: week(7), exceptions: [] },
+    ];
+    input.projectCalendarUid = 1;
+    for (const t of input.tasks) {
+      if (/^Pour /.test(t.title)) t.calendarUid = 3;
+      else if (/reinforcement|Columns|Slab/.test(t.title)) t.calendarUid = 2;
+    }
+    return input;
+  },
+};
+
+describe("Project desktop check files", () => {
+  const out = path.join(ROOT, "project-check");
+  for (const [name, build] of Object.entries(PROJECT_CHECK_FILES)) {
+    it(`${name} is today's export`, () => {
+      const xml = exportMspXml(build());
+      const file = path.join(out, name);
+      if (process.env.UPDATE_PROJECT_CHECK === "1") {
+        fs.mkdirSync(out, { recursive: true });
+        fs.writeFileSync(file, xml);
+      }
+      expect(fs.readFileSync(file, "utf8")).toBe(xml);
+    });
+  }
+});
 
 describe("export → re-import keeps what the Gantt shows", () => {
   for (const rel of SAMPLES) {

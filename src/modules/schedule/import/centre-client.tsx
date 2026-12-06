@@ -40,6 +40,8 @@ import type {
   ScheduleResource,
 } from "@/modules/schedule/import/store";
 import { PmtuControls } from "@/modules/schedule/pmtu/pmtu-controls";
+import type { ProjectCheck } from "@/modules/schedule/import/project-check";
+import { ProjectCheckNote } from "@/modules/schedule/import/project-check-note";
 
 export type CentreProjectOption = {
   id: string;
@@ -176,6 +178,7 @@ export function ImportExportCentreClient({
   const [showHistory, setShowHistory] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [projectCheck, setProjectCheck] = useState<ProjectCheck | null>(null);
   const [pending, start] = useTransition();
   const [barLoading, setBarLoading] = useState(false);
   const [barError, setBarError] = useState<string | null>(null);
@@ -280,11 +283,13 @@ export function ImportExportCentreClient({
       return;
     }
     start(async () => {
+      setProjectCheck(null);
       const res = await exportScheduleXmlAction(projectId);
       if (!res.ok) {
         setError(res.error);
         return;
       }
+      setProjectCheck(res.projectCheck);
       const blob = new Blob([res.xml], { type: "text/xml;charset=utf-8" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
@@ -471,6 +476,7 @@ export function ImportExportCentreClient({
             {notice}
           </p>
         ) : null}
+        {projectCheck ? <ProjectCheckNote check={projectCheck} /> : null}
 
         {canImport ? (
           <div

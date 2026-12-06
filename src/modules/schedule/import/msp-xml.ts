@@ -1756,6 +1756,11 @@ export type ExportInput = {
     splitDays?: { date: string; hours: number }[] | null;
   }[];
   /**
+   * UID of the project's own calendar (Project Information › Calendar).
+   * Absent: the first calendar marked `isBase`, else the first calendar.
+   */
+  projectCalendarUid?: number;
+  /**
    * Custom task fields (1.22): written as `<ExtendedAttributes>`, with each
    * task's values (typed-in, or worked out by the formula) keyed by task id.
    */
@@ -1767,9 +1772,21 @@ export type ExportInput = {
 
 export function exportMspXml(input: ExportInput): string {
   const minutes = input.minutesPerDay ?? 480;
+  // The project's calendar, by its own UID (1.34): always writing 1 sent
+  // Project to whichever calendar happened to have UID 1.
+  const projectCalendarUid =
+    input.projectCalendarUid ??
+    input.calendars.find((c) => c.isBase)?.uid ??
+    input.calendars[0]?.uid ??
+    1;
   const fieldSlots = allocateMspFields(input.customFields?.defs ?? []).slots;
   const hours = minutes / 60;
-  const calXml = input.calendars
+  // A schedule with no calendar (a CSV import) gets Project's Standard one,
+  // so the project's <CalendarUID> names a calendar in the file (1.34).
+  const calendarsOut: CanonicalCalendar[] = input.calendars.length
+    ? input.calendars
+    : [{ uid: projectCalendarUid, name: "Standard", isBase: true, hoursPerDay: hours, weekdays: DEFAULT_WEEKDAYS.slice(), exceptions: [] }];
+  const calXml = calendarsOut
     .map((c) => {
       // Shift hours (release H): written only for a calendar that has them,
       // so a day-based calendar exports exactly as before.
@@ -1794,10 +1811,14 @@ export function exportMspXml(input: ExportInput): string {
         </Exception>`
         )
         .join("\n");
+      // Every calendar goes out as a base calendar (1.34): tasks use them,
+      // and Project only lets a task use a base calendar. Before, all but
+      // the project calendar were written as resource calendars with no
+      // base, so their tasks could open on the project calendar.
       return `      <Calendar>
         <UID>${c.uid}</UID>
         <Name>${esc(c.name)}</Name>
-        <IsBaseCalendar>${c.isBase ? 1 : 0}</IsBaseCalendar>
+        <IsBaseCalendar>1</IsBaseCalendar>
         <WeekDays>
 ${days}
         </WeekDays>${ex ? `\n        <Exceptions>\n${ex}\n        </Exceptions>` : ""}
@@ -2007,7 +2028,7 @@ ${preds}${taskExtendedAttributesXml(fieldSlots, input.customFields?.values[t.id]
 <Project xmlns="${MSP_NS}">
   <Name>${esc(input.projectName)}</Name>
   <Title>${esc(input.projectName)}</Title>
-  <CalendarUID>1</CalendarUID>
+  <CalendarUID>${projectCalendarUid}</CalendarUID>
   <MinutesPerDay>${minutes}</MinutesPerDay>
 ${extendedAttributesXml(fieldSlots)}  <Calendars>
 ${calXml}

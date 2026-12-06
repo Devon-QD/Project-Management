@@ -433,6 +433,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.34.0",
+    notReported: "About the Microsoft Project XML export only: each export is checked for what Project would refuse or change, and task calendars and the project calendar now arrive in Project as they are in EdgeProjects. The schedule the report describes is unchanged.",
+  },
+  {
     version: "1.33.0",
     notReported: "A new way to enter and edit tasks (the Gantt table as a grid, drag-to-link, paste, undo and redo). The tasks, dates and links it saves are the same records the reports already show, and date changes before the first baseline are logged with the reason “Changed before the first baseline”.",
   },

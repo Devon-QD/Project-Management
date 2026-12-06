@@ -11,7 +11,11 @@
  *
  * `validateMspdi` checks what an XSD validator checks about structure:
  * the root element and namespace, unknown elements, sequence order and
- * repeats of single elements. It does not check simple-type values.
+ * repeats of single elements. Since 1.34 it also checks the values of the
+ * simple types JAXB records (`@XmlSchemaType`: integer, boolean, dateTime,
+ * duration…), so a date or a number Project can't read fails too. Length
+ * and range facets are not in the classes; `project-check.ts` covers the
+ * ones Project cares about.
  */
 import fs from "node:fs";
 
@@ -25,6 +29,8 @@ export type MspdiElement = {
   type: string | null;
   /** maxOccurs > 1 (a List field). */
   repeat: boolean;
+  /** XSD simple type of simple content ("integer", "dateTime"…), when known. */
+  simple: string | null;
 };
 
 export type MspdiType = {
@@ -146,6 +152,37 @@ function readClass(buf: Uint8Array): ClassInfo {
 const annOf = (list: Annotation[], simple: string) =>
   list.find((a) => a.$type.endsWith(`/${simple};`));
 
+/** Plain Java types JAXB maps from XSD simple types without an adapter. */
+const SIMPLE_BY_DESC: Record<string, string> = {
+  "Ljava/math/BigInteger;": "integer",
+  "Ljava/math/BigDecimal;": "decimal",
+  "Ljava/lang/Integer;": "int",
+  I: "int",
+  "Ljava/lang/Long;": "long",
+  J: "long",
+  "Ljava/lang/Short;": "short",
+  S: "short",
+  "Ljava/lang/Double;": "double",
+  D: "double",
+  "Ljava/lang/Float;": "float",
+  F: "float",
+  "Ljava/lang/Boolean;": "boolean",
+  Z: "boolean",
+  "Ljava/lang/String;": "string",
+};
+
+/**
+ * The XSD simple type of a field: its `@XmlSchemaType` name, else what its
+ * plain Java type says. A field with an adapter and no schema type is left
+ * unchecked (MPXJ's own types say nothing about the lexical form).
+ */
+function simpleTypeOf(field: ClassField): string | null {
+  const named = annOf(field.ann, "XmlSchemaType")?.name;
+  if (typeof named === "string") return named;
+  if (annOf(field.ann, "XmlJavaTypeAdapter")) return null;
+  return SIMPLE_BY_DESC[field.desc] ?? null;
+}
+
 // ---------------------------------------------------------------- schema
 
 /** Read the MSPDI schema from MPXJ's JAXB classes inside `jarPath`. */
@@ -202,8 +239,9 @@ export function loadMspdiSchema(jarPath: string): MspdiSchema {
               type: schemaClass(repeat ? field.sig : field.desc),
             },
           ];
+      const simple = Array.isArray(choice) || repeat ? null : simpleTypeOf(field);
       for (const n of names) {
-        type.elements.set(n.name, { name: n.name, index, type: n.type, repeat });
+        type.elements.set(n.name, { name: n.name, index, type: n.type, repeat, simple: n.type ? null : simple });
         type.order.push(n.name);
         if (n.type) visit(n.type);
       }
@@ -233,7 +271,69 @@ type Frame = {
   unchecked: boolean;
   /** Highest sequence position seen so far, and its element. */
   last: MspdiElement | null;
+  /** Simple type to check the text against, and where the text starts. */
+  simple: string | null;
+  textFrom: number;
 };
+
+const INTEGER = /^[+-]?\d+$/;
+const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
+const FLOAT = /^(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[+-]?INF|NaN)$/;
+const DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/;
+const DATE = /^(\d{4})-(\d{2})-(\d{2})(?:Z|[+-]\d{2}:\d{2})?$/;
+const TIME = /^(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/;
+const DURATION = /^-?P(?=\d|T\d)(?:\d+Y)?(?:\d+M)?(?:\d+D)?(?:T(?=\d)(?:\d+H)?(?:\d+M)?(?:\d+(?:\.\d+)?S)?)?$/;
+
+const realDay = (y: string, m: string, d: string) => {
+  const mm = Number(m);
+  const dd = Number(d);
+  if (mm < 1 || mm > 12 || dd < 1) return false;
+  return dd <= new Date(Date.UTC(Number(y), mm, 0)).getUTCDate();
+};
+const realTime = (h: string, mi: string, s: string) =>
+  (Number(h) < 24 && Number(mi) < 60 && Number(s) < 60) || (h === "24" && mi === "00" && s === "00");
+
+/** Whether `text` is a valid lexical value of XSD simple type `simple`. */
+export function validSimpleValue(simple: string, text: string): boolean {
+  const v = text.trim();
+  switch (simple) {
+    case "integer":
+    case "int":
+    case "long":
+    case "short":
+    case "byte":
+    case "nonNegativeInteger":
+    case "positiveInteger":
+    case "unsignedInt":
+    case "unsignedLong":
+    case "unsignedShort":
+    case "unsignedByte":
+      return INTEGER.test(v);
+    case "decimal":
+      return DECIMAL.test(v);
+    case "float":
+    case "double":
+      return FLOAT.test(v);
+    case "boolean":
+      return v === "0" || v === "1" || v === "true" || v === "false";
+    case "dateTime": {
+      const m = DATE_TIME.exec(v);
+      return !!m && realDay(m[1]!, m[2]!, m[3]!) && realTime(m[4]!, m[5]!, m[6]!);
+    }
+    case "date": {
+      const m = DATE.exec(v);
+      return !!m && realDay(m[1]!, m[2]!, m[3]!);
+    }
+    case "time": {
+      const m = TIME.exec(v);
+      return !!m && realTime(m[1]!, m[2]!, m[3]!);
+    }
+    case "duration":
+      return DURATION.test(v);
+    default:
+      return true;
+  }
+}
 
 const TOKEN =
   /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<(\/?)([A-Za-z_][\w.-]*)((?:\s[^>]*?)?)(\/?)>/g;
@@ -269,6 +369,16 @@ export function validateMspdi(xml: string, schema: MspdiSchema): MspdiProblem[] 
         return problems;
       }
       stack.pop();
+      if (top.simple && !top.unchecked) {
+        const text = xml.slice(top.textFrom, m.index);
+        if (!validSimpleValue(top.simple, text)) {
+          problems.push({
+            line: at,
+            path: top.path,
+            message: `<${name}> holds "${text.trim().slice(0, 40)}", which is not a valid ${top.simple}`,
+          });
+        }
+      }
       continue;
     }
 
@@ -300,10 +410,13 @@ export function validateMspdi(xml: string, schema: MspdiSchema): MspdiProblem[] 
         type: schema.types.get(schema.rootType) ?? null,
         unchecked: false,
         last: null,
+        simple: null,
+        textFrom: 0,
       };
     } else {
       const path = `${top.path}/${name}`;
       let type: MspdiType | null = null;
+      let simple: string | null = null;
       let unchecked = top.unchecked;
       if (unchecked) {
         // Inside an element already reported; one problem is enough.
@@ -340,11 +453,17 @@ export function validateMspdi(xml: string, schema: MspdiSchema): MspdiProblem[] 
           }
           if (!last || el.index >= last.index) top.last = el;
           type = el.type ? (schema.types.get(el.type) ?? null) : null;
+          simple = el.type ? null : el.simple;
         }
       }
-      frame = { name, path, type, unchecked, last: null };
+      frame = { name, path, type, unchecked, last: null, simple, textFrom: m.index + m[0].length };
     }
-    if (!selfClosing) stack.push(frame);
+    if (selfClosing) {
+      // <X/> is empty text: fine for a string, not for a number or a date.
+      if (frame.simple && !frame.unchecked && frame.simple !== "string" && !validSimpleValue(frame.simple, "")) {
+        problems.push({ line: at, path: frame.path, message: `<${name}/> is empty, which is not a valid ${frame.simple}` });
+      }
+    } else stack.push(frame);
   }
   if (stack.length) {
     problems.push({

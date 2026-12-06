@@ -15,6 +15,17 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.34.0",
+    date: "2026-12-06",
+    title: "Exports checked for Microsoft Project",
+    highlights: [
+      "Every Microsoft Project XML export is now checked before you download it, against Microsoft's schema and against the rules Project applies when it opens a file: the outline has no gaps, every link points to a task in the file, no task is linked to its own summary or subtask, links don't go round in a circle, dates fall between 1984 and 2149 (the years Project can hold), and every calendar a task or the project uses is in the file. The export screen says “Checked for Microsoft Project: no problems found”, or lists what Project would refuse or change.",
+      "Fixed: every calendar is now written as a base calendar, so tasks on their own calendar (a 6-day or 7-day crew, say) can keep it in Project. All calendars except the project's used to be written as resource calendars with no base calendar. Project only lets a task use a base calendar, so those tasks could open on the project calendar instead.",
+      "Fixed: the export now names the project's own calendar. It always named the calendar numbered 1, so a project whose calendar had another number (after an import from Primavera, or after choosing a different project calendar) opened in Project on the wrong one. A schedule with no calendar at all, such as one imported from a spreadsheet, now gets Project's Standard calendar in the file.",
+      "For a check in Project itself, there is a small macro to run in Project desktop after opening an export. It lists what Project made of each task: dates, durations, links, calendars, constraints, deadlines, baselines and which tasks Project finds critical. That list is compared with the export, task by task, to find anything Project reads differently. Sample exports of a construction programme, a house build, a programme with 5-, 6- and 7-day crews and a linked sample are kept for the same check.",
+    ],
+  },
+  {
     version: "1.33.0",
     date: "2026-12-06",
     title: "Type a programme straight into the Gantt table",

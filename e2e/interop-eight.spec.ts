@@ -99,5 +99,13 @@ test.describe("Interop eight consider items", () => {
       path: path.join(MEDIA, "interop-eight.png"),
       fullPage: true,
     });
+    // 1.34: the XML is checked for Microsoft Project as it downloads.
+    const download = page.waitForEvent("download");
+    await page.locator("[data-export-confirm-go]").click();
+    expect((await download).suggestedFilename()).toMatch(/\.xml$/);
+    const check = page.getByTestId("project-check");
+    await expect(check).toContainText("Checked for Microsoft Project: no problems found", { timeout: 20_000 });
+    await expect(check).toHaveAttribute("data-project-check", "clean");
+    await expect(check).toContainText(/\d+ tasks?, \d+ links?, 1 calendar/);
   });
 });
