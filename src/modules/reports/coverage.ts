@@ -433,6 +433,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.45.2",
+    notReported: "Buttons only: they no longer stay disabled while unrelated work on the page runs, and they count as unavailable until the page is ready to respond. Every date, link and figure a report shows is the same as before.",
+  },
+  {
     version: "1.45.1",
     notReported: "Speed and stability only: links no longer have the server prepare whole pages in advance, staying signed in no longer sends the page again, and the bar menu stays open while the page finishes loading. Every date, link and figure a report shows is the same as before.",
   },

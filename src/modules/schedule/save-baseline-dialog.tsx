@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import { saveBaselineAction } from "@/modules/schedule/actions";
 import { BASELINE_SLOTS, baselineSlotLabel, type Baseline } from "@/modules/schedule/baselines-shared";
 
@@ -36,7 +37,7 @@ export function SaveBaselineDialog({
   const [name, setName] = useState("");
   const [slot, setSlot] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [pending, start] = useTransition();
+  const [pending, start] = usePendingAction();
   const fallbackName = `Baseline ${baselines.length + 1}`;
   const holder = (n: number) => baselines.find((b) => b.slot === n);
 

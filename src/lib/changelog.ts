@@ -15,6 +15,15 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.45.2",
+    date: "2026-12-06",
+    title: "Buttons no longer wait for unrelated work",
+    highlights: [
+      "Buttons on the schedule and in the task panel no longer stay greyed out, or on Saving…, until something else on the page has finished: the Gantt reading the plan again, a refresh after someone else's change, or an import running in the background. That could take seconds, and on a busy server minutes. In our test the import wizard's Next button is ready as soon as the file has been read, instead of 14 seconds later.",
+      "Until a page is ready to respond, its buttons are marked as unavailable for screen readers and automated checks, instead of looking ready while a click did nothing. That gap is what made the Resources button seem dead just after an import opened the schedule.",
+    ],
+  },
+  {
     version: "1.45.1",
     date: "2026-12-06",
     title: "Large schedules open faster",

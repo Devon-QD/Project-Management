@@ -1,9 +1,10 @@
 "use client";
 
 import { Plus, X } from "lucide-react";
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import { formatIsoDate } from "@/lib/format";
 import {
   hoursPerDayFromTimes,
@@ -142,7 +143,7 @@ export function CalendarTimesEditor({
   onSaved: (row: ScheduleCalendar) => void;
   onClose: () => void;
 }) {
-  const [pending, run] = useTransition();
+  const [pending, run] = usePendingAction();
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft[][]>(() => startingTimes(calendar).map((day) => day.map(shown)));
   const [exceptions, setExceptions] = useState<DraftException[]>(() =>

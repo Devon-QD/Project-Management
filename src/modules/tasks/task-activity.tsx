@@ -4,7 +4,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useTransition,
   type KeyboardEvent,
   type Ref,
 } from "react";
@@ -21,6 +20,7 @@ import { useMentionDirectory } from "@/components/mentions/mention-directory";
 import { MentionText } from "@/components/mentions/mention-text";
 import { MentionTextarea } from "@/components/mentions/mention-textarea";
 import { Button } from "@/components/ui/button";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import { formatDate, formatIsoDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { InputRequestRow } from "@/modules/input-requests/request-ui";
@@ -159,7 +159,7 @@ export function PulseComposer({
   const [pulse, setPulse] = useState<TaskPulse>(initial);
   const [summary, setSummary] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [pending, run] = useTransition();
+  const [pending, run] = usePendingAction();
   const left = PULSE_SUMMARY_MAX - summary.length;
 
   function onKey(e: KeyboardEvent<HTMLButtonElement>) {
@@ -362,8 +362,8 @@ export function ActivityTimeline({
   onRequestChanged,
 }: TimelineProps) {
   const [body, setBody] = useState("");
-  const [pending, run] = useTransition();
-  const [pinPending, runPin] = useTransition();
+  const [pending, run] = usePendingAction();
+  const [pinPending, runPin] = usePendingAction();
   const all = useMemo(() => buildTimeline(activity), [activity]);
   const items = useMemo(() => filterTimeline(all, filter), [all, filter]);
   const counts = useMemo(() => timelineCounts(all), [all]);
@@ -713,7 +713,7 @@ function ThreadView({
 }) {
   const [replying, setReplying] = useState(false);
   const [body, setBody] = useState("");
-  const [pending, run] = useTransition();
+  const [pending, run] = usePendingAction();
   const formRef = useRef<HTMLFormElement>(null);
   const open = () => {
     setReplying(true);

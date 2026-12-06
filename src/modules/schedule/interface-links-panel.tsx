@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { densePadClass, floatSurfaceClass } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import { cn } from "@/lib/utils";
 import {
   addInterfaceLinkAction,
@@ -50,7 +51,7 @@ export function InterfaceLinksPanel({
   overlayCount,
   onChanged,
 }: Props) {
-  const [pending, start] = useTransition();
+  const [pending, start] = usePendingAction();
   const [predProject, setPredProject] = useState(picker[0]?.projectId ?? "");
   const [succProject, setSuccProject] = useState(picker[1]?.projectId ?? picker[0]?.projectId ?? "");
   const [predTask, setPredTask] = useState("");

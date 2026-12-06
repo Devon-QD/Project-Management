@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import { REPLACE_CONFIRM_TEXT } from "@/modules/schedule/import/types";
 import {
   exportPmtuPackageAction,
@@ -59,7 +60,7 @@ export function PmtuControls({
 }: Props) {
   const router = useRouter();
   const fileRef = useRef<HTMLInputElement>(null);
-  const [pending, start] = useTransition();
+  const [pending, start] = usePendingAction();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [restoreOpen, setRestoreOpen] = useState(false);

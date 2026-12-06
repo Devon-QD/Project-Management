@@ -1,8 +1,9 @@
 "use client";
 
 import { History } from "lucide-react";
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useState } from "react";
 
+import { usePendingAction } from "@/hooks/use-pending-action";
 import type { ImportChangeSummary } from "@/modules/schedule/import/change-summary";
 import { importHistoryAction } from "@/modules/schedule/import/actions";
 
@@ -108,10 +109,10 @@ export function ImportHistory({
   const [open, setOpen] = useState(defaultOpen);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [pending, start] = useTransition();
+  const [pending, start] = usePendingAction();
   useEffect(() => {
     if (defaultOpen) start(async () => setRows(await importHistoryAction(projectId)));
-  }, [defaultOpen, projectId]);
+  }, [defaultOpen, projectId, start]);
   if (count === 0) return null;
 
   return (

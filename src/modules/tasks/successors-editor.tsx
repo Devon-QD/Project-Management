@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import { cn } from "@/lib/utils";
 import {
   setTaskDependenciesAction,
@@ -59,7 +60,7 @@ export function SuccessorsEditor({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [shifts, setShifts] = useState<SuccessorShiftPreview[] | null>(null);
-  const [pending, run] = useTransition();
+  const [pending, run] = usePendingAction();
   const anyEditable = options.some((o) => canEditTask(o.task)) || links.some((l) => canEditTask(l.task));
 
   function save(succ: Task, link: Draft | null, done: string) {

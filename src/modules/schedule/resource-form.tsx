@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 
 import { useMentionDirectory } from "@/components/mentions/mention-directory";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import { formatIsoDate } from "@/lib/format";
 import {
   MAX_AVAILABILITY_PERIODS,
@@ -413,7 +414,7 @@ export function ResourceForm({
   const [perUse, setPerUse] = useState(resource?.cost_per_use != null ? String(resource.cost_per_use) : "");
   const [costCodeId, setCostCodeId] = useState(resource?.cost_code_id ?? "");
   const [error, setError] = useState<string | null>(null);
-  const [pending, run] = useTransition();
+  const [pending, run] = usePendingAction();
   const isWork = type === "work";
   const idBase = resource ? `res-${resource.id}` : "res-new";
 

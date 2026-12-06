@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
@@ -15,6 +15,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import { formatDayMonth, formatMoney } from "@/lib/format";
 import {
   RECOVER_MAX_DAYS,
@@ -63,7 +64,7 @@ export function RecoverFinishDialog({
   projectId: string;
 }) {
   const router = useRouter();
-  const [pending, start] = useTransition();
+  const [pending, start] = usePendingAction();
   const [days, setDays] = useState("5");
   const [perDay, setPerDay] = useState(String(RECOVER_MAX_OVERTIME_PER_DAY));
   const [preview, setPreview] = useState<Preview | null>(null);

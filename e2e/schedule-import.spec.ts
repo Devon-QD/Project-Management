@@ -94,7 +94,9 @@ test.describe("Schedule import wizard", () => {
         mimeType: "text/xml",
         buffer: Buffer.from(xml.replace(`${stamp} Piling`, `${stamp} Piling upd`)),
       },
-      "Import",
+      // Match compares first, then applies the selected changes. The button
+      // reads "Import" only while the comparison loads (and is disabled then).
+      "Apply selected",
       { mode: "match" }
     );
     await expect(page.getByRole("button", { name: `${stamp} Piling upd` }).first()).toBeVisible({

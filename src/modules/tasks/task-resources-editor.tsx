@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import { formatIsoDate } from "@/lib/format";
 import { materialQuantity } from "@/lib/schedule/cost-loading";
 import {
@@ -175,7 +176,7 @@ export function TaskResourcesEditor({
   reasonRequired = true,
 }: Props) {
   const recordUndo = useRecordTaskUndo();
-  const [pending, run] = useTransition();
+  const [pending, run] = usePendingAction();
   const [error, setError] = useState<string | null>(null);
   const [offer, setOffer] = useState<{ shifts: SuccessorShiftPreview[]; reason: string } | null>(null);
   /** Null = nothing edited (show what is saved). */

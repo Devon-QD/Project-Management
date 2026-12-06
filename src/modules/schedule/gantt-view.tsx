@@ -12,7 +12,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useTransition,
   type ClipboardEvent as ReactClipboardEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -50,6 +49,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import { cpmTaskDuration, type CpmResult } from "@/lib/schedule/cpm";
 import { barFractions, formatDuration, hasTimes, withTime } from "@/lib/schedule/part-day";
 import { elapsedHoursOf, formatElapsedDuration } from "@/lib/schedule/elapsed";
@@ -986,13 +986,13 @@ function GanttViewInner({
   const [conflictOpen, setConflictOpen] = useState(false);
   const [conflictLabel, setConflictLabel] = useState<string | undefined>();
   /** A save is running (shown as "Saving…"). */
-  const [pending, start] = useTransition();
+  const [pending, start] = usePendingAction();
   /**
    * The plan is being read again after a change elsewhere (shown as
    * "Updating…"). Before 1.30.1 these reads shared the save transition, so
    * merely viewing showed "Saving…" whenever anyone signed in.
    */
-  const [refreshing, startRefresh] = useTransition();
+  const [refreshing, startRefresh] = usePendingAction();
   /** Edits wait while either runs, as before, so a read cannot land over one. */
   const busy = pending || refreshing;
   const recordUndo = useRecordTaskUndo();

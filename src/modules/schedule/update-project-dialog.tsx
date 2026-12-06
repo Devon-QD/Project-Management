@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import type { UpdateChange, UpdateCompleteRule, UpdateMode, UpdateSkip } from "@/lib/schedule/update-project";
 import type { GridEditResult } from "@/modules/schedule/grid-actions";
 import { setStatusDateAction, updateProjectAction } from "@/modules/schedule/update-project-actions";
@@ -50,7 +51,7 @@ export function UpdateProjectDialog({
   today: string;
   onApplied: (done: UpdateProjectApplied) => void;
 }) {
-  const [pending, start] = useTransition();
+  const [pending, start] = usePendingAction();
   const [date, setDate] = useState(statusDate ?? today);
   const [mode, setMode] = useState<UpdateMode>("complete");
   const [complete, setComplete] = useState<UpdateCompleteRule>("proportional");

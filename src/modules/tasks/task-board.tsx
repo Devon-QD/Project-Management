@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useState, useTransition, type Dispatch, type SetStateAction } from "react";
+import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
 
 import { Can } from "@/components/can";
 import { micaLaneClass } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import { cn } from "@/lib/utils";
 import { isStaleBuildError } from "@/components/update/stale-build";
 import { updateTaskAction } from "@/modules/tasks/actions";
@@ -88,7 +89,7 @@ function TaskBoardInner({
   const [message, setMessage] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [editingDates, setEditingDates] = useState<string | null>(null);
-  const [pending, start] = useTransition();
+  const [pending, start] = usePendingAction();
   const [held, setHeld] = useState<{ taskId: string; status: TaskStatus; message: string } | null>(null);
   const canOverride = roleHasPermission(role, "tasks.manage");
   const recordUndo = useRecordTaskUndo();

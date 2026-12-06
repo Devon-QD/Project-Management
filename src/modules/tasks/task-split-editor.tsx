@@ -6,10 +6,11 @@
  * "Remove all pauses". Every change goes through `editTaskSegmentsAction`
  * (schedule.edit, audited); lib/schedule/segments.ts has the maths.
  */
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import { pauseLabel, rangeLabel, type TaskSegment } from "@/lib/schedule/segments";
 import { RESOURCES_CHANGED_EVENT } from "@/modules/schedule/resource-events";
 import {
@@ -51,7 +52,7 @@ export function TaskSplitEditor({
   const [offer, setOffer] = useState<{ shifts: SuccessorShiftPreview[]; reason: string } | null>(
     null
   );
-  const [pending, run] = useTransition();
+  const [pending, run] = usePendingAction();
 
   // Reload when the task changes (a date edit, a Gantt drag, another session).
   useEffect(() => {

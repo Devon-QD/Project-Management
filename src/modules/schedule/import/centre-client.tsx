@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -23,6 +23,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import { formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
@@ -179,7 +180,7 @@ export function ImportExportCentreClient({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [projectCheck, setProjectCheck] = useState<ProjectCheck | null>(null);
-  const [pending, start] = useTransition();
+  const [pending, start] = usePendingAction();
   const [barLoading, setBarLoading] = useState(false);
   const [barError, setBarError] = useState<string | null>(null);
   const [last, setLast] = useState<LastImport | null>(null);
@@ -227,7 +228,7 @@ export function ImportExportCentreClient({
     return () => {
       cancelled = true;
     };
-  }, [projectId]);
+  }, [projectId, start]);
 
   function queueFile(file: File) {
     setError(null);

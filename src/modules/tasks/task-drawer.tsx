@@ -6,7 +6,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useTransition,
 } from "react";
 
 import { MessageCircleQuestion } from "lucide-react";
@@ -14,6 +13,7 @@ import { MessageCircleQuestion } from "lucide-react";
 import { PresenceAvatars, usePresence } from "@/components/live/presence";
 import { subscribeLive } from "@/components/live/live-connection";
 import { LIVE_EVENT_NAME } from "@/components/live/use-live-refresh";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import { motionAllowed } from "@/lib/layout/motion-pref";
 import { talkTouchesActivity } from "@/lib/live/talk-types";
 import type { LiveEvent } from "@/lib/live/types";
@@ -216,7 +216,7 @@ export function TaskDrawer({
   const [contractAsk, setContractAsk] = useState<string | null>(null);
   const [scheduleNote, setScheduleNote] = useState<string | null>(null);
   const { byId } = useMentionDirectory();
-  const [pending, start] = useTransition();
+  const [pending, start] = usePendingAction();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [conflictOpen, setConflictOpen] = useState(false);
   const recordUndo = useRecordTaskUndo();
@@ -269,7 +269,7 @@ export function TaskDrawer({
     });
     setContractAsk(null);
     setScheduleNote(null);
-  }, [taskId]);
+  }, [taskId, start]);
 
   // Something in the project moved: is a link of this task broken now?
   const warnedTasks = useRef(projectTasks);

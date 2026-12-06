@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useState } from "react";
 
 import { ConflictDialog, isConflictResult } from "@/components/live/conflict-dialog";
 import { acquireLiveHold } from "@/components/live/live-hold";
 import { Button } from "@/components/ui/button";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import { hasTimes } from "@/lib/schedule/part-day";
 import { cn } from "@/lib/utils";
 import { changeTaskDatesAction, type SuccessorShiftPreview } from "@/modules/tasks/actions";
@@ -64,7 +65,7 @@ export function TaskDateEditor({
   const [conflictOpen, setConflictOpen] = useState(false);
   const [conflictTask, setConflictTask] = useState<Task | null>(null);
   const [expectedVersion] = useState(task.version);
-  const [pending, run] = useTransition();
+  const [pending, run] = usePendingAction();
   const recordUndo = useRecordTaskUndo();
 
   useEffect(() => acquireLiveHold(), []);

@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import { elapsedWorkingEstimate } from "@/lib/schedule/part-day";
 import { cn } from "@/lib/utils";
 import {
@@ -152,7 +153,7 @@ export function SuccessorShiftPrompt({
 }) {
   const [reason, setReason] = useState(defaultReason);
   const [error, setError] = useState<string | null>(null);
-  const [pending, run] = useTransition();
+  const [pending, run] = usePendingAction();
   const movable = shifts.filter((s) => !s.locked);
   return (
     <div className="border-health-at-risk bg-health-at-risk/5 grid gap-2 border p-3 text-xs" role="region" aria-label="Shift successors">
@@ -275,7 +276,7 @@ export function DependenciesEditor({
   const [adding, setAdding] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [pending, run] = useTransition();
+  const [pending, run] = usePendingAction();
   const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
   const dirty = JSON.stringify(rows) !== JSON.stringify(toRows(task.dependencies ?? []));
 

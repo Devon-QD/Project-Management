@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 
 import { MentionTextarea } from "@/components/mentions/mention-textarea";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import {
   densePadClass,
   floatSurfaceClass,
 } from "@/components/ui/card";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import { cn } from "@/lib/utils";
 import { createTaskAction } from "@/modules/tasks/actions";
 import { TASK_PRIORITIES } from "@/modules/tasks/schemas";
@@ -35,7 +36,7 @@ export function NewTaskForm({
   onCancel,
 }: Props) {
   const [error, setError] = useState<string | null>(null);
-  const [pending, start] = useTransition();
+  const [pending, start] = usePendingAction();
   const recordUndo = useRecordTaskUndo();
   const today = new Date().toISOString().slice(0, 10);
   const parent = parentId ? tasks.find((t) => t.id === parentId) : null;

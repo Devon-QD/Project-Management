@@ -11,7 +11,7 @@ import {
   Upload,
   Users,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { LoadProgressDialog } from "@/components/load-progress-dialog";
 import { ProgressFill } from "@/components/progress-fill";
@@ -24,6 +24,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import { resourcePeaks } from "@/lib/schedule/overallocation";
 import { unpackOverallocation, type OverallocWire } from "@/lib/schedule/overallocation-pack";
 import { cn } from "@/lib/utils";
@@ -212,7 +213,7 @@ export function ScheduleImportBar({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [projectCheck, setProjectCheck] = useState<ProjectCheck | null>(null);
-  const [pending, start] = useTransition();
+  const [pending, start] = usePendingAction();
   const [preview, setPreview] = useState<Preview | null>(null);
   const [drag, setDrag] = useState(false);
   const [ackUnsupported, setAckUnsupported] = useState(false);

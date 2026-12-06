@@ -1,8 +1,8 @@
 "use client";
 
-import { useTransition } from "react";
 
 import { useMentionDirectory } from "@/components/mentions/mention-directory";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import { setAssigneeAction, setBallInCourtAction } from "@/modules/tasks/actions";
 import { ballInCourt } from "@/modules/tasks/overdue";
 import { useRecordTaskUndo } from "@/modules/tasks/task-undo";
@@ -33,7 +33,7 @@ export function BallInCourtSelect({
   onError: (message: string) => void;
 }) {
   const { users } = useMentionDirectory();
-  const [pending, run] = useTransition();
+  const [pending, run] = usePendingAction();
   const recordUndo = useRecordTaskUndo();
   const assigneeName = task.assignee_name ?? "Unassigned";
   return (
@@ -91,7 +91,7 @@ export function AssigneeSelect({
   onError: (message: string) => void;
 }) {
   const { users } = useMentionDirectory();
-  const [pending, run] = useTransition();
+  const [pending, run] = usePendingAction();
   const recordUndo = useRecordTaskUndo();
   return (
     <select

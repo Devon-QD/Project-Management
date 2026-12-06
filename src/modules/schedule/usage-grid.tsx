@@ -7,7 +7,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useTransition,
   type KeyboardEvent,
 } from "react";
 
@@ -19,6 +18,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import { formatMoney } from "@/lib/format";
 import { CONTOURS, CONTOUR_HINT, CONTOUR_LABEL, type Contour } from "@/lib/schedule/contours";
 import { addDaysIso, roundHours, spreadPeriodEdit } from "@/lib/schedule/timephased";
@@ -160,7 +160,7 @@ export function UsageGrid({
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [moves, setMoves] = useState<UsageDateChange[]>([]);
-  const [saving, startSaving] = useTransition();
+  const [saving, startSaving] = usePendingAction();
   const scrollRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ top: 0, left: 0, height: 560, width: 1200 });
 

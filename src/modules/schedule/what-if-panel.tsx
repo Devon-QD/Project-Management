@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, useTransition, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import {
   discardWhatIfAction,
   promoteWhatIfAction,
@@ -31,7 +32,7 @@ export function WhatIfPanel({
   hideToggle?: boolean;
   extra?: ReactNode;
 }) {
-  const [pending, start] = useTransition();
+  const [pending, start] = usePendingAction();
   const [reason, setReason] = useState("");
 
   return (

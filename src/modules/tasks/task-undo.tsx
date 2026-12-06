@@ -8,11 +8,11 @@ import {
   useMemo,
   useRef,
   useState,
-  useTransition,
   type ReactNode,
 } from "react";
 
 import { Button } from "@/components/ui/button";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import { cn } from "@/lib/utils";
 import {
   invertUndo,
@@ -51,7 +51,7 @@ export function TaskUndoProvider({
   const [stack, setStack] = useState<TaskUndoEntry[]>([]);
   const [redoStack, setRedoStack] = useState<TaskUndoEntry[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
-  const [pending, start] = useTransition();
+  const [pending, start] = usePendingAction();
   const busy = useRef(false);
   /**
    * The stacks as they are now. Undo and redo read and change these, not

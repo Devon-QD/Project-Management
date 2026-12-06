@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
@@ -14,6 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import { formatDateRange, formatDayMonth } from "@/lib/format";
 import { SCHEDULE_MODE_HINT, SCHEDULE_MODE_LABEL } from "@/lib/schedule/auto-schedule";
 import { finishChangeLabel } from "@/lib/schedule/leveling";
@@ -69,7 +70,7 @@ export function SwitchAutoDialog({
   onApplied: () => void;
 }) {
   const router = useRouter();
-  const [pending, start] = useTransition();
+  const [pending, start] = usePendingAction();
   const [scope, setScope] = useState<"all" | "some">(selectedTaskId ? "some" : "all");
   const [picked, setPicked] = useState<Set<string>>(
     () => new Set(selectedTaskId ? [selectedTaskId] : [])

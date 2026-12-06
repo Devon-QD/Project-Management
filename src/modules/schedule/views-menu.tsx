@@ -1,7 +1,7 @@
 "use client";
 
 import { CalendarRange, Check, ChevronDown, FileSpreadsheet, FileText, Printer, Users } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -20,6 +20,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import { cn } from "@/lib/utils";
 import {
   deleteScheduleViewAction,
@@ -71,7 +72,7 @@ export function GanttViewsMenu({
   const [shared, setShared] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [pending, start] = useTransition();
+  const [pending, start] = usePendingAction();
 
   const load = useCallback(async () => {
     try {

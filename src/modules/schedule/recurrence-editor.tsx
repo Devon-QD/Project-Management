@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { NotebookPen, Repeat } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import {
   formatRecurrenceDate,
   looksLikeMeeting,
@@ -125,7 +126,7 @@ export function RecurrenceEditor({
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [saving, startSave] = useTransition();
+  const [saving, startSave] = usePendingAction();
   const seq = useRef(0);
 
   const pattern = useMemo<RecurrencePattern>(() => {
@@ -649,15 +650,15 @@ export function RecurrenceSection({
   const [data, setData] = useState<RecurrenceEditorData | null>(null);
   const [editing, setEditing] = useState(false);
   const [note, setNote] = useState<string | null>(null);
-  const [loading, startLoad] = useTransition();
-  const [opening, startOpen] = useTransition();
+  const [loading, startLoad] = usePendingAction();
+  const [opening, startOpen] = usePendingAction();
   const dock = useNotesDock();
 
   useEffect(() => {
     startLoad(async () => {
       setData(await getRecurrenceEditorAction(task.id));
     });
-  }, [task.id, task.version]);
+  }, [task.id, task.version, startLoad]);
 
   const rec = data?.recurrence ?? null;
   const isSummary = task.occurrence_index == null;

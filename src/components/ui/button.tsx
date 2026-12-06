@@ -1,6 +1,7 @@
-import { Button as ButtonPrimitive } from "@base-ui/react/button";
+import type { Button as ButtonPrimitive } from "@base-ui/react/button";
 import { cva, type VariantProps } from "class-variance-authority";
 
+import { ButtonRoot } from "@/components/ui/button-root";
 import { cn } from "@/lib/utils";
 
 import "./button.css";
@@ -47,7 +48,7 @@ function Button({
   ...props
 }: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
   return (
-    <ButtonPrimitive
+    <ButtonRoot
       data-slot="button"
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}

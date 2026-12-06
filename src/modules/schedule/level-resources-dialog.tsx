@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
@@ -15,6 +15,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { usePendingAction } from "@/hooks/use-pending-action";
 import { formatDateRange, formatDayMonth } from "@/lib/format";
 import {
   finishChangeLabel,
@@ -108,7 +109,7 @@ export function LevelResourcesDialog({
   onPreviewChange: (preview: Preview | null) => void;
 }) {
   const router = useRouter();
-  const [pending, start] = useTransition();
+  const [pending, start] = usePendingAction();
   const [mode, setMode] = useState<LevelMode>("within_float");
   const [order, setOrder] = useState<LevelOrder>("standard");
   // Day by day, or hour by hour (1.42): hour on a project with part-day tasks.
