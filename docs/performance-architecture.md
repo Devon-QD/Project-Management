@@ -487,3 +487,112 @@ worker race). Those four files pass on their own (60 of 60).
 - The studio session keeps bars and links in the DOM/SVG, windowed, with a
   canvas minimap only; it will read `selectPerformanceProfile` later, and
   its own thresholds stay in `gantt-viewport.ts`.
+
+## 15. Gantt studio page level: 1.27.0, 1.30.1 and 1.31.0
+
+Studio session (`claude/xenodochial-mirzakhani-f18895`, 1.31.0 "Schedule
+planning studio", live from 9a78eb7). Numbered 15 because the Orion session's
+§14 (1.30.0 against 1.30.1) is on its own branch.
+
+**Method.** Production images on a copy of live data in a staging Postgres:
+`rollback-1.27.0` (production until today), `orion-1.30.1` and
+`studio-1.31.0` (5db6e3c, the same app code as 9a78eb7). Projects: Orion
+(PRJ-035, 5,000 real tasks) and synthetic schedules of 10,000 and 25,000
+tasks. Each build runs alone with `PM_TU_WORKERS=1` in a 3 GB container.
+Chromium (Playwright 1.65) runs in its own 3 GB container at 1600×900 with
+reduced motion. One window: open, expand all, then scroll vertically and
+sideways, hover bars, zoom (Month, Day, Quarter, Week), then one live change.
+Two windows: the same, plus the second screen opened from the schedule, the
+second screen hidden during a live change, and shown again. Frame times are
+the gaps between animation frames, in multiples of 16.7 ms.
+
+**One window**, median of 3 runs (range); 25,000 tasks is one run.
+
+| Orion 5,000 | 1.27.0 | 1.30.1 | 1.31.0 |
+|---|---|---|---|
+| Runs completed | 1 of 3 (tab crashed; no board after 5 min) | 2 of 3 (tab crashed) | 3 of 3 |
+| Ready (s) | 23.0 | 9.6 | 9.8 (9.7–12.5) |
+| Gantt elements, all expanded | 7,799 | 1,462 | 1,074 |
+| JS heap, all expanded (MB) | 55.6 | 39.2 | 35.7 |
+| Vertical scroll frame p95 / worst (ms) | 100 / 167 | 58 (50–67) / 133 | **83 (50–83) / 183** |
+| Sideways scroll frame worst (ms) | 33 | 67 (17–117) | 17 (17–117) |
+| Hover frame p95 (ms), long tasks | 83, 98 | 17, 0 | 17, 0 |
+| Zoom Month / Day / Quarter / Week (ms) | 2,776 / 4,078 / 3,010 / 3,521 | 200 / 191 / 208 / 196 | 135 / 152 / 178 / 177 |
+
+| Synthetic 10,000 | 1.27.0 | 1.30.1 | 1.31.0 |
+|---|---|---|---|
+| Ready (s) | 38.5 (30.8–127) | 5.6 (5.3–7.1) | 5.5 (5.3–5.5) |
+| Gantt elements, all expanded | 7,812 | 1,462 | 1,074 |
+| JS heap, all expanded (MB) | 45.0 | 42.5 | 35.3 |
+| Vertical scroll frame p95 (ms) | 33 | 33 | 33 |
+| Hover frame p95 (ms), long tasks | 17, 0 | 17 (17–50), 2 | 17 (17–33), 1 |
+| Zoom Month / Day / Quarter / Week (ms) | 212 / 1,302 / 303 / 300 | 185 / 213 / 262 / 162 | 111 / 146 / 114 / 233 (131–319) |
+
+| Synthetic 25,000 (one run) | 1.27.0 | 1.30.1 | 1.31.0 |
+|---|---|---|---|
+| Ready (s) | not loaded in 5 min | 66.6 | 43.7 |
+| JS heap, all expanded (MB) | – | 88.9 | 70.3 |
+| Zoom Month / Day / Quarter / Week (ms) | – | 418 / 306 / 259 / 272 | 130 / 165 / 160 / 163 |
+
+**Two windows** (schedule page and second screen), one run each.
+
+| | 1.27.0 | 1.30.1 | 1.31.0 |
+|---|---|---|---|
+| Second screen ready, 5k / 10k / 25k (s) | – / 280 / – | 3.1 / 5.8 / 56.0 | 2.3 / 5.2 / 24.8 |
+| Second screen worst scroll frame, 25k (ms) | – | 583 | 17 |
+| JS heap, both windows, 5k / 10k / 25k (MB) | – | 69 / 93 / 206 | **86 / 102 / 223** |
+
+**One live change: what it costs** (server schedule passes, and data sent
+to the browser).
+
+| | 1.30.1 | 1.31.0 |
+|---|---|---|
+| One window, 5k | schedule fetch 1.41 MB + page refresh 1.44 MB | page refresh 1.44 MB |
+| Two windows on screen, 5k / 10k / 25k | 4 passes: 5.7 / 8.0 / 19.8 MB | 1 pass: 1.45 / 2.0 / 5.0 MB |
+| Second screen hidden | fetches 1.4 / 2.0 / 4.9 MB | nothing |
+| Second screen shown again | page refresh 1.4 / 2.0 / 5.0 MB | 10 KB |
+
+The 1.31.0 counters (`window.__pmtuGanttPerf`) agree: over a whole
+two-window session, including its two live changes, neither window fetched
+the schedule. The
+schedule window adopted the server-rendered schedule 3 times and passed it on
+4 times; the second screen applied 4 copies. 1.27.0's live-change phases
+recorded nothing and are left out.
+
+**Database and server.** Viewing wrote nothing to schedule tables in any
+build. The only rows were from signing in (`audit_log`, `user_sessions`,
+`user_presence`), `collection_generations` counters, and the live events the
+benchmark inserts itself. Server memory after a run was 1.1–1.5 GiB on
+1.27.0, 1.4–2.2 GiB on 1.30.1 and 1.6–2.1 GiB on 1.31.0. At 5,000 to 25,000
+tasks, 1.27.0 kept the server busy for over a minute at a time: Postgres
+cancelled connections that could not finish signing in within 60 s.
+
+**Found while measuring.**
+1. *1.31.0 regression.* The Gantt now adopts the schedule from each page
+   refresh (5db6e3c), and it rebuilds rows and the link index even when
+   nothing changed: 200–430 ms at 5,000 to 10,000 tasks. A refresh that
+   lands during a scroll makes the long tasks behind the worse vertical
+   scroll at 5,000 (the run whose refresh landed elsewhere scrolled at
+   50 ms p95). 1.30.1 ignored refreshed props, so it skipped this cost but
+   fetched the schedule again on every live change. Fix (1.31.1 candidate):
+   adopt only when the schedule changed, using a revision from the server
+   or a cheap fingerprint.
+2. *Heap with two windows* is 9–17 MB higher on 1.31.0 (overview strip,
+   link index, second copy of the snapshot). It is lower with one window.
+3. *Opening 25,000 tasks re-renders the page about 4 times* (22.7 MB of
+   refreshes), with the same bytes on 1.30.1 and 1.31.0, so this is older.
+   Likely the live stream reconnects while the single worker is busy, and
+   each reconnect asks for a refresh.
+4. *Schedule hidden after a reload under load* (e2e `task-split`, also on
+   1.30.1). The whole page stays in React's hidden streamed segment for over
+   30 s, and a later client render leaves a second, hidden copy of every bar.
+5. *Browser tab crashes at 5,000* under the 3 GB limit, over four runs per
+   build (three one-window, one two-window): 1.27.0 crashed twice and once
+   had no board after 5 minutes; 1.30.1 crashed once; 1.31.0 never did.
+
+**Checks on 1.31.0.** Full unit suite in `pm-tu-test:local` on 9a78eb7: 238
+files pass and 1 is skipped. Two files whose workers were killed under a 4 GB
+cap passed on their own. tsc shows only the 20 known test-file errors.
+Twenty e2e specs ran on the deploy image: 19 pass, and `gantt-studio` was
+flaky (5 of 5 in this session). `import-display` passes all 10 files without
+screenshots; its screenshots date from 1.2.0 and fail the same way on 1.30.1.
