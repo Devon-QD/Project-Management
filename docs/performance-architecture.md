@@ -8,8 +8,8 @@ deliverables: 1 assessment, 2 baseline, 3 bottlenecks, 4 roadmap,
 11 limits, 12 deployment and rollback.
 
 **Status (2026-12-06).** Branch `claude/sweet-galileo-0a5ede`, rebased on
-the shared branch at 1.29.0 (93707a9: part-day dates, internet safety and
-large schedule imports), proposed as 1.30.0 "Faster scheduling on long
+the shared branch at 40386e9 (part-day dates 1.25.0, internet safety 1.26.0,
+large schedule imports 1.27.0), proposed as 1.30.0 "Faster scheduling on long
 programmes". In the app now: the calendar index (every engine that counts
 working days), `computeCpm` on the graph engine, `projectCpm` updating each
 project's CPM incrementally, and link warnings kept per worker while their
@@ -465,7 +465,7 @@ worker race). Those four files pass on their own (60 of 60).
 
 **Coordination (2026-12-06).**
 - Landed on the shared branch: part-day dates (1.25.0), internet safety
-  (1.26.0), large schedule imports (1.29.0). Not yet landed: the Orion
+  (1.26.0), large schedule imports (1.27.0, first numbered 1.29.0). Not yet landed: the Orion
   session's work (committed as 1.26.1, 8007505) and this branch (1.30.0,
   first numbered 1.27.0). The Orion session's `cpm.ts` and
   `working-days.ts` are final; whichever of the two lands second resolves
