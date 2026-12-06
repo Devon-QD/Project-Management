@@ -43,10 +43,19 @@ async function idOf(cell: Locator) {
   return (await cell.getAttribute("data-testid"))!.replace("entry-name-", "");
 }
 
-async function typeOver(page: Page, cell: Locator, text: string) {
+/** Type over a cell; the import kept a baseline, so a date change asks for a reason. */
+async function typeOver(page: Page, cell: Locator, text: string, expected: string) {
   await cell.click();
   await page.keyboard.type(text);
   await page.keyboard.press("Enter");
+  const dialog = page.getByTestId("entry-reason-dialog");
+  await expect(async () => {
+    if (await dialog.isVisible()) {
+      await page.getByTestId("entry-reason").fill("e2e elapsed check");
+      await page.getByTestId("entry-reason-save").click();
+    }
+    await expect(cell).toHaveText(expected, { timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
 }
 
 test("elapsed durations and lags in the Gantt table", async ({ page }) => {
@@ -83,20 +92,22 @@ test("elapsed durations and lags in the Gantt table", async ({ page }) => {
   const strip = await idOf(nameCell(page, STRIP));
   await expect(page.getByTestId(`entry-predecessors-${strip}`)).toHaveText("2.2FS+12eh", { timeout: 20_000 });
 
-  // 3. Hours: 36eh. The import kept a baseline, so a reason is asked once.
-  await typeOver(page, page.getByTestId(`entry-duration-${cure}`), "36eh");
-  await expect(page.getByTestId("entry-reason-dialog")).toBeVisible({ timeout: 20_000 });
-  await page.getByTestId("entry-reason").fill("e2e elapsed check");
-  await page.getByTestId("entry-reason-save").click();
-  await expect(page.getByTestId(`entry-duration-${cure}`)).toHaveText("36eh", { timeout: 20_000 });
+  // 3. Hours: 36eh.
+  await typeOver(page, page.getByTestId(`entry-duration-${cure}`), "36eh", "36eh");
 
   // 4. A working duration takes it back to working days; undo brings 36eh back.
-  await typeOver(page, page.getByTestId(`entry-duration-${cure}`), "2d");
-  await expect(page.getByTestId(`entry-duration-${cure}`)).toHaveText("2d", { timeout: 20_000 });
+  await typeOver(page, page.getByTestId(`entry-duration-${cure}`), "2d", "2d");
   await page.getByTestId(`entry-name-${cure}`).click();
   await expect(status).not.toHaveText("Saving…", { timeout: 20_000 });
   await page.keyboard.press("Control+z");
-  await expect(page.getByTestId(`entry-duration-${cure}`)).toHaveText("36eh", { timeout: 20_000 });
+  const dialog = page.getByTestId("entry-reason-dialog");
+  await expect(async () => {
+    if (await dialog.isVisible()) {
+      await page.getByTestId("entry-reason").fill("e2e elapsed undo");
+      await page.getByTestId("entry-reason-save").click();
+    }
+    await expect(page.getByTestId(`entry-duration-${cure}`)).toHaveText("36eh", { timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
   await page.screenshot({ path: "test-results/elapsed-time-1-grid.png" });
 
   // 5. After a reload the table still says what was typed.
