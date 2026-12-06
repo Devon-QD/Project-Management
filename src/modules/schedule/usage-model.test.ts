@@ -292,3 +292,165 @@ describe("usage overtime (release D)", () => {
     expect(table.rows[3]).toEqual(["      Overtime", "Overtime", "", 16, 1200, 8, 8]);
   });
 });
+
+describe("usage typing reuses the calculation with nothing typed (Orion audit)", () => {
+  // A bigger plan: 60 tasks over three months, five people (one with an
+  // overtime cap, one on a 7-day calendar), some overtime.
+  function bigPlan(): { tasks: UsageTask[]; data: UsageData } {
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    const day = (n: number) => {
+      const d = new Date(Date.UTC(2027, 2, 1 + n));
+      return d.toISOString().slice(0, 10);
+    };
+    const tasks: UsageTask[] = [task("root", day(0), day(90), { wbs_code: "1" })];
+    for (let i = 0; i < 60; i++) {
+      const s = Math.floor(rnd() * 70);
+      tasks.push(task(`t${i}`, day(s), day(s + 1 + Math.floor(rnd() * 14)), { parent_id: "root", calendar_id: i % 7 === 0 ? "seven" : null }));
+    }
+    const people = ["ann", "bob", "cat", "dan", "eve"];
+    const d = data({
+      calendars: [
+        { id: "cal", is_project_calendar: true, hours_per_day: 8, calendar: MON_FRI },
+        { id: "seven", is_project_calendar: false, hours_per_day: 8, calendar: { weekdays: [true, true, true, true, true, true, true], exceptions: [] } },
+      ],
+      resources: people.map((id, i) => ({
+        id,
+        name: id.toUpperCase(),
+        type: "work" as const,
+        calendar_id: i === 4 ? "seven" : null,
+        max_units: i === 1 ? 0.5 : 1,
+        user_id: null,
+        max_overtime_week: i === 2 ? 4 : null,
+      })),
+      rates: people.map((id, i) => ({ resource_id: id, effective_from: null, standard_rate: 40 + i * 10, overtime_rate: i === 0 ? 90 : null })),
+      assignments: [],
+    });
+    let n = 0;
+    for (const t of tasks.slice(1)) {
+      for (const p of people) {
+        if (rnd() < 0.35) {
+          d.assignments.push({
+            id: `a${n++}`,
+            task_id: t.id,
+            resource_id: p,
+            units: rnd() < 0.5 ? 1 : 0.5,
+            work_hours: 8 + Math.floor(rnd() * 80),
+            contour: rnd() < 0.2 ? "back_loaded" : "flat",
+            days: null,
+            overtime_hours: rnd() < 0.15 ? 6 : null,
+          });
+        }
+      }
+    }
+    return { tasks, data: d };
+  }
+
+  function same(a: ReturnType<typeof computeUsage>, b: ReturnType<typeof computeUsage>) {
+    expect([...a.byAssignment.keys()].sort()).toEqual([...b.byAssignment.keys()].sort());
+    for (const [id, x] of a.byAssignment) {
+      const y = b.byAssignment.get(id)!;
+      const pick = (c: typeof x) => ({
+        work: c.work,
+        cost: c.cost,
+        overtime: c.overtime,
+        overtimeCost: c.overtimeCost,
+        start: c.start,
+        finish: c.finish,
+        savedFinish: c.savedFinish,
+        typedDays: c.typedDays,
+        days: c.spread.days.map((d) => [d.date, d.hours, d.overtime, Boolean(d.edited)]),
+        costByDay: [...c.costByDay],
+        edits: [...c.edits],
+        typing: [...c.typing].sort(),
+      });
+      expect(pick(y), id).toEqual(pick(x));
+    }
+    expect([...b.over].sort()).toEqual([...a.over].sort());
+    expect([...b.overtimeCap].sort()).toEqual([...a.overtimeCap].sort());
+    expect([...b.finishMoves].sort()).toEqual([...a.finishMoves].sort());
+    expect(b.anyOvertime).toBe(a.anyOvertime);
+  }
+
+  it("gives the same hours, cost and over-allocation as working everything out again", () => {
+    const { tasks, data: d } = bigPlan();
+    const base = computeUsage({ tasks, data: d });
+    expect(base.over.size).toBeGreaterThan(0);
+    expect(base.overtimeCap.size).toBeGreaterThan(0);
+    const ids = [...base.byAssignment.keys()];
+    let seed = 11;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    for (let round = 0; round < 25; round++) {
+      const pending = new Map<string, Map<string, number>>();
+      for (let k = 0; k < 1 + Math.floor(rnd() * 4); k++) {
+        const id = ids[Math.floor(rnd() * ids.length)]!;
+        const c = base.byAssignment.get(id)!;
+        const m = pending.get(id) ?? new Map<string, number>();
+        // A day inside the task, a zero, or a day past its finish (moves it).
+        const days = c.spread.days.map((x) => x.date);
+        const r = rnd();
+        if (r < 0.2 && c.finish) {
+          const f = new Date(`${c.finish}T12:00:00Z`);
+          f.setUTCDate(f.getUTCDate() + 1 + Math.floor(rnd() * 5));
+          m.set(f.toISOString().slice(0, 10), 6);
+        } else if (days.length) {
+          m.set(days[Math.floor(rnd() * days.length)]!, r < 0.4 ? 0 : Math.round(rnd() * 14 * 10) / 10);
+        }
+        pending.set(id, m);
+      }
+      same(computeUsage({ tasks, data: d, pending }), computeUsage({ tasks, data: d, pending, base }));
+    }
+  });
+
+  it("works out only the typed tasks' assignments again", () => {
+    const { tasks, data: d } = bigPlan();
+    const base = computeUsage({ tasks, data: d });
+    const typed = [...base.byAssignment.values()][3]!;
+    const pending = new Map([[typed.id, new Map([[typed.spread.days[0]!.date, 1]])]]);
+    const calc = computeUsage({ tasks, data: d, pending, base });
+    for (const [id, c] of calc.byAssignment) {
+      if (c.taskId === typed.taskId) expect(c).not.toBe(base.byAssignment.get(id));
+      else expect(c).toBe(base.byAssignment.get(id));
+    }
+  });
+
+  it("ignores a base worked out from other tasks or data", () => {
+    const { tasks, data: d } = bigPlan();
+    const stale = computeUsage({ tasks, data: { ...d, rates: d.rates.map((r) => ({ ...r, standard_rate: 1 })) } });
+    const typed = [...stale.byAssignment.values()][0]!;
+    const pending = new Map([[typed.id, new Map([[typed.spread.days[0]!.date, 3]])]]);
+    same(computeUsage({ tasks, data: d, pending }), computeUsage({ tasks, data: d, pending, base: stale }));
+    same(computeUsage({ tasks, data: d, pending }), computeUsage({ tasks: [...tasks], data: d, pending, base: computeUsage({ tasks, data: d }) }));
+  });
+});
+
+describe("usage roll-ups count each assignment once (Orion audit)", () => {
+  it("a summary row's hours and cost are its subtree's assignments, and its cells add up to them", () => {
+    const tasks: UsageTask[] = [
+      task("p", "2027-03-01", "2027-03-12"),
+      task("s", "2027-03-01", "2027-03-12", { parent_id: "p" }),
+      ...TASKS.map((t) => ({ ...t, parent_id: t.parent_id ?? "s" })),
+    ];
+    const d = data();
+    const calc = computeUsage({ tasks, data: d });
+    const rows = usageRows({ mode: "task", tasks, data: d });
+    const cells = new UsageCells(calc, "week");
+    const top = rows.find((r) => r.id === "t:p")!;
+    expect(new Set(top.contributors).size).toBe(top.contributors.length);
+    expect(top.contributors.sort()).toEqual(["a1", "a2", "a3"]);
+    const total = cells.totals(top);
+    expect(total.hours).toBe(80 + 40 + 16);
+    expect(total.cost).toBe(80 * 50 + 40 * 40 + 16 * 50);
+    let h = 0;
+    let c = 0;
+    for (const cell of cells.row(top).values()) {
+      h += cell.hours;
+      c += cell.cost;
+    }
+    expect(h).toBeCloseTo(total.hours, 9);
+    expect(c).toBeCloseTo(total.cost, 6);
+    // Resource view: every assignment once across the resources.
+    const byRes = usageRows({ mode: "resource", tasks, data: d }).filter((r) => r.kind === "resource");
+    expect(byRes.flatMap((r) => r.contributors).sort()).toEqual(["a1", "a2", "a3"]);
+  });
+});

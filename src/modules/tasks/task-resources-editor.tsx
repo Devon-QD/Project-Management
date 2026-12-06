@@ -5,6 +5,7 @@ import { X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { formatIsoDate } from "@/lib/format";
+import { materialQuantity } from "@/lib/schedule/cost-loading";
 import {
   EFFORT_KEEP_HINT,
   EFFORT_KEEP_LABEL,
@@ -174,7 +175,12 @@ export function TaskResourcesEditor({
           const t = resById.get(a.resource_id)?.type;
           return t === "material" || t === "cost";
         })
-        .map((a) => ({ resource_id: a.resource_id, units: a.units })),
+        // A material's quantity: its work when the file gave one (0.25 an hour
+        // over 24 hours is 6), else its units. Saving writes it as units.
+        .map((a) => ({
+          resource_id: a.resource_id,
+          units: resById.get(a.resource_id)?.type === "material" ? materialQuantity(a) : a.units,
+        })),
     [assignments, resById]
   );
   const state = draft ?? seed;

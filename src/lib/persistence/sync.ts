@@ -2695,6 +2695,33 @@ export function persistenceDb(): Db | null {
   return syncState().db;
 }
 
+/**
+ * What this worker holds of these collections, as their generations when it
+ * last loaded or wrote them (`collection_generations`). Equal ids mean the
+ * same rows, so a caller can tell a client its copy is still current without
+ * building the data again. Null when that can't be said: not Postgres, a
+ * collection not loaded here, or edits here not yet saved. Call it right
+ * after reloadSqlCollections for the same keys.
+ */
+export function collectionsRevision(keys: Iterable<string>): string | null {
+  const st = syncState();
+  if (!st.db || st.db.kind !== "pg") return null;
+  const g = persistGlobal();
+  const wanted = new Set(keys);
+  const specs = specsForKeys(wanted);
+  const covered = new Set(specs.flatMap((spec) => specCollectionKeys(spec)));
+  if ([...wanted].some((k) => !covered.has(k))) return null;
+  const parts: string[] = [];
+  for (const spec of specs) {
+    if (!specHydrated(spec)) return null;
+    if (specCollectionKeys(spec).some((k) => g.touched.has(k))) return null;
+    const gen = st.loadedGen.get(spec.key);
+    if (gen == null) return null;
+    parts.push(`${spec.key}:${gen}`);
+  }
+  return parts.sort().join(",");
+}
+
 /** Replace RAM for the given SQL SoT collections from Postgres (other workers' writes). */
 export async function reloadSqlCollections(
   keys: Set<string>,

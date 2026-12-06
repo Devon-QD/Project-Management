@@ -27,7 +27,7 @@ import {
   totalAfterEdits,
   type DayHours,
 } from "@/lib/schedule/timephased";
-import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
+import { collectionsRevision, flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
 import { hasPermission, requirePermission } from "@/lib/permissions/check";
 import { canViewProject, canWriteProject } from "@/lib/permissions/project-acl";
 import { toWorkCalendar } from "@/lib/working-days";
@@ -64,22 +64,38 @@ const USAGE_COLLECTIONS = [
   "task_segments",
 ];
 
+/**
+ * The usage grid's data. `known` is the revision of the copy the browser
+ * already holds: when nothing it is built from has changed since, the
+ * answer is just "unchanged" (no payload, no rebuild). The revision is the
+ * generations of the collections read (see collectionsRevision) plus the
+ * status date and edit right; null when the worker can't say, and then the
+ * data is always sent.
+ */
 export async function getUsageAction(
-  projectId: string
-): Promise<{ ok: true; data: UsageData } | { ok: false; error: string }> {
+  projectId: string,
+  known?: string | null
+): Promise<
+  | { ok: true; revision: string | null; data: UsageData }
+  | { ok: true; revision: string; unchanged: true }
+  | { ok: false; error: string }
+> {
   const session = await requireSession();
   const project = getProject(projectId);
   if (!project || project.org_id !== session.org_id || !canViewProject(session, projectId)) {
     return { ok: false, error: "Project not found." };
   }
   await requirePermission(session, "schedule.view", { projectId });
-  await reloadSqlCollections(new Set([...USAGE_COLLECTIONS, "timesheet_entries"]));
-  const data = usageDataFor(projectId, {
-    statusDate: projectStatusDate(projectId),
-    canEdit:
-      hasPermission(session, "schedule.edit", { projectId }) && canWriteProject(session, projectId),
-  });
-  return { ok: true, data };
+  const keys = [...USAGE_COLLECTIONS, "timesheet_entries"];
+  await reloadSqlCollections(new Set(keys));
+  const statusDate = projectStatusDate(projectId);
+  const canEdit =
+    hasPermission(session, "schedule.edit", { projectId }) && canWriteProject(session, projectId);
+  const gens = collectionsRevision(keys);
+  const revision = gens ? `${projectId}|${statusDate}|${canEdit ? "edit" : "view"}|${gens}` : null;
+  if (revision && known === revision) return { ok: true, revision, unchanged: true };
+  const data = usageDataFor(projectId, { statusDate, canEdit });
+  return { ok: true, revision, data };
 }
 
 const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2027-02-01");

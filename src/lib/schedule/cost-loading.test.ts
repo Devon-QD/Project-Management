@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   costLoad,
   costThrough,
+  materialQuantity,
   rateInForce,
   rollUp,
   rollUpTaskCosts,
@@ -202,6 +203,44 @@ describe("costLoad: materials", () => {
       ],
     });
     expect(r.total).toBe(30 * 300 + 20 * 330);
+  });
+
+  // Orion audit (2026-12-06): Microsoft Project files give a material used at
+  // a rate its Units (0.25 an hour) and its total in Work (6 over 24 hours).
+  // Project prices the Work; costing the Units understated Orion's material
+  // cost by TT$17.4M (TT$0.40M instead of TT$17.79M).
+  it("prices a material's work (its quantity) when the file gave one", () => {
+    const batch: CostResource = { id: "batch", type: "material", standard_rate: 821 };
+    const task: CostTask = { id: "survey", start_date: "2026-03-02", end_date: "2026-03-04" };
+    const r = costLoad({ tasks: [task], resources: [batch], assignments: [on("survey", "batch", 0.25, 6)] });
+    expect(r.total).toBe(6 * 821);
+    expect(r.byAssignment[0]).toMatchObject({ quantity: 6, hours: null, cost: 4926 });
+    // Spread evenly over the three working days.
+    expect(r.byDay.map((d) => d.cost)).toEqual([1642, 1642, 1642]);
+  });
+
+  it("keeps units as the quantity when no work is stored (made here, P6)", () => {
+    const concrete: CostResource = { id: "concrete", type: "material", standard_rate: 300 };
+    const week: CostTask = { id: "slab", start_date: "2026-03-02", end_date: "2026-03-06" };
+    for (const work of [null, undefined, 0]) {
+      const r = costLoad({ tasks: [week], resources: [concrete], assignments: [on("slab", "concrete", 50, work)] });
+      expect(r.total).toBe(15_000);
+    }
+    expect(materialQuantity({ units: 50, work_hours: null })).toBe(50);
+    expect(materialQuantity({ units: 0.25, work_hours: 6 })).toBe(6);
+    expect(materialQuantity({ units: -1, work_hours: null })).toBe(0);
+  });
+
+  it("leaves work resources' and cost resources' costing as it was", () => {
+    const crew: CostResource = { id: "crew", type: "work", standard_rate: 100 };
+    const hire: CostResource = { id: "hire", type: "cost", standard_rate: 10 };
+    const week: CostTask = { id: "slab", start_date: "2026-03-02", end_date: "2026-03-06" };
+    const r = costLoad({
+      tasks: [week],
+      resources: [crew, hire],
+      assignments: [on("slab", "crew", 1, 40), on("slab", "hire", 3, 99)],
+    });
+    expect(r.byAssignment.map((a) => a.cost)).toEqual([4000, 30]);
   });
 });
 

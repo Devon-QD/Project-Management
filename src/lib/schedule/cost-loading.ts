@@ -215,6 +215,17 @@ export function costThrough(result: Pick<CostLoadingResult, "byDay">, asOf: stri
   return money(sum);
 }
 
+/**
+ * How much of a material an assignment uses. Microsoft Project keeps it in
+ * the assignment's Work (6 when 0.25 an hour is used over a 24-hour task) and
+ * prices material by it; Units is the quantity itself only for a fixed
+ * amount. Assignments made here and P6 imports store no work, so their
+ * units are the quantity, as before.
+ */
+export function materialQuantity(a: Pick<CostAssignment, "units" | "work_hours">): number {
+  return positive(a.work_hours) || positive(a.units);
+}
+
 /** Load the schedule's cost. */
 /** The spreader's view of a task's dates (times only when set, so whole days read as before). */
 function spanOf(task: CostTask) {
@@ -329,11 +340,11 @@ export function costLoad(input: CostLoadingInput): CostLoadingResult {
         ? null
         : spread.days.map((d) => ({ date: d.date, amount: d.hours, overtime: d.overtime }));
     } else {
-      const even = spreadEven(task, units);
-      amount = units;
+      amount = res.type === "material" ? materialQuantity(a) : units;
+      const even = spreadEven(task, amount);
       days = even.undated ? null : even.days.map((d) => ({ ...d, overtime: 0 }));
     }
-    const quantity = isWork ? null : units;
+    const quantity = isWork ? null : amount;
 
     const perUse = positive(res.cost_per_use);
     if (perUse) {

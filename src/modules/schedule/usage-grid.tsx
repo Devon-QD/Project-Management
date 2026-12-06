@@ -43,6 +43,7 @@ import {
   usageRows,
   UsageCells,
   type UsageColumn,
+  type UsageCalc,
   type UsageMode,
   type UsageRow,
   type UsageTask,
@@ -74,6 +75,50 @@ function download(name: string, type: string, body: BlobPart) {
 }
 
 /**
+ * The last usage payload, with the server's revision for it, and the hours
+ * worked out from it. Kept for one project while the page is open, so going
+ * back to Task usage or Resource usage after the Gantt shows at once: the
+ * server only confirms the revision is current, and the calculation (about
+ * half a second at 10,000 assignments) is reused while the schedule's tasks
+ * are the same objects.
+ */
+type UsageCacheEntry = { projectId: string; revision: string; data: UsageData };
+let usageCache: UsageCacheEntry | null = null;
+let baseCalcCache: { data: UsageData; tasks: readonly UsageTask[]; calc: UsageCalc } | null = null;
+
+/** Hours with nothing typed, reused while the data and tasks are the same. */
+function usageBaseCalc(tasks: readonly UsageTask[], data: UsageData): UsageCalc {
+  if (baseCalcCache && baseCalcCache.data === data && baseCalcCache.tasks === tasks) return baseCalcCache.calc;
+  const calc = computeUsage({ tasks, data });
+  baseCalcCache = { data, tasks, calc };
+  return calc;
+}
+
+/**
+ * Fetch the grid's data, sending the revision of the cached copy: an
+ * unchanged answer reuses that copy (the same object, so memos keep).
+ */
+async function fetchUsage(projectId: string): Promise<{ ok: true; data: UsageData } | { ok: false; error: string }> {
+  const cached = usageCache?.projectId === projectId ? usageCache : null;
+  let res = await getUsageAction(projectId, cached?.revision ?? null);
+  if (res.ok && "unchanged" in res) {
+    if (usageCache?.projectId === projectId && usageCache.revision === res.revision) {
+      return { ok: true, data: usageCache.data };
+    }
+    res = await getUsageAction(projectId, null);
+  }
+  if (!res.ok) return res;
+  if ("unchanged" in res) return { ok: false, error: "Could not load hours by day." };
+  if (res.revision) {
+    usageCache = { projectId, revision: res.revision, data: res.data };
+  } else if (usageCache?.projectId === projectId) {
+    usageCache = null;
+  }
+  if (baseCalcCache && baseCalcCache.data !== res.data) baseCalcCache = null;
+  return { ok: true, data: res.data };
+}
+
+/**
  * Task usage / Resource usage: hours per day, week or month (following the
  * Gantt zoom) for every assignment, with cost, over-allocation in red and
  * approved timesheet hours before the status date. People with schedule
@@ -98,7 +143,11 @@ export function UsageGrid({
   /** The schedule changed on the server (dates, work): reload the Gantt. */
   onChanged: () => void;
 }) {
-  const [data, setData] = useState<UsageData | null>(null);
+  // Shown at once from the cache; editing waits until the server confirms it.
+  const [data, setData] = useState<UsageData | null>(() =>
+    usageCache?.projectId === projectId ? usageCache.data : null
+  );
+  const [fresh, setFresh] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [pending, setPending] = useState<Map<string, Map<string, number>>>(() => new Map());
   const [editing, setEditing] = useState<{ rowId: string; colKey: string } | null>(null);
@@ -116,9 +165,10 @@ export function UsageGrid({
   const [view, setView] = useState({ top: 0, left: 0, height: 560, width: 1200 });
 
   const load = useCallback(async () => {
-    const res = await getUsageAction(projectId);
+    const res = await fetchUsage(projectId);
     if (res.ok) {
       setData(res.data);
+      setFresh(true);
       setLoadError(null);
     } else {
       setLoadError(res.error);
@@ -127,10 +177,12 @@ export function UsageGrid({
 
   useEffect(() => {
     let live = true;
-    void getUsageAction(projectId).then((res) => {
+    void fetchUsage(projectId).then((res) => {
       if (!live) return;
-      if (res.ok) setData(res.data);
-      else setLoadError(res.error);
+      if (res.ok) {
+        setData(res.data);
+        setFresh(true);
+      } else setLoadError(res.error);
     });
     return () => {
       live = false;
@@ -148,14 +200,22 @@ export function UsageGrid({
     return () => ro?.disconnect();
   }, [data]);
 
-  const editable = canEdit && Boolean(data?.canEdit);
+  const editable = canEdit && Boolean(data?.canEdit) && fresh;
   const grain = usageGrain(zoom);
   const colW = COL_W[grain];
   const leftW = NAME_W + WORK_W + (showCost ? COST_W : 0) + SHAPE_W;
 
+  // Nothing typed: the cached calculation. Typing: only the typed tasks'
+  // assignments and their resources' over-allocation are worked out again.
+  const baseCalc = useMemo(() => (data ? usageBaseCalc(tasks, data) : null), [data, tasks]);
   const calc = useMemo(
-    () => (data ? computeUsage({ tasks, data, pending }) : null),
-    [data, tasks, pending]
+    () =>
+      data && baseCalc
+        ? pending.size
+          ? computeUsage({ tasks, data, pending, base: baseCalc })
+          : baseCalc
+        : null,
+    [data, tasks, pending, baseCalc]
   );
   const showOvertime = overtimeChoice ?? Boolean(calc?.anyOvertime);
   const rows = useMemo(
@@ -173,6 +233,16 @@ export function UsageGrid({
     () => new Map((data?.resources ?? []).map((r) => [r.id, r.name])),
     [data]
   );
+
+  // Assignments the grid leaves out: materials and cost resources (no hours).
+  const otherCount = useMemo(() => {
+    if (!data) return 0;
+    const type = new Map(data.resources.map((r) => [r.id, r.type]));
+    return data.assignments.filter((a) => {
+      const t = type.get(a.resource_id);
+      return taskById.has(a.task_id) && (t === "material" || t === "cost");
+    }).length;
+  }, [data, taskById]);
 
   const pendingCount = useMemo(() => {
     let n = 0;
@@ -428,8 +498,17 @@ export function UsageGrid({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
         <span className="text-sm font-semibold">{mode === "task" ? "Task usage" : "Resource usage"}</span>
         <span className="text-muted-foreground">
-          Hours per {grain} · {assignmentCount} assignment{assignmentCount === 1 ? "" : "s"} · actual hours up to{" "}
-          {statusDate}
+          Hours per {grain} · {assignmentCount.toLocaleString("en-US")} work assignment
+          {assignmentCount === 1 ? "" : "s"}
+          {otherCount > 0 ? (
+            // Materials and cost resources have no hours: the budget costs them.
+            <span data-testid="usage-other-assignments">
+              {" "}
+              ({otherCount.toLocaleString("en-US")} material or cost assignment{otherCount === 1 ? "" : "s"} not
+              shown: they have no hours; the budget includes their cost)
+            </span>
+          ) : null}{" "}
+          · actual hours up to {statusDate}
         </span>
         {mode === "task" ? (
           <label className="flex items-center gap-1">

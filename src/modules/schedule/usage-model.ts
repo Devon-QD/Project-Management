@@ -164,6 +164,8 @@ export type UsageCalc = {
   /** Tasks whose finish moves when the typing is saved: task id → new finish. */
   finishMoves: Map<string, string>;
   calendars: OverallocCalendars;
+  /** What it was worked out from (a `base` must come from the same). */
+  source?: { tasks: readonly UsageTask[]; data: UsageData };
 };
 
 /** Calendar lookups from the usage payload, same rules as the server's. */
@@ -195,14 +197,30 @@ const taskRef = (t: UsageTask, finish?: string | null): OverallocTask => ({
 
 const norm = (s: string) => s.trim().toLowerCase();
 
+/** `${resourceId}|${date}` → the resource id. */
+const resourceOfKey = (key: string) => key.slice(0, key.lastIndexOf("|"));
+
+/**
+ * Hours, cost and over-allocation for every work assignment, with the
+ * typing in `pending` applied. `base` is the result for the same tasks and
+ * data with nothing typed: when given, only the assignments on tasks with
+ * typing (or a finish the typing moves) are worked out again, and only
+ * their resources' over-allocation; the rest is reused. The result is the
+ * same as without it (usage-model.test.ts checks that).
+ */
 export function computeUsage(input: {
   tasks: readonly UsageTask[];
   data: UsageData;
   pending?: UsagePending;
+  base?: UsageCalc | null;
 }): UsageCalc {
   const { data } = input;
   const pending: UsagePending = input.pending ?? new Map<string, Map<string, number>>();
-  const calendars = usageCalendars(data);
+  const prior =
+    input.base?.source && input.base.source.tasks === input.tasks && input.base.source.data === data && pending.size
+      ? input.base
+      : null;
+  const calendars = prior?.calendars ?? usageCalendars(data);
   const taskById = new Map(input.tasks.map((t) => [t.id, t]));
   const resById = new Map(data.resources.map((r) => [r.id, r]));
   const ratesByRes = new Map<string, RateRow[]>();
@@ -230,8 +248,21 @@ export function computeUsage(input: {
     }
   }
 
+  // With a base: the tasks whose assignments change, and their resources.
+  const redoTasks = prior ? new Set(finishMoves.keys()) : null;
+  if (redoTasks) for (const a of work) if (pending.has(a.id)) redoTasks.add(a.task_id);
+  const redoResources = new Set<string>();
+
   const byAssignment = new Map<string, AssignmentCalc>();
   for (const a of work) {
+    if (prior && !redoTasks!.has(a.task_id)) {
+      const kept = prior.byAssignment.get(a.id);
+      if (kept) {
+        byAssignment.set(a.id, kept);
+        continue;
+      }
+    }
+    if (prior) redoResources.add(a.resource_id);
     const t = taskById.get(a.task_id)!;
     const res = resById.get(a.resource_id)!;
     const savedFinish = day10(t.end_date) ?? day10(t.start_date);
@@ -341,10 +372,15 @@ export function computeUsage(input: {
     });
   }
 
-  // Over-allocation with the hours as shown.
+  // Over-allocation with the hours as shown. It is per resource, so with a
+  // base only the resources whose assignments changed are tallied again.
+  const tallied = prior ? work.filter((a) => redoResources.has(a.resource_id)) : work;
+  const talliedTasks = prior ? new Set(tallied.map((a) => a.task_id)) : null;
   const result = resourceOverallocation({
-    tasks: input.tasks.map((t) => taskRef(t, finishMoves.get(t.id))),
-    resources: data.resources.map((r) => ({
+    tasks: (talliedTasks ? input.tasks.filter((t) => talliedTasks.has(t.id)) : input.tasks).map((t) =>
+      taskRef(t, finishMoves.get(t.id))
+    ),
+    resources: (prior ? data.resources.filter((r) => redoResources.has(r.id)) : data.resources).map((r) => ({
       id: r.id,
       name: r.name,
       type: r.type,
@@ -352,7 +388,7 @@ export function computeUsage(input: {
       calendar_id: r.calendar_id,
       max_overtime_week: r.max_overtime_week ?? null,
     })),
-    assignments: work.map((a) => {
+    assignments: tallied.map((a) => {
       const c = byAssignment.get(a.id)!;
       return c.edits.size
         ? {
@@ -368,10 +404,27 @@ export function computeUsage(input: {
     }),
     calendars,
   });
-  const over = new Set(result.over.map((c) => `${c.resourceId}|${c.date}`));
-  const overtimeCap = new Map<string, string>();
+  const over = new Set(prior ? [...prior.over].filter((k) => !redoResources.has(resourceOfKey(k))) : []);
+  const overtimeCap = new Map<string, string>(
+    prior ? [...prior.overtimeCap].filter(([k]) => !redoResources.has(resourceOfKey(k))) : []
+  );
+  for (const c of result.over) over.add(`${c.resourceId}|${c.date}`);
   for (const c of result.over) if (c.overtimeCap) overtimeCap.set(`${c.resourceId}|${c.date}`, c.overtimeCap);
   const anyOvertime = [...byAssignment.values()].some((c) => c.overtime > EPS);
+  if (prior) {
+    // Timesheet actuals don't depend on typing.
+    return {
+      byAssignment,
+      over,
+      overtimeCap,
+      anyOvertime,
+      actualByTask: prior.actualByTask,
+      actualByAssignment: prior.actualByAssignment,
+      finishMoves,
+      calendars,
+      source: prior.source,
+    };
+  }
 
   // Actuals: approved timesheet hours by task; matched to a resource by name.
   const actualByTask = new Map<string, Map<string, number>>();
@@ -395,7 +448,17 @@ export function computeUsage(input: {
     }
   }
 
-  return { byAssignment, over, overtimeCap, anyOvertime, actualByTask, actualByAssignment, finishMoves, calendars };
+  return {
+    byAssignment,
+    over,
+    overtimeCap,
+    anyOvertime,
+    actualByTask,
+    actualByAssignment,
+    finishMoves,
+    calendars,
+    source: { tasks: input.tasks, data },
+  };
 }
 
 // -------------------------------------------------------------------- rows

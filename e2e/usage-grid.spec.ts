@@ -8,7 +8,7 @@
  *   hours into the second week and keeps the total.
  *   PLAYWRIGHT_BASE_URL=http://host:3000 scripts/e2e-docker.sh e2e/usage-grid.spec.ts
  */
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Response } from "@playwright/test";
 
 async function login(page: Page) {
   await page.goto("/login");
@@ -153,4 +153,37 @@ test("typing a week of hours and choosing a contour in Task usage", async ({ pag
   await expect(work).toHaveAttribute("data-hours", String(total));
   expect(await num(cost, "data-cost")).toBeCloseTo(total * 100, 2);
   await page.screenshot({ path: "test-results/usage-grid-3-back-loaded.png" });
+  await expect(grid).toContainText("work assignment");
+
+  // Back to the Gantt and to Task usage again: the browser's copy is still
+  // current, so the server only confirms its revision (no payload) and the
+  // grid shows the same hours (Orion audit: a 2.35 MB payload and half a
+  // second of calculation each time before).
+  const answers: string[] = [];
+  const onResponse = async (res: Response) => {
+    if (!res.request().headers()["next-action"]) return;
+    const body = await res.text().catch(() => "");
+    if (body.includes('"revision"')) answers.push(body);
+  };
+  page.on("response", onResponse);
+  await page.getByTestId("gantt-usage-gantt").click();
+  await page.getByTestId("gantt-usage-task").click();
+  await expect(work).toHaveAttribute("data-hours", String(total), { timeout: 30_000 });
+  await expect.poll(() => answers.length, { timeout: 30_000 }).toBeGreaterThan(0);
+  const answer = answers.at(-1)!;
+  if (!answer.includes('"revision":null')) {
+    expect(answer).toContain('"unchanged":true');
+    expect(answer.length).toBeLessThan(2_000);
+  }
+  // A change since (contour back to flat) sends the data again.
+  answers.length = 0;
+  await grid.getByTestId(`usage-contour-${assignmentId}`).selectOption("flat");
+  await expect(cell1).toHaveAttribute("data-hours", String(flat1), { timeout: 30_000 });
+  await page.getByTestId("gantt-usage-gantt").click();
+  await page.getByTestId("gantt-usage-task").click();
+  await expect(cell1).toHaveAttribute("data-hours", String(flat1), { timeout: 30_000 });
+  await expect.poll(() => answers.length, { timeout: 30_000 }).toBeGreaterThan(0);
+  // The reload after the change brought new data, not "unchanged".
+  expect(answers[0]).not.toContain('"unchanged":true');
+  page.off("response", onResponse);
 });
