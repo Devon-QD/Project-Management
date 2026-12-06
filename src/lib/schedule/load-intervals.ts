@@ -154,8 +154,7 @@ function isInterval(a: OverallocAssignment, task: OverallocTask, calendars: Over
   if (contourOf(a.contour) !== "flat") return false;
   if (a.days && a.days.length) return false;
   if (positive(a.overtime_hours) > 0) return false;
-  const timed = task as { start_time?: string | null; end_time?: string | null };
-  if (timed.start_time || timed.end_time) return false;
+  if (task.start_time || task.end_time) return false;
   const segments = calendars?.segments?.(task)?.filter((s) => s.start && s.finish) ?? [];
   return segments.length === 0;
 }
@@ -618,7 +617,7 @@ function signatures(byRes: Map<string, Entry[]>, calendars: OverallocCalendars |
     const r = entries[0]!.res;
     const parts: unknown[] = [r.id, r.name, r.type ?? null, r.max_units ?? null, r.calendar_id ?? null, r.max_overtime_week ?? null];
     for (const e of entries) {
-      const t = e.task as OverallocTask & { start_time?: string | null; end_time?: string | null };
+      const t = e.task;
       parts.push(
         e.index,
         e.a.units,

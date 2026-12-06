@@ -219,8 +219,10 @@ export type CachedCalcOptions = {
   sizeOf?: (value: unknown) => number;
 };
 
-const fresh = (s: Snapshot | null | undefined, digest: string): s is Snapshot =>
-  Boolean(s && s.digest === digest && s.engine === CALC_ENGINE_VERSION);
+/** The snapshot answers this digest on this engine version (not a type guard: "not fresh" may still be a snapshot). */
+function freshFor<S extends Snapshot>(s: S | null | undefined, digest: string): S | null {
+  return s && s.digest === digest && s.engine === CALC_ENGINE_VERSION ? s : null;
+}
 
 /**
  * The snapshot of `kind` for this project and input digest: from memory,
@@ -242,8 +244,9 @@ export async function cachedCalc<T>(
     }
   };
   const hit = recall(projectId, kind);
-  if (fresh(hit, digest)) {
-    return { value: hit.value as T, source: "memory", stale: false, snapshot: hit as Snapshot<T> };
+  const memHit = freshFor(hit, digest);
+  if (memHit) {
+    return { value: memHit.value as T, source: "memory", stale: false, snapshot: memHit as Snapshot<T> };
   }
   const flightKey = `${keyOf(projectId, kind)}\u0000${digest}`;
   const running = flights().get(flightKey);
@@ -254,9 +257,10 @@ export async function cachedCalc<T>(
     let stored: Snapshot | null = null;
     if (store) {
       stored = await store.read(projectId, kind).catch(() => null);
-      if (fresh(stored, digest)) {
-        remember(stored, size(stored.value));
-        return { value: stored.value as T, source: "database", stale: false, snapshot: stored as Snapshot<T> };
+      const dbHit = freshFor(stored, digest);
+      if (dbHit) {
+        remember(dbHit, size(dbHit.value));
+        return { value: dbHit.value as T, source: "database", stale: false, snapshot: dbHit as Snapshot<T> };
       }
     }
     const calculate = async (): Promise<Snapshot<T>> => {
@@ -283,8 +287,8 @@ export async function cachedCalc<T>(
       const res = await store
         .exclusive(projectId, kind, async () => {
           // Another worker may have finished while we waited for the lock.
-          const again = await store.read(projectId, kind).catch(() => null);
-          if (fresh(again, digest)) return { snap: again as Snapshot<T>, source: "database" as const };
+          const again = freshFor(await store.read(projectId, kind).catch(() => null), digest);
+          if (again) return { snap: again as Snapshot<T>, source: "database" as const };
           return { snap: await calculate(), source: "computed" as const };
         })
         .catch(() => ({ ran: false as const }));
@@ -296,8 +300,8 @@ export async function cachedCalc<T>(
       const until = Date.now() + (opts.waitMs ?? 3000);
       while (Date.now() < until) {
         await new Promise((r) => setTimeout(r, 60));
-        const theirs = await store.read(projectId, kind).catch(() => null);
-        if (fresh(theirs, digest)) {
+        const theirs = freshFor(await store.read(projectId, kind).catch(() => null), digest);
+        if (theirs) {
           remember(theirs, size(theirs.value));
           return { value: theirs.value as T, source: "database", stale: false, snapshot: theirs as Snapshot<T> };
         }

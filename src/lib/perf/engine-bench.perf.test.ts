@@ -20,7 +20,7 @@ import { fixtureAutoTasks, fixtureCpmInput, fixtureOverallocInput } from "@/lib/
 import { FIXTURE_MATRIX, makeFixture, type FixtureSpec, type MatrixRow } from "@/lib/perf/fixtures";
 import { jsonBytes, ms, timeIt, type Timing } from "@/lib/perf/measure";
 import { autoSchedule, linkWarnings } from "@/lib/schedule/auto-schedule";
-import { computeCpm } from "@/lib/schedule/cpm";
+import { computeCpmSweeps } from "@/lib/schedule/cpm";
 import { resourceOverallocation, resourcePeaks, weeklyLoad } from "@/lib/schedule/overallocation";
 import { buildCpmGraph, cpmFull, updateCpm } from "@/lib/schedule/cpm-graph";
 import { intervalOverallocation, loadState, updateLoad } from "@/lib/schedule/load-intervals";
@@ -80,7 +80,7 @@ function bench(row: MatrixRow, opts: { runs?: number } = {}): BenchRow {
   };
 
   const cpmInput = stage("cpm input (calendars)", () => fixtureCpmInput(fx));
-  const cpm = stage("cpm full (sweeps)", () => computeCpm(cpmInput));
+  const cpm = stage("cpm full (sweeps)", () => computeCpmSweeps(cpmInput));
   stage("cpm graph build", () => buildCpmGraph(cpmInput));
   const state = stage("cpm full (graph)", () => cpmFull(cpmInput));
   // One task a day longer: the incremental pass from that task.
@@ -125,7 +125,7 @@ function bench(row: MatrixRow, opts: { runs?: number } = {}): BenchRow {
 
   const retained = gc
     ? {
-        "cpm results (sweeps)": retainedBytes(() => computeCpm(cpmInput)),
+        "cpm results (sweeps)": retainedBytes(() => computeCpmSweeps(cpmInput)),
         "cpm state (graph)": retainedBytes(() => cpmFull(cpmInput)),
         "resource load (day cells)": retainedBytes(() => resourceOverallocation(oaInput)),
         "resource load (intervals)": retainedBytes(() => intervalOverallocation(oaInput)),

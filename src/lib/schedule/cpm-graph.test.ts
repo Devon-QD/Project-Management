@@ -1,14 +1,15 @@
 /**
- * The graph engine and its incremental updates must give exactly what
- * `computeCpm` gives: every field of every task, on random schedules with
- * every link type, lags and leads, every constraint, deadlines, ALAP,
- * milestones, loops, links to missing tasks and repeated ids.
+ * The graph engine and its incremental updates must give exactly what the
+ * original sweep engine (`computeCpmSweeps`, what `computeCpm` was) gives:
+ * every field of every task, on random schedules with every link type, lags
+ * and leads, part-day durations and offsets, every constraint, deadlines,
+ * ALAP, milestones, loops, links to missing tasks and repeated ids.
  */
 import { describe, expect, it } from "vitest";
 
 import { fixtureCpmInput } from "@/lib/perf/engines";
 import { makeFixture } from "@/lib/perf/fixtures";
-import { computeCpm, type CpmLink, type CpmResult, type CpmTask } from "@/lib/schedule/cpm";
+import { computeCpm, computeCpmSweeps, type CpmLink, type CpmResult, type CpmTask } from "@/lib/schedule/cpm";
 import { buildCpmGraph, computeCpmFast, cpmFull, diffCpmTasks, updateCpm } from "@/lib/schedule/cpm-graph";
 
 function rng(seed: number) {
@@ -25,6 +26,18 @@ function rng(seed: number) {
 
 const TYPES = ["FS", "SS", "FF", "SF", null, undefined] as const;
 const CONSTRAINTS = ["ASAP", "ALAP", "MSO", "MFO", "SNET", "SNLT", "FNET", "FNLT", "asap", "snet", null, "BOGUS"];
+
+/** Part-day shares of a working day (release I): offsets, durations and lags can carry them. */
+const PART_DAY = [0.125, 0.25, 0.375, 0.5, 0.75, 0.0625];
+
+function randomDuration(rnd: () => number): number {
+  const r = rnd();
+  if (r < 0.05) return 0;
+  // Part-day tasks: under a day, or whole days plus part of one.
+  if (r < 0.15) return PART_DAY[Math.floor(rnd() * PART_DAY.length)]!;
+  if (r < 0.22) return 1 + Math.floor(rnd() * 6) + PART_DAY[Math.floor(rnd() * PART_DAY.length)]!;
+  return 1 + Math.floor(rnd() * 15);
+}
 
 function randomLink(rnd: () => number, ids: string[], self: string): CpmLink {
   const r = rnd();
@@ -48,9 +61,19 @@ function randomTasks(rnd: () => number, n: number, opts: { acyclic?: boolean; du
     const offsetR = rnd();
     const t: CpmTask = {
       id,
-      duration_days: rnd() < 0.05 ? 0 : 1 + Math.floor(rnd() * 15),
+      duration_days: randomDuration(rnd),
       milestone: rnd() < 0.08,
-      constraint: { type: ctype, offset: offsetR < 0.7 ? Math.floor(rnd() * 60) - 5 : offsetR < 0.8 ? NaN : null },
+      constraint: {
+        type: ctype,
+        offset:
+          offsetR < 0.6
+            ? Math.floor(rnd() * 60) - 5
+            : offsetR < 0.7
+              ? Math.floor(rnd() * 60) + PART_DAY[Math.floor(rnd() * PART_DAY.length)]!
+              : offsetR < 0.8
+                ? NaN
+                : null,
+      },
       deadline: rnd() < 0.15 ? Math.floor(rnd() * 80) : rnd() < 0.05 ? NaN : null,
     };
     if (rnd() < 0.15) t.depends_on = links.map((l) => l.id);
@@ -79,12 +102,21 @@ function expectSame(actual: CpmResult[], expected: CpmResult[]) {
   }
 }
 
-describe("graph CPM matches computeCpm", () => {
+describe("graph CPM matches the original sweep engine", () => {
+  it("is what computeCpm runs", () => {
+    const tasks: CpmTask[] = [
+      { id: "a", duration_days: 2 },
+      { id: "b", duration_days: 0.5, links: [{ id: "a", lag: 0.25 }] },
+    ];
+    expectSame(computeCpm(tasks), computeCpmFast(tasks));
+    expectSame(computeCpm(tasks), computeCpmSweeps(tasks));
+  });
+
   it("random acyclic schedules", () => {
     const rnd = rng(1);
     for (let i = 0; i < 300; i++) {
       const tasks = randomTasks(rnd, 2 + Math.floor(rnd() * 40), { acyclic: true });
-      expectSame(computeCpmFast(tasks), computeCpm(tasks));
+      expectSame(computeCpmFast(tasks), computeCpmSweeps(tasks));
     }
   });
 
@@ -92,28 +124,28 @@ describe("graph CPM matches computeCpm", () => {
     const rnd = rng(2);
     for (let i = 0; i < 300; i++) {
       const tasks = randomTasks(rnd, 2 + Math.floor(rnd() * 30), { dupes: i % 5 === 0 });
-      expectSame(computeCpmFast(tasks), computeCpm(tasks));
+      expectSame(computeCpmFast(tasks), computeCpmSweeps(tasks));
     }
   });
 
   it("empty and single-task schedules", () => {
-    expectSame(computeCpmFast([]), computeCpm([]));
+    expectSame(computeCpmFast([]), computeCpmSweeps([]));
     const one: CpmTask[] = [{ id: "a", duration_days: 3 }];
-    expectSame(computeCpmFast(one), computeCpm(one));
+    expectSame(computeCpmFast(one), computeCpmSweeps(one));
     const ms: CpmTask[] = [{ id: "m", duration_days: 0, milestone: true, constraint: { type: "ALAP" } }];
-    expectSame(computeCpmFast(ms), computeCpm(ms));
+    expectSame(computeCpmFast(ms), computeCpmSweeps(ms));
   });
 
   it("an Orion-shaped 5,000-task programme", () => {
     const fx = makeFixture({ tasks: 5000, constraintRatio: 0.1, deadlineRatio: 0.1 });
     const input = fixtureCpmInput(fx);
-    expectSame(computeCpmFast(input), computeCpm(input));
+    expectSame(computeCpmFast(input), computeCpmSweeps(input));
   }, 60_000);
 
   it("a programme with loops of links", () => {
     const fx = makeFixture({ tasks: 800, loops: 6, seed: 9 });
     const input = fixtureCpmInput(fx);
-    expectSame(computeCpmFast(input), computeCpm(input));
+    expectSame(computeCpmFast(input), computeCpmSweeps(input));
   });
 });
 
@@ -123,7 +155,8 @@ function randomEdit(rnd: () => number, tasks: CpmTask[]): CpmTask[] {
   const i = Math.floor(rnd() * next.length);
   const t = { ...next[i]! };
   const r = rnd();
-  if (r < 0.35) t.duration_days = Math.max(0, t.duration_days + Math.floor(rnd() * 7) - 3);
+  if (r < 0.28) t.duration_days = Math.max(0, t.duration_days + Math.floor(rnd() * 7) - 3);
+  else if (r < 0.35) t.duration_days = randomDuration(rnd);
   else if (r < 0.5) t.constraint = { type: CONSTRAINTS[Math.floor(rnd() * CONSTRAINTS.length)], offset: Math.floor(rnd() * 60) };
   else if (r < 0.6) t.deadline = rnd() < 0.3 ? null : Math.floor(rnd() * 80);
   else if (r < 0.66) t.milestone = !t.milestone;
@@ -163,7 +196,7 @@ describe("incremental CPM matches a full recalculation", () => {
       for (let e = 0; e < 25; e++) {
         tasks = randomEdit(rnd, tasks);
         state = updateCpm(state, tasks);
-        expectSame(state.results, computeCpm(tasks));
+        expectSame(state.results, computeCpmSweeps(tasks));
       }
     }
   });
@@ -176,7 +209,7 @@ describe("incremental CPM matches a full recalculation", () => {
     for (let e = 0; e < 12; e++) {
       tasks = randomEdit(rnd, tasks);
       state = updateCpm(state, tasks);
-      expectSame(state.results, computeCpm(tasks));
+      expectSame(state.results, computeCpmSweeps(tasks));
     }
   }, 60_000);
 
@@ -188,7 +221,7 @@ describe("incremental CPM matches a full recalculation", () => {
     const pick = state.results.find((r, i) => r.freeFloat >= 3 && i > 100 && i < 2000)!;
     const next = tasks.map((t) => (t.id === pick.id ? { ...t, duration_days: t.duration_days + 1 } : t));
     const after = updateCpm(state, next);
-    expectSame(after.results, computeCpm(next));
+    expectSame(after.results, computeCpmSweeps(next));
     expect(after.stats.mode).toBe("incremental");
     expect(after.stats.forward).toBeLessThan(50);
     expect(after.stats.results).toBeLessThan(200);

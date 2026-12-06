@@ -29,8 +29,11 @@ const CODE: Record<string, LinkCode> = { FS: 0, SS: 1, FF: 2, SF: 3 };
 
 // --- the rules (as computeCpm) ----------------------------------------------
 
+/** As `computeCpm`'s `dur`: a part-day task (1.25) takes less than a day; anything else at least one. */
 function durOf(t: CpmTask): number {
-  return t.milestone ? 0 : Math.max(1, t.duration_days);
+  if (t.milestone) return 0;
+  const d = t.duration_days;
+  return d > 0 && d < 1 ? d : Math.max(1, d);
 }
 
 function constraintOf(t: CpmTask) {

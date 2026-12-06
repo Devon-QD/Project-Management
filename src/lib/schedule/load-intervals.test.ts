@@ -50,6 +50,8 @@ const TIMED: TimedWorkCalendar = {
   hoursPerDay: 8,
 };
 
+const PART_TIMES = ["09:30", "10:00", "12:00", "13:00", "15:45"];
+
 /** A random project with every kind of assignment the day engine handles. */
 function randomInput(rnd: () => number): LoadInput {
   const cals: Record<string, WorkCalendar> = {
@@ -63,13 +65,17 @@ function randomInput(rnd: () => number): LoadInput {
   for (let i = 0; i < nTasks; i++) {
     const start = BASE + Math.floor(rnd() * 120) * DAY;
     const len = Math.floor(rnd() * 25) - 2;
-    tasks.push({
+    const t: OverallocTask = {
       id: `t${i}`,
       project_id: "p",
       start_date: rnd() < 0.05 ? null : isoAt(start),
       end_date: rnd() < 0.05 ? null : isoAt(start + len * DAY),
       calendar_id: calIds[Math.floor(rnd() * calIds.length)],
-    });
+    };
+    // Part-day dates (release I): the first and last day count only their hours.
+    if (rnd() < 0.12) t.start_time = PART_TIMES[Math.floor(rnd() * PART_TIMES.length)]!;
+    if (rnd() < 0.12) t.end_time = PART_TIMES[Math.floor(rnd() * PART_TIMES.length)]!;
+    tasks.push(t);
   }
   const resources: OverallocResource[] = [];
   const nRes = 2 + Math.floor(rnd() * 6);
@@ -219,6 +225,7 @@ function editInput(rnd: () => number, input: LoadInput): LoadInput {
     const shift = Math.floor(rnd() * 9) - 4;
     const move = (d: string | null) => (d ? isoAt(Date.parse(`${d}T00:00:00Z`) + shift * DAY) : d);
     tasks[i] = { ...t, start_date: move(t.start_date), end_date: rnd() < 0.5 ? move(t.end_date) : t.end_date };
+    if (rnd() < 0.2) tasks[i] = { ...tasks[i]!, start_time: rnd() < 0.5 ? null : PART_TIMES[Math.floor(rnd() * PART_TIMES.length)]! };
   } else if (r < 0.45 && tasks.length) {
     const i = Math.floor(rnd() * tasks.length);
     tasks[i] = { ...tasks[i]!, calendar_id: [null, "six", "four", "timed"][Math.floor(rnd() * 4)] };

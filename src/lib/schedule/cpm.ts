@@ -1,3 +1,4 @@
+import { computeCpmFast } from "@/lib/schedule/cpm-graph";
 import { hasTimes, isHourLag, linkLagDays, spanWorkDays, workClock, type LagLike } from "@/lib/schedule/part-day";
 import {
   countWorkingDays,
@@ -103,10 +104,24 @@ function clampLateFinish(t: CpmTask, finish: number, d: number) {
 
 /**
  * Forward/backward pass CPM on day offsets (0-based), with FS/SS/FF/SF links
- * and lag. Duration in whole days; finish = start + duration (exclusive end).
- * Cycles are ignored (their members fall back to offset 0).
+ * and lag. Duration in whole days (fractional for part-day tasks); finish =
+ * start + duration (exclusive end). Cycles are ignored (their members fall
+ * back to offset 0).
+ *
+ * Runs on the graph engine (cpm-graph.ts: one ordered pass each way, linear
+ * in tasks and links). `computeCpmSweeps` below is the original engine and
+ * defines the answers: the graph engine is tested to match it field for field.
  */
 export function computeCpm(tasks: CpmTask[]): CpmResult[] {
+  return computeCpmFast(tasks);
+}
+
+/**
+ * The original CPM (repeated sweeps until every task is placed; O(n²) on a
+ * list out of link order). The reference the graph engine is tested against;
+ * not for production use on large schedules.
+ */
+export function computeCpmSweeps(tasks: CpmTask[]): CpmResult[] {
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const dur = (id: string) => {
     const t = byId.get(id)!;
