@@ -1,10 +1,20 @@
 # Performance architecture: assessment, baseline, bottlenecks, roadmap
 
 Working notes for the owner's "Enterprise Performance Architecture
-Transformation" brief. This file holds deliverables 1–4 (assessment,
-baseline, evidence-ranked bottlenecks and roadmap). It grows into 6–12
-(before/after results, accuracy tests, CPU and memory, database report,
-limits, deployment plan) as each release lands.
+Transformation" brief, engine side. Sections follow the brief's
+deliverables: 1 assessment, 2 baseline, 3 bottlenecks, 4 roadmap,
+5 improvements made, 6 before and after, 7 scheduling accuracy,
+8 resource and financial accuracy, 9 CPU and memory, 10 database,
+11 limits, 12 deployment and rollback.
+
+**Status (2026-12-06).** The engines, their tests and the measurements
+are done on branch `claude/sweet-galileo-0a5ede`. The calendar index is
+already live in every engine that counts working days (it is a change
+inside `working-days.ts`). The graph CPM, interval resource load and
+snapshots are built and tested but not yet called by the Schedule page:
+wiring waits for release I (part-day dates), which changes the same CPM
+and over-allocation code, and the Gantt side of the resource summary
+needs the studio session's Gantt files.
 
 Three sessions share the brief:
 
@@ -148,10 +158,12 @@ row and regression tests, and changes no result.
    Gantt a weekly and monthly summary plus day cells for the visible range,
    instead of every cell. Needs a small change in `gantt-view.tsx` and
    `overalloc-heatmap.tsx` (studio session's files): coordinate.
-4. **Calculated snapshots** (B5, Phase 7): a fingerprint of each project's
-   schedule inputs; CPM, load summary, link warnings and roll-ups kept per
-   worker and in a Postgres table, with single-flight per worker and an
-   advisory lock across workers, stale snapshots flagged and refreshed.
+4. **Calculated snapshots** (B5, Phase 7). Done in this branch as a
+   service: a digest of each engine's input; link warnings and the load
+   summary kept per worker and in a Postgres table, with single-flight per
+   worker and an advisory lock across workers, stale snapshots flagged and
+   refreshed. CPM is cheaper to recalculate than to digest, so it is not
+   cached (§5).
 5. **Targeted refresh** (B3, B6: with the Orion session): live events carry
    the changed rows; viewers apply them and fetch only the snapshot delta.
 6. **Indexed store reads** (B7): id maps beside the arrays (Orion session
@@ -165,6 +177,28 @@ row and regression tests, and changes no result.
    calendar and cost families); HTTP and concurrent-user runs build on the
    1.25.0 import jobs and `scripts/gen-large-mspdi.mjs`.
 
+## 5. Improvements made
+
+| # | Change | Files | Bottleneck | Wired in? |
+|---|---|---|---|---|
+| 1 | **Calendar index.** Each calendar gets an index of its exceptions by day number and a running count of working days (an `Int32Array` prefix sum), cached per calendar object and rebuilt when the calendar changes. `isWorkingDay` is a lookup and `countWorkingDays` a subtraction, for any span. Dates that are not plain `YYYY-MM-DD` (or are past the index) take the original day-by-day path, so odd input answers exactly as before. | `src/lib/working-days.ts` | B1 | Yes: every engine that counts working days uses it |
+| 2 | **Graph CPM.** Links in flat arrays (CSR), Kahn ordering, one forward and one backward pass; loops handled exactly as `computeCpm` does. `updateCpm(prev, next)` diffs the inputs and re-propagates from the changed tasks only (heaps keyed by topological rank), with a full backward pass when the project finish moves, and a full rebuild when links change, ids repeat or ALAP is toggled. | `src/lib/schedule/cpm-graph.ts` | B4, B5 | After release I |
+| 3 | **Interval resource load.** Plain assignments (flat, no typed days, overtime, working times or splits) become intervals over day numbers and are summed per resource; every other assignment goes through the existing day engine, in the same order, so every sum is bit-identical. It returns weekly and monthly peaks, the over-allocated days and task lists: what the Gantt strip and heatmap show, without 112,000 day cells. `loadState` / `updateLoad` keep per-resource rows and recalculate only resources whose assignments, tasks, calendars or splits changed. | `src/lib/schedule/load-intervals.ts`, `overallocation.ts` (`assignmentLoad` extracted, no change in behaviour) | B2, B5 | After release I + studio Gantt change |
+| 4 | **Calculated snapshots.** `cachedCalc(project, kind, digest, compute)`: SHA-256 of the engine's exact input (`inputsDigest`) plus an engine version as the key; per-worker LRU bounded by count (24) and bytes (96 MiB); single-flight per worker; Postgres tier (`schedule_calc_snapshots`, one row per project and kind) with a transaction-scoped advisory try-lock across workers; stale results only on request, marked stale. Results over 8 MiB stay out of Postgres. | `src/lib/schedule/calc-cache.ts`, `calc-snapshot-store.ts` | B5, B8 | After release I |
+| 5 | **Performance profile.** `selectPerformanceProfile(stats, device)` picks virtual rows and overscan, link drawing, DOM or canvas, resource load as cells or summary, heatmap detail, full or incremental CPM, full or delta refresh, from task count, link density, assignments, timeline, visible rows, device memory, cores and measured frame p95. It never hides or disables anything (tested). | `src/lib/perf/profile.ts` | Phase 12 | For the studio Gantt work |
+| 6 | **Fixture matrix and benchmark.** Deterministic programmes in Orion's shape from 500 to 50,000 tasks plus link, timeline, assignment, calendar and cost families; a benchmark of every engine stage with median, p95, worst case, payload bytes and retained heap. | `src/lib/perf/fixtures.ts`, `engines.ts`, `measure.ts`, `engine-bench.perf.test.ts` | Phase 13 | Test tooling |
+
+**Phase 7 decision: what to keep as snapshots.** Measured at 5,000 tasks:
+digesting the CPM input costs 14 ms and graph CPM 4 ms, so CPM is
+recalculated (incrementally) and never cached. Link warnings cost 166 ms
+against a 23 ms digest, and the load summary 141 ms against a 39–66 ms
+digest, so both are worth keeping in worker memory. Postgres pays only
+where reading the row beats recalculating it: a 2.1 MB load summary reads
+back in 40 ms (p95 47) against 141 ms, a 4.2 MB one at 25,000 tasks in
+139 ms against 438 ms; a 7.8 MB summary with every over-allocated cell
+takes 199 ms to read, slower than recalculating, so over-allocated cells are
+not stored. Postgres needs no extra infrastructure for this.
+
 ## 6. Before and after (engines)
 
 Same fixtures, host and runner as §2. Milliseconds, median / p95 / worst.
@@ -177,13 +211,22 @@ Same fixtures, host and runner as §2. Milliseconds, median / p95 / worst.
 | Link warnings | 533 / 986 / 986 | 166 / 202 / 202 | 166 / 237 / 237 | 352 / 406 / 406 |
 | Automatic reschedule, all automatic | 63,465 | 179 / 261 / 261 | 427 / 562 / 562 | 713 / 728 / 728 |
 | Resource load | 1,743 / 8,628 / 8,628 (day cells) | 123 / 131 / 131 (intervals, includes weekly + peaks) | 316 / 351 / 351 | 570 / 570 / 570 |
+| Resource load after one edit | (full pass) | 21 / 21 / 21 (incremental) | | 132 / 142 / 142 |
 | Resource data for the Gantt | 17.9 MB | 2.0 MB summary (7.4 MB with every over-allocated day) | 2.7 MB | 4.0 MB |
+
+**Server time per Gantt open, 5,000 tasks (engine stages).** Before:
+CPM input 4,704 + CPM 89 + link warnings 533 + resource load 1,743 +
+heatmap 48 ≈ **7.1 s**. After, calculating everything: 2.5 + 3.8 + 166 +
+123 ≈ **0.3 s** (−96 %). With link warnings and the load summary from
+worker memory: CPM 6 ms plus their digests (23 + 39 ms) ≈ **70 ms**.
+After one edit: incremental CPM 0.6 ms, incremental load 21 ms, link
+warnings 166 ms ≈ 190 ms.
 
 For reference, the old engines at 10,000 / 25,000 tasks: `computeCpm`
 379 / 2,266 ms, day-cell resource load 1,007 / 2,362 ms (46 MB of cells at
 25,000).
 
-## 7. Accuracy tests
+## 7. Scheduling accuracy tests
 
 - `src/lib/working-days-index.test.ts`: the index against a verbatim copy
   of the original rule on random calendars (duplicate and malformed
@@ -197,9 +240,163 @@ For reference, the old engines at 10,000 / 25,000 tasks: `computeCpm`
   after every one of 1,500 random edits (durations, constraints, deadlines,
   milestones, links added and removed, lags, tasks added and removed, several
   tasks at once). Deliberately broken variants fail these tests.
+- `src/lib/schedule/calendar-index-engines.test.ts`: every
+  calendar-dependent engine run twice on three synthetic programmes, once on
+  the current calendar code and once on the verbatim 1.24.1
+  `working-days.ts` (`__fixtures__/working-days-1.24.1.ts`) swapped in
+  underneath with a module mock: CPM input, CPM, link warnings, a full
+  automatic reschedule, levelling, durations and finishes must be deeply
+  equal. Flipping calendar exceptions in the old module fails all three
+  programmes, and a call counter proves the old code really ran.
+- The existing suites still pass unchanged: `cpm.test.ts`,
+  `auto-schedule.test.ts`, `leveling.test.ts`, `recover-finish.test.ts`,
+  `working-time-engines.test.ts` and the recorded-answer regressions
+  `no-working-times-regression.test.ts` and `no-overtime-regression.test.ts`.
+
+## 8. Resource and financial accuracy tests
+
 - `src/lib/schedule/load-intervals.test.ts`: interval load against the day
   engine (over-allocated cells with units, hours, overtime and caps, weekly
   loads, peaks, task lists, order, range cells) on 250 random projects
   (contours, typed hours, overtime with weekly caps, split tasks, working-time
   calendars, paired resource and task calendars, same-name resources, NaN
-  units, missing tasks) and the 5,000-task fixture.
+  units, missing tasks) and the 5,000-task fixture; a task longer than ten
+  years; malformed dates falling back to the day engine. Incremental load
+  (`updateLoad`) equals a full calculation after each of 900 random edits
+  (dates, units, hours, contours, overtime, assignments and resources added
+  and removed, calendars), and a one-task edit on 5,000 tasks recalculates
+  only the resources on that task.
+- `src/lib/schedule/calendar-index-engines.test.ts` (above) also compares
+  over-allocation (day cells, weekly load, peaks and the interval engine),
+  cost loading (total, by task, cost code, week, day and assignment, with
+  dated rate tables, cost per use, material and cost resources, own task and
+  resource calendars) and planned value (`costThrough`) at four dates. Earned
+  value (`computeEvm`) and the S-curve read these figures and calendar days
+  only, so they follow.
+- `no-working-times-regression.test.ts` keeps cost loading, effort,
+  over-allocation, levelling and Recover the finish byte-for-byte equal to
+  answers recorded at 1.22.0, now on the calendar index.
+- `src/lib/schedule/calc-cache.test.ts`: a snapshot is never served for
+  other inputs or another engine version; stale results come back only when
+  asked for and marked stale; the Postgres store round-trips and keeps org
+  isolation (an ordinary role with org-2 set sees only org-2's snapshots).
+
+## 9. CPU and memory
+
+The engines are synchronous and single-threaded, so their CPU time is the
+wall time in §6. Server CPU per 5,000-task Gantt open falls from about
+7.1 s to 0.3 s (70 ms with snapshots in memory). While an engine runs it
+holds its worker's event loop, so every other request on that worker waits:
+seconds per open before, a few hundred milliseconds after.
+
+Heap each result keeps alive after a full GC (`PM_TU_BENCH_MEM=1`):
+
+| Result | 500 tasks | 5,000 tasks | 25,000 tasks |
+|---|---|---|---|
+| CPM results (`computeCpm`) | 0.3 MiB | 0.8 MiB | 4.1 MiB |
+| CPM state (graph, kept for increments) | 0.1 MiB | 1.2 MiB | 5.8 MiB |
+| Resource load, day cells | 2.4 MiB | 16.7 MiB | 31.9 MiB |
+| Resource load, interval result | 1.1 MiB | 10.8 MiB | 31.9 MiB |
+| Resource load state (kept for increments) | 1.4 MiB | 14.6 MiB | 47.3 MiB |
+
+Server-side the interval result is smaller at 5,000 tasks and the same at
+25,000, because it still holds every over-allocated day for exact range
+queries; the saving that matters is what the browser receives and parses:
+17.9 MB → 2.0 MB of JSON at 5,000 tasks (a browser typically needs several
+times the JSON size in heap to parse and hold it). Incremental state costs
+memory per open project (16 MiB at 5,000 tasks), so it must sit in a small
+per-worker LRU when wired, like the snapshots (24 entries, 96 MiB).
+
+The old day-cell engine at 5,000 tasks had an 8.6 s p95 against a 1.7 s
+median, most likely garbage collection of its 112,000 cells while the host's
+swap was full. The interval engine's p95 stayed within 10 % of its median.
+
+## 10. Database
+
+**What a Gantt open costs in SQL today.** The engines issue no SQL; they
+read worker RAM. The open calls `reloadSqlCollections(..., { force: true })`,
+which reads `collection_generations` (one primary-key query) and reloads a
+whole collection, every project's rows, whenever any worker wrote to it
+since (B6). Query counts, plans and timings on a copy of the live data are
+the Orion session's (§2); this work did not touch the live database.
+
+**Indexes.** The hot paths have them: `tasks_parent_id_idx`,
+`tasks_org_id_idx`, `task_dependencies_depends_on_task_id_idx`, and an index
+on every foreign key generated by `tableDdl`. No missing index was found on
+the engine paths, because they do not query.
+
+**New table `schedule_calc_snapshots`.** Primary key `(project_id, kind)`:
+one row per project and result, replaced by upsert, read by primary key.
+Measured on a throwaway Postgres 16 container (tmpfs, never the live
+volume):
+
+| Snapshot | JSON | Stored (TOAST-compressed) | Write median / p95 | Read median / p95 | Calculate instead |
+|---|---|---|---|---|---|
+| Load summary, 5,000 tasks | 2.1 MB | 0.37 MB | 121 / 131 ms | 40 / 47 ms | 141 ms |
+| Same with every over-allocated day | 7.8 MB | 0.81 MB | 383 / 541 ms | 199 / 207 ms | 141 ms |
+| Load summary, 25,000 tasks | 4.2 MB | 0.92 MB | 231 / 242 ms | 139 / 162 ms | 438 ms |
+| Same with every over-allocated day | 25.0 MB | 3.14 MB | 1,290 / 1,698 ms | 478 / 678 ms | 438 ms |
+
+Findings that shaped the code: the 25 MB row crashed a Postgres limited to
+512 MB while it parsed the jsonb, so the store refuses snapshots over
+8 MiB, and over-allocated cells are not stored. The lock is
+`pg_try_advisory_xact_lock` keyed by project and kind: it never waits, and
+it is released when the transaction ends, even if a worker dies. The table
+is created on first use and now applies the boot-time `org_isolation` row-
+level security to itself: boot only protects tables that exist when it runs,
+so without that the table would have stayed open until the next restart.
+Dropping the table loses nothing but time.
+
+**Recommendations, in order of effect.** (1) Per-project generations or row
+deltas instead of whole-collection reloads (B6, Orion session).
+(2) Live events carrying the changed rows so viewers stop refetching the
+whole schedule (B3). (3) Snapshots to Postgres only for results that take
+over ~250 ms (`storeAfterMs`), never over-allocated cells.
+
+## 11. Remaining limits
+
+- **Not yet in the app.** Graph CPM, interval load and snapshots wait for
+  release I; the browser receiving summaries instead of cells waits for the
+  studio session's Gantt change. Until then only the calendar index is live.
+- **Link warnings are not incremental.** They run a whole automatic-
+  scheduling pass: 166 ms at 5,000 tasks, 352 ms at 25,000. Snapshots hide
+  this on open, not after an edit.
+- **The digest grows with the project.** Hashing the inputs costs 39–66 ms
+  at 5,000 tasks and 235 ms at 25,000; at that size a hit saves little over
+  recalculating. A cheap per-project version (bumped on every write to the
+  project) would replace it, and needs per-project generations (B6).
+- **Day engine still does the hard cases.** Contoured, hand-typed,
+  overtime, working-time and split assignments go day by day (exact by
+  design); a programme where most assignments are contoured gains less.
+- **Incremental load works per resource.** One edit on a task held by a
+  resource that is on most tasks recalculates most of the load.
+- **Snapshot writes cost the calculating request.** 120–230 ms, awaited
+  inside the lock so other workers find the row; and the lock holds one
+  pooled connection while the calculation runs (under 0.5 s at 25,000
+  tasks).
+- **Scale tested.** Engines measured to 25,000 tasks. 50,000 has not been
+  run: the host had about 1.2 GB free and full swap during this work.
+- **Engine level only.** HTTP, browser, multi-user and import-to-first-
+  render numbers come from the Orion and studio sessions and the 1.25.0
+  import jobs.
+
+## 12. Deployment and rollback
+
+Each release ships alone, after the owner says "Yes, redeploy", with a
+`package.json` version, a changelog entry and a `RELEASE_REPORTING` row.
+
+| Release | Contents | Data change | Before deploy | Rollback |
+|---|---|---|---|---|
+| R1 Faster calendars | Calendar index, oracle and engine-equivalence tests, benchmark tooling | None | Full unit suite in the test image; engine-equivalence test | Redeploy the previous image |
+| R2 Graph CPM | `computeCpm` runs the graph engine (the sweep engine kept as the test oracle); `projectCpm` keeps per-project state and updates it incrementally | None | Graph and incremental equivalence tests; CPM compared for every project on a staging copy | Redeploy the previous image |
+| R3 Resource load summaries | `getGanttAction` returns the interval summary plus day cells for the visible range; Gantt strip and heatmap read the summary (with the studio session) | None | Load equivalence tests; staging e2e of the strip and heatmap | Redeploy the previous image |
+| R4 Calculated snapshots | Link warnings and load summary through `cachedCalc` with the Postgres tier | New table `schedule_calc_snapshots`, created on first use | Snapshot tests; two workers against a staging Postgres | Redeploy the previous image; `DROP TABLE schedule_calc_snapshots` is optional and safe |
+| R5 Performance profile | Profile chosen per schedule and device (with the studio session) | None | Staging e2e at 500 and 5,000 tasks | Redeploy the previous image |
+
+For every release: build through `~/.local/lib/host-guard/safe-build.sh`;
+test on a staging copy or synthetic data, never on `pm-tu-pgdata`;
+restart the live stack with `--pull never`; afterwards check the health page,
+open the largest project, and compare its finish date, critical path and
+resource peaks with the values recorded before the deploy. A result that
+differs is a rollback, not a fix-forward.
+
