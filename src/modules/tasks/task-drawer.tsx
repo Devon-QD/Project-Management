@@ -1084,6 +1084,36 @@ export function TaskDrawer({
                 </span>
               ) : null}
             </label>
+            <label
+              className="col-span-2 flex items-start gap-2 text-xs"
+              title="Microsoft Project's Active field. An inactive task stays in the plan with its status, but takes no part in the critical path, automatic scheduling, cost, resource load or % complete; its successors ignore its links."
+            >
+              <input
+                type="checkbox"
+                className="accent-primary mt-0.5"
+                checked={!task.inactive}
+                aria-label="Active"
+                data-testid="task-active"
+                disabled={!canEdit || pending}
+                onChange={(e) => {
+                  const inactive = !e.target.checked;
+                  start(async () => {
+                    const res = await updateTaskAction({ taskId: task.id, version: task.version, inactive });
+                    if (res.ok) {
+                      applySaved(res);
+                    } else noteSaveError(res);
+                  });
+                }}
+              />
+              <span className="grid gap-0.5">
+                <span className="text-muted-foreground font-semibold uppercase">Active</span>
+                {task.inactive ? (
+                  <span className="text-muted-foreground" data-testid="task-inactive-note">
+                    Inactive: kept in the plan, left out of the critical path, cost and load.
+                  </span>
+                ) : null}
+              </span>
+            </label>
             <label className="grid gap-1 text-xs">
               <span className="text-muted-foreground font-semibold uppercase">
                 WBS

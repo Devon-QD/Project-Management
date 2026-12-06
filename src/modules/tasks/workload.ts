@@ -54,6 +54,8 @@ export type WorkloadTaskInput = {
   start_time?: string | null;
   end_time?: string | null;
   status?: string | null;
+  /** Inactive (1.45): no load, as N/A. */
+  inactive?: boolean | null;
   calendar_id?: string | null;
   wbs_code?: string | null;
   at_risk?: boolean | null;
@@ -191,7 +193,7 @@ export function taskDailyLoad(
   hoursPerDay: number,
   calendar?: WorkCalendar | null
 ): WorkloadDaySlice[] {
-  if (task.status && SKIP_STATUS.has(task.status)) return [];
+  if ((task.status && SKIP_STATUS.has(task.status)) || task.inactive === true) return [];
   const days = listTaskWorkingDays(task.start_date, task.end_date, calendar);
   if (days.length === 0) return [];
   const { hours } = taskEffortHours(task, hoursPerDay, calendar);

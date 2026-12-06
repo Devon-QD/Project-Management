@@ -96,7 +96,8 @@ export function autoTasksOf(projectId: string, tasks: readonly Task[]): AutoTask
       constraint_date: t.constraint_date ?? null,
       deadline: deadlineDate(t, contract),
       milestone: t.milestone ?? null,
-      status: t.status,
+      // An inactive task (1.45) takes no part, as N/A: its links are ignored.
+      status: t.inactive ? "na" : t.status,
       progress: t.progress,
       actual_start: t.actual_start ?? null,
       actual_finish: t.actual_finish ?? null,

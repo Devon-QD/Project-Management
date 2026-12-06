@@ -398,6 +398,7 @@ export const TASK_FIELD_LABEL: Record<string, string> = {
   schedule_mode: "Scheduling",
   leveling_delay: "Levelling delay",
   level_priority: "Levelling priority",
+  inactive: "Inactive",
 };
 
 /** Fields whose values are long, ids or lists: name them, don't print them. */

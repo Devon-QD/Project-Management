@@ -520,6 +520,7 @@ const TONE_FILL: Record<BarTone, string> = {
   todo: "bg-primary",
   cancelled: "bg-muted-foreground/50",
   na: "bg-muted-foreground/50",
+  inactive: "bg-transparent",
 };
 
 const TONE_PROGRESS: Record<BarTone, ProgressFillTone> = {
@@ -530,6 +531,7 @@ const TONE_PROGRESS: Record<BarTone, ProgressFillTone> = {
   todo: "default",
   cancelled: "default",
   na: "default",
+  inactive: "default",
 };
 
 const PRIORITY_CLASS: Record<TaskPriority, string> = {
@@ -3801,7 +3803,7 @@ function GanttViewInner({
       if (!row) return null;
       const t = row.task;
       const meta = cpmMap.get(t.id);
-      const tone = barTone(t.status, row.span, row.progress, today);
+      const tone = barTone(t.status, row.span, row.progress, today, t.inactive);
       const st = spanStatsOf(row.span);
       const hoverPauses = pauseLabels(t.id);
       const hoverWork = splitWorkDays(t.id) ?? st.workingDays;
@@ -4155,7 +4157,7 @@ function GanttViewInner({
     }
     const t = row.task;
     const meta = cpmMap.get(t.id);
-    const tone = barTone(t.status, row.span, row.progress, today);
+    const tone = barTone(t.status, row.span, row.progress, today, t.inactive);
     const dragging =
       drag?.id === t.id
         ? { delta: drag.delta, mode: drag.mode }
@@ -4533,6 +4535,8 @@ function GanttViewInner({
             !pieces && showCritical && meta?.critical && "border-health-delayed/70",
             isAtRisk(t) && "ring-health-at-risk ring-1",
             (tone === "cancelled" || tone === "na") && "opacity-50",
+            // Inactive (1.45): a hollow, dashed bar, as Project draws it.
+            tone === "inactive" && "border-muted-foreground/60 bg-transparent border-dashed opacity-70",
             live && styles.barPulse,
             dragDelta !== 0 && "ring-primary ring-2"
           )}
@@ -5441,7 +5445,7 @@ function GanttViewInner({
     }
     const row = line.row;
     const t = row.task;
-    const tone = barTone(t.status, row.span, row.progress, today);
+    const tone = barTone(t.status, row.span, row.progress, today, t.inactive);
     const critical = cpmMap.get(t.id)?.critical;
     const st = spanStatsOf(row.span);
     return gridRow(
@@ -5476,7 +5480,7 @@ function GanttViewInner({
           className={cn(
             "min-w-0 truncate text-left hover:underline",
             row.hasChildren ? "font-semibold" : "font-medium",
-            t.status === "cancelled" && "text-muted-foreground line-through",
+            (t.status === "cancelled" || t.inactive) && "text-muted-foreground line-through",
             t.status === "na" && "text-muted-foreground"
           )}
           onClick={() => setSelected(t.id)}

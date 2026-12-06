@@ -106,6 +106,7 @@
         <UID>1</UID>
         <ID>1</ID>
         <Name>Architectural design</Name>
+        <Active>1</Active>
         <Manual>0</Manual>
         <Type>0</Type>
         <WBS>0</WBS>
@@ -132,6 +133,7 @@
         <UID>10</UID>
         <ID>2</ID>
         <Name>Create draft of architecture</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>1</WBS>
@@ -154,6 +156,7 @@
         <UID>11</UID>
         <ID>3</ID>
         <Name>Prepare construction documents</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>2</WBS>
@@ -181,6 +184,7 @@
         <UID>18</UID>
         <ID>4</ID>
         <Name>Agreement on architectural plan</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>3</WBS>
@@ -208,6 +212,7 @@
         <UID>12</UID>
         <ID>5</ID>
         <Name>Interior design</Name>
+        <Active>1</Active>
         <Manual>0</Manual>
         <Type>0</Type>
         <WBS>0</WBS>
@@ -229,6 +234,7 @@
         <UID>13</UID>
         <ID>6</ID>
         <Name>Pre-design</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>1</WBS>
@@ -256,6 +262,7 @@
         <UID>14</UID>
         <ID>7</ID>
         <Name>Furniture selection</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>2</WBS>
@@ -283,6 +290,7 @@
         <UID>15</UID>
         <ID>8</ID>
         <Name>Equipment planning</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>3</WBS>
@@ -310,6 +318,7 @@
         <UID>8</UID>
         <ID>9</ID>
         <Name>Construction phase</Name>
+        <Active>1</Active>
         <Manual>0</Manual>
         <Type>0</Type>
         <WBS>0</WBS>
@@ -331,6 +340,7 @@
         <UID>2</UID>
         <ID>10</ID>
         <Name>Foundation building</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>1</WBS>
@@ -358,6 +368,7 @@
         <UID>3</UID>
         <ID>11</ID>
         <Name>Ground Floor building</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>2</WBS>
@@ -385,6 +396,7 @@
         <UID>5</UID>
         <ID>12</ID>
         <Name>First Floor building</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>3</WBS>
@@ -412,6 +424,7 @@
         <UID>6</UID>
         <ID>13</ID>
         <Name>Roof</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>4</WBS>
@@ -439,6 +452,7 @@
         <UID>17</UID>
         <ID>14</ID>
         <Name>Connect to communications</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>5</WBS>
@@ -466,6 +480,7 @@
         <UID>19</UID>
         <ID>15</ID>
         <Name>Construction completed</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>6</WBS>
@@ -493,6 +508,7 @@
         <UID>9</UID>
         <ID>16</ID>
         <Name>Decoration phase</Name>
+        <Active>1</Active>
         <Manual>0</Manual>
         <Type>0</Type>
         <WBS>0</WBS>
@@ -514,6 +530,7 @@
         <UID>7</UID>
         <ID>17</ID>
         <Name>Walls</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>1</WBS>
@@ -546,6 +563,7 @@
         <UID>16</UID>
         <ID>18</ID>
         <Name>Furniture</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>2</WBS>
@@ -573,6 +591,7 @@
         <UID>21</UID>
         <ID>19</ID>
         <Name>Bring your family here</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>3</WBS>
@@ -605,6 +624,7 @@
         <UID>50</UID>
         <ID>20</ID>
         <Name>GanttProject 3.4</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>0</WBS>

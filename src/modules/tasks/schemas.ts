@@ -89,6 +89,8 @@ export const updateTaskSchema = z.object({
   leveling_delay: z.number().min(0).max(3650).nullable().optional(),
   /** Project's Priority, 0–1000 (1.41); null = from priority. */
   level_priority: z.number().int().min(0).max(1000).nullable().optional(),
+  /** Project's Active = No (1.45). */
+  inactive: z.boolean().optional(),
   /** Switch a contract-date task to automatic anyway (asked first). */
   contract_ok: z.boolean().optional(),
   checklist: z
@@ -224,6 +226,7 @@ export type TaskPatch = Pick<
   | "schedule_mode"
   | "leveling_delay"
   | "level_priority"
+  | "inactive"
 >;
 
 /** Fields in `patch` whose values differ from `task`. */

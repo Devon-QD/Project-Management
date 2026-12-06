@@ -249,6 +249,7 @@ function peopleWorkloadForPeriod(input: {
       end_date: t.end_date,
       estimate_hours: t.estimate_hours ?? null,
       status: t.status,
+      inactive: t.inactive ?? null,
       calendar_id: t.calendar_id ?? null,
       wbs_code: t.wbs_code ?? null,
       at_risk: t.at_risk ?? null,

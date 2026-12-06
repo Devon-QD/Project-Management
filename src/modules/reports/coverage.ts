@@ -433,6 +433,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.45.0",
+    notReported: "Inactive tasks leave the numbers the report already shows (critical path, cost, load, % complete); the task itself still appears with its status. Nothing new to report.",
+  },
+  {
     version: "1.44.0",
     notReported: "About how the network diagram draws large schedules (grouped by summary task, only what is on screen). It shows the same dates, links and float the report already has; nothing new to report.",
   },

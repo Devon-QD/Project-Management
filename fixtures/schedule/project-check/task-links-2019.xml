@@ -96,6 +96,7 @@
         <UID>1</UID>
         <ID>1</ID>
         <Name>Task 1</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>1</WBS>
@@ -118,6 +119,7 @@
         <UID>2</UID>
         <ID>2</ID>
         <Name>Task 2</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>2</WBS>
@@ -145,6 +147,7 @@
         <UID>3</UID>
         <ID>3</ID>
         <Name>Task 1</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>3</WBS>
@@ -167,6 +170,7 @@
         <UID>4</UID>
         <ID>4</ID>
         <Name>Task 2</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>4</WBS>
@@ -194,6 +198,7 @@
         <UID>5</UID>
         <ID>5</ID>
         <Name>Task 1</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>5</WBS>
@@ -216,6 +221,7 @@
         <UID>6</UID>
         <ID>6</ID>
         <Name>Task 2</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>6</WBS>
@@ -243,6 +249,7 @@
         <UID>7</UID>
         <ID>7</ID>
         <Name>Task 1</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>7</WBS>
@@ -265,6 +272,7 @@
         <UID>8</UID>
         <ID>8</ID>
         <Name>Task 2</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>8</WBS>
@@ -292,6 +300,7 @@
         <UID>9</UID>
         <ID>9</ID>
         <Name>Task 1</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>9</WBS>
@@ -314,6 +323,7 @@
         <UID>10</UID>
         <ID>10</ID>
         <Name>Task 2</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>10</WBS>
@@ -341,6 +351,7 @@
         <UID>11</UID>
         <ID>11</ID>
         <Name>Task 1</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>11</WBS>
@@ -363,6 +374,7 @@
         <UID>12</UID>
         <ID>12</ID>
         <Name>Task 2</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>12</WBS>
@@ -390,6 +402,7 @@
         <UID>13</UID>
         <ID>13</ID>
         <Name>Task 1</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>13</WBS>
@@ -412,6 +425,7 @@
         <UID>14</UID>
         <ID>14</ID>
         <Name>Task 2</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>14</WBS>
@@ -439,6 +453,7 @@
         <UID>15</UID>
         <ID>15</ID>
         <Name>Task 1</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>15</WBS>
@@ -461,6 +476,7 @@
         <UID>16</UID>
         <ID>16</ID>
         <Name>Task 2</Name>
+        <Active>1</Active>
         <Manual>1</Manual>
         <Type>0</Type>
         <WBS>16</WBS>

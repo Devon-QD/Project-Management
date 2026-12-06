@@ -87,6 +87,8 @@ for (const b of each(section(xml, "Tasks"), "Task")) {
     summary: pick(me, "Summary") === "1",
     milestone: pick(me, "Milestone") === "1",
     manual: pick(me, "Manual") === "1",
+    // Active = No (1.45): absent means active.
+    active: pick(me, "Active") !== "0",
     start: minute(pick(me, "Start")),
     finish: minute(pick(me, "Finish")),
     duration: durationMinutes(pick(me, "Duration"), minutesPerDay),
@@ -187,6 +189,7 @@ for (const t of ours.values()) {
   if ((p.Summary === "1") !== t.summary) add("file", t, "summary", t.summary, p.Summary === "1");
   if ((p.Milestone === "1") !== t.milestone) add("file", t, "milestone", t.milestone, p.Milestone === "1");
   if (p.Manual !== "" && (p.Manual === "1") !== t.manual) add("file", t, "manual", t.manual, p.Manual === "1");
+  if (p.Active !== undefined && p.Active !== "" && (p.Active === "1") !== t.active) add("file", t, "active", t.active, p.Active === "1");
   // Dates: a manual task keeps the file's dates; an automatic one is
   // Project's own scheduling of the same links and calendars.
   const kind = t.manual || t.summary ? "file" : "schedule";

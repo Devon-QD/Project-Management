@@ -603,16 +603,20 @@ export type BarTone =
   | "active"
   | "todo"
   | "cancelled"
-  | "na";
+  | "na"
+  | "inactive";
 
 export function barTone(
   status: TaskStatus,
   span: Span | null,
   progress: number,
-  today: number
+  today: number,
+  /** Project's Active = No (1.45): drawn hollow, never overdue. */
+  inactive?: boolean | null
 ): BarTone {
   if (status === "na") return "na";
   if (status === "cancelled") return "cancelled";
+  if (inactive) return "inactive";
   if (status === "done" || progress >= 100) return "done";
   if (status === "blocked") return "blocked";
   if (span && span.end < today) return "overdue";

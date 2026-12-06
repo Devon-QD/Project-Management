@@ -186,6 +186,8 @@ export async function updateTaskAction(input: {
   leveling_delay?: number | null;
   /** Project's Priority, 0–1000 (1.41); null = from priority. */
   level_priority?: number | null;
+  /** Project's Active = No (1.45). */
+  inactive?: boolean;
   /** Switch a task tied to a contract date to automatic anyway (asked first). */
   contract_ok?: boolean;
   /** PM override when predecessors are not yet satisfied (requires tasks.manage). */
@@ -423,6 +425,8 @@ export async function updateTaskAction(input: {
 const SCHEDULE_INPUTS = new Set<string>([
   "schedule_mode",
   "leveling_delay",
+  // Inactive tasks (1.45) drop out of the network: successors move.
+  "inactive",
   "calendar_id",
   "constraint_type",
   "constraint_date",
@@ -440,6 +444,7 @@ function scheduleInputWords(fields: string[]): string {
   const words: Record<string, string> = {
     schedule_mode: "the scheduling mode",
     leveling_delay: "the levelling delay",
+    inactive: "whether it is active",
     calendar_id: "the calendar",
     constraint_type: "the constraint",
     constraint_date: "the constraint",

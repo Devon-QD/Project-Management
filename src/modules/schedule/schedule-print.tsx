@@ -101,6 +101,7 @@ const TONE: Record<BarTone, string> = {
   todo: "#0f766e",
   cancelled: "#9ca3af",
   na: "#9ca3af",
+  inactive: "#d1d5db",
 };
 const INK = "#111827";
 const MUTED = "#4b5563";
@@ -598,7 +599,7 @@ function TableRow({
   const deadline = deadlineFor(t);
   const deadlineDay = deadline ? isoToDay(deadline) : null;
   const crit = settings.critical && Boolean(cpmMap.get(t.id)?.critical);
-  const tone = barTone(t.status, row.span, row.progress, dataDay);
+  const tone = barTone(t.status, row.span, row.progress, dataDay, t.inactive);
   const mode = effectiveScheduleMode(t, row.hasChildren);
   const cells: Record<GanttColumn, ReactNode> = {
     mode: <span title={SCHEDULE_MODE_LABEL[mode]}>{mode === "auto" ? "Auto" : "Man"}</span>,
@@ -747,7 +748,7 @@ function Chart({
     if (!clip) return;
     const left = x(clip.start);
     const width = Math.max(0.4, (clip.end - clip.start + 1) * layout.mmPerDay);
-    const tone = barTone(t.status, row.span, row.progress, dataDay);
+    const tone = barTone(t.status, row.span, row.progress, dataDay, t.inactive);
     if (row.milestone) {
       const cx = x(row.span.start) + layout.mmPerDay / 2;
       const s = r * 0.3;

@@ -714,20 +714,6 @@ function elapsedMidnightFinish(block: string): { finish: string; finishTime: nul
   return { finish: prev, finishTime: null };
 }
 
-/**
- * MS Project features EdgeProjects cannot show the same way. Each becomes one
- * plain-language "will look different" row instead of being dropped silently.
- */
-function noteMspTaskQuirks(
-  block: string,
-  name: string,
-  into: UnsupportedField[]
-) {
-  if (tag(block, "Active") === "0") {
-    bump(into, "task", "Inactive tasks (imported as normal tasks)", name);
-  }
-}
-
 function collectUnsupported(
   block: string,
   mapped: Set<string>,
@@ -938,6 +924,8 @@ function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
     priority: priorityFromMsp(tag(block, "Priority")),
     // Project's 0–1000 when it says more than low / medium / high / critical (1.41).
     levelPriority: storedLevelPriority(num(tag(block, "Priority"), 500)),
+    // Active = No (1.45): kept, out of the schedule. Absent or 1 = active.
+    inactive: tag(block, "Active") === "0",
     milestone: tag(block, "Milestone") === "1",
     summary: tag(block, "Summary") === "1",
     calendarUid: (() => {
@@ -1173,7 +1161,6 @@ export function createMspBuilder(opts?: { maxTasks?: number }) {
     collectUnsupported(b, MAPPED_TASK, "task", unsupported, "Task");
     const t = parseTask(b, minutesPerDay);
     if (!t) return;
-    noteMspTaskQuirks(b, t.name, unsupported);
     if (
       t.constraintType != null &&
       t.constraintType !== 0 &&
@@ -1867,6 +1854,8 @@ export type ExportInput = {
     leveling_delay?: number | null;
     /** Project's Priority, 0–1000 (1.41); null = from `priority`. */
     level_priority?: number | null;
+    /** Project's Active = No (1.45): `<Active>0</Active>`. */
+    inactive?: boolean | null;
     /**
      * A recurring task's summary: written as `<Recurring>1</Recurring>`,
      * with its occurrences as its subtasks (what Project itself writes).
@@ -2077,6 +2066,7 @@ ${days}
         <UID>${t.uid}</UID>
         <ID>${rowIndex + 1}</ID>
         <Name>${esc(t.title)}</Name>
+        <Active>${t.inactive ? 0 : 1}</Active>
         <Manual>${manual}</Manual>
         <Type>${effortTypeToMsp(effortType)}</Type>
         <WBS>${esc(t.wbs ?? String(t.outlineLevel))}</WBS>
@@ -2424,6 +2414,7 @@ export function tasksToExportShape(
     schedule_mode: t.schedule_mode ?? null,
     leveling_delay: t.leveling_delay ?? null,
     level_priority: t.level_priority ?? null,
+    inactive: t.inactive ?? null,
     recurring: Boolean(t.recurrence_id) && t.occurrence_index == null && children.has(t.id),
     uid: idToUid.get(t.id) ?? 0,
   }));

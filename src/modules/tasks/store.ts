@@ -181,6 +181,13 @@ export type Task = {
    */
   level_priority?: number | null;
   /**
+   * Inactive (1.45, Project's Active = No): the task stays in the plan with
+   * its status and progress, but takes no part in the critical path,
+   * automatic scheduling, cost, resource load or % complete
+   * (lib/schedule/progress.ts `isOutOfPlan`). Successors ignore its links.
+   */
+  inactive?: boolean | null;
+  /**
    * An elapsed duration (1.36, "5ed"): the task runs on the project's
    * Elapsed calendar (every day, round the clock) and shows its duration
    * in elapsed days or hours.
@@ -462,6 +469,7 @@ export type CreateTaskInput = {
   schedule_mode?: TaskScheduleMode | null;
   leveling_delay?: number | null;
   level_priority?: number | null;
+  inactive?: boolean | null;
   elapsed_duration?: boolean | null;
   /** Part-day times (1.25), "HH:MM"; set only when given. */
   start_time?: string | null;
@@ -566,6 +574,7 @@ function buildTaskRow(input: CreateTaskInput, wbsCode: string | null, id?: strin
     ...(input.schedule_mode ? { schedule_mode: input.schedule_mode } : {}),
     ...(input.leveling_delay ? { leveling_delay: input.leveling_delay } : {}),
     ...(input.level_priority != null ? { level_priority: input.level_priority } : {}),
+    ...(input.inactive ? { inactive: true } : {}),
     ...(input.elapsed_duration ? { elapsed_duration: true } : {}),
     ...(input.start_time ? { start_time: input.start_time } : {}),
     ...(input.end_time ? { end_time: input.end_time } : {}),

@@ -277,6 +277,8 @@ export type CanonicalTask = {
    * has none.
    */
   levelPriority?: number | null;
+  /** `<Active>0</Active>` (1.45): in the plan, out of the schedule; absent = the format has none. */
+  inactive?: boolean;
 };
 
 export type CanonicalCalendar = {

@@ -609,6 +609,8 @@ export const ENTITY_SPECS: EntitySpec[] = [
       leveling_delay: "float",
       /** Project's Priority, 0–1000 (1.41); null = from priority. 1000 = do not level. */
       level_priority: "int",
+      /** Project's Active = No (1.45): kept in the plan, out of CPM, cost and load. */
+      inactive: "bool",
       /** An elapsed duration (1.36): the task is on the Elapsed calendar and shows "ed". */
       elapsed_duration: "bool",
       /**

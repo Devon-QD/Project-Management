@@ -7,7 +7,7 @@ import { logAudit } from "@/lib/audit/log";
 import { addDaysIso, cpmDayLinks, durationDays } from "@/lib/schedule/cpm";
 import { deadlineDate } from "@/lib/schedule/deadline";
 import { hasTimes, isHourLag } from "@/lib/schedule/part-day";
-import { tzDateIso } from "@/lib/schedule/progress";
+import { isOutOfPlan, tzDateIso } from "@/lib/schedule/progress";
 import {
   LEVEL_BASES,
   LEVEL_MODES,
@@ -297,7 +297,8 @@ function levelTask(
     constraint_date: dayOf(t.constraint_date),
     priority: t.priority,
     level_priority: t.level_priority ?? null,
-    status: t.status,
+    // An inactive task (1.45) books no one and is not levelled, as N/A.
+    status: t.inactive ? "na" : t.status,
     progress: t.progress,
     actual_start: dayOf(t.actual_start),
     milestone: t.milestone ?? null,
@@ -343,7 +344,7 @@ function otherProjectBookings(
   for (const a of assignments) {
     if (!tasks.has(a.task_id)) tasks.set(a.task_id, getTask(a.task_id));
     const t = tasks.get(a.task_id);
-    if (!t || t.status === "cancelled" || t.status === "na") continue;
+    if (!t || isOutOfPlan(t)) continue;
     const start = dayOf(t.start_date) ?? dayOf(t.end_date);
     const end = dayOf(t.end_date) ?? start;
     if (!start || !end || (fromDay && end < fromDay)) continue;

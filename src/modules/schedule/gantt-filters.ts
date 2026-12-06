@@ -44,7 +44,7 @@ const open = (r: GanttRow) =>
   r.progress < 100;
 
 export function isOverdueRow(r: GanttRow, today: number) {
-  return barTone(r.task.status, r.span, r.progress, today) === "overdue";
+  return barTone(r.task.status, r.span, r.progress, today, r.task.inactive) === "overdue";
 }
 
 /**

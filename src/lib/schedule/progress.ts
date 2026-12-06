@@ -54,10 +54,19 @@ export function isExcludedFromScheduleWeight(
   return status === "cancelled" || status === "na";
 }
 
-/** Leaf tasks that still count toward % complete (not cancelled, not N/A). */
+/**
+ * Out of the plan's numbers: cancelled, N/A, or inactive (1.45, Project's
+ * Active = No). Such a task carries no schedule weight, cost or load, and
+ * takes no part in the critical path.
+ */
+export function isOutOfPlan(t: { status?: Task["status"] | null; inactive?: boolean | null }) {
+  return isExcludedFromScheduleWeight(t.status) || t.inactive === true;
+}
+
+/** Leaf tasks that still count toward % complete (not cancelled, N/A or inactive). */
 export function scheduleLeaves(tasks: Task[]): Task[] {
   const live = tasks.filter(
-    (t) => !t.deleted_at && !isExcludedFromScheduleWeight(t.status)
+    (t) => !t.deleted_at && !isOutOfPlan(t)
   );
   const parents = new Set(
     live.map((t) => t.parent_id).filter((id): id is string => Boolean(id))

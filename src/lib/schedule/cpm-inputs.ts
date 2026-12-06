@@ -51,7 +51,7 @@ export type CpmSourceTask = Pick<
   Partial<
     Pick<
       Task,
-      "deleted_at" | "start_time" | "end_time" | "milestone" | "calendar_id" | "deadline" | "contract_deadline_id"
+      "deleted_at" | "start_time" | "end_time" | "milestone" | "calendar_id" | "deadline" | "contract_deadline_id" | "inactive"
     >
   >;
 
@@ -70,8 +70,9 @@ export type CpmLookups = {
 export type ScheduleCpmInput = { tasks: CpmTask[] } & Required<CpmOptions>;
 
 /** Cancelled and N/A tasks carry no schedule weight and drive nothing. */
-export function inactiveForCpm(t: Pick<CpmSourceTask, "status" | "deleted_at">): boolean {
-  return Boolean(t.deleted_at) || t.status === "cancelled" || t.status === "na";
+export function inactiveForCpm(t: Pick<CpmSourceTask, "status" | "deleted_at" | "inactive">): boolean {
+  // Inactive (1.45, Project's Active = No): out of the network, as N/A.
+  return Boolean(t.deleted_at) || t.status === "cancelled" || t.status === "na" || t.inactive === true;
 }
 
 /**

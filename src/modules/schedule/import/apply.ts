@@ -499,6 +499,7 @@ export function applyCanonical(input: {
       schedule_mode: t.manual === undefined ? null : t.manual ? "manual" : "auto",
       leveling_delay: t.levelingDelayDays ?? null,
       level_priority: t.levelPriority ?? null,
+      inactive: t.inactive ?? null,
       baseline_start: t.baselineStart ?? start,
       baseline_due: t.baselineFinish ?? finish,
       source_type: parsed.format,

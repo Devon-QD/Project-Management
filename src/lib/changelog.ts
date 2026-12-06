@@ -15,6 +15,16 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.45.0",
+    date: "2026-12-06",
+    title: "Inactive tasks",
+    highlights: [
+      "A task can be made inactive, as Microsoft Project's Active = No: untick Active in the task panel. It stays in the plan with its status and dates, struck through with a hollow bar, but leaves the critical path, automatic scheduling, cost, resource load and % complete. Its successors follow their other links.",
+      "Tick Active again and everything comes back, successors included.",
+      "Project XML keeps it both ways: inactive tasks import as inactive (they used to import as normal tasks) and export with Active 0.",
+    ],
+  },
+  {
     version: "1.44.0",
     date: "2026-12-06",
     title: "Network diagram for whole programmes",

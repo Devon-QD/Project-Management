@@ -7,7 +7,7 @@ import {
 } from "@/lib/schedule/cost-loading";
 import { DEFAULT_HOURS_PER_DAY, pickTaskCalendar } from "@/lib/schedule/effort";
 import {
-  isExcludedFromScheduleWeight,
+  isOutOfPlan,
   tzDateIso,
   type BaselineDates,
 } from "@/lib/schedule/progress";
@@ -36,7 +36,7 @@ export function scheduleCostInput(
   opts?: { dates?: BaselineDates; today?: string; tasks?: Task[] }
 ): CostLoadingInput {
   const live = (opts?.tasks ?? listTasks(projectId)).filter(
-    (t) => !isExcludedFromScheduleWeight(t.status)
+    (t) => !isOutOfPlan(t)
   );
   const pieces = segmentsByTask([projectId]);
   const tasks: CostTask[] = live.map((t) => {

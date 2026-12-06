@@ -451,6 +451,7 @@ export function applyScheduleDiffSelection(input: {
         leveling_delay: t.levelingDelayDays,
         // Only what the file states (Project XML): others keep ours.
         ...(t.levelPriority !== undefined ? { level_priority: t.levelPriority } : {}),
+        ...(t.inactive !== undefined ? { inactive: t.inactive } : {}),
         baseline_start: t.baselineStart ?? start ?? match.baseline_start,
         baseline_due: t.baselineFinish ?? finish ?? match.baseline_due,
         import_uid: String(t.uid),
@@ -505,6 +506,7 @@ export function applyScheduleDiffSelection(input: {
       schedule_mode: t.manual === undefined ? null : t.manual ? "manual" : "auto",
       leveling_delay: t.levelingDelayDays ?? null,
       level_priority: t.levelPriority ?? null,
+      inactive: t.inactive ?? null,
       baseline_start: t.baselineStart ?? start,
       baseline_due: t.baselineFinish ?? finish,
       source_type: input.parsed.format,
