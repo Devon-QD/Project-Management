@@ -77,6 +77,8 @@ export async function getGanttAction(projectId: string, opts?: { fields?: boolea
       "task_checklist_items",
       "task_status_updates",
       "task_segments",
+      // A baseline just saved on another worker (1.38): its number shows in Save baseline.
+      "schedule_baselines",
     ]),
     { force: true }
   );
