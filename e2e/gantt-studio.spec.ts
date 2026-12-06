@@ -1,5 +1,5 @@
 /**
- * Second-screen planning studio (1.25.0): the pop-out opens from the
+ * Second-screen planning studio (1.31.0): the pop-out opens from the
  * schedule page and takes its schedule over the window channel (no second
  * server pass), then its floating tools find, fit, zoom, change row density,
  * filter links, compare baselines and steer from the overview strip, and a
@@ -59,7 +59,8 @@ async function importProgramme(page: Page, stamp: string) {
   return new URL(page.url()).pathname.split("/")[2]!;
 }
 
-const board = (p: Page) => p.locator("[data-gantt-board]");
+// While the page streams in, a hidden copy of the board can exist for a moment.
+const board = (p: Page) => p.locator("[data-gantt-board]").filter({ visible: true });
 const px = async (p: Page) => Number(await board(p).getAttribute("data-gantt-px"));
 
 test("second screen: shared schedule, find, fit, zoom, density, links, overview, sync", async ({
@@ -133,8 +134,9 @@ test("second screen: shared schedule, find, fit, zoom, density, links, overview,
   await pop.locator("body").press("-");
   await expect.poll(() => px(pop)).toBe(14);
 
-  // Row density: dense rows are 22 px; dates are unchanged.
-  const roofBar = pop.getByRole("button", { name: new RegExp(`^${stamp} Roof: `) });
+  // Row density: dense rows are 22 px; dates are unchanged. (The bar, not
+  // its link warning: Roof starts before its FS+2d link allows.)
+  const roofBar = pop.getByRole("button", { name: new RegExp(`^${stamp} Roof: .*% complete`) });
   const before = await roofBar.getAttribute("aria-label");
   await pop.getByTestId("gantt-studio-density").click();
   await pop.getByTestId("gantt-studio-density-dense").click();
