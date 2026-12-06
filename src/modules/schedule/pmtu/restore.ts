@@ -251,6 +251,7 @@ export function restorePmtuPackage(input: {
     project.auto_wbs_numbering = meta.auto_wbs_numbering;
     if (meta.default_schedule_mode === "auto") project.default_schedule_mode = "auto";
     if (meta.part_day_scheduling) project.part_day_scheduling = true;
+    if (meta.status_date) project.status_date = meta.status_date;
     project.health = meta.health;
   } else {
     if (!input.projectId) {

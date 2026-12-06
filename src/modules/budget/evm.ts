@@ -11,7 +11,7 @@ import {
 import { projectLedger } from "@/modules/budget/ledger";
 import { projectBaselineCost } from "@/modules/budget/schedule-cost";
 import { listBaselines } from "@/modules/schedule/baselines";
-import { partDayOn } from "@/modules/schedule/part-day-server";
+import { partDayOn, projectStatusDate } from "@/modules/schedule/part-day-server";
 import { listTasks, type Task } from "@/modules/tasks/store";
 
 /** Latest saved schedule baseline as a task-id → dates map (null if none). */
@@ -62,7 +62,7 @@ const pctOf = (t: Task) => (t.status === "done" ? 100 : Math.min(100, Math.max(0
  * Planned and earned use the same weights either way, so SPI is 1.00 when
  * the work goes to plan.
  */
-export function projectEvm(projectId: string, asOf = tzDateIso()): ProjectEvm {
+export function projectEvm(projectId: string, asOf = projectStatusDate(projectId)): ProjectEvm {
   const tasks = listTasks(projectId);
   const ledger = projectLedger(projectId);
   const bac = ledger.totals.revised;

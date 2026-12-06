@@ -470,6 +470,8 @@ export const ENTITY_SPECS: EntitySpec[] = [
        * carries times turns it on.
        */
       part_day_scheduling: "bool",
+      /** Status date (1.35): progress is measured to it; null = today. */
+      status_date: "date",
       created_by: "text",
       version: "int",
       deleted_at: "ts",

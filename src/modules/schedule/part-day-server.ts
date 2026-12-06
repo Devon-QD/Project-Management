@@ -7,6 +7,7 @@
  */
 import { finishFromDuration } from "@/lib/schedule/effort";
 import {
+  dayEndTime,
   momentOf,
   normalizeTime,
   parseDuration,
@@ -39,10 +40,34 @@ export function partDayOn(projectId: string): boolean {
 }
 
 /**
- * Today for the engines: with part-day scheduling on, today and the time
- * now (work left on a part-day task resumes from it); else the date.
+ * The project's status date (1.35): the date progress is measured to, as
+ * set by Update Project or the Status date field; today when none is set.
+ */
+export function projectStatusDate(projectId: string): string {
+  const set = getProject(projectId)?.status_date;
+  return typeof set === "string" && /^\d{4}-\d{2}-\d{2}/.test(set) ? set.slice(0, 10) : tzDateIso();
+}
+
+/** Whether the project has a status date of its own (1.35), not today. */
+export function hasOwnStatusDate(projectId: string): boolean {
+  const set = getProject(projectId)?.status_date;
+  return typeof set === "string" && /^\d{4}-\d{2}-\d{2}/.test(set);
+}
+
+/**
+ * The status moment for the engines: the project's status date (1.35), or
+ * today. With part-day scheduling on, a time too: the end of the status
+ * date's working day, or the time now (work left on a part-day task
+ * resumes from it); else the date alone.
  */
 export function statusMomentFor(projectId: string): string {
+  if (hasOwnStatusDate(projectId)) {
+    const date = projectStatusDate(projectId);
+    if (!partDayOn(projectId)) return date;
+    const cal = taskWorkCalendar(projectId, null);
+    const end = dayEndTime(cal, date, projectHoursPerDay(projectId));
+    return end ? `${date}T${end}` : date;
+  }
   return partDayOn(projectId) ? tzMomentIso() : tzDateIso();
 }
 

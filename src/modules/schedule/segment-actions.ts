@@ -14,7 +14,7 @@ import { logAudit } from "@/lib/audit/log";
 import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
 import { hasPermission, requirePermission } from "@/lib/permissions/check";
 import { canWriteProject } from "@/lib/permissions/project-acl";
-import { tzDateIso } from "@/lib/schedule/progress";
+import { projectStatusDate } from "@/modules/schedule/part-day-server";
 import {
   addPause,
   joinPieces,
@@ -82,7 +82,7 @@ export type TaskSegmentsView = {
   gaps: SegmentGap[];
   /** Working days of work (the task's duration). */
   workDays: number;
-  /** Today in the org's time zone: "Reschedule remaining work" moves what is left after it. */
+  /** The project's status date (1.35), else today: "Reschedule remaining work" moves what is left after it. */
   statusDate: string;
   /** schedule.edit on this project. */
   canEdit: boolean;
@@ -106,7 +106,7 @@ function viewOf(task: Task, canEdit: boolean): TaskSegmentsView {
     segments,
     gaps: segmentGaps(segments, works),
     workDays: segmentWorkDays(pieces, works),
-    statusDate: tzDateIso(),
+    statusDate: projectStatusDate(task.project_id),
     canEdit,
   };
 }
@@ -228,7 +228,7 @@ export async function editTaskSegmentsAction(input: {
     }
     case "reschedule":
       next = rescheduleRemaining(
-        { ...dates, segments: before, progress: task.progress, statusDate: tzDateIso(), reason: op.reason },
+        { ...dates, segments: before, progress: task.progress, statusDate: projectStatusDate(task.project_id), reason: op.reason },
         works
       );
       break;

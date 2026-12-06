@@ -719,7 +719,9 @@ export function ReportDocument({
             label="Schedule variance"
             sub={
               s.taskCount
-                ? `${signed(s.svDays, 0)} days · SPI ${s.spi.toFixed(2)}`
+                ? `${signed(s.svDays, 0)} days · SPI ${s.spi.toFixed(2)}${
+                    s.progressAsOf ? ` · to status date ${formatIsoDate(s.progressAsOf)}` : ""
+                  }`
                 : "No tasks"
             }
           >

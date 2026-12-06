@@ -150,6 +150,8 @@ export type ProjectReportData = {
     svPts: number;
     svDays: number;
     spi: number;
+    /** Planned %, variance and earned value are measured to this date (the project's status date, 1.35); null = the report's date. */
+    progressAsOf?: string | null;
     cpi: number | null;
     bac: number;
     actual: number;

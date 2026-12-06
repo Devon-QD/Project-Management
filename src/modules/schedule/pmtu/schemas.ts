@@ -37,6 +37,8 @@ export const pmtuProjectSchema = z.object({
   default_schedule_mode: z.enum(["manual", "auto"]).nullable().optional(),
   /** Task times and hour durations (1.25.0+); absent = off. */
   part_day_scheduling: z.boolean().nullable().optional(),
+  /** Status date (1.35.0+); absent = today. */
+  status_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
   custom_fields: z.record(z.string(), z.string()).default({}),
   site_address: z.string().nullable().optional(),
   site_lat: z.number().nullable().optional(),

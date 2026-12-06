@@ -433,6 +433,11 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.35.0",
+    blocks: ["schedule", "cost"],
+    shows: "When the project has a status date, the planned %, schedule variance and earned value are measured to it rather than to the report's date, and the schedule variance says “to status date” with the date. Progress saved by Update Project shows in the task figures like any other progress.",
+  },
+  {
     version: "1.34.0",
     notReported: "About the Microsoft Project XML export only: each export is checked for what Project would refuse or change, and task calendars and the project calendar now arrive in Project as they are in EdgeProjects. The schedule the report describes is unchanged.",
   },

@@ -23,6 +23,8 @@ type HeaderProps = {
   rangeStart: number;
   px: number;
   todayX: number;
+  /** The project's status date (1.35): the end of that day; null = none set. */
+  status?: { x: number; label: string } | null;
   height: number;
   /** "4h working (half day)" for a short day's title. */
   shortWords: (hours: number) => string;
@@ -34,6 +36,7 @@ export const GanttTimelineHeader = memo(function GanttTimelineHeader({
   rangeStart,
   px,
   todayX,
+  status = null,
   height,
   shortWords,
 }: HeaderProps) {
@@ -85,6 +88,18 @@ export const GanttTimelineHeader = memo(function GanttTimelineHeader({
           TODAY
         </span>
       </div>
+      {status ? (
+        <div
+          className="pointer-events-none absolute bottom-0 z-10 -translate-x-1/2"
+          style={{ left: status.x }}
+          data-testid="gantt-status-date-label"
+          title={`Status date ${status.label}`}
+        >
+          <span className="relative mb-1 block bg-emerald-700 px-1 text-[9px] leading-3 font-bold text-white">
+            STATUS
+          </span>
+        </div>
+      ) : null}
     </div>
   );
 });
@@ -102,6 +117,8 @@ type BackdropProps = {
   rangeStart: number;
   px: number;
   todayX: number;
+  /** The status date line (1.35): the end of that day; null = none set. */
+  statusX?: number | null;
   width: number;
 };
 
@@ -114,6 +131,7 @@ export const GanttTimelineBackdrop = memo(function GanttTimelineBackdrop({
   rangeStart,
   px,
   todayX,
+  statusX = null,
   width,
 }: BackdropProps) {
   const x = (day: number) => (day - rangeStart) * px;
@@ -152,6 +170,13 @@ export const GanttTimelineBackdrop = memo(function GanttTimelineBackdrop({
         <span className="bg-primary absolute top-0 left-1/2 size-2 -translate-x-1/2" />
         <span className={cn("bg-primary absolute top-0 left-1/2 size-2 -translate-x-1/2", styles.todayPing)} />
       </span>
+      {statusX != null ? (
+        <span
+          className="absolute inset-y-0 z-[5] w-0 -translate-x-1/2 border-l-2 border-dashed border-emerald-700"
+          style={{ left: statusX }}
+          data-testid="gantt-status-date-line"
+        />
+      ) : null}
       {milestones.map((m) => (
         <span
           key={m.id}

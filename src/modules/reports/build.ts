@@ -19,6 +19,7 @@ import { formatIsoDate, formatMoney } from "@/lib/format";
 import { mentionsToPlain } from "@/lib/mentions/tokens";
 import { listCostEntries } from "@/modules/budget/cost-entries";
 import { latestBaseline, projectEvm } from "@/modules/budget/evm";
+import { hasOwnStatusDate, projectStatusDate } from "@/modules/schedule/part-day-server";
 import { projectCashFlow } from "@/modules/budget/cash-flow";
 import { costTrend, projectLedger } from "@/modules/budget/ledger";
 import { getCostCode } from "@/modules/budget/store";
@@ -400,12 +401,15 @@ export function buildProjectReport(input: {
   const contractDeadlines = contractDeadlineDates(tasks);
   // The Gantt's critical path: each task on its own calendar (1.32.0).
   const critical = projectCriticalIds(tasks, contractDeadlines);
-  const sv = scheduleVariance(tasks, { asOf, baseline: baseline?.dates });
+  // Progress is measured to the project's status date when it has one (1.35):
+  // planned work after it would count as late though nobody has reported it yet.
+  const progressAsOf = hasOwnStatusDate(pid) ? [asOf, projectStatusDate(pid)].sort()[0]! : asOf;
+  const sv = scheduleVariance(tasks, { asOf: progressAsOf, baseline: baseline?.dates });
   const overdue = overdueTasks(tasks, asOf);
   const blocked = leaves.filter((t) => t.status === "blocked");
   const atRisk = leaves.filter((t) => isAtRisk(t));
   const ledger = projectLedger(pid);
-  const evm = projectEvm(pid, asOf);
+  const evm = projectEvm(pid, progressAsOf);
   const hasCost = ledger.totals.revised > 0 || ledger.totals.actual > 0;
   const cpi = hasCost && evm.ac > 0 ? evm.cpi : null;
   const health = assessHealth({
@@ -909,6 +913,7 @@ export function buildProjectReport(input: {
       svPts: sv.svPts,
       svDays: sv.svDays,
       spi: round2(sv.spi),
+      progressAsOf: progressAsOf === asOf ? null : progressAsOf,
       cpi: cpi == null ? null : round2(cpi),
       bac: ledger.totals.revised,
       actual: ledger.totals.actual,

@@ -34,7 +34,10 @@ import { taskWorkCalendar } from "@/modules/schedule/import/store";
 import { projectHoursPerDay, resolveTaskDates, taskHoursPerDay } from "@/modules/schedule/part-day-server";
 import { auditDateChange, changeTaskDatesWithSegments } from "@/modules/tasks/date-change-server";
 import { wouldCreateCycle } from "@/modules/tasks/dependencies";
+import { listTaskSegments } from "@/modules/schedule/segments-store";
+import type { TaskSegment } from "@/lib/schedule/segments";
 import {
+  CLEAR_OVERDUE_FLAG,
   DRAFT_DATE_REASON,
   createTask,
   deleteTask,
@@ -85,7 +88,20 @@ export type GridRawOp =
       startTime: string | null;
       endTime: string | null;
       milestone: boolean;
+      /** The pieces outright (1.35; [] = one piece); absent = the pieces follow the dates. */
+      segments?: TaskSegment[];
     }
+  /** Progress as reported (Update Project, 1.35). */
+  | {
+      op: "set-progress";
+      taskId: string;
+      progress: number;
+      status: string;
+      actualStart: string | null;
+      actualFinish: string | null;
+    }
+  /** A task's constraint (Update Project, 1.35). */
+  | { op: "set-constraint"; taskId: string; type: string | null; date: string | null }
   | { op: "set-links"; taskId: string; links: TaskDependency[] }
   | { op: "set-outline"; parents: { taskId: string; parentId: string | null }[]; codes: { taskId: string; code: string | null }[] }
   | { op: "remove"; taskId: string }
@@ -122,8 +138,12 @@ export type GridEditResult =
 
 type StepResult = { ok: true; undo: GridRawOp[]; tasks: Task[]; outline?: boolean } | { ok: false; message: string };
 
-const MAX_OPS = 2000;
+// Update Project (1.35) saves a change per task of a whole programme.
+const MAX_OPS = 20000;
 const DATE_OPS = new Set(["duration", "start", "finish", "set-dates"]);
+const STATUSES = new Set(["todo", "in_progress", "blocked", "done", "cancelled", "na"]);
+const CONSTRAINTS = new Set(["ASAP", "ALAP", "SNET", "SNLT", "FNET", "FNLT", "MSO", "MFO"]);
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 function fail(error: Extract<GridEditResult, { ok: false }>["error"], message: string, at?: number): GridEditResult {
   return { ok: false, error, message, ...(at != null ? { at } : {}) };
@@ -199,6 +219,18 @@ export async function applyGridEditsAction(input: {
     const task = op.op === "restore" ? getTaskIncludingDeleted(id) : getTask(id);
     if (!task || task.project_id !== projectId) return fail("not_found", "A task in this change is no longer in the project.", i);
     if (op.op === "title" && !String(op.title ?? "").trim()) return fail("invalid", "A task needs a name.", i);
+    if (op.op === "set-progress") {
+      const pct = Number(op.progress);
+      if (!Number.isFinite(pct) || pct < 0 || pct > 100) return fail("invalid", "Progress is 0–100%.", i);
+      if (!STATUSES.has(op.status)) return fail("invalid", "Unknown status.", i);
+      for (const d of [op.actualStart, op.actualFinish]) {
+        if (d != null && !ISO_DAY.test(d)) return fail("invalid", "Actual dates are written 2027-02-01.", i);
+      }
+    }
+    if (op.op === "set-constraint") {
+      if (op.type != null && !CONSTRAINTS.has(op.type)) return fail("invalid", "Unknown constraint.", i);
+      if (op.date != null && !ISO_DAY.test(op.date)) return fail("invalid", "A constraint date is written 2027-02-01.", i);
+    }
     if (op.op === "title" && String(op.title).trim().length > 200) {
       return fail("invalid", "Keep a task name under 200 characters.", i);
     }
@@ -324,6 +356,10 @@ export async function applyGridEditsAction(input: {
       }
       case "set-dates":
         return setDatesExact(op);
+      case "set-progress":
+        return setProgress(op);
+      case "set-constraint":
+        return setConstraint(op);
       case "indent":
         return indent(idOf(op.taskId));
       case "outdent":
@@ -470,13 +506,20 @@ export async function applyGridEditsAction(input: {
 
   async function writeDates(
     before: Task,
-    next: { start: string | null; finish: string | null; startTime?: string | null; endTime?: string | null },
+    next: {
+      start: string | null;
+      finish: string | null;
+      startTime?: string | null;
+      endTime?: string | null;
+      segments?: TaskSegment[];
+    },
     opts?: { fresh?: boolean; hand?: boolean }
   ) {
     const res = changeTaskDatesWithSegments({
       task: before,
       start_date: next.start,
       end_date: next.finish,
+      ...(next.segments !== undefined ? { segments: next.segments } : {}),
       ...(next.startTime !== undefined ? { start_time: next.startTime } : {}),
       ...(next.endTime !== undefined ? { end_time: next.endTime } : {}),
       reason: opts?.fresh ? "Dates first set" : dateReason || DRAFT_DATE_REASON,
@@ -580,14 +623,92 @@ export async function applyGridEditsAction(input: {
     const before = getTask(idOf(op.taskId));
     if (!before) return { ok: false as const, message: "That task is gone." };
     const snapshot = { ...before };
+    const piecesBefore = op.segments !== undefined ? listTaskSegments(before.id) : null;
     const r = await writeDates(
       before,
-      { start: op.start, finish: op.finish, startTime: op.startTime, endTime: op.endTime },
+      { start: op.start, finish: op.finish, startTime: op.startTime, endTime: op.endTime, segments: op.segments },
       { hand: false }
     );
     if (!r.ok) return r;
     if (Boolean(before.milestone) !== op.milestone) updateTask(before.id, { milestone: op.milestone });
-    return { ok: true as const, undo: [datesUndo(snapshot)], tasks: [getTask(before.id) ?? r.task] };
+    const back = datesUndo(snapshot);
+    if (piecesBefore) (back as Extract<GridRawOp, { op: "set-dates" }>).segments = piecesBefore;
+    return { ok: true as const, undo: [back], tasks: [getTask(before.id) ?? r.task] };
+  }
+
+  async function setProgress(op: Extract<GridRawOp, { op: "set-progress" }>) {
+    const before = getTask(idOf(op.taskId));
+    if (!before) return { ok: false as const, message: "That task is gone." };
+    const prev: GridRawOp = {
+      op: "set-progress",
+      taskId: before.id,
+      progress: before.progress ?? 0,
+      status: before.status,
+      actualStart: before.actual_start ?? null,
+      actualFinish: before.actual_finish ?? null,
+    };
+    const prevData = { progress: before.progress, status: before.status, actual_start: before.actual_start ?? null, actual_finish: before.actual_finish ?? null };
+    const patch: Partial<Task> = {
+      progress: Math.round(op.progress),
+      status: op.status as Task["status"],
+      actual_start: op.actualStart,
+      actual_finish: op.actualFinish,
+      ...(op.status === "done" && before.overdue_flag_reason ? CLEAR_OVERDUE_FLAG : {}),
+    };
+    const res = updateTask(before.id, patch, undefined, { actor });
+    if (!res.ok) return { ok: false as const, message: `Could not update “${before.title}”.` };
+    await logAudit({
+      session,
+      org_id: session.org_id,
+      action: "update",
+      entity_type: "task",
+      entity_id: before.id,
+      entity_label: res.task.title,
+      project_id: projectId,
+      before_data: prevData,
+      after_data: {
+        progress: res.task.progress,
+        status: res.task.status,
+        actual_start: res.task.actual_start ?? null,
+        actual_finish: res.task.actual_finish ?? null,
+        source: input.reason ? input.reason : "gantt-table",
+      },
+      changed_fields: (["progress", "status", "actual_start", "actual_finish"] as const).filter(
+        (k) => (prevData[k] ?? null) !== (res.task[k] ?? null)
+      ),
+    });
+    return { ok: true as const, undo: [prev], tasks: [res.task] };
+  }
+
+  async function setConstraint(op: Extract<GridRawOp, { op: "set-constraint" }>) {
+    const before = getTask(idOf(op.taskId));
+    if (!before) return { ok: false as const, message: "That task is gone." };
+    const prev: GridRawOp = {
+      op: "set-constraint",
+      taskId: before.id,
+      type: before.constraint_type ?? null,
+      date: before.constraint_date ?? null,
+    };
+    const prevData = { constraint_type: before.constraint_type ?? null, constraint_date: before.constraint_date ?? null };
+    const res = updateTask(before.id, { constraint_type: op.type, constraint_date: op.date } as Partial<Task>, undefined, { actor });
+    if (!res.ok) return { ok: false as const, message: `Could not update “${before.title}”.` };
+    await logAudit({
+      session,
+      org_id: session.org_id,
+      action: "update",
+      entity_type: "task",
+      entity_id: before.id,
+      entity_label: res.task.title,
+      project_id: projectId,
+      before_data: prevData,
+      after_data: {
+        constraint_type: res.task.constraint_type ?? null,
+        constraint_date: res.task.constraint_date ?? null,
+        source: input.reason ? input.reason : "gantt-table",
+      },
+      changed_fields: ["constraint_type", "constraint_date"],
+    });
+    return { ok: true as const, undo: [prev], tasks: [res.task] };
   }
 
   async function setPredecessors(taskId: string, text: string) {

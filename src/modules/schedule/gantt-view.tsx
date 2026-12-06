@@ -137,6 +137,8 @@ import {
   type EntryRowData,
 } from "@/modules/schedule/gantt-entry-grid";
 import { applyGridEditsAction, type GridEditResult, type GridOp } from "@/modules/schedule/grid-actions";
+import { progressLinePoints, type ProgressLineRow } from "@/modules/schedule/gantt-progress-line";
+import { UpdateProjectDialog, type UpdateProjectApplied } from "@/modules/schedule/update-project-dialog";
 import { formatPredecessorsCell, parsePasteBlock } from "@/modules/schedule/grid-entry";
 import {
   PRIORITY_LABEL,
@@ -424,6 +426,10 @@ type Props = {
   initialDefaultScheduleMode?: "manual" | "auto" | null;
   /** Part-day scheduling on the project (1.25): offers the Hours zoom. */
   partDay?: boolean;
+  /** The project's own status date (1.35, YYYY-MM-DD); null = today is used. */
+  statusDate?: string | null;
+  /** Can set the status date and run Update Project (schedule.manage). */
+  canManageSchedule?: boolean;
   /**
    * Second screen opened from the schedule (1.25): start empty and take the
    * schedule window's data over the channel; fetch it only if no schedule
@@ -613,6 +619,8 @@ export function GanttView({
   initialLinkWarnings = EMPTY_LINK_WARNINGS,
   initialDefaultScheduleMode = null,
   partDay = false,
+  statusDate = null,
+  canManageSchedule = false,
   awaitSnapshot = false,
 }: Props) {
   const [tasks, setTasks] = useState(initialTasks);
@@ -654,6 +662,8 @@ export function GanttView({
         initialLinkWarnings={initialLinkWarnings}
         initialDefaultScheduleMode={initialDefaultScheduleMode}
         partDay={partDay}
+        statusDate={statusDate}
+        canManageSchedule={canManageSchedule && canEdit && variant === "schedule"}
         awaitSnapshot={awaitSnapshot}
         serverTasks={initialTasks}
       />
@@ -690,6 +700,8 @@ function GanttViewInner({
   initialLinkWarnings,
   initialDefaultScheduleMode,
   partDay,
+  statusDate: statusDateProp,
+  canManageSchedule: canUpdateProject,
   awaitSnapshot,
   serverTasks,
 }: {
@@ -721,6 +733,8 @@ function GanttViewInner({
   initialLinkWarnings: Record<string, LinkFix>;
   initialDefaultScheduleMode: "manual" | "auto" | null;
   partDay: boolean;
+  statusDate: string | null;
+  canManageSchedule: boolean;
   awaitSnapshot: boolean;
   /** The tasks this page's server render sent (new on every re-render). */
   serverTasks: Task[];
@@ -800,6 +814,12 @@ function GanttViewInner({
   const [showCritical, setShowCritical] = useState(true);
   const [showBaseline, setShowBaseline] = useState(true);
   const [showOverlay, setShowOverlay] = useState(true);
+  /** Progress line at the status date (1.35). */
+  const [showProgressLine, setShowProgressLine] = useState(false);
+  /** The project's own status date (1.35); null = today is used. */
+  const [statusDate, setStatusDate] = useState<string | null>(statusDateProp);
+  useEffect(() => setStatusDate(statusDateProp), [statusDateProp]);
+  const [updateProjectOpen, setUpdateProjectOpen] = useState(false);
   /** Optional table columns shown (Task is always there). */
   const [tableCols, setTableCols] = useState<GanttColumn[]>(() => [...DEFAULT_GANTT_COLUMNS]);
   /** Fixed chart dates (full programme only); null ends follow the programme. */
@@ -1521,6 +1541,30 @@ function GanttViewInner({
     [range.start, px]
   );
   const todayX = x(today) + px / 2;
+  /** Status date line (1.35): the end of that day. */
+  const statusDay = statusDate ? isoToDay(statusDate) : null;
+  const statusX = statusDay != null ? x(statusDay) + px : null;
+  const statusMark = useMemo(
+    () => (statusX != null && statusDate ? { x: statusX, label: statusDate } : null),
+    [statusX, statusDate]
+  );
+  const progressPoints = useMemo(() => {
+    if (!showProgressLine || isMaster) return "";
+    const rows: ProgressLineRow[] = [];
+    for (let i = virt.start; i < virt.end; i++) {
+      const l = lines[i];
+      rows[i] =
+        l?.kind === "task"
+          ? {
+              span: l.row.span,
+              progress: l.row.progress,
+              summary: l.row.hasChildren,
+              closed: l.row.task.status === "cancelled" || l.row.task.status === "na" || l.row.task.status === "done",
+            }
+          : { span: null, progress: 0, summary: true, closed: false };
+    }
+    return progressLinePoints(rows, { from: virt.start, to: virt.end, asOf: statusDay ?? today, x, px, rowH });
+  }, [showProgressLine, isMaster, lines, virt.start, virt.end, statusDay, today, x, px, rowH]);
   /** Hours in the project's working day (part-day durations). */
   const calendarHpd = (workCalendar as { hoursPerDay?: number | null } | null)?.hoursPerDay ?? 8;
   /** Hours zoom (1.25): off-shift parts of working days, shaded. */
@@ -4597,6 +4641,25 @@ function GanttViewInner({
     return p;
   }
 
+  /** Update Project (1.35) saved: one Undo entry, the new status date, the tasks as saved. */
+  function onUpdateProjectApplied(done: UpdateProjectApplied) {
+    setStatusDate(done.statusDate);
+    const res = done.result;
+    if (res) {
+      const undoOps = res.ok ? res.undo : (res.undo ?? []);
+      if (undoOps.length) recordUndo({ kind: "grid", label: done.label ?? "Update Project", projectId, ops: undoOps });
+      if (res.ok) setTasks((list) => applyTaskUndoResult(list, { upsert: res.tasks, removeIds: [] }));
+      setNotice(res.ok ? `${done.label}: ${res.message}` : res.message);
+    } else {
+      setNotice(
+        done.statusDate
+          ? `Status date set to ${formatDay(isoToDay(done.statusDate))}`
+          : "Status date cleared: today is used"
+      );
+    }
+    refresh();
+  }
+
   function entryPicked(): string[] {
     const s = entryStore.get();
     return entryNav.ids.filter((id) => (s.range ? s.range.has(id) : id === s.rowId));
@@ -5704,6 +5767,19 @@ function GanttViewInner({
                 >
                   Today
                 </Button>
+                {canUpdateProject && !chartOnly ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="rounded-sm"
+                    onClick={() => setUpdateProjectOpen(true)}
+                    data-testid="gantt-update-project"
+                    title={statusDate ? `Status date ${statusDate}` : "Set a status date, bring progress up to it"}
+                  >
+                    Update project…
+                  </Button>
+                ) : null}
                 <GanttDateWindowButton
                   value={dateWindow}
                   onChange={setDateWindow}
@@ -5882,6 +5958,19 @@ function GanttViewInner({
                       </span>
                     ) : null}
                   </DropdownMenuCheckboxItem>
+                  {isMaster ? null : (
+                    <DropdownMenuCheckboxItem
+                      className="rounded-sm"
+                      checked={showProgressLine}
+                      onCheckedChange={(v) => setShowProgressLine(Boolean(v))}
+                      data-testid="gantt-progress-line-toggle"
+                    >
+                      Progress line
+                      <span className="text-muted-foreground ml-auto pl-2 text-[10px]">
+                        {statusDate ? `at ${formatDay(isoToDay(statusDate))}` : "at today"}
+                      </span>
+                    </DropdownMenuCheckboxItem>
+                  )}
                   {isMaster ? (
                     <DropdownMenuCheckboxItem
                       className="rounded-sm"
@@ -6764,6 +6853,7 @@ function GanttViewInner({
                 rangeStart={range.start}
                 px={px}
                 todayX={todayX}
+                status={statusMark}
                 height={HEAD_H}
                 shortWords={shortWords}
               />
@@ -6778,8 +6868,20 @@ function GanttViewInner({
                   rangeStart={range.start}
                   px={px}
                   todayX={todayX}
+                  statusX={statusX}
                   width={timelineW}
                 />
+                {progressPoints ? (
+                  <svg
+                    aria-hidden
+                    className="pointer-events-none absolute top-0 left-0 z-[6] overflow-visible"
+                    width={timelineW}
+                    height={lines.length * rowH}
+                    data-testid="gantt-progress-line"
+                  >
+                    <polyline points={progressPoints} fill="none" stroke="rgb(220 38 38)" strokeWidth={1.5} />
+                  </svg>
+                ) : null}
 
                 {showDeps ? (
                   <GanttLinks
@@ -6914,6 +7016,16 @@ function GanttViewInner({
       ) : null}
       {recoverLoaded ? (
         <RecoverFinishDialog projectId={projectId} open={recoverOpen} onOpenChange={setRecoverOpen} />
+      ) : null}
+      {canUpdateProject ? (
+        <UpdateProjectDialog
+          projectId={projectId}
+          open={updateProjectOpen}
+          onOpenChange={setUpdateProjectOpen}
+          statusDate={statusDate}
+          today={todayIso}
+          onApplied={onUpdateProjectApplied}
+        />
       ) : null}
       {switchLoaded ? (
         <SwitchAutoDialog

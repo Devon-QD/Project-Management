@@ -50,6 +50,8 @@ export type PmtuProjectMeta = {
   default_schedule_mode?: "manual" | "auto" | null;
   /** 1.25.0+: task times and hour durations; absent = off. */
   part_day_scheduling?: boolean | null;
+  /** 1.35.0+: the status date; absent = today. */
+  status_date?: string | null;
   custom_fields: Record<string, string>;
   site_address: string | null;
   site_lat: number | null;
@@ -251,6 +253,7 @@ function projectMeta(project: Project): PmtuProjectMeta {
     auto_wbs_numbering: project.auto_wbs_numbering !== false,
     ...(project.default_schedule_mode === "auto" ? { default_schedule_mode: "auto" as const } : {}),
     ...(project.part_day_scheduling ? { part_day_scheduling: true } : {}),
+    ...(project.status_date ? { status_date: project.status_date.slice(0, 10) } : {}),
     custom_fields: { ...(project.custom_fields ?? {}) },
     site_address: project.site_address ?? null,
     site_lat: project.site_lat ?? null,

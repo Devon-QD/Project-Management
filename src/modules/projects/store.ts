@@ -83,6 +83,12 @@ export type Project = {
    * times turns it on.
    */
   part_day_scheduling?: boolean | null;
+  /**
+   * Status date (1.35, Project › Status Date): the date progress is
+   * measured to. Automatic scheduling resumes unfinished work after it,
+   * earned value counts to it, and the Gantt draws it. Null = today.
+   */
+  status_date?: string | null;
   /** User id of the creator — own-scope delete. */
   created_by: string;
   version: number;
@@ -440,6 +446,16 @@ export function setPartDayScheduling(projectId: string, enabled: boolean) {
   const project = getProject(projectId);
   if (!project) return null;
   project.part_day_scheduling = enabled;
+  project.version += 1;
+  kickProjects();
+  return project;
+}
+
+/** The project's status date (1.35); null = today. */
+export function setProjectStatusDate(projectId: string, date: string | null) {
+  const project = getProject(projectId);
+  if (!project) return null;
+  project.status_date = date ? date.slice(0, 10) : null;
   project.version += 1;
   kickProjects();
   return project;

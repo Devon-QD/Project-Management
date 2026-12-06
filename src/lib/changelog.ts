@@ -15,6 +15,18 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.35.0",
+    date: "2026-12-06",
+    title: "Status date and Update Project",
+    highlights: [
+      "A project can now have a status date, as in Microsoft Project: the date progress is measured to. Click Update project… on the Schedule page's Gantt to set it. The Gantt draws it as a dashed green line marked STATUS. Earned value, the report's planned % and schedule variance, where automatic scheduling resumes unfinished work, and Reschedule remaining work on a split task all use it. With no status date set, today is used, as before.",
+      "Update project brings progress up to the status date in one go, as Project's Update Project does. Update work as complete sets each task that should have started to the share of its working days due by then (or, with “0% or 100% only”, completes just the tasks due to finish), with actual dates from the plan. Progress already reported is never lowered.",
+      "Or reschedule unfinished work to start after the status date: a task that is behind splits where its work stopped and the rest resumes on the next working day; one that should have started and hasn't moves there whole; an automatic task that hasn't started gets “Start no earlier than” that day. Locked dates, pinned constraints and tasks started with no % complete are listed for you to decide instead.",
+      "Every change is listed before anything is saved. Apply saves them as one change with the reason “Update Project as at” the date, and one Undo (Ctrl+Z) takes them all back.",
+      "Show › Progress line draws Project's progress line on the Gantt: a line down the status date that bends to how far along each task under way really is. A peak to the left is behind schedule, to the right ahead.",
+    ],
+  },
+  {
     version: "1.34.0",
     date: "2026-12-06",
     title: "Exports checked for Microsoft Project",

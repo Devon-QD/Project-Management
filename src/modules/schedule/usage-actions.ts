@@ -16,7 +16,7 @@ import {
 } from "@/lib/schedule/effort";
 import { toTimedWorkCalendar } from "@/lib/schedule/working-time";
 import { workingDayTest, workingHoursTest } from "@/lib/schedule/overallocation";
-import { tzDateIso } from "@/lib/schedule/progress";
+import { projectStatusDate } from "@/modules/schedule/part-day-server";
 import { extendSegmentsTo } from "@/lib/schedule/segments";
 import {
   addDaysIso,
@@ -75,7 +75,7 @@ export async function getUsageAction(
   await requirePermission(session, "schedule.view", { projectId });
   await reloadSqlCollections(new Set([...USAGE_COLLECTIONS, "timesheet_entries"]));
   const data = usageDataFor(projectId, {
-    statusDate: tzDateIso(),
+    statusDate: projectStatusDate(projectId),
     canEdit:
       hasPermission(session, "schedule.edit", { projectId }) && canWriteProject(session, projectId),
   });

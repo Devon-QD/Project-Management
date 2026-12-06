@@ -135,6 +135,10 @@ export default async function ProjectSchedulePage({
         initialLinkWarnings={data.linkWarnings}
         initialDefaultScheduleMode={data.defaultScheduleMode}
         partDay={data.partDay}
+        statusDate={project.status_date ?? null}
+        canManageSchedule={
+          canWriteProject(session, id) && hasPermission(session, "schedule.manage", { projectId: id })
+        }
       />
     </PageShell>
   );

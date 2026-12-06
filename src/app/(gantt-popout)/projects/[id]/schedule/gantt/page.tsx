@@ -95,6 +95,7 @@ export default async function ProjectGanttPopoutPage({ params, searchParams }: P
       initialLinkWarnings={data?.linkWarnings ?? {}}
       initialDefaultScheduleMode={data?.defaultScheduleMode ?? null}
       partDay={data ? data.partDay : project.part_day_scheduling === true}
+      statusDate={project.status_date ?? null}
       awaitSnapshot={fromMain}
     />
     </ProjectAclProvider>
