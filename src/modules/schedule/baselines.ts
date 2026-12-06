@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-
 import { persistentArray } from "@/lib/persistence/state";
 import type { Task } from "@/modules/tasks/store";
 
@@ -23,7 +21,7 @@ export function createBaseline(
   extra?: { kind?: Baseline["kind"]; contract_id?: string | null }
 ) {
   const row: Baseline = {
-    id: randomUUID(),
+    id: crypto.randomUUID(),
     org_id: tasks[0]?.org_id ?? null,
     project_id: projectId,
     name,
@@ -44,6 +42,15 @@ export function listBaselines(projectId: string) {
   return baselines.filter((b) => b.project_id === projectId);
 }
 
+/**
+ * A saved baseline exists (a Save baseline, or one an import brought).
+ * Until then a date change needs no reason (1.33): the programme is
+ * still being drafted.
+ */
+export function projectHasBaseline(projectId: string) {
+  return baselines.some((b) => b.project_id === projectId);
+}
+
 /** Restore a named baseline snapshot (e.g. from a `.pmtu` package). */
 export function addBaselineSnapshot(input: {
   project_id: string;
@@ -54,7 +61,7 @@ export function addBaselineSnapshot(input: {
   tasks: Baseline["tasks"];
 }) {
   const row: Baseline = {
-    id: randomUUID(),
+    id: crypto.randomUUID(),
     org_id: input.org_id ?? null,
     project_id: input.project_id,
     name: input.name,

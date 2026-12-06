@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { CalendarSync, ChevronDown, FlaskConical, Monitor, Pin, Repeat, Rewind, TriangleAlert } from "lucide-react";
+import { CalendarSync, ChevronDown, FlaskConical, Monitor, Pin, Repeat, Rewind, TableProperties, TriangleAlert } from "lucide-react";
 import {
   Fragment,
   memo,
@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
   useTransition,
+  type ClipboardEvent as ReactClipboardEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -29,6 +30,7 @@ import {
   type ProgressFillTone,
 } from "@/components/progress-fill";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -123,6 +125,19 @@ import type { SuccessorShiftPreview } from "@/modules/tasks/actions";
 import { isAtRisk } from "@/modules/tasks/at-risk";
 import { AtRiskBadge } from "@/modules/tasks/at-risk-badge";
 import { SuccessorShiftPrompt } from "@/modules/tasks/dependency-ui";
+import {
+  ENTRY_COLS,
+  ENTRY_COL_LABEL,
+  EntryHeader,
+  EntryNewRow,
+  EntryRow,
+  createEntryStore,
+  type EntryCol,
+  type EntryCommit,
+  type EntryRowData,
+} from "@/modules/schedule/gantt-entry-grid";
+import { applyGridEditsAction, type GridEditResult, type GridOp } from "@/modules/schedule/grid-actions";
+import { formatPredecessorsCell, parsePasteBlock } from "@/modules/schedule/grid-entry";
 import {
   PRIORITY_LABEL,
   STATUS_LABEL,
@@ -724,6 +739,8 @@ function GanttViewInner({
   const [cpm, setCpm] = useState(initialCpm);
   const [contractDeadlines, setContractDeadlines] = useState(initialContractDeadlines);
   const [baselines, setBaselines] = useState(initialBaselines);
+  /** Date changes need a reason once the project has a baseline (1.33). */
+  const reasonRequired = baselines.length > 0;
   /**
    * The resource load as it came over the wire (packed, 1.30.1) next to what
    * it unpacked to: a snapshot for the other window passes the packed form
@@ -839,6 +856,16 @@ function GanttViewInner({
   whatIfIdRef.current = whatIfId;
   const [whatIfOverlay, setWhatIfOverlay] = useState<ScenarioOverlay[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
+  /** Edit table (1.33): the table becomes a grid to type the programme into. */
+  const [entryMode, setEntryMode] = useState(false);
+  const [entryStore] = useState(createEntryStore);
+  const [entryMsg, setEntryMsg] = useState<{ text: string; error: boolean } | null>(null);
+  const [entrySaving, setEntrySaving] = useState(0);
+  const [reasonAsk, setReasonAsk] = useState<{ label: string; resolve: (reason: string | null) => void } | null>(null);
+  const [reasonText, setReasonText] = useState("");
+  /** Dragging from a bar's link dot to another bar (1.33). */
+  const [linkFrom, setLinkFrom] = useState<{ fromId: string; x0: number; y0: number } | null>(null);
+  const linkLine = useRef<SVGLineElement>(null);
   /**
    * What the mouse is over (bar, package, phase, connector): kept in a small
    * store, not state, so moving the mouse re-renders only the hover card,
@@ -1419,6 +1446,46 @@ function GanttViewInner({
     () => lines.slice(virt.start, virt.end),
     [lines, virt.start, virt.end]
   );
+
+  // ---- Edit table (1.33)
+  const entryOn = entryMode && canEdit && !isMaster && !chartOnly && !dockedToPopout && !whatIfOn;
+  /** The WBS each task shows with nothing filtered: what the predecessors cell names. */
+  const entryWbs = useMemo(
+    () => (entryOn ? new Map(buildGanttRows(tasks, new Set()).map((r) => [r.task.id, r.wbs])) : null),
+    [entryOn, tasks]
+  );
+  /** Task rows in the order shown, and the line each sits on. */
+  const entryNav = useMemo(() => {
+    const ids: string[] = [];
+    const lineAt = new Map<string, number>();
+    if (entryOn) {
+      lines.forEach((l, i) => {
+        if (l.kind !== "task") return;
+        ids.push(l.row.task.id);
+        lineAt.set(l.row.task.id, i);
+      });
+    }
+    return { ids, lineAt };
+  }, [entryOn, lines]);
+  const entryNavRef = useRef(entryNav);
+  entryNavRef.current = entryNav;
+  const entryLatest = useRef<{
+    commit: EntryCommit;
+    pointer: (rowId: string, col: number, edit: boolean) => void;
+    toggle: (id: string) => void;
+    go: (rowId: string, col: number) => void;
+    edit: () => void;
+  }>({ commit: () => {}, pointer: () => {}, toggle: () => {}, go: () => {}, edit: () => {} });
+  const entryCommit = useCallback<EntryCommit>((...a) => entryLatest.current.commit(...a), []);
+  const entryPointer = useCallback(
+    (rowId: string, col: number, edit: boolean) => entryLatest.current.pointer(rowId, col, edit),
+    []
+  );
+  const entryToggle = useCallback((id: string) => entryLatest.current.toggle(id), []);
+  /** Saves run one after another, in the order they were made. */
+  const entryQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const entryAnchor = useRef<string | null>(null);
+  const entryKeySeq = useRef(0);
 
   const range = useMemo(() => {
     if (horizon === "lookahead") return lookaheadSpan(today);
@@ -3059,6 +3126,12 @@ function GanttViewInner({
       setDrag(null);
       if (moved) {
         if (delta && draggedDates(row.task, delta, mode)) {
+          if (!whatIfOn && !reasonRequired) {
+            // No baseline yet (1.33): the move needs no reason.
+            if (mode === "move") reschedule(row.task, delta, "");
+            else resizeDates(row.task, delta, mode, "");
+            return;
+          }
           setMoveReason("");
           setPendingMove({ task: row.task, delta, mode });
         }
@@ -4220,6 +4293,22 @@ function GanttViewInner({
             </span>
           ) : null}
         </div>
+        {entryOn ? (
+          <span
+            role="button"
+            tabIndex={-1}
+            data-gantt-handle="link"
+            data-testid={`gantt-link-handle-${t.id}`}
+            aria-label={`Link from ${t.title}: drag to the task that comes after it`}
+            title="Drag to another bar: that task will come after this one"
+            className="bg-background border-primary hover:bg-primary absolute top-1/2 z-20 size-3 -translate-y-1/2 cursor-crosshair rounded-full border-2"
+            style={{ left: left + width + 3, touchAction: "none" }}
+            onPointerDown={(e) => startLinkDrag(e, t.id)}
+            onPointerMove={moveLinkDrag}
+            onPointerUp={endLinkDrag}
+            onPointerCancel={() => setLinkFrom(null)}
+          />
+        ) : null}
         {detail === "minimal" && !slipTag ? null : (
           <span className="absolute top-0 h-full" style={{ left: left + width }}>
             <span className="relative block h-full">
@@ -4273,6 +4362,569 @@ function GanttViewInner({
       </div>
     );
   }
+
+  // ------------------------------------------------------------ Edit table (1.33)
+
+  /** Working days ("5d"), part-day lengths ("4h", "1.5d"), "0d" for a milestone. */
+  function entryDuration(row: GanttRow): string {
+    if (!row.span) return "";
+    if (row.milestone) return "0d";
+    const t = row.task;
+    const days =
+      !row.hasChildren && hasTimes(t)
+        ? cpmTaskDuration(t, workCalendar, calendarHpd)
+        : (splitWorkDays(t.id) ?? spanStatsOf(row.span).workingDays);
+    const whole = Math.round(days);
+    return Math.abs(days - whole) < 1e-6 ? `${whole}d` : formatDuration(days, calendarHpd);
+  }
+
+  function entryRowData(row: GanttRow, done: boolean): EntryRowData {
+    const t = row.task;
+    const texts = {
+      duration: entryDuration(row),
+      start: row.span ? formatDay(row.span.start) : "",
+      finish: row.span ? formatDay(row.span.end) : "",
+      predecessors: formatPredecessorsCell(t.dependencies ?? [], (id) => entryWbs?.get(id)),
+    };
+    const lockWhy = row.hasChildren
+      ? "A summary's dates come from its subtasks"
+      : t.date_locked
+        ? "The dates of this task are locked"
+        : null;
+    const critical = Boolean(showCritical && cpmMap.get(t.id)?.critical);
+    // The number predecessors are typed with, even while a filter hides rows.
+    const wbs = entryWbs?.get(t.id) ?? row.wbs;
+    return {
+      rowId: t.id,
+      title: t.title,
+      wbs,
+      depth: row.depth,
+      hasChildren: row.hasChildren,
+      collapsed: row.collapsed,
+      milestone: row.milestone,
+      critical,
+      texts,
+      lockWhy,
+      done,
+      sig: [
+        t.title,
+        wbs,
+        row.depth,
+        row.hasChildren,
+        row.collapsed,
+        row.milestone,
+        critical,
+        texts.duration,
+        texts.start,
+        texts.finish,
+        texts.predecessors,
+        lockWhy,
+        done,
+      ].join("\u0001"),
+    };
+  }
+
+  function entryText(rowId: string, col: EntryCol): string {
+    const row = rowById.get(rowId);
+    if (!row) return "";
+    if (col === "name") return row.task.title;
+    return entryRowData(row, false).texts[col];
+  }
+
+  /** Scroll the table so a row shows between the header and the new-task row. */
+  function entryReveal(rowId: string) {
+    const pane = tablePane.current;
+    const i = entryNavRef.current.lineAt.get(rowId);
+    if (!pane || i == null) return;
+    const HEAD = 52;
+    const FOOT = 34;
+    const top = i * rowH;
+    if (top < pane.scrollTop) pane.scrollTop = top;
+    else if (HEAD + top + rowH > pane.scrollTop + pane.clientHeight - FOOT) {
+      pane.scrollTop = HEAD + top + rowH - pane.clientHeight + FOOT;
+    }
+  }
+
+  function entryGo(rowId: string, col: number, opts?: { extend?: boolean }) {
+    const c = Math.max(0, Math.min(ENTRY_COLS.length - 1, col));
+    const ids = entryNavRef.current.ids;
+    let range: Set<string> | null = null;
+    if (opts?.extend) {
+      const anchor = entryAnchor.current ?? entryStore.get().rowId ?? rowId;
+      entryAnchor.current = anchor;
+      const a = ids.indexOf(anchor);
+      const b = ids.indexOf(rowId);
+      if (a >= 0 && b >= 0 && a !== b) range = new Set(ids.slice(Math.min(a, b), Math.max(a, b) + 1));
+    } else {
+      entryAnchor.current = rowId;
+    }
+    entryStore.set({ rowId, col: c, range, editing: false, draft: "" });
+    entryReveal(rowId);
+  }
+
+  function entryStep(d: number, extend = false) {
+    const s = entryStore.get();
+    const ids = entryNav.ids;
+    if (!ids.length) return;
+    const i = s.rowId ? ids.indexOf(s.rowId) : -1;
+    const j = Math.max(0, Math.min(ids.length - 1, i < 0 ? 0 : i + d));
+    entryGo(ids[j]!, s.col, { extend });
+  }
+
+  /** Tab / Shift+Tab: across, then on to the next row. False at either end of the grid. */
+  function entryTab(d: 1 | -1): boolean {
+    const s = entryStore.get();
+    const ids = entryNav.ids;
+    if (!s.rowId) return false;
+    let col = s.col + d;
+    let i = ids.indexOf(s.rowId);
+    if (col >= ENTRY_COLS.length) {
+      if (i >= ids.length - 1) return false;
+      col = 0;
+      i += 1;
+    } else if (col < 0) {
+      if (i <= 0) return false;
+      col = ENTRY_COLS.length - 1;
+      i -= 1;
+    }
+    entryGo(ids[i]!, col);
+    return true;
+  }
+
+  function entryEdit(draft?: string) {
+    const s = entryStore.get();
+    if (!s.rowId) return;
+    const col = ENTRY_COLS[s.col]!;
+    const row = rowById.get(s.rowId);
+    if (!row) return;
+    if (col !== "name" && col !== "predecessors") {
+      const d = entryRowData(row, false);
+      if (d.lockWhy) {
+        setEntryMsg({ text: `${d.lockWhy}.`, error: true });
+        return;
+      }
+    }
+    entryStore.set({ editing: true, draft: draft ?? entryText(s.rowId, col) });
+  }
+
+  function entryOpFor(id: string, col: EntryCol, text: string): GridOp {
+    return col === "name" ? { op: "title", taskId: id, title: text } : { op: col, taskId: id, text };
+  }
+
+  function entryCommitCell(rowId: string, col: EntryCol, text: string, move: "down" | "right" | "left" | "none") {
+    entryStore.set({ editing: false });
+    if (move === "down") entryStep(1);
+    else if (move === "right") entryTab(1);
+    else if (move === "left") entryTab(-1);
+    if (move !== "none") tablePane.current?.focus({ preventScroll: true });
+    const next = text.trim();
+    // An empty name, duration or date keeps what was there.
+    if (!next && col !== "predecessors") return;
+    if (next === entryText(rowId, col).trim()) return;
+    const t = taskById.get(rowId);
+    if (!t) return;
+    void saveGrid([entryOpFor(rowId, col, next)], `${ENTRY_COL_LABEL[col].toLowerCase()} of “${t.title}”`);
+  }
+
+  function entryPoint(rowId: string, col: number, edit: boolean) {
+    entryGo(rowId, col);
+    if (edit) requestAnimationFrame(() => entryLatest.current.edit());
+    else tablePane.current?.focus({ preventScroll: true });
+  }
+
+  function askReason(label: string) {
+    setReasonText("");
+    return new Promise<string | null>((resolve) => setReasonAsk({ label, resolve }));
+  }
+
+  /**
+   * One save of grid edits. Saves queue, so a fast typist's edits land in
+   * order; a baseline's reason is asked once for the batch.
+   */
+  function saveGrid(ops: GridOp[], label: string): Promise<GridEditResult | null> {
+    const run = async (): Promise<GridEditResult | null> => {
+      setEntrySaving((n) => n + 1);
+      try {
+        let reason: string | undefined;
+        for (;;) {
+          const res = await applyGridEditsAction({ projectId, ops, ...(reason ? { reason } : {}) });
+          if (!res.ok && res.error === "reason_required") {
+            const given = await askReason(label);
+            if (given == null) {
+              setEntryMsg({ text: "Not saved: once there is a baseline, date changes need a reason.", error: true });
+              return res;
+            }
+            reason = given;
+            continue;
+          }
+          const undoOps = res.ok ? res.undo : (res.undo ?? []);
+          if (undoOps.length) recordUndo({ kind: "grid", label, projectId, ops: undoOps });
+          if (res.ok) {
+            const removeIds = ops.flatMap((o) => (o.op === "delete" ? [o.taskId] : []));
+            setTasks((list) => applyTaskUndoResult(list, { upsert: res.tasks, removeIds }));
+          }
+          setEntryMsg({ text: res.message, error: !res.ok });
+          if (res.ok || res.applied) refresh();
+          return res;
+        }
+      } catch {
+        setEntryMsg({ text: "Could not save. Check the connection and try again.", error: true });
+        return null;
+      } finally {
+        setEntrySaving((n) => n - 1);
+      }
+    };
+    const p = entryQueue.current.then(run, run);
+    entryQueue.current = p;
+    return p;
+  }
+
+  function entryPicked(): string[] {
+    const s = entryStore.get();
+    return entryNav.ids.filter((id) => (s.range ? s.range.has(id) : id === s.rowId));
+  }
+
+  function entryFillDown() {
+    const s = entryStore.get();
+    const col = ENTRY_COLS[s.col]!;
+    const ids = s.range ? entryNav.ids.filter((id) => s.range!.has(id)) : [];
+    if (ids.length < 2) {
+      setEntryMsg({ text: "Pick the rows first: Shift+Down from the row to copy, then Ctrl+D.", error: true });
+      return;
+    }
+    const text = entryText(ids[0]!, col);
+    if (!text.trim() && col !== "predecessors") return;
+    const ops: GridOp[] = [];
+    for (const id of ids.slice(1)) {
+      if (entryText(id, col) === text) continue;
+      if (col !== "name" && col !== "predecessors" && rowById.get(id)?.hasChildren) continue;
+      ops.push(entryOpFor(id, col, text));
+    }
+    if (ops.length) void saveGrid(ops, `fill down (${ops.length} row${ops.length === 1 ? "" : "s"})`);
+  }
+
+  function entryOutline(kind: "indent" | "outdent") {
+    const picked = entryPicked();
+    const set = new Set(picked);
+    // A row moves with its summary: leave out rows whose summary is picked too.
+    const top = picked.filter((id) => {
+      let p = taskById.get(id)?.parent_id ?? null;
+      for (let guard = 0; p && guard < 200; guard++) {
+        if (set.has(p)) return false;
+        p = taskById.get(p)?.parent_id ?? null;
+      }
+      return true;
+    });
+    const order = kind === "indent" ? top : [...top].reverse();
+    const first = order[0] ? taskById.get(order[0]) : undefined;
+    if (!first) return;
+    void saveGrid(
+      order.map((id) => ({ op: kind, taskId: id })),
+      `${kind} “${first.title}”${order.length > 1 ? ` and ${order.length - 1} more` : ""}`
+    );
+  }
+
+  async function entryInsert() {
+    const s = entryStore.get();
+    const at = s.rowId ? taskById.get(s.rowId) : undefined;
+    const key = `n${++entryKeySeq.current}`;
+    const res = await saveGrid(
+      [{ op: "create", key, title: "New task", parentId: at?.parent_id ?? null, beforeId: at?.id ?? null }],
+      "insert a task"
+    );
+    const id = res?.ok ? res.created[key] : undefined;
+    if (!id) return;
+    entryStore.set({ rowId: id, col: 0, range: null, editing: true, draft: "" });
+    requestAnimationFrame(() => entryReveal(id));
+  }
+
+  function entryDeleteRows() {
+    const picked = entryPicked();
+    const leaves = picked.filter((id) => !rowById.get(id)?.hasChildren);
+    if (!leaves.length) {
+      setEntryMsg({ text: "A summary can't be deleted here: delete or move its subtasks first.", error: true });
+      return;
+    }
+    const gone = new Set(leaves);
+    const ids = entryNav.ids;
+    const lastAt = ids.indexOf(leaves[leaves.length - 1]!);
+    const after = ids.slice(lastAt + 1).find((id) => !gone.has(id));
+    const before = [...ids.slice(0, lastAt)].reverse().find((id) => !gone.has(id));
+    const title = taskById.get(leaves[0]!)?.title ?? "task";
+    void saveGrid(
+      [...leaves].reverse().map((id) => ({ op: "delete" as const, taskId: id })),
+      leaves.length === 1 ? `delete “${title}”` : `delete ${leaves.length} tasks`
+    ).then((res) => {
+      const next = after ?? before;
+      if (res?.ok && next) entryLatest.current.go(next, entryStore.get().col);
+    });
+  }
+
+  function entryClear(key: "Delete" | "Backspace") {
+    const s = entryStore.get();
+    const col = ENTRY_COLS[s.col]!;
+    if (col === "predecessors" && key === "Delete") {
+      const ops = entryPicked()
+        .filter((id) => entryText(id, "predecessors"))
+        .map((id) => entryOpFor(id, "predecessors", ""));
+      if (ops.length) void saveGrid(ops, ops.length === 1 ? "clear predecessors" : `clear ${ops.length} rows' predecessors`);
+      return;
+    }
+    entryEdit("");
+  }
+
+  /** The level new rows go in at: the last row's, as in Project. */
+  function entryNewParent(): string | null {
+    const ids = entryNav.ids;
+    const last = ids.length ? taskById.get(ids[ids.length - 1]!) : undefined;
+    return last?.parent_id && taskById.has(last.parent_id) ? last.parent_id : null;
+  }
+
+  function entryCreateOp(key: string, cells: readonly (string | undefined)[]): GridOp {
+    const at = (k: number) => cells[k]?.trim() || "";
+    return {
+      op: "create",
+      key,
+      title: at(0),
+      parentId: entryNewParent(),
+      beforeId: null,
+      ...(at(1) ? { duration: at(1) } : {}),
+      ...(at(2) ? { start: at(2) } : {}),
+      ...(at(3) ? { finish: at(3) } : {}),
+      ...(at(4) ? { predecessors: at(4) } : {}),
+    };
+  }
+
+  async function entryAddRow(cells: Record<EntryCol, string>): Promise<boolean> {
+    const key = `f${++entryKeySeq.current}`;
+    const title = cells.name.trim();
+    const res = await saveGrid(
+      [entryCreateOp(key, [title, cells.duration, cells.start, cells.finish, cells.predecessors])],
+      `add “${title}”`
+    );
+    if (!res?.ok) return false;
+    requestAnimationFrame(() => {
+      const pane = tablePane.current;
+      if (pane) pane.scrollTop = pane.scrollHeight;
+    });
+    return true;
+  }
+
+  function entryIsOwnKey(e: { target: EventTarget; currentTarget: EventTarget }) {
+    const el = e.target as HTMLElement;
+    return el === e.currentTarget || !el.closest("input, textarea, select, button, a, [role='dialog']");
+  }
+
+  function entryKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
+    if (!entryOn || !entryIsOwnKey(e)) return;
+    const s = entryStore.get();
+    const k = e.key;
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (!s.rowId) {
+      const first = entryNav.ids[0];
+      if (first && ["ArrowDown", "ArrowUp", "Enter", "F2", "Home"].includes(k)) {
+        e.preventDefault();
+        entryGo(first, 0);
+      }
+      return;
+    }
+    if (e.altKey && e.shiftKey && (k === "ArrowRight" || k === "ArrowLeft")) {
+      e.preventDefault();
+      entryOutline(k === "ArrowRight" ? "indent" : "outdent");
+      return;
+    }
+    if (e.altKey) return;
+    if (ctrl) {
+      if (k.toLowerCase() === "d") {
+        e.preventDefault();
+        entryFillDown();
+      } else if (k === "Delete") {
+        e.preventDefault();
+        entryDeleteRows();
+      }
+      // Ctrl+Z / Ctrl+Y go on to the undo bar.
+      return;
+    }
+    switch (k) {
+      case "ArrowDown":
+      case "ArrowUp":
+        e.preventDefault();
+        entryStep(k === "ArrowDown" ? 1 : -1, e.shiftKey);
+        return;
+      case "ArrowRight":
+      case "ArrowLeft":
+        e.preventDefault();
+        entryGo(s.rowId, s.col + (k === "ArrowRight" ? 1 : -1));
+        return;
+      case "Tab":
+        // At either end of the grid Tab leaves it, so the keyboard is never stuck.
+        if (entryTab(e.shiftKey ? -1 : 1)) e.preventDefault();
+        return;
+      case "Home":
+      case "End":
+        e.preventDefault();
+        entryGo(s.rowId, k === "Home" ? 0 : ENTRY_COLS.length - 1);
+        return;
+      case "PageDown":
+      case "PageUp": {
+        e.preventDefault();
+        const n = Math.max(1, Math.floor((tablePane.current?.clientHeight ?? 400) / rowH) - 2);
+        entryStep(k === "PageDown" ? n : -n, e.shiftKey);
+        return;
+      }
+      case "Enter":
+      case "F2":
+        e.preventDefault();
+        entryEdit();
+        return;
+      case "Escape":
+        if (s.range) {
+          e.preventDefault();
+          entryStore.set({ range: null });
+        }
+        return;
+      case "Insert":
+        e.preventDefault();
+        void entryInsert();
+        return;
+      case "Delete":
+      case "Backspace":
+        e.preventDefault();
+        entryClear(k);
+        return;
+    }
+    if (k.length === 1 && !e.repeat) {
+      e.preventDefault();
+      entryEdit(k);
+    }
+  }
+
+  /** A block from Excel or Sheets fills cells from the active one; rows past the end become tasks. */
+  function entryPaste(e: ReactClipboardEvent<HTMLDivElement>) {
+    if (!entryOn || !entryIsOwnKey(e)) return;
+    const raw = e.clipboardData.getData("text/plain");
+    if (!raw) return;
+    e.preventDefault();
+    const s = entryStore.get();
+    const ids = entryNav.ids;
+    const at = s.rowId ? ids.indexOf(s.rowId) : -1;
+    entryPasteBlock(raw, at < 0 ? ids.length : at, s.rowId ? s.col : 0);
+  }
+
+  function entryPasteBlock(raw: string, startRow: number, col0: number) {
+    const block = parsePasteBlock(raw);
+    if (!block.length) return;
+    const ids = entryNav.ids;
+    let i = startRow;
+    const ops: GridOp[] = [];
+    let created = 0;
+    let skipped = 0;
+    for (const cells of block) {
+      const id = i < ids.length ? ids[i] : undefined;
+      i += 1;
+      if (id) {
+        cells.forEach((text, j) => {
+          const col = ENTRY_COLS[col0 + j];
+          if (!col) return;
+          const next = text.trim();
+          if (!next && col !== "predecessors") return;
+          if (next === entryText(id, col).trim()) return;
+          if (col !== "name" && col !== "predecessors" && rowById.get(id)?.hasChildren) return;
+          ops.push(entryOpFor(id, col, next));
+        });
+        continue;
+      }
+      // Past the last row: a new task, when the block starts at the name.
+      const padded = [...Array(col0).fill(""), ...cells];
+      if (!padded[0]?.trim()) {
+        skipped += 1;
+        continue;
+      }
+      ops.push(entryCreateOp(`p${++entryKeySeq.current}`, padded));
+      created += 1;
+    }
+    if (!ops.length) {
+      if (skipped) setEntryMsg({ text: "New rows need a task name in the first column pasted.", error: true });
+      return;
+    }
+    if (ops.length > 2000) {
+      setEntryMsg({ text: "Paste at most 2,000 cells at a time.", error: true });
+      return;
+    }
+    void saveGrid(ops, created ? `paste (${created} new task${created === 1 ? "" : "s"})` : "paste");
+  }
+
+  function entryCopy(e: ReactClipboardEvent<HTMLDivElement>) {
+    if (!entryOn || !entryIsOwnKey(e)) return;
+    const s = entryStore.get();
+    if (!s.rowId) return;
+    const col = ENTRY_COLS[s.col]!;
+    const ids = s.range ? entryNav.ids.filter((id) => s.range!.has(id)) : [s.rowId];
+    e.clipboardData.setData("text/plain", ids.map((id) => entryText(id, col)).join("\n"));
+    e.preventDefault();
+  }
+
+  function toggleEntry() {
+    const on = !entryOn;
+    setEntryMode(on);
+    setEntryMsg(null);
+    entryStore.set({ rowId: null, range: null, editing: false, draft: "" });
+    if (on) {
+      requestAnimationFrame(() => {
+        const first = entryNavRef.current.ids[0];
+        if (first) entryLatest.current.go(first, 0);
+        tablePane.current?.focus({ preventScroll: true });
+      });
+    }
+  }
+
+  function startLinkDrag(e: ReactPointerEvent<HTMLElement>, fromId: string) {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const r = e.currentTarget.getBoundingClientRect();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setHover(null);
+    setLinkFrom({ fromId, x0: r.left + r.width / 2, y0: r.top + r.height / 2 });
+  }
+
+  function moveLinkDrag(e: ReactPointerEvent<HTMLElement>) {
+    const line = linkLine.current;
+    if (!line) return;
+    line.setAttribute("x2", String(e.clientX));
+    line.setAttribute("y2", String(e.clientY));
+  }
+
+  function endLinkDrag(e: ReactPointerEvent<HTMLElement>) {
+    const from = linkFrom;
+    setLinkFrom(null);
+    if (!from) return;
+    // The row under the pointer, through any layer drawn over the rows (links, today line).
+    let toId = "";
+    for (const el of document.elementsFromPoint(e.clientX, e.clientY)) {
+      const rowEl = el.closest<HTMLElement>('[data-testid^="gantt-bar-"], [data-testid^="gantt-row-"]');
+      const id = (rowEl?.getAttribute("data-testid") ?? "").replace(/^gantt-(bar|row)-/, "");
+      if (id && taskById.has(id)) {
+        toId = id;
+        break;
+      }
+    }
+    const a = taskById.get(from.fromId);
+    const b = taskById.get(toId);
+    if (!a || !b || a.id === b.id) return;
+    void saveGrid([{ op: "add-link", taskId: b.id, predId: a.id }], `link “${a.title}” → “${b.title}”`);
+  }
+
+  entryLatest.current = {
+    commit: entryCommitCell,
+    pointer: entryPoint,
+    toggle,
+    go: (rowId, col) => {
+      entryGo(rowId, col);
+      tablePane.current?.focus({ preventScroll: true });
+    },
+    edit: () => entryEdit(),
+  };
 
   function renderLeft(line: Line) {
     if (line.kind === "group") {
@@ -5279,6 +5931,36 @@ function GanttViewInner({
                   Updating…
                 </span>
               ) : null}
+              {canEdit && !isMaster && !chartOnly && !dockedToPopout ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={entryOn ? "default" : "outline"}
+                  className="rounded-sm"
+                  data-testid="entry-toggle"
+                  aria-pressed={entryOn}
+                  disabled={whatIfOn}
+                  title={
+                    whatIfOn
+                      ? "Turn What-if off to type into the table"
+                      : "Type tasks, durations, dates and predecessors straight into the table"
+                  }
+                  onClick={toggleEntry}
+                >
+                  <TableProperties className="size-3.5" aria-hidden />
+                  {entryOn ? "Edit table: on" : "Edit table"}
+                </Button>
+              ) : null}
+              {entryOn ? (
+                <span
+                  role="status"
+                  data-testid="entry-status"
+                  className={cn("max-w-[28rem] truncate text-xs", entryMsg?.error ? "text-destructive" : "text-muted-foreground")}
+                  title={entryMsg?.text}
+                >
+                  {entrySaving > 0 ? "Saving…" : (entryMsg?.text ?? "")}
+                </span>
+              ) : null}
               {dockedToPopout ? null : (
                 <Button
                   type="button"
@@ -5623,6 +6305,75 @@ function GanttViewInner({
 
       {barMenu ? renderBarMenu() : null}
 
+      {linkFrom ? (
+        <svg aria-hidden className="pointer-events-none fixed inset-0 z-[70] h-full w-full">
+          <line
+            ref={linkLine}
+            x1={linkFrom.x0}
+            y1={linkFrom.y0}
+            x2={linkFrom.x0}
+            y2={linkFrom.y0}
+            className="stroke-primary"
+            strokeWidth={2}
+            strokeDasharray="5 3"
+          />
+        </svg>
+      ) : null}
+      <Dialog
+        open={reasonAsk !== null}
+        onOpenChange={(open) => {
+          if (!open && reasonAsk) {
+            reasonAsk.resolve(null);
+            setReasonAsk(null);
+          }
+        }}
+      >
+        <DialogContent className="rounded-sm" data-testid="entry-reason-dialog">
+          <form
+            className="grid gap-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const r = reasonText.trim();
+              if (!reasonAsk || !r) return;
+              reasonAsk.resolve(r);
+              setReasonAsk(null);
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>Why are the dates changing?</DialogTitle>
+              <DialogDescription>
+                This project has a baseline, so date changes are kept with a reason
+                {reasonAsk ? ` (${reasonAsk.label})` : ""}.
+              </DialogDescription>
+            </DialogHeader>
+            <Input
+              autoFocus
+              aria-label="Reason"
+              data-testid="entry-reason"
+              value={reasonText}
+              maxLength={500}
+              placeholder="e.g. Client moved the handover"
+              onChange={(e) => setReasonText(e.target.value)}
+            />
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                className="rounded-sm"
+                onClick={() => {
+                  reasonAsk?.resolve(null);
+                  setReasonAsk(null);
+                }}
+              >
+                Don&apos;t save
+              </Button>
+              <Button type="submit" className="rounded-sm" disabled={!reasonText.trim()} data-testid="entry-reason-save">
+                Save
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
       <Dialog
         open={shiftOffer !== null}
         onOpenChange={(open) => {
@@ -5641,6 +6392,7 @@ function GanttViewInner({
           {shiftOffer ? (
             <SuccessorShiftPrompt
               taskId={shiftOffer.taskId}
+              reasonRequired={reasonRequired}
               shifts={shiftOffer.shifts}
               defaultReason={shiftOffer.reason}
               onDone={(moved) => {
@@ -5774,6 +6526,14 @@ function GanttViewInner({
               styles.pane
             )}
             data-testid="gantt-table-pane"
+            data-entry={entryOn ? "on" : undefined}
+            tabIndex={entryOn ? 0 : undefined}
+            role={entryOn ? "grid" : undefined}
+            aria-label={entryOn ? "Gantt table. Type to edit; Insert adds a task; Alt+Shift+arrows indent." : undefined}
+            aria-rowcount={entryOn ? entryNav.ids.length : undefined}
+            onKeyDown={entryOn ? entryKeyDown : undefined}
+            onPaste={entryOn ? entryPaste : undefined}
+            onCopy={entryOn ? entryCopy : undefined}
             style={{
               width: dockedToPopout ? "100%" : `${split * 100}%`,
             }}
@@ -5783,7 +6543,15 @@ function GanttViewInner({
               noteVirt();
             }}
           >
-            <div style={{ minWidth: tableLayout.minWidth }}>
+            <div style={{ minWidth: entryOn ? "41.5rem" : tableLayout.minWidth }}>
+              {entryOn ? (
+                <div
+                  className="bg-background text-muted-foreground sticky top-0 z-40 border-b pb-2"
+                  style={{ height: 52 }}
+                >
+                  <EntryHeader />
+                </div>
+              ) : (
               <div
                 className="bg-background text-muted-foreground sticky top-0 z-40 grid items-end border-b pb-2 text-[11px] font-semibold tracking-wide uppercase"
                 style={{ height: 52, gridTemplateColumns: tableLayout.template }}
@@ -5830,6 +6598,7 @@ function GanttViewInner({
                       );
                     })}
               </div>
+              )}
               {lines.length === 0 ? (
                 <div
                   className="text-muted-foreground p-6 text-sm"
@@ -5837,7 +6606,9 @@ function GanttViewInner({
                 >
                   {horizon === "lookahead"
                     ? "Nothing in the next 21 days."
-                    : "No tasks yet. Add tasks on the Tasks tab to build the schedule."}
+                    : entryOn
+                      ? "No tasks yet. Type the first one in the row below."
+                      : "No tasks yet. Add tasks on the Tasks tab to build the schedule."}
                 </div>
               ) : (
                 <div
@@ -5870,7 +6641,19 @@ function GanttViewInner({
                         data-gantt-selected={isSelected ? "true" : undefined}
                         {...lineAttrs(line)}
                       >
-                        {renderLeft(line)}
+                        {entryOn && line.kind === "task" ? (
+                          <EntryRow
+                            data={entryRowData(line.row, lineCompleted(line))}
+                            store={entryStore}
+                            rowH={rowH}
+                            selected={isSelected}
+                            onToggle={entryToggle}
+                            onCommit={entryCommit}
+                            onCellPointer={entryPointer}
+                          />
+                        ) : (
+                          renderLeft(line)
+                        )}
                       </div>
                     );
                   })}
@@ -5883,6 +6666,13 @@ function GanttViewInner({
                   ) : null}
                 </div>
               )}
+              {entryOn ? (
+                <EntryNewRow
+                  disabled={false}
+                  onAdd={entryAddRow}
+                  onPasteRows={(raw, col) => entryPasteBlock(raw, entryNav.ids.length, col)}
+                />
+              ) : null}
             </div>
           </div>
         )}

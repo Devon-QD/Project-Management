@@ -28,6 +28,12 @@ type Props = {
   compact?: boolean;
   /** Project setting Part-day scheduling (1.25): times and hour durations. */
   partDay?: boolean;
+  /**
+   * The project has a baseline, so a date change needs a reason (1.33).
+   * False: the reason is optional. Left out: the field shows, and the
+   * server says whether it is needed.
+   */
+  reasonRequired?: boolean;
 };
 
 /**
@@ -43,6 +49,7 @@ export function TaskDateEditor({
   onSuccessorsMoved,
   compact,
   partDay,
+  reasonRequired,
 }: Props) {
   const [offer, setOffer] = useState<{ shifts: SuccessorShiftPreview[]; reason: string } | null>(null);
   const [start, setStart] = useState(task.start_date ?? "");
@@ -70,10 +77,13 @@ export function TaskDateEditor({
       Boolean(duration.trim()));
   const changed = (start || null) !== task.start_date || (due || null) !== task.end_date || timesChanged;
   const hadDates = Boolean(task.start_date || task.end_date);
-  const needsReason = changed && hadDates;
+  // The field shows for any change to a dated task; it must be filled once
+  // the project has a baseline (1.33).
+  const showReason = changed && hadDates;
+  const needsReason = showReason && reasonRequired !== false;
 
   function save() {
-    if (needsReason && !reason.trim()) {
+    if (needsReason && reasonRequired === true && !reason.trim()) {
       setError("Give a short reason for changing the dates.");
       return;
     }
@@ -139,6 +149,7 @@ export function TaskDateEditor({
         taskId={task.id}
         shifts={offer.shifts}
         defaultReason={offer.reason}
+        reasonRequired={reasonRequired !== false}
         onDone={(moved) => {
           if (moved.length) {
             const movedIds = new Set(moved.map((m) => m.id));
@@ -246,10 +257,14 @@ export function TaskDateEditor({
           </label>
         </>
       ) : null}
-      {needsReason ? (
+      {showReason ? (
         <label className={cn("flex flex-col gap-1 text-xs", !compact && "sm:col-span-2")}>
           <span className="text-muted-foreground font-medium">
-            Reason for change (required)
+            {reasonRequired === false
+              ? "Reason for change (optional until the first baseline)"
+              : reasonRequired === true
+                ? "Reason for change (required)"
+                : "Reason for change"}
           </span>
           <input
             type="text"
@@ -260,7 +275,7 @@ export function TaskDateEditor({
             placeholder="e.g. Steel delivery slipped one week"
             className={fieldClass}
             disabled={pending}
-            autoFocus
+            autoFocus={needsReason}
           />
         </label>
       ) : null}

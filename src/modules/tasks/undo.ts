@@ -6,6 +6,7 @@ import {
   setBallInCourtAction,
   updateTaskAction,
 } from "@/modules/tasks/actions";
+import { applyGridEditsAction, type GridRawOp } from "@/modules/schedule/grid-actions";
 import type { Task, TaskDateChangeSource, TaskStatus } from "@/modules/tasks/store";
 
 export const UNDO_LIMIT = 20;
@@ -49,10 +50,24 @@ export type TaskUndoEntry =
       kind: "delete";
       label: string;
       taskId: string;
+    }
+  | {
+      /** A save in the Gantt table (1.33): the exact edits that reverse it. */
+      kind: "grid";
+      label: string;
+      projectId: string;
+      ops: GridRawOp[];
     };
 
 export type UndoInvertResult =
-  | { ok: true; upsert: Task[]; removeIds: string[]; message: string }
+  | {
+      ok: true;
+      upsert: Task[];
+      removeIds: string[];
+      message: string;
+      /** What puts the change back (grid saves only). */
+      redo?: TaskUndoEntry;
+    }
   | { ok: false; message: string; upsert?: Task[]; removeIds?: string[] };
 
 function versionOf(taskId: string, versions: Map<string, number>) {
@@ -65,8 +80,21 @@ function versionOf(taskId: string, versions: Map<string, number>) {
  */
 export async function invertUndo(
   entry: TaskUndoEntry,
-  versions: Map<string, number>
+  versions: Map<string, number>,
+  verb: "Undid" | "Redid" = "Undid"
 ): Promise<UndoInvertResult> {
+  if (entry.kind === "grid") {
+    const res = await applyGridEditsAction({ projectId: entry.projectId, ops: entry.ops, reason: verb === "Undid" ? "Undo" : "Redo" });
+    if (!res.ok) return { ok: false, message: res.message };
+    const removeIds = entry.ops.filter((o) => o.op === "remove").map((o) => o.taskId);
+    return {
+      ok: true,
+      upsert: res.tasks,
+      removeIds,
+      message: `${verb} ${entry.label}`,
+      redo: { kind: "grid", label: entry.label, projectId: entry.projectId, ops: res.undo },
+    };
+  }
   if (entry.kind === "dates") {
     const upsert: Task[] = [];
     for (const item of [...entry.items].reverse()) {

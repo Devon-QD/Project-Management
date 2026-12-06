@@ -19,6 +19,7 @@ import {
   plannedOutlineCodes,
   trimWbs,
 } from "@/modules/tasks/wbs";
+import { projectHasBaseline } from "@/modules/schedule/baselines";
 
 export type TaskStatus =
   "todo" | "in_progress" | "blocked" | "done" | "cancelled" | "na";
@@ -1099,6 +1100,9 @@ export function predecessorIds(task: Pick<Task, "dependencies">): string[] {
   );
 }
 
+/** What a date change records when no reason was needed (no baseline yet, 1.33). */
+export const DRAFT_DATE_REASON = "Changed before the first baseline";
+
 export type DateChangeError =
   | "not_found"
   | "conflict"
@@ -1155,7 +1159,10 @@ export function changeTaskDates(input: {
   }
   const reason = (input.reason ?? "").trim();
   const hadDates = Boolean(task.start_date || task.end_date);
-  if (hadDates && !reason) return { ok: false, error: "reason_required", task };
+  // A reason is asked once the project has a baseline (1.33): while a
+  // programme is still being drafted, dates move freely, as in Project.
+  const needsReason = hadDates && projectHasBaseline(task.project_id);
+  if (needsReason && !reason) return { ok: false, error: "reason_required", task };
 
   const before = { ...task };
   withBaseline(task);
@@ -1192,7 +1199,7 @@ export function changeTaskDates(input: {
           new_due_time: endTime,
         }
       : {}),
-    reason: reason || "Dates first set",
+    reason: reason || (hadDates ? DRAFT_DATE_REASON : "Dates first set"),
     source: input.source,
     changed_by: input.actor.id,
     changed_by_name: input.actor.name,

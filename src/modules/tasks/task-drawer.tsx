@@ -209,6 +209,8 @@ export function TaskDrawer({
   /** Part-day scheduling on the project (1.25). */
   const [partDay, setPartDay] = useState(false);
   const [hoursPerDay, setHoursPerDay] = useState(8);
+  /** The project has a baseline: date changes need a reason (1.33). */
+  const [reasonRequired, setReasonRequired] = useState<boolean | undefined>(undefined);
   /** Switching a contract-tied task to automatic: asked first. */
   const [contractAsk, setContractAsk] = useState<string | null>(null);
   const [scheduleNote, setScheduleNote] = useState<string | null>(null);
@@ -261,6 +263,7 @@ export function TaskDrawer({
         setLinkWarning(data.linkWarning ?? null);
         setPartDay(Boolean(data.partDay));
         setHoursPerDay(data.hoursPerDay ?? 8);
+        setReasonRequired(data.reasonRequired);
       }
     });
     setContractAsk(null);
@@ -931,6 +934,7 @@ export function TaskDrawer({
               <TaskDateEditor
                 task={task}
                 partDay={partDay}
+                reasonRequired={reasonRequired}
                 source="drawer"
                 onSaved={(t) => {
                   setTask(t);
@@ -1321,6 +1325,7 @@ export function TaskDrawer({
               </h4>
               <TaskResourcesEditor
                 task={task}
+                reasonRequired={reasonRequired !== false}
                 resources={resources}
                 assignments={assignments}
                 calendars={calendars}

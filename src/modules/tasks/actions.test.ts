@@ -42,6 +42,7 @@ vi.mock("@/modules/mentions/service", () => ({
 }));
 
 import { createProjectFromWizard } from "@/modules/projects/store";
+import { createBaseline } from "@/modules/schedule/baselines";
 import {
   changeTaskDatesAction,
   clearOverdueFlagAction,
@@ -226,6 +227,8 @@ describe("changeTaskDatesAction", () => {
       baseline_due: "2026-12-05",
     });
 
+    // A reason is asked for once the plan has a baseline (1.33).
+    createBaseline(project.id, "Contract programme", listTasks(project.id));
     const originalVersion = res.task.version;
     const noReason = await changeTaskDatesAction({
       taskId: res.task.id,
@@ -274,6 +277,25 @@ describe("changeTaskDatesAction", () => {
     const entry = audit.find((a) => a.action === "dates_changed");
     expect(entry?.changed_fields).toEqual(["start_date", "end_date"]);
     expect(events.map((e) => e.event_key)).toContain("task.dates_changed");
+  });
+
+  it("moves dates without a reason until the project has a baseline", async () => {
+    const project = newProject();
+    const res = await createTaskAction(
+      form({ project_id: project.id, title: "Draft task", start_date: "2027-03-01", end_date: "2027-03-05" })
+    );
+    if (!res.ok) throw new Error("setup failed");
+    const moved = await changeTaskDatesAction({
+      taskId: res.task.id,
+      version: res.task.version,
+      start_date: "2027-03-08",
+      end_date: "2027-03-12",
+    });
+    expect(moved.ok).toBe(true);
+    expect(listDateChanges(res.task.id)[0]).toMatchObject({
+      new_start: "2027-03-08",
+      reason: "Changed before the first baseline",
+    });
   });
 
   it("sets baseline from first-set dates without asking for a reason", async () => {

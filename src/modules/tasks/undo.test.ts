@@ -304,4 +304,25 @@ describe("invertUndo via existing actions", () => {
     expect(afterDelete.upsert[0]?.id).toBe(task.id);
     expect(getTask(task.id)?.deleted_at).toBeNull();
   });
+
+  it("undoes and redoes a save in the Gantt table (1.33)", async () => {
+    const task = await seedTask("Kerbs");
+    const { applyGridEditsAction } = await import("@/modules/schedule/grid-actions");
+    const saved = await applyGridEditsAction({
+      projectId: task.project_id,
+      ops: [{ op: "title", taskId: task.id, title: "Kerbs and channels" }],
+    });
+    if (!saved.ok) throw new Error(saved.message);
+    const entry: TaskUndoEntry = { kind: "grid", label: "rename", projectId: task.project_id, ops: saved.undo };
+    const undone = await invertUndo(entry, new Map());
+    expect(undone.ok).toBe(true);
+    if (!undone.ok) return;
+    expect(getTask(task.id)?.title).toBe("Kerbs");
+    expect(undone.message).toBe("Undid rename");
+    expect(undone.redo?.kind).toBe("grid");
+    const redone = await invertUndo(undone.redo!, new Map(), "Redid");
+    expect(redone.ok).toBe(true);
+    expect(getTask(task.id)?.title).toBe("Kerbs and channels");
+    expect(redone.ok && redone.message).toBe("Redid rename");
+  });
 });

@@ -131,11 +131,14 @@ export function SuccessorShiftPrompt({
   taskId,
   shifts,
   defaultReason = "",
+  reasonRequired = true,
   onDone,
 }: {
   taskId: string;
   shifts: SuccessorShiftPreview[];
   defaultReason?: string;
+  /** False before the project's first baseline: the reason is optional (1.33). */
+  reasonRequired?: boolean;
   onDone: (moved: Task[]) => void;
 }) {
   const [reason, setReason] = useState(defaultReason);
@@ -189,7 +192,11 @@ export function SuccessorShiftPrompt({
             value={reason}
             maxLength={400}
             onChange={(e) => setReason(e.target.value)}
-            placeholder="Reason (saved in each task's date history)"
+            placeholder={
+              reasonRequired
+                ? "Reason (saved in each task's date history)"
+                : "Reason (optional until the first baseline)"
+            }
             className={fieldClass}
           />
           {error ? <p role="alert" className="text-destructive">{error}</p> : null}
@@ -198,7 +205,7 @@ export function SuccessorShiftPrompt({
               type="button"
               size="sm"
               className="rounded-md"
-              disabled={pending || !reason.trim()}
+              disabled={pending || (reasonRequired && !reason.trim())}
               onClick={() =>
                 run(async () => {
                   const res = await shiftSuccessorsAction({ taskId, reason });

@@ -433,6 +433,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.33.0",
+    notReported: "A new way to enter and edit tasks (the Gantt table as a grid, drag-to-link, paste, undo and redo). The tasks, dates and links it saves are the same records the reports already show, and date changes before the first baseline are logged with the reason “Changed before the first baseline”.",
+  },
+  {
     version: "1.32.1",
     notReported: "Speed only: the Gantt skips redrawing when a page refresh brings the same schedule, and the second screen is told its schedule is still current instead of fetching it again. Every date, link and figure a report shows is the same as before.",
   },

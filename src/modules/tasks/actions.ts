@@ -41,6 +41,7 @@ import {
 } from "@/modules/tasks/date-change-server";
 import {
   CLEAR_OVERDUE_FLAG,
+  DRAFT_DATE_REASON,
   createTask,
   deleteTask,
   getTask,
@@ -63,6 +64,7 @@ import {
   listResources,
   taskWorkCalendar,
 } from "@/modules/schedule/import/store";
+import { projectHasBaseline } from "@/modules/schedule/baselines";
 import { contractDeadlineDates } from "@/modules/schedule/deadlines";
 import { processMentions } from "@/modules/mentions/service";
 import { notifyTaskUpdated } from "@/modules/notifications/engine";
@@ -137,6 +139,8 @@ export async function getTaskDrawerAction(taskId: string) {
     partDay: partDayOn(task.project_id),
     /** Hours in the task's working day (lags and durations typed in hours). */
     hoursPerDay: taskHoursPerDay(task.project_id, task.calendar_id),
+    /** A baseline exists, so date changes need a reason (1.33). */
+    reasonRequired: projectHasBaseline(task.project_id),
     resources: listResources(task.project_id),
     assignments: listAssignments(task.project_id, task.id),
     /** This org's budget cost codes, for the task's cost code picker. */
@@ -603,16 +607,9 @@ export async function shiftSuccessorsAction(input: {
   reason: string;
 }) {
   const session = await requireSession();
-  const reason = String(input.reason ?? "")
+  let reason = String(input.reason ?? "")
     .trim()
     .slice(0, 400);
-  if (!reason) {
-    return {
-      ok: false as const,
-      error: "reason_required",
-      message: "Give a reason for shifting successors.",
-    };
-  }
   await reloadTasksFromSql();
   const task = getTask(input.taskId);
   if (!task)
@@ -621,6 +618,15 @@ export async function shiftSuccessorsAction(input: {
       error: "not_found",
       message: "Task not found.",
     };
+  // A reason is needed once the project has a baseline (1.33).
+  if (!reason && projectHasBaseline(task.project_id)) {
+    return {
+      ok: false as const,
+      error: "reason_required",
+      message: "Give a reason for shifting successors.",
+    };
+  }
+  if (!reason) reason = DRAFT_DATE_REASON;
   await requirePermission(session, "tasks.edit", {
     scopeNeeded: "project",
     projectId: task.project_id,

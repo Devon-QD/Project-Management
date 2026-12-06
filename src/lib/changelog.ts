@@ -15,6 +15,21 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.33.0",
+    date: "2026-12-06",
+    title: "Type a programme straight into the Gantt table",
+    highlights: [
+      "Click Edit table on the Schedule page and the Gantt's table becomes a grid you type into, as in Microsoft Project: Task name, Duration, Start, Finish and Predecessors. Move with the arrow keys and Tab, start typing to replace a cell, press Enter or F2 to edit it, Enter to save and go down, Escape to cancel. The bars beside the table follow after each save.",
+      "Durations are working days on the task's calendar: 5 or 5d, 4h, 2w (5 days a week) or 1mo (20 days). 0 makes a milestone. Dates can be typed as 2027-02-01, 1 Feb 2027 or 1/2/2027 (day first). Changing the start keeps the duration, as in Project.",
+      "Predecessors are typed as the table numbers tasks: 1.2, 3SS, 4FS+2d, 5FF-1d or 6FS+4h, separated by commas. A link that would make a loop is refused and says which task is in the way. You can also drag from the dot at the end of a bar to another bar: that task then comes after it.",
+      "Add tasks in the row under the table: type a name, Tab to the duration and predecessors, press Enter, and the cursor stays there for the next one. Insert adds a task above the selected row. Alt+Shift+→ indents the selected rows under the task above; Alt+Shift+← outdents them, and the tasks below in the same group become their subtasks, as Project does. Outline numbers follow when automatic WBS numbering is on.",
+      "Paste rows copied from Excel or Google Sheets: pasted on a cell, they fill the cells from there down and across; pasted in the new-task row, each line becomes a task (name, duration, start, finish, predecessors). Shift+↓ picks several rows: Ctrl+D fills the first row's cell down, Ctrl+Delete deletes the rows (not summaries), Delete clears predecessors.",
+      "Undo and redo: Ctrl+Z undoes a save in the table (a cell, a paste, an indent, a delete) and Ctrl+Y or Ctrl+Shift+Z puts it back. A Redo button sits next to Undo.",
+      "While a plan is a draft, moving dates no longer asks for a reason: until the project has a baseline, changes in the table, the task drawer and by dragging bars are logged as “Changed before the first baseline”. Once a baseline is saved (or an import brings one), a reason is asked once for each save, as before. New tasks never need one.",
+      "Not yet: elapsed durations and lags (ed, eh) are refused with a message until a later release adds them.",
+    ],
+  },
+  {
     version: "1.32.1",
     date: "2026-12-06",
     title: "Smoother Gantt after changes elsewhere",

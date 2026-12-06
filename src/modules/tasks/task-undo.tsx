@@ -27,8 +27,12 @@ type UndoApply = (result: Extract<UndoInvertResult, { ok: true }>) => void;
 type UndoApi = {
   push: (entry: TaskUndoEntry) => void;
   undo: () => void;
+  /** Puts back what undo took away (Gantt table saves, 1.33). */
+  redo: () => void;
   canUndo: boolean;
+  canRedo: boolean;
   lastLabel: string | null;
+  redoLabel: string | null;
   pending: boolean;
   notice: string | null;
 };
@@ -45,6 +49,7 @@ export function TaskUndoProvider({
   children: ReactNode;
 }) {
   const [stack, setStack] = useState<TaskUndoEntry[]>([]);
+  const [redoStack, setRedoStack] = useState<TaskUndoEntry[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const busy = useRef(false);
@@ -56,6 +61,7 @@ export function TaskUndoProvider({
 
   const push = useCallback((entry: TaskUndoEntry) => {
     setStack((s) => pushUndoEntry(s, entry));
+    setRedoStack([]);
     setNotice(null);
   }, []);
 
@@ -83,6 +89,9 @@ export function TaskUndoProvider({
           }
           onApply(result);
           setNotice(result.message);
+          const back = result.redo;
+          if (back) setRedoStack((r) => pushUndoEntry(r, back));
+          else setRedoStack([]);
         } finally {
           busy.current = false;
         }
@@ -91,31 +100,67 @@ export function TaskUndoProvider({
     });
   }, [onApply, pending, start, versions]);
 
+  const redo = useCallback(() => {
+    if (pending || busy.current) return;
+    setRedoStack((r) => {
+      const entry = r[r.length - 1];
+      if (!entry) return r;
+      busy.current = true;
+      start(async () => {
+        try {
+          const result = await invertUndo(entry, new Map(versions), "Redid");
+          if (!result.ok) {
+            setRedoStack((cur) => pushUndoEntry(cur, entry));
+            setNotice(result.message);
+            return;
+          }
+          onApply(result);
+          setNotice(result.message);
+          const back = result.redo;
+          if (back) setStack((cur) => pushUndoEntry(cur, back));
+        } finally {
+          busy.current = false;
+        }
+      });
+      return r.slice(0, -1);
+    });
+  }, [onApply, pending, start, versions]);
+
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "z" || e.shiftKey) {
-        return;
-      }
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
+      const isUndo = key === "z" && !e.shiftKey;
+      const isRedo = (key === "z" && e.shiftKey) || (key === "y" && !e.shiftKey);
+      if (!isUndo && !isRedo) return;
       const el = e.target as HTMLElement | null;
       if (el?.closest("input, textarea, select, [contenteditable='true']")) return;
-      if (!stack.length || pending) return;
-      e.preventDefault();
-      undo();
+      if (pending) return;
+      if (isUndo && stack.length) {
+        e.preventDefault();
+        undo();
+      } else if (isRedo && redoStack.length) {
+        e.preventDefault();
+        redo();
+      }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pending, stack.length, undo]);
+  }, [pending, stack.length, redoStack.length, undo, redo]);
 
   const api = useMemo<UndoApi>(
     () => ({
       push,
       undo,
+      redo,
       canUndo: stack.length > 0 && !pending,
+      canRedo: redoStack.length > 0 && !pending,
       lastLabel: stack[stack.length - 1]?.label ?? null,
+      redoLabel: redoStack[redoStack.length - 1]?.label ?? null,
       pending,
       notice,
     }),
-    [push, undo, stack, pending, notice]
+    [push, undo, redo, stack, redoStack, pending, notice]
   );
 
   return <TaskUndoContext.Provider value={api}>{children}</TaskUndoContext.Provider>;
@@ -154,6 +199,20 @@ export function TaskUndoControls({ className }: { className?: string }) {
       <span className="text-muted-foreground text-[10px] font-semibold tracking-wide uppercase">
         {shortcut}
       </span>
+      {ctx.canRedo || ctx.redoLabel ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="rounded-md"
+          aria-label={ctx.redoLabel ? `Redo · ${ctx.redoLabel}` : "Redo"}
+          title={shortcut.startsWith("⌘") ? "⇧⌘Z" : "Ctrl+Y"}
+          disabled={!ctx.canRedo}
+          onClick={ctx.redo}
+        >
+          {ctx.redoLabel ? `Redo · ${ctx.redoLabel}` : "Redo"}
+        </Button>
+      ) : null}
       {ctx.notice ? (
         <p role="status" className="text-muted-foreground text-xs">
           {ctx.notice}

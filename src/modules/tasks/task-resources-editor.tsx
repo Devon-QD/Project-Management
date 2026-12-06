@@ -109,6 +109,8 @@ type Props = {
   onSuccessorsMoved: (tasks: Task[]) => void;
   /** A split task's pieces: its duration counts only their working days. */
   segments?: readonly TaskSegment[] | null;
+  /** The project has a baseline, so moving the finish needs a reason (1.33). */
+  reasonRequired?: boolean;
 };
 
 /**
@@ -129,6 +131,7 @@ export function TaskResourcesEditor({
   onTask,
   onSuccessorsMoved,
   segments = null,
+  reasonRequired = true,
 }: Props) {
   const recordUndo = useRecordTaskUndo();
   const [pending, run] = useTransition();
@@ -187,7 +190,9 @@ export function TaskResourcesEditor({
       : null;
   const finishMoves = Boolean(newFinish && newFinish !== task.end_date);
   const blockedByLock = finishMoves && Boolean(task.date_locked);
-  const needsReason = finishMoves && Boolean(task.start_date || task.end_date);
+  const askReason = finishMoves && Boolean(task.start_date || task.end_date);
+  // Required once the project has a baseline (1.33); optional before.
+  const needsReason = askReason && reasonRequired;
   const qty = task.qty_planned && task.qty_planned > 0 ? task.qty_planned : null;
   const qtyDays = quantityDurationDays(qty, currentRate, totalUnits(state.assignments) || 1);
   const shared = isEffortDriven(state);
@@ -291,6 +296,7 @@ export function TaskResourcesEditor({
         taskId={task.id}
         shifts={offer.shifts}
         defaultReason={offer.reason}
+        reasonRequired={reasonRequired}
         onDone={(moved) => {
           if (moved.length) {
             const movedIds = new Set(moved.map((m) => m.id));
@@ -595,9 +601,13 @@ export function TaskResourcesEditor({
               This task&apos;s dates are locked, so its duration can&apos;t change. Keep the duration instead.
             </p>
           ) : null}
-          {needsReason && !blockedByLock ? (
+          {askReason && !blockedByLock ? (
             <label className="grid gap-1">
-              <span className="text-muted-foreground font-medium">Reason for moving the finish (required)</span>
+              <span className="text-muted-foreground font-medium">
+                {needsReason
+                  ? "Reason for moving the finish (required)"
+                  : "Reason for moving the finish (optional until the first baseline)"}
+              </span>
               <input
                 type="text"
                 aria-label="Reason for date change"
