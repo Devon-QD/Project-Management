@@ -19,6 +19,8 @@ export type GanttPerfCounters = {
   snapshotsApplied: number;
   /** Live refreshes skipped (hidden window, or the other window fetched). */
   refreshesSkipped: number;
+  /** Schedules taken from a page re-render instead of a fetch (1.31). */
+  serverSnapshots: number;
   /** Renders of the Gantt body. */
   renders: number;
 };
@@ -36,6 +38,7 @@ export function ganttPerf(): GanttPerfCounters {
       snapshotsSent: 0,
       snapshotsApplied: 0,
       refreshesSkipped: 0,
+      serverSnapshots: 0,
       renders: 0,
     };
   }

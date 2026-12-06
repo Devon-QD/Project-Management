@@ -29,7 +29,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       "Baseline comparison on the second screen: show or hide baseline bars, compare against each task's first-set dates or any saved baseline, see how many activities finish later than the baseline, and step through them one by one.",
       "The two windows stay in step. Selecting a task on either screen selects it on the other (turn off Follow on the second screen to look around on your own), and the studio shows whether the Schedule window is open.",
       "Faster on big schedules. Only the rows, bars and links near what you are looking at are drawn, so scrolling, zooming and hovering a 5,000-task import stay smooth; hovering never re-draws the whole chart, and scrolling, zooming and hovering never work the schedule out again.",
-      "Less work for the server with two windows open: the second screen opens with the schedule the Schedule window already has instead of working it out again, and when someone saves a change, one window fetches the new schedule and passes it to the other. A window you are not looking at waits until you come back to it before updating.",
+      "Less work for the server with two windows open: the second screen opens with the schedule the Schedule window already has instead of working it out again, and when someone saves a change, one window fetches the new schedule and passes it to the other. A window you are not looking at waits until you come back to it before updating. The Schedule page also stops working the schedule out twice for each saved change: it uses the schedule its own refresh brings instead of asking the server again.",
     ],
   },
   {

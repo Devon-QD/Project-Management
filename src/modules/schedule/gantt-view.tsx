@@ -498,6 +498,12 @@ const ZOOMS: { key: GanttZoom; label: string }[] = [
   { key: "quarter", label: "Quarter" },
 ];
 
+/**
+ * How long a live change waits for the page's own refresh to bring the new
+ * schedule before this window asks the server itself (offline, a slow render).
+ */
+const SERVER_REFRESH_WAIT_MS = 15_000;
+
 function isCoarseZoom(zoom: GanttZoom) {
   return zoom === "month" || zoom === "quarter";
 }
@@ -618,6 +624,7 @@ export function GanttView({
         initialDefaultScheduleMode={initialDefaultScheduleMode}
         partDay={partDay}
         awaitSnapshot={awaitSnapshot}
+        serverTasks={initialTasks}
       />
     </TaskUndoProvider>
   );
@@ -653,6 +660,7 @@ function GanttViewInner({
   initialDefaultScheduleMode,
   partDay,
   awaitSnapshot,
+  serverTasks,
 }: {
   projectId: string;
   tasks: Task[];
@@ -683,6 +691,8 @@ function GanttViewInner({
   initialDefaultScheduleMode: "manual" | "auto" | null;
   partDay: boolean;
   awaitSnapshot: boolean;
+  /** The tasks this page's server render sent (new on every re-render). */
+  serverTasks: Task[];
 }) {
   const chartOnly = variant === "popout" || variant === "master-popout";
   const isMaster = variant === "master" || variant === "master-popout";
@@ -1931,11 +1941,14 @@ function GanttViewInner({
     };
   }, [drag, pendingMove, pieceDrag]);
 
-  // A live change (someone saved): fetch the schedule once for both windows.
-  // A hidden window waits until it is shown again; when the schedule page
-  // and its second screen are both on screen, the schedule page fetches and
-  // shares; a window that hears the other is already fetching waits for its
-  // snapshot (1.25).
+  // A live change (someone saved): work the schedule out once for both
+  // windows. A page rendered with its schedule (the Schedule page, a master)
+  // is re-rendered by the live refresh (useLiveRefresh → router.refresh),
+  // which brings the new schedule in its props: take that, rather than ask
+  // the server for the same schedule a second time (1.31). A second screen
+  // opened from the schedule (rendered empty) leaves fetching to a schedule
+  // window that is on screen and takes its snapshot. A hidden window waits
+  // until it is shown again (1.25).
   const liveTimer = useRef<number | null>(null);
   const liveFallback = useRef<number | null>(null);
   const holdRef = useRef(false);
@@ -1944,12 +1957,36 @@ function GanttViewInner({
   refreshRef.current = refresh;
   const memberGroupsRef = useRef(memberGroups);
   memberGroupsRef.current = memberGroups;
+  /** This page's server render works the schedule out (not an empty pop-out). */
+  const serverRenders = !awaitSnapshot;
   useEffect(() => {
     function leaderElsewhere() {
       // The second screen leaves fetching to a schedule page that is on screen.
       if (!chartOnly) return false;
       for (const p of peersRef.current.values()) if (p.role === "main" && p.visible) return true;
       return false;
+    }
+    /**
+     * Wait for the schedule to arrive another way (the page's refresh, or
+     * the other window's snapshot); fetch only if nothing newer than
+     * `heardAt` came in time. While the other window says it is still
+     * fetching (a slow server), keep waiting for it rather than asking the
+     * server a second time.
+     */
+    function awaitFresh(heardAt: number, delay: number) {
+      countGantt("refreshesSkipped");
+      if (liveFallback.current != null) window.clearTimeout(liveFallback.current);
+      const check = () => {
+        liveFallback.current = null;
+        if (dataRevRef.current >= heardAt - 250 || holdRef.current) return;
+        const p = peerFetchRef.current;
+        if (p.until > Date.now() && p.startedAt >= heardAt - 250) {
+          liveFallback.current = window.setTimeout(check, Math.max(250, p.until - Date.now()));
+          return;
+        }
+        refreshRef.current();
+      };
+      liveFallback.current = window.setTimeout(check, delay);
     }
     function onLive(ev: Event) {
       if (holdRef.current) return;
@@ -1966,25 +2003,14 @@ function GanttViewInner({
       if (liveTimer.current != null) window.clearTimeout(liveTimer.current);
       liveTimer.current = window.setTimeout(() => {
         liveTimer.current = null;
+        if (serverRenders) {
+          awaitFresh(heardAt, SERVER_REFRESH_WAIT_MS);
+          return;
+        }
         const peer = peerFetchRef.current;
         const peerFresh = peer.until > Date.now() && peer.startedAt >= heardAt - 250;
         if (peerFresh || leaderElsewhere()) {
-          countGantt("refreshesSkipped");
-          // Safety net: no newer snapshot in time, so fetch after all. While
-          // the other window says it is still fetching (a slow server), keep
-          // waiting for it rather than asking the server a second time.
-          if (liveFallback.current != null) window.clearTimeout(liveFallback.current);
-          const check = () => {
-            liveFallback.current = null;
-            if (dataRevRef.current >= heardAt - 250 || holdRef.current) return;
-            const p = peerFetchRef.current;
-            if (p.until > Date.now() && p.startedAt >= heardAt - 250) {
-              liveFallback.current = window.setTimeout(check, Math.max(250, p.until - Date.now()));
-              return;
-            }
-            refreshRef.current();
-          };
-          liveFallback.current = window.setTimeout(check, peerFresh ? Math.max(1000, peer.until - Date.now()) : 8000);
+          awaitFresh(heardAt, peerFresh ? Math.max(1000, peer.until - Date.now()) : 8000);
           return;
         }
         refreshRef.current();
@@ -2000,7 +2026,10 @@ function GanttViewInner({
         countGantt("snapshotsApplied");
         staleRef.current = false;
       }
-      if (staleRef.current && !holdRef.current) refreshRef.current();
+      if (!staleRef.current || holdRef.current) return;
+      // The page refreshes on return too (useLiveRefresh): wait for it.
+      if (serverRenders) awaitFresh(Date.now(), SERVER_REFRESH_WAIT_MS);
+      else refreshRef.current();
     }
     window.addEventListener(LIVE_EVENT_NAME, onLive);
     document.addEventListener("visibilitychange", onVisible);
@@ -2010,7 +2039,41 @@ function GanttViewInner({
       if (liveTimer.current != null) window.clearTimeout(liveTimer.current);
       if (liveFallback.current != null) window.clearTimeout(liveFallback.current);
     };
-  }, [projectId, chartOnly, applySnapshot]);
+  }, [projectId, chartOnly, applySnapshot, serverRenders]);
+
+  // The page re-rendered with a newer schedule (the live refresh, a resync,
+  // a server action): show it and pass it to the other window. The first
+  // render's data is already in state; a drag in progress keeps its rows
+  // (the save after the drop reads the plan again).
+  const serverSeenRef = useRef(serverTasks);
+  useEffect(() => {
+    if (!serverRenders || serverSeenRef.current === serverTasks) return;
+    serverSeenRef.current = serverTasks;
+    if (holdRef.current) return;
+    countGantt("serverSnapshots");
+    const snap: GanttSnapshot = {
+      tasks: serverTasks,
+      cpm: initialCpm,
+      contractDeadlines: initialContractDeadlines,
+      baselines: initialBaselines,
+      segments: initialSegments ?? {},
+      ...(initialOverallocation ? { overallocation: initialOverallocation } : {}),
+      ...(initialAtRiskReasons ? { atRiskReasons: initialAtRiskReasons } : {}),
+      ...(isMaster
+        ? { interfaceLinks: initialInterfaceLinks, cpmOverlay: initialCpmOverlay }
+        : {
+            linkWarnings: initialLinkWarnings,
+            defaultScheduleMode: initialDefaultScheduleMode === "auto" ? "auto" : "manual",
+          }),
+    };
+    if (initialFields && !chartOnly) setFieldState(initialFields, serverTasks);
+    dataRevRef.current = Date.now();
+    staleRef.current = false;
+    applySnapshot(snap);
+    shareSnapshot(snap);
+    // Only a new server render (new props) matters here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverTasks, serverRenders]);
 
   useEffect(() => {
     setSplit(readGanttSplit(projectId));
