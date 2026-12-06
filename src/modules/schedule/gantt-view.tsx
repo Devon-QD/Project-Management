@@ -6472,6 +6472,9 @@ function GanttViewInner({
                   projectId={projectId}
                   baselines={baselines}
                   onSaved={(saved) => {
+                    // A read that left before this save would bring the list
+                    // back without it (1.40): drop that reply and read again.
+                    if (refreshRunning.current) refresh();
                     // A number this one took is no longer the older baseline's.
                     setBaselines((b) => [
                       ...b.map((x) => (saved.slot != null && x.slot === saved.slot ? { ...x, slot: null } : x)),
