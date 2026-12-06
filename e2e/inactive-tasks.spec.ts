@@ -89,7 +89,10 @@ test("an inactive task from Project XML stays out of the schedule until it is tu
   await expect(drawer.getByTestId("task-current-dates")).toContainText("2027-03-08", { timeout: 30_000 });
 
   drawer = await openTask(page, projectId, `${stamp} Rework`);
-  await drawer.getByTestId("task-active").check();
+  // The box follows the saved task (like Milestone), so it shows ticked only
+  // once the save is back: click, then wait, rather than check().
+  await drawer.getByTestId("task-active").click();
+  await expect(drawer.getByTestId("task-active")).toBeChecked({ timeout: 30_000 });
   await expect(drawer.getByTestId("task-inactive-note")).toBeHidden({ timeout: 30_000 });
 
   drawer = await openTask(page, projectId, `${stamp} Pour`);
