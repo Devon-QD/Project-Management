@@ -4526,8 +4526,21 @@ function GanttViewInner({
     void saveGrid([entryOpFor(rowId, col, next)], `${ENTRY_COL_LABEL[col].toLowerCase()} of “${t.title}”`);
   }
 
+  /** Bring a row's bar into the chart sideways (a click on its row), as the drawer's links do. */
+  function entryShowBar(rowId: string) {
+    requestAnimationFrame(() => {
+      const c = chartPane.current;
+      const left = barLeftRef.current(rowId);
+      if (c && left != null && (left < c.scrollLeft || left > c.scrollLeft + c.clientWidth - 80)) {
+        c.scrollLeft = scrollLeftFor(left, c.clientWidth, 0.15);
+        noteVirt();
+      }
+    });
+  }
+
   function entryPoint(rowId: string, col: number, edit: boolean) {
     entryGo(rowId, col);
+    entryShowBar(rowId);
     if (edit) requestAnimationFrame(() => entryLatest.current.edit());
     else tablePane.current?.focus({ preventScroll: true });
   }

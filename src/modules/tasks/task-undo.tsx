@@ -53,32 +53,59 @@ export function TaskUndoProvider({
   const [notice, setNotice] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const busy = useRef(false);
+  /**
+   * The stacks as they are now. Undo and redo read and change these, not
+   * the state, so each press reverses exactly one change: React may run a
+   * state update function more than once, and one that started the server
+   * call replayed it again and again (found in 1.33 with redo).
+   */
+  const undoRef = useRef<TaskUndoEntry[]>([]);
+  const redoRef = useRef<TaskUndoEntry[]>([]);
+  const setUndo = useCallback((next: TaskUndoEntry[]) => {
+    undoRef.current = next;
+    setStack(next);
+  }, []);
+  const setRedo = useCallback((next: TaskUndoEntry[]) => {
+    redoRef.current = next;
+    setRedoStack(next);
+  }, []);
 
   const versions = useMemo(
     () => new Map(tasks.map((t) => [t.id, t.version])),
     [tasks]
   );
+  const versionsRef = useRef(versions);
+  versionsRef.current = versions;
+  const onApplyRef = useRef(onApply);
+  onApplyRef.current = onApply;
 
-  const push = useCallback((entry: TaskUndoEntry) => {
-    setStack((s) => pushUndoEntry(s, entry));
-    setRedoStack([]);
-    setNotice(null);
-  }, []);
+  const push = useCallback(
+    (entry: TaskUndoEntry) => {
+      setUndo(pushUndoEntry(undoRef.current, entry));
+      setRedo([]);
+      setNotice(null);
+    },
+    [setUndo, setRedo]
+  );
 
-  const undo = useCallback(() => {
-    if (pending || busy.current) return;
-    setStack((s) => {
-      const entry = s[s.length - 1];
-      if (!entry) return s;
+  /** Reverse the top entry of one stack; what puts it back goes on the other. */
+  const step = useCallback(
+    (from: "undo" | "redo") => {
+      if (busy.current) return;
+      const src = from === "undo" ? undoRef : redoRef;
+      const entry = src.current[src.current.length - 1];
+      if (!entry) return;
       busy.current = true;
+      const putBack = from === "undo" ? setUndo : setRedo;
+      putBack(src.current.slice(0, -1));
       start(async () => {
         try {
-          const result = await invertUndo(entry, new Map(versions));
+          const result = await invertUndo(entry, new Map(versionsRef.current), from === "undo" ? "Undid" : "Redid");
           if (!result.ok) {
-            setStack((cur) => pushUndoEntry(cur, entry));
+            putBack(pushUndoEntry(src.current, entry));
             setNotice(result.message);
             if (result.upsert?.length) {
-              onApply({
+              onApplyRef.current({
                 ok: true,
                 upsert: result.upsert,
                 removeIds: result.removeIds ?? [],
@@ -87,44 +114,20 @@ export function TaskUndoProvider({
             }
             return;
           }
-          onApply(result);
+          onApplyRef.current(result);
           setNotice(result.message);
           const back = result.redo;
-          if (back) setRedoStack((r) => pushUndoEntry(r, back));
-          else setRedoStack([]);
+          if (from === "undo") setRedo(back ? pushUndoEntry(redoRef.current, back) : []);
+          else if (back) setUndo(pushUndoEntry(undoRef.current, back));
         } finally {
           busy.current = false;
         }
       });
-      return s.slice(0, -1);
-    });
-  }, [onApply, pending, start, versions]);
-
-  const redo = useCallback(() => {
-    if (pending || busy.current) return;
-    setRedoStack((r) => {
-      const entry = r[r.length - 1];
-      if (!entry) return r;
-      busy.current = true;
-      start(async () => {
-        try {
-          const result = await invertUndo(entry, new Map(versions), "Redid");
-          if (!result.ok) {
-            setRedoStack((cur) => pushUndoEntry(cur, entry));
-            setNotice(result.message);
-            return;
-          }
-          onApply(result);
-          setNotice(result.message);
-          const back = result.redo;
-          if (back) setStack((cur) => pushUndoEntry(cur, back));
-        } finally {
-          busy.current = false;
-        }
-      });
-      return r.slice(0, -1);
-    });
-  }, [onApply, pending, start, versions]);
+    },
+    [setUndo, setRedo, start]
+  );
+  const undo = useCallback(() => step("undo"), [step]);
+  const redo = useCallback(() => step("redo"), [step]);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -135,18 +138,18 @@ export function TaskUndoProvider({
       if (!isUndo && !isRedo) return;
       const el = e.target as HTMLElement | null;
       if (el?.closest("input, textarea, select, [contenteditable='true']")) return;
-      if (pending) return;
-      if (isUndo && stack.length) {
+      if (busy.current) return;
+      if (isUndo && undoRef.current.length) {
         e.preventDefault();
         undo();
-      } else if (isRedo && redoStack.length) {
+      } else if (isRedo && redoRef.current.length) {
         e.preventDefault();
         redo();
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pending, stack.length, redoStack.length, undo, redo]);
+  }, [undo, redo]);
 
   const api = useMemo<UndoApi>(
     () => ({
