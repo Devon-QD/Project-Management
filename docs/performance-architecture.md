@@ -8,8 +8,9 @@ deliverables: 1 assessment, 2 baseline, 3 bottlenecks, 4 roadmap,
 11 limits, 12 deployment and rollback.
 
 **Status (2026-12-06).** Branch `claude/sweet-galileo-0a5ede`, rebased on
-release I (part-day dates, 32fe4a8), proposed as 1.27.0 "Faster scheduling
-on long programmes". In the app now: the calendar index (every engine that counts
+the shared branch at 1.29.0 (93707a9: part-day dates, internet safety and
+large schedule imports), proposed as 1.30.0 "Faster scheduling on long
+programmes". In the app now: the calendar index (every engine that counts
 working days), `computeCpm` on the graph engine, `projectCpm` updating each
 project's CPM incrementally, and link warnings kept per worker while their
 input is unchanged. Built and tested but not called by the Schedule page:
@@ -424,7 +425,7 @@ Each release ships alone, after the owner says "Yes, redeploy", with a
 
 | Release | Contents | Data change | Before deploy | Rollback |
 |---|---|---|---|---|
-| 1.27.0 Faster scheduling on long programmes (this branch) | Calendar index; `computeCpm` on the graph engine (the sweep engine kept as the test reference); `projectCpm` incremental per project; link warnings kept per worker; engine-equivalence tests; benchmark tooling | None | Full unit suite in the test image; CPM and link warnings compared for every project on a staging copy | Redeploy the previous image |
+| 1.30.0 Faster scheduling on long programmes (this branch) | Calendar index; `computeCpm` on the graph engine (the sweep engine kept as the test reference); `projectCpm` incremental per project; link warnings kept per worker; engine-equivalence tests; benchmark tooling | None | Full unit suite in the test image; CPM and link warnings compared for every project on a staging copy | Redeploy the previous image |
 | Next: resource load summaries | `getGanttAction` returns the interval summary plus day cells for the visible range; Gantt strip and heatmap read the summary (with the studio session) | None | Load equivalence tests; staging e2e of the strip and heatmap | Redeploy the previous image |
 | Next: Postgres snapshots | Load summary through `cachedCalc` with the Postgres tier | New table `schedule_calc_snapshots`, created on first use | Snapshot tests; two workers against a staging Postgres | Redeploy the previous image; `DROP TABLE schedule_calc_snapshots` is optional and safe |
 | Next: performance profile | Profile chosen per schedule and device (with the studio session) | None | Staging e2e at 500 and 5,000 tasks | Redeploy the previous image |
@@ -463,9 +464,12 @@ CPM 6 + link warnings 116 (22 when kept) + resource load 376 ≈ 0.5 s
 worker race). Those four files pass on their own (60 of 60).
 
 **Coordination (2026-12-06).**
-- Landing order as of 2026-12-06: release I (1.25.0), internet safety
-  (1.26.0), the Orion session's 1.26.1 (on a65b3b0), then this branch
-  (1.27.0). The Orion session's `cpm.ts` and `working-days.ts` are final.
+- Landed on the shared branch: part-day dates (1.25.0), internet safety
+  (1.26.0), large schedule imports (1.29.0). Not yet landed: the Orion
+  session's work (committed as 1.26.1, 8007505) and this branch (1.30.0,
+  first numbered 1.27.0). The Orion session's `cpm.ts` and
+  `working-days.ts` are final; whichever of the two lands second resolves
+  those files.
 - The Orion session's 1.26.1 work (first written as 1.24.2) also rewrites
   `computeCpm` (Kahn ordering) and `countWorkingDays` (512-day block
   counts). Checked against the 1.24.1 `computeCpm` on 1,600 random
