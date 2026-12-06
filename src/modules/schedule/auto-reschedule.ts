@@ -25,6 +25,7 @@ import {
   type AutoTask,
   type LinkFix,
 } from "@/lib/schedule/auto-schedule";
+import { cachedCalcSync, inputsDigest } from "@/lib/schedule/calc-cache";
 import { cpmLinks } from "@/lib/schedule/cpm";
 import { hasTimes, spanWorkMinutes, workClock } from "@/lib/schedule/part-day";
 import { deadlineDate } from "@/lib/schedule/deadline";
@@ -122,7 +123,18 @@ export function autoInputFor(
 export function projectLinkWarnings(projectId: string, tasks: readonly Task[]): Record<string, LinkFix> {
   if (!tasks.some((t) => (t.dependencies?.length ?? 0) > 0)) return {};
   const input = autoInputFor(projectId, tasks);
-  return linkWarnings({ tasks: input.tasks, projectStart: input.projectStart, statusDate: input.statusDate });
+  const engineInput = { tasks: input.tasks, projectStart: input.projectStart, statusDate: input.statusDate };
+  // A whole automatic-scheduling pass (166 ms at 5,000 tasks): kept per
+  // worker while its exact input is unchanged (digest ≈ 23 ms). Read-only.
+  let digest: string;
+  try {
+    digest = inputsDigest(engineInput);
+  } catch {
+    return linkWarnings(engineInput);
+  }
+  return cachedCalcSync(projectId, "link-warnings", digest, () => linkWarnings(engineInput), {
+    sizeOf: (v) => Object.keys(v as object).length * 256,
+  }).value;
 }
 
 /** Has links of its own or through a summary above it. */

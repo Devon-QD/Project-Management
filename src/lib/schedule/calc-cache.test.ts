@@ -6,6 +6,7 @@ import { applyOrgRls } from "@/lib/persistence/rls";
 import {
   CALC_ENGINE_VERSION,
   cachedCalc,
+  cachedCalcSync,
   calcCacheStats,
   forgetProjectCalcs,
   inputsDigest,
@@ -149,6 +150,20 @@ describe("cachedCalc", () => {
     forgetProjectCalcs();
     await cachedCalc("huge", "load", "d", () => ({ bytes: byteLimit + 1 }), { sizeOf });
     expect(calcCacheStats()).toMatchObject({ entries: 0, bytes: 0 });
+  });
+});
+
+describe("cachedCalcSync", () => {
+  beforeEach(() => forgetProjectCalcs());
+
+  it("serves this worker's snapshot for the same digest and recalculates for another", () => {
+    let runs = 0;
+    const calc = () => ({ n: ++runs });
+    expect(cachedCalcSync("p", "warn", "d1", calc)).toMatchObject({ source: "computed", value: { n: 1 } });
+    expect(cachedCalcSync("p", "warn", "d1", calc)).toMatchObject({ source: "memory", value: { n: 1 } });
+    expect(cachedCalcSync("p", "warn", "d2", calc)).toMatchObject({ source: "computed", value: { n: 2 } });
+    // Shares the memory tier with cachedCalc.
+    return cachedCalc("p", "warn", "d2", calc).then((o) => expect(o).toMatchObject({ source: "memory", value: { n: 2 } }));
   });
 });
 

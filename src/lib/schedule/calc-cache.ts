@@ -333,3 +333,38 @@ export async function cachedCalc<T>(
     if (flights().get(flightKey) === run) flights().delete(flightKey);
   }
 }
+
+/**
+ * The memory tier alone, for synchronous callers (the same LRU, key and
+ * engine-version rules as `cachedCalc`, without the store or waiting): the
+ * snapshot when this worker has one for the digest, else `compute()`.
+ */
+export function cachedCalcSync<T>(
+  projectId: string,
+  kind: string,
+  digest: string,
+  compute: () => T,
+  opts: Pick<CachedCalcOptions, "sizeOf"> = {}
+): CalcOutcome<T> {
+  const hit = freshFor(recall(projectId, kind), digest);
+  if (hit) return { value: hit.value as T, source: "memory", stale: false, snapshot: hit as Snapshot<T> };
+  const t0 = performance.now();
+  const value = compute();
+  const snap: Snapshot<T> = {
+    projectId,
+    kind,
+    digest,
+    engine: CALC_ENGINE_VERSION,
+    computedAt: new Date().toISOString(),
+    ms: Math.round((performance.now() - t0) * 10) / 10,
+    value,
+  };
+  let bytes = 0;
+  try {
+    bytes = Math.max(0, opts.sizeOf?.(value) ?? 0);
+  } catch {
+    bytes = 0;
+  }
+  remember(snap, bytes);
+  return { value, source: "computed", stale: false, snapshot: snap };
+}
