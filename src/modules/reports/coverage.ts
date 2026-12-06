@@ -433,6 +433,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.31.0",
+    notReported: "How the Gantt is drawn and navigated on screen (the second-screen planning studio, zoom, row density, link views, the overview strip, search) and how the two windows share data. Dates, links, the critical path and baselines are unchanged, so the report's schedule block already shows everything these views show.",
+  },
+  {
     version: "1.30.1",
     notReported: "Speed only: schedule variance and the S-curve are worked out faster, the resource load is sent in a smaller form, and the Gantt draws less of the timeline at once. Every figure a report shows is the same as before.",
   },

@@ -29,6 +29,8 @@ describe("view settings schema", () => {
       critical: true,
       deps: true,
       links: "all",
+      trace: "both",
+      linkStyle: "standard",
       load: true,
       fields: [],
       fieldFilter: null,
@@ -53,6 +55,8 @@ describe("view settings schema", () => {
       critical: true,
       deps: false,
       links: "selected",
+      trace: "up",
+      linkStyle: "clean",
       load: false,
       fields: ["schedule_rag", "Text1"],
       fieldFilter: { key: "schedule_rag", op: "icon", value: "circle-red" },
@@ -120,6 +124,26 @@ describe("view settings schema", () => {
       sort: null,
     });
     expect(viewSettingsSchema.safeParse({ ...defaultViewSettings(), sort: { key: "rag", dir: "up" } }).success).toBe(false);
+  });
+
+  it("keeps the 1.25 link modes, trace direction and clean style", () => {
+    for (const links of ["all", "critical", "neighbours", "selected", "cross"] as const) {
+      expect(parseViewSettings({ links }).links).toBe(links);
+      expect(settingsForSave({ links }).links).toBe(links);
+    }
+    // A view saved before 1.25 traces both ways in the standard style.
+    const old = parseViewSettings({ links: "selected" });
+    expect(old.trace).toBe("both");
+    expect(old.linkStyle).toBe("standard");
+    expect(parseViewSettings({ trace: "down", linkStyle: "clean" })).toMatchObject({
+      trace: "down",
+      linkStyle: "clean",
+    });
+    expect(parseViewSettings({ trace: "sideways", linkStyle: "neon" })).toMatchObject({
+      trace: "both",
+      linkStyle: "standard",
+    });
+    expect(viewSettingsSchema.safeParse({ ...defaultViewSettings(), trace: "left" }).success).toBe(false);
   });
 
   it("keeps the links mode (all by default, or selected only)", () => {

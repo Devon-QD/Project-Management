@@ -96,9 +96,22 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export type GanttDateWindow = { from: string | null; to: string | null };
 
-/** Which links the Gantt draws: every link (resting, faint) or only the selected chain. */
-export const GANTT_LINK_MODES = ["all", "selected"] as const;
+/**
+ * Which links the Gantt draws (gantt-deps.ts): every link (resting, faint),
+ * critical links only, the selected task's own predecessors and successors,
+ * its whole chain ("selected", the 1.10 mode), or links between work
+ * packages (1.25).
+ */
+export const GANTT_LINK_MODES = ["all", "critical", "neighbours", "selected", "cross"] as const;
 export type GanttLinkMode = (typeof GANTT_LINK_MODES)[number];
+
+/** Which way a chain is traced from the selected task (1.25). */
+export const GANTT_TRACE_DIRECTIONS = ["both", "up", "down"] as const;
+export type GanttTraceDirection = (typeof GANTT_TRACE_DIRECTIONS)[number];
+
+/** Standard links, or clean ones for presenting: thin, no labels, halos or motion (1.25). */
+export const GANTT_LINK_STYLES = ["standard", "clean"] as const;
+export type GanttLinkStyle = (typeof GANTT_LINK_STYLES)[number];
 
 export type GanttViewSettings = {
   /** Quick filter (chip or `res:<resource id>`); null shows every task. */
@@ -113,8 +126,12 @@ export type GanttViewSettings = {
   baseline: boolean;
   critical: boolean;
   deps: boolean;
-  /** With deps on: all links, or only the selected / hovered task's chain. */
+  /** With deps on: which links to draw (all, critical, the selected task's links or chain, between packages). */
   links: GanttLinkMode;
+  /** Chain direction for the selected task's links. */
+  trace: GanttTraceDirection;
+  /** Standard or clean (presentation) connectors. */
+  linkStyle: GanttLinkStyle;
   /** Resource load strip under the chart. */
   load: boolean;
   /** Custom field columns (keys), after the built-in columns. */
@@ -135,6 +152,8 @@ export const DEFAULT_VIEW_SETTINGS: GanttViewSettings = Object.freeze({
   critical: true,
   deps: true,
   links: "all",
+  trace: "both",
+  linkStyle: "standard",
   load: true,
   fields: [],
   fieldFilter: null,
@@ -197,6 +216,8 @@ export const viewSettingsSchema = z
     critical: z.boolean(),
     deps: z.boolean(),
     links: z.enum(GANTT_LINK_MODES),
+    trace: z.enum(GANTT_TRACE_DIRECTIONS),
+    linkStyle: z.enum(GANTT_LINK_STYLES),
     load: z.boolean(),
     fields: z.array(fieldKey).max(MAX_FIELD_COLUMNS),
     fieldFilter: fieldFilterSchema.nullable(),
@@ -258,6 +279,8 @@ export function parseViewSettings(raw: unknown): GanttViewSettings {
     critical: pick(z.boolean(), r.critical, d.critical),
     deps: pick(z.boolean(), r.deps, d.deps),
     links: pick(z.enum(GANTT_LINK_MODES), r.links, d.links),
+    trace: pick(z.enum(GANTT_TRACE_DIRECTIONS), r.trace, d.trace),
+    linkStyle: pick(z.enum(GANTT_LINK_STYLES), r.linkStyle, d.linkStyle),
     load: pick(z.boolean(), r.load, d.load),
     fields: normalizeFieldColumns(r.fields),
     fieldFilter: pick(fieldFilterSchema.nullable(), r.fieldFilter ?? null, d.fieldFilter),

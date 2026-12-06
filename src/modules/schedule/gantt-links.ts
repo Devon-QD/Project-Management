@@ -310,7 +310,9 @@ export type ChainFocus = { task: string } | { link: LinkEdge };
 export function linkChain(
   graph: LinkGraph,
   focus: ChainFocus,
-  cap = CHAIN_LINK_CAP
+  cap = CHAIN_LINK_CAP,
+  /** Upstream only (predecessors' predecessors), downstream only, or both (1.25). */
+  direction: "both" | "up" | "down" = "both"
 ): LinkChain {
   const tasks = new Set<string>();
   const links = new Set<string>();
@@ -318,12 +320,14 @@ export function linkChain(
   const seenDown = new Set<string>();
   const up: string[] = [];
   const down: string[] = [];
+  const goUp = direction !== "down";
+  const goDown = direction !== "up";
   if ("task" in focus) {
     tasks.add(focus.task);
     seenUp.add(focus.task);
     seenDown.add(focus.task);
-    up.push(focus.task);
-    down.push(focus.task);
+    if (goUp) up.push(focus.task);
+    if (goDown) down.push(focus.task);
   } else {
     const l = focus.link;
     links.add(l.key);
@@ -331,8 +335,8 @@ export function linkChain(
     tasks.add(l.succ);
     seenUp.add(l.pred);
     seenDown.add(l.succ);
-    up.push(l.pred);
-    down.push(l.succ);
+    if (goUp) up.push(l.pred);
+    if (goDown) down.push(l.succ);
   }
   let ui = 0;
   let di = 0;

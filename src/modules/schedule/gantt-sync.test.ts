@@ -5,16 +5,22 @@ import {
   byeMessage,
   collapseIdsEqual,
   collapseMessage,
+  fetchingMessage,
   ganttChannelName,
   ganttPopoutPath,
   ganttPopoutWindowName,
   helloMessage,
+  isGanttSnapshot,
   openGanttPopout,
   parseGanttSync,
+  presenceMessage,
   publishGanttDocked,
   resetGanttPopoutsForTests,
   selectMessage,
+  snapshotMessage,
   subscribeGanttDocked,
+  wantMessage,
+  type GanttSnapshot,
 } from "@/modules/schedule/gantt-sync";
 
 describe("gantt sync", () => {
@@ -70,8 +76,9 @@ describe("gantt sync", () => {
     expect(first).toBe(win);
     expect(second).toBe(win);
     expect(focus).toHaveBeenCalled();
+    // Opened from the schedule: the pop-out takes this window's data (1.25).
     expect(open).toHaveBeenCalledWith(
-      ganttPopoutPath("p1"),
+      "/projects/p1/schedule/gantt?from=main",
       ganttPopoutWindowName("p1"),
       GANTT_POPOUT_FEATURES
     );
@@ -104,5 +111,38 @@ describe("gantt sync", () => {
     subscribeGanttDocked(second);
     expect(second).toHaveBeenCalledWith(true);
     off();
+  });
+
+  it("round-trips the 1.25 snapshot sharing messages", () => {
+    const data: GanttSnapshot = {
+      tasks: [],
+      cpm: [],
+      contractDeadlines: {},
+      baselines: [],
+      segments: {},
+      linkWarnings: {},
+      defaultScheduleMode: "auto",
+    };
+    expect(isGanttSnapshot(data)).toBe(true);
+    expect(isGanttSnapshot({ tasks: [] })).toBe(false);
+    expect(parseGanttSync(wantMessage("p1", "o1"), "p1")).toMatchObject({ type: "want" });
+    const snap = parseGanttSync(snapshotMessage("p1", "o1", 1234, data), "p1");
+    expect(snap).toMatchObject({ type: "snapshot", rev: 1234 });
+    expect(snap && snap.type === "snapshot" ? snap.data.defaultScheduleMode : null).toBe("auto");
+    // A broken snapshot or another project's is ignored.
+    expect(parseGanttSync({ ...snapshotMessage("p1", "o1", 1, data), data: { tasks: 1 } }, "p1")).toBeNull();
+    expect(parseGanttSync(snapshotMessage("p2", "o1", 1, data), "p1")).toBeNull();
+    expect(parseGanttSync(fetchingMessage("p1", "o1", 99), "p1")).toMatchObject({ type: "fetching", until: 99 });
+    expect(parseGanttSync(presenceMessage("p1", "o1", "main", false), "p1")).toMatchObject({
+      type: "presence",
+      role: "main",
+      visible: false,
+    });
+    expect(parseGanttSync({ ...presenceMessage("p1", "o1", "main", true), role: "boss" }, "p1")).toBeNull();
+  });
+
+  it("opens the project pop-out from the schedule page with ?from=main", () => {
+    expect(ganttPopoutPath("p1", "project", true)).toBe("/projects/p1/schedule/gantt?from=main");
+    expect(ganttPopoutPath("m1", "master", true)).toBe(ganttPopoutPath("m1", "master"));
   });
 });

@@ -15,6 +15,24 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.31.0",
+    date: "2026-12-06",
+    title: "Schedule planning studio",
+    highlights: [
+      "The Gantt's second screen is now a planning studio. Click Second screen on the Schedule: the chart opens in its own window with floating planning tools you can drag anywhere or fold away to a small button. Its zoom, row density, link view and baseline choice are kept for that window, apart from the Schedule page's own view.",
+      "Find an activity: type a WBS number or part of a name in the studio's search box (press / to jump there). Picking a result opens any folded summary above it, scrolls to it, highlights it for a moment and selects it on both screens.",
+      "Zoom any amount, not just Day, Week, Month and Quarter: use the slider, the + and − buttons or keys, or hold Ctrl (⌘ on a Mac) and scroll over the chart to zoom about the mouse. Fit project shows the whole programme, Fit phase shows the selected task's top-level phase, and Fit task zooms in on the selected task (keys 0 and F; T goes to today). The date headings follow the zoom: days, weeks, months or quarters.",
+      "Row density: Comfortable, Compact or Dense rows. As you zoom out or pack rows tighter, bars drop their text first (percentages, then labels) so a 30-year programme stays readable. Dates, links and the critical path are exactly the same at every zoom and density.",
+      "A programme overview strip runs along the bottom of the second screen: every row of the plan in miniature, critical tasks in red, today marked, and the part you are looking at outlined. Click or drag in it to go anywhere in the plan.",
+      "Dependency views, on the second screen and in Show on the Schedule: all links; critical links only; the selected task's own predecessors and successors; the selected task's whole chain; or only links between work packages (you choose the outline level that counts as a work package). Trace the chain upstream (what drives the task), downstream (what it drives) or both. Clean links (presenting) draws thin connectors without labels, glow or motion for meetings and screenshots.",
+      "Hovering a connector now says what it means in words, for example “Starts after ‘Excavate’ finishes, plus 2 days”, with both tasks' WBS numbers and names, the link type and lag or lead, and flags for critical, between work packages and interface links.",
+      "Baseline comparison on the second screen: show or hide baseline bars, compare against each task's first-set dates or any saved baseline, see how many activities finish later than the baseline, and step through them one by one.",
+      "The two windows stay in step. Selecting a task on either screen selects it on the other (turn off Follow on the second screen to look around on your own), and the studio shows whether the Schedule window is open.",
+      "Faster on big schedules. Only the rows, bars and links near what you are looking at are drawn, so scrolling, zooming and hovering a 5,000-task import stay smooth; hovering never re-draws the whole chart, and scrolling, zooming and hovering never work the schedule out again.",
+      "Less work for the server with two windows open: the second screen opens with the schedule the Schedule window already has instead of working it out again, and when someone saves a change, one window fetches the new schedule and passes it to the other. A window you are not looking at waits until you come back to it before updating.",
+    ],
+  },
+  {
     version: "1.30.1",
     date: "2026-12-06",
     title: "Faster large schedules",

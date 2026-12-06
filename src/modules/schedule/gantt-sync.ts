@@ -1,4 +1,37 @@
+import type { CpmResult } from "@/lib/schedule/cpm";
+import type { LinkFix } from "@/lib/schedule/auto-schedule";
+import type { OverallocWire } from "@/lib/schedule/overallocation-pack";
+import type { TaskSegment } from "@/lib/schedule/segments";
+import type { Baseline } from "@/modules/schedule/baselines";
+import type { CpmOverlay, InterfaceLinkView } from "@/modules/schedule/interface-links";
+import type { Task } from "@/modules/tasks/store";
+
 export const GANTT_SYNC_VERSION = 1 as const;
+
+/**
+ * The schedule as one window holds it (1.25.0): what getGanttAction /
+ * getMasterGanttAction return, minus custom fields (the second screen has
+ * no table). One window shares it with the other over the channel, so a
+ * pop-out opens without asking the server to load and schedule the whole
+ * project again, and a live change is fetched once, not once per window.
+ */
+export type GanttSnapshot = {
+  tasks: Task[];
+  cpm: CpmResult[];
+  contractDeadlines: Record<string, string>;
+  baselines: Baseline[];
+  segments: Record<string, TaskSegment[]>;
+  /** Packed as the server sent it (1.30.1), or a plain result. */
+  overallocation?: OverallocWire;
+  atRiskReasons?: Record<string, string>;
+  linkWarnings?: Record<string, LinkFix>;
+  defaultScheduleMode?: "manual" | "auto" | null;
+  interfaceLinks?: InterfaceLinkView[];
+  cpmOverlay?: CpmOverlay[];
+};
+
+/** Who sent a presence message: the schedule page (main) or the second screen. */
+export type GanttWindowRole = "main" | "popout";
 
 export type GanttSyncMessage =
   | {
@@ -26,6 +59,39 @@ export type GanttSyncMessage =
       projectId: string;
       type: "collapse";
       ids: string[];
+    }
+  /** Second screen opening: "send me the schedule you have" (1.25). */
+  | {
+      v: typeof GANTT_SYNC_VERSION;
+      origin: string;
+      projectId: string;
+      type: "want";
+    }
+  /** The schedule this window holds, newest `rev` wins (1.25). */
+  | {
+      v: typeof GANTT_SYNC_VERSION;
+      origin: string;
+      projectId: string;
+      type: "snapshot";
+      rev: number;
+      data: GanttSnapshot;
+    }
+  /** "I am fetching the schedule now; wait for my snapshot until `until`" (1.25). */
+  | {
+      v: typeof GANTT_SYNC_VERSION;
+      origin: string;
+      projectId: string;
+      type: "fetching";
+      until: number;
+    }
+  /** A window's role and whether it is on screen (1.25). */
+  | {
+      v: typeof GANTT_SYNC_VERSION;
+      origin: string;
+      projectId: string;
+      type: "presence";
+      role: GanttWindowRole;
+      visible: boolean;
     };
 
 /** Interactive Gantt surfaces that can open a chart-only second-screen window. */
@@ -40,11 +106,12 @@ export function ganttChannelName(
 
 export function ganttPopoutPath(
   id: string,
-  kind: GanttPopoutKind = "project"
+  kind: GanttPopoutKind = "project",
+  /** Opened from a schedule window that will share its data (1.25). */
+  shared = false
 ): string {
-  return kind === "master"
-    ? `/masters/${id}/gantt`
-    : `/projects/${id}/schedule/gantt`;
+  const path = kind === "master" ? `/masters/${id}/gantt` : `/projects/${id}/schedule/gantt`;
+  return shared && kind === "project" ? `${path}?from=main` : path;
 }
 
 export function ganttPopoutWindowName(
@@ -107,6 +174,54 @@ export function collapseMessage(
   };
 }
 
+export function wantMessage(projectId: string, origin: string): GanttSyncMessage {
+  return { v: GANTT_SYNC_VERSION, origin, projectId, type: "want" };
+}
+
+export function snapshotMessage(
+  projectId: string,
+  origin: string,
+  rev: number,
+  data: GanttSnapshot
+): GanttSyncMessage {
+  return { v: GANTT_SYNC_VERSION, origin, projectId, type: "snapshot", rev, data };
+}
+
+/** How long another window waits for a fetch it was told about. */
+export const GANTT_FETCH_WAIT_MS = 15_000;
+
+export function fetchingMessage(
+  projectId: string,
+  origin: string,
+  until = Date.now() + GANTT_FETCH_WAIT_MS
+): GanttSyncMessage {
+  return { v: GANTT_SYNC_VERSION, origin, projectId, type: "fetching", until };
+}
+
+export function presenceMessage(
+  projectId: string,
+  origin: string,
+  role: GanttWindowRole,
+  visible: boolean
+): GanttSyncMessage {
+  return { v: GANTT_SYNC_VERSION, origin, projectId, type: "presence", role, visible };
+}
+
+/** A snapshot worth applying: the right shape, at least. */
+export function isGanttSnapshot(v: unknown): v is GanttSnapshot {
+  if (!v || typeof v !== "object") return false;
+  const s = v as Record<string, unknown>;
+  return (
+    Array.isArray(s.tasks) &&
+    Array.isArray(s.cpm) &&
+    Array.isArray(s.baselines) &&
+    Boolean(s.contractDeadlines) &&
+    typeof s.contractDeadlines === "object" &&
+    Boolean(s.segments) &&
+    typeof s.segments === "object"
+  );
+}
+
 export function collapseIdsEqual(
   a: Iterable<string>,
   b: Iterable<string>
@@ -138,6 +253,11 @@ export function parseGanttSync(
   const msg = data as Partial<GanttSyncMessage> & {
     taskId?: unknown;
     ids?: unknown;
+    rev?: unknown;
+    data?: unknown;
+    until?: unknown;
+    role?: unknown;
+    visible?: unknown;
   };
   if (msg.v !== GANTT_SYNC_VERSION) return null;
   if (msg.projectId !== projectId) return null;
@@ -161,6 +281,29 @@ export function parseGanttSync(
       projectId,
       type: "collapse",
       ids: msg.ids,
+    };
+  }
+  if (msg.type === "want") {
+    return { v: 1, origin: msg.origin, projectId, type: "want" };
+  }
+  if (msg.type === "snapshot") {
+    if (typeof msg.rev !== "number" || !Number.isFinite(msg.rev)) return null;
+    if (!isGanttSnapshot(msg.data)) return null;
+    return { v: 1, origin: msg.origin, projectId, type: "snapshot", rev: msg.rev, data: msg.data };
+  }
+  if (msg.type === "fetching") {
+    if (typeof msg.until !== "number" || !Number.isFinite(msg.until)) return null;
+    return { v: 1, origin: msg.origin, projectId, type: "fetching", until: msg.until };
+  }
+  if (msg.type === "presence") {
+    if (msg.role !== "main" && msg.role !== "popout") return null;
+    return {
+      v: 1,
+      origin: msg.origin,
+      projectId,
+      type: "presence",
+      role: msg.role,
+      visible: msg.visible === true,
     };
   }
   if (msg.type === "select") {
@@ -189,7 +332,7 @@ export function openGanttPopout(
     held.focus();
     return held;
   }
-  const url = ganttPopoutPath(id, kind);
+  const url = ganttPopoutPath(id, kind, true);
   const name = ganttPopoutWindowName(id, kind);
   const w = window.open(url, name, GANTT_POPOUT_FEATURES);
   if (!w) return null;

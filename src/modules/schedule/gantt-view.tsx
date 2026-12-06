@@ -5,8 +5,10 @@ import dynamic from "next/dynamic";
 import { CalendarSync, ChevronDown, FlaskConical, Monitor, Pin, Repeat, Rewind, TriangleAlert } from "lucide-react";
 import {
   Fragment,
+  memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -18,6 +20,7 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
+import { flushSync } from "react-dom";
 
 import { ConflictDialog, isConflictResult } from "@/components/live/conflict-dialog";
 import { LIVE_EVENT_NAME } from "@/components/live/use-live-refresh";
@@ -52,6 +55,7 @@ import {
   deadlineStatus,
   type ResolvedDeadline,
 } from "@/lib/schedule/deadline";
+import type { OverallocResult } from "@/lib/schedule/overallocation";
 import { unpackOverallocation, type OverallocWire } from "@/lib/schedule/overallocation-pack";
 import { liveEventConcernsGantt } from "@/lib/live/relevance";
 import type { LiveEvent } from "@/lib/live/types";
@@ -62,7 +66,6 @@ import {
   segmentWorkDays,
   type TaskSegment,
 } from "@/lib/schedule/segments";
-import { formatIsoDate } from "@/lib/format";
 import { hasWorkingTimes } from "@/lib/schedule/working-time";
 import type { WorkCalendar } from "@/lib/working-days";
 import {
@@ -96,16 +99,21 @@ import {
   byeMessage,
   collapseIdsEqual,
   collapseMessage,
+  fetchingMessage,
   helloMessage,
   heldGanttPopout,
   openGanttChannel,
   openGanttPopout,
   parseGanttSync,
+  presenceMessage,
   publishGanttDocked,
+  snapshotMessage,
   subscribeGanttDocked,
   ganttOriginId,
   selectMessage,
+  wantMessage,
   type GanttPopoutKind,
+  type GanttSnapshot,
 } from "@/modules/schedule/gantt-sync";
 import type { Baseline } from "@/modules/schedule/baselines";
 import type { SuccessorShiftPreview } from "@/modules/tasks/actions";
@@ -148,8 +156,60 @@ import {
   horizontalWindow,
   inHorizontalWindow,
   scrollTopForIndex,
-  virtualWindow,
 } from "@/modules/schedule/gantt-virtual";
+import {
+  GANTT_DENSITY_ROW_H,
+  anchoredScrollLeft,
+  barMetrics,
+  bucketedRowWindow,
+  clampPxPerDay,
+  fitPxPerDay,
+  ganttDetail,
+  inPxWindow,
+  isGanttDensity,
+  pxWindowFor,
+  scaleZoomForPx,
+  scrollLeftFor,
+  type GanttDensity,
+  type PxWindow,
+  type RowWindow,
+} from "@/modules/schedule/gantt-viewport";
+import {
+  GANTT_LINK_VIEW_MODES,
+  LINK_MODE_LABEL,
+  TRACE_DIRECTIONS,
+  TRACE_LABEL,
+  WORK_PACKAGE_LEVELS,
+  hitTestLinks,
+  isCrossPackage,
+  lagWords,
+  litChain,
+  linkInMode,
+  linkXExtent,
+  modeNeedsFocus,
+  relationshipSentence,
+  workPackageResolver,
+  LINK_TYPE_NAME,
+  type GanttLinkEdge,
+  type TraceDirection,
+} from "@/modules/schedule/gantt-deps";
+import {
+  createGanttHoverStore,
+  useGanttHover,
+  useHoveredLinkKey,
+  useHoveredTaskId,
+  type GanttHover,
+  type GanttHoverStore,
+  type GanttHoverTarget,
+} from "@/modules/schedule/gantt-hover-store";
+import {
+  GanttTimelineBackdrop,
+  GanttTimelineHeader,
+  type ChromeMilestone,
+} from "@/modules/schedule/gantt-timeline-chrome";
+import { countGantt } from "@/modules/schedule/gantt-perf";
+import { GanttStudio, type StudioFit, type StudioSearchHit } from "@/modules/schedule/gantt-studio";
+import { GanttMinimap, type MinimapBar } from "@/modules/schedule/gantt-minimap";
 import { ResourceLoadStrip } from "@/modules/schedule/overalloc-heatmap";
 import { UsageGrid } from "@/modules/schedule/usage-grid";
 import {
@@ -184,6 +244,7 @@ import {
   type GanttDateWindow,
   type GanttFieldFilter,
   type GanttLinkMode,
+  type GanttLinkStyle,
   type GanttSort,
   type GanttViewSettings,
 } from "@/modules/schedule/view-settings";
@@ -212,17 +273,15 @@ import type { ScenarioOverlay } from "@/modules/schedule/scenario-store";
 import styles from "@/modules/schedule/gantt.module.css";
 import {
   GanttLinkLayer,
+  LINK_BUNDLE_MIN,
   type GanttLinkShape,
 } from "@/modules/schedule/gantt-link-layer";
 import {
   buildLinkGraph,
-  linkChain,
   linkGeometry,
   linkLabel,
-  linksInRows,
   type BarBox,
-  type LinkChain,
-  type LinkEdge,
+  type LinkGraph,
 } from "@/modules/schedule/gantt-links";
 import {
   InterfaceLinksPanel,
@@ -233,7 +292,6 @@ import type {
   InterfaceLinkView,
 } from "@/modules/schedule/interface-links";
 import {
-  DEPENDENCY_LABEL,
   dependencyList,
   formatLink,
   linkLag,
@@ -347,6 +405,12 @@ type Props = {
   initialDefaultScheduleMode?: "manual" | "auto" | null;
   /** Part-day scheduling on the project (1.25): offers the Hours zoom. */
   partDay?: boolean;
+  /**
+   * Second screen opened from the schedule (1.25): start empty and take the
+   * schedule window's data over the channel; fetch it only if no schedule
+   * window answers.
+   */
+  awaitSnapshot?: boolean;
 };
 
 type Line =
@@ -368,14 +432,13 @@ type Line =
     }
   | { kind: "phase"; pkg: GanttPackage; phase: GanttPhase };
 
-type HoverTarget =
-  | { kind: "task"; id: string }
-  | { kind: "phase"; pkgId: string; phaseId: string }
-  | { kind: "package"; pkgId: string };
+type HoverTarget = GanttHoverTarget;
+type Hover = GanttHover;
 
-type Hover = HoverTarget & { x: number; y: number };
-
-const ROW_H = 36;
+/** Header height (px): the month / unit rows over the chart. */
+const HEAD_H = 52;
+/** Room a bar's label may take to its right (px), for sideways culling. */
+const LABEL_ROOM = 420;
 const PROC_GROUP = "__procurement";
 const EMPTY_MASTER_GROUPS: GanttMemberGroup[] = [];
 const EMPTY_SEGMENTS: Record<string, TaskSegment[]> = {};
@@ -513,6 +576,7 @@ export function GanttView({
   initialLinkWarnings = EMPTY_LINK_WARNINGS,
   initialDefaultScheduleMode = null,
   partDay = false,
+  awaitSnapshot = false,
 }: Props) {
   const [tasks, setTasks] = useState(initialTasks);
   const [undoEpoch, setUndoEpoch] = useState(0);
@@ -553,6 +617,7 @@ export function GanttView({
         initialLinkWarnings={initialLinkWarnings}
         initialDefaultScheduleMode={initialDefaultScheduleMode}
         partDay={partDay}
+        awaitSnapshot={awaitSnapshot}
       />
     </TaskUndoProvider>
   );
@@ -587,6 +652,7 @@ function GanttViewInner({
   initialLinkWarnings,
   initialDefaultScheduleMode,
   partDay,
+  awaitSnapshot,
 }: {
   projectId: string;
   tasks: Task[];
@@ -616,16 +682,29 @@ function GanttViewInner({
   initialLinkWarnings: Record<string, LinkFix>;
   initialDefaultScheduleMode: "manual" | "auto" | null;
   partDay: boolean;
+  awaitSnapshot: boolean;
 }) {
   const chartOnly = variant === "popout" || variant === "master-popout";
   const isMaster = variant === "master" || variant === "master-popout";
   const popoutKind: GanttPopoutKind = isMaster ? "master" : "project";
+  // Benchmark counter: hovering and most scroll frames must not land here.
+  countGantt("renders");
   const [cpm, setCpm] = useState(initialCpm);
   const [contractDeadlines, setContractDeadlines] = useState(initialContractDeadlines);
   const [baselines, setBaselines] = useState(initialBaselines);
-  const [overallocation, setOverallocation] = useState(
-    () => (initialOverallocation ? unpackOverallocation(initialOverallocation) : { cells: [], over: [] })
-  );
+  /**
+   * The resource load as it came over the wire (packed, 1.30.1) next to what
+   * it unpacked to: a snapshot for the other window passes the packed form
+   * on, which is far smaller to copy. Anything else that sets the load sends
+   * it as it is.
+   */
+  const overallocWireRef = useRef<{ wire: OverallocWire; result: OverallocResult } | null>(null);
+  const [overallocation, setOverallocation] = useState<OverallocResult>(() => {
+    if (!initialOverallocation) return { cells: [], over: [] };
+    const result = unpackOverallocation(initialOverallocation);
+    overallocWireRef.current = { wire: initialOverallocation, result };
+    return result;
+  });
   const [atRiskReasons, setAtRiskReasons] = useState<Record<string, string>>(
     initialAtRiskReasons ?? {}
   );
@@ -651,8 +730,24 @@ function GanttViewInner({
     () => new Set(defaultCollapsedParentIds(tasks))
   );
   const [showDeps, setShowDeps] = useState(true);
-  /** All links (faint at rest) or only the selected / hovered chain. */
+  /** Which links to draw (gantt-deps.ts): all, critical, the selected task's, between packages. */
   const [linkMode, setLinkMode] = useState<GanttLinkMode>("all");
+  /** Chain direction from the selected task (1.25). */
+  const [linkTrace, setLinkTrace] = useState<TraceDirection>("both");
+  /** Standard or clean presentation connectors (1.25). */
+  const [linkStyle, setLinkStyle] = useState<GanttLinkStyle>("standard");
+  /** Outline level a work package is taken at, for "between work packages" (1.25). */
+  const [packageLevel, setPackageLevel] = useState(1);
+  /** Row density (second screen; the schedule page stays comfortable). */
+  const [density, setDensity] = useState<GanttDensity>("comfortable");
+  const rowH = GANTT_DENSITY_ROW_H[density];
+  /** Which baseline bars compare against: "auto" = each task's own, else a saved baseline (1.25). */
+  const [baselinePick, setBaselinePick] = useState<string>("auto");
+  /** Second screen follows the schedule window's selection (1.25). */
+  const [followMain, setFollowMain] = useState(true);
+  const followMainRef = useRef(true);
+  followMainRef.current = followMain;
+  const [minimapOpen, setMinimapOpen] = useState(true);
   const [showCritical, setShowCritical] = useState(true);
   const [showBaseline, setShowBaseline] = useState(true);
   const [showOverlay, setShowOverlay] = useState(true);
@@ -712,13 +807,15 @@ function GanttViewInner({
   whatIfIdRef.current = whatIfId;
   const [whatIfOverlay, setWhatIfOverlay] = useState<ScenarioOverlay[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
-  const [hover, setHover] = useState<Hover | null>(null);
-  /** Connector under the mouse (tooltip + chain through that link). */
-  const [linkHover, setLinkHover] = useState<{
-    key: string;
-    x: number;
-    y: number;
-  } | null>(null);
+  /**
+   * What the mouse is over (bar, package, phase, connector): kept in a small
+   * store, not state, so moving the mouse re-renders only the hover card,
+   * the link tooltip and the lit chain (1.25).
+   */
+  const [hoverStore] = useState(createGanttHoverStore);
+  const setHover = hoverStore.setHover;
+  /** Timeline px of a task's bar start (for revealing it). */
+  const barLeftRef = useRef<(id: string) => number | null>(() => null);
   /** move = whole bar; start / end = edge handles (change one date). */
   const [drag, setDrag] = useState<{
     id: string;
@@ -781,12 +878,12 @@ function GanttViewInner({
   const chartPane = useRef<HTMLDivElement>(null);
   const syncingScroll = useRef(false);
   const virtRaf = useRef<number | null>(null);
-  const [virtScroll, setVirtScroll] = useState({
-    top: 0,
-    height: GANTT_DEFAULT_VIEWPORT,
-  });
+  /** Rows near the viewport, in bucket steps (gantt-viewport.ts). */
+  const [rowWin, setRowWin] = useState<RowWindow>(() => ({
+    start: 0,
+    end: Math.ceil(GANTT_DEFAULT_VIEWPORT / 36) + 12,
+  }));
   /** Timeline columns drawn: the chart pane's scroll window (gantt-virtual). */
-  const hRaf = useRef<number | null>(null);
   const [hWin, setHWin] = useState(() => horizontalWindow(0, GANTT_DEFAULT_VIEWPORT_W));
   const originRef = useRef(ganttOriginId());
   const channelRef = useRef<BroadcastChannel | null>(null);
@@ -804,7 +901,28 @@ function GanttViewInner({
   const dockedToPopout = !chartOnly && popoutLive;
 
   const today = isoToDay(todayIso);
-  const px = ZOOM_DAY_PX[zoom];
+  /** Studio zoom (1.25): any px per day; null = the zoom preset's. */
+  const [customPx, setCustomPx] = useState<number | null>(null);
+  const px = customPx ?? ZOOM_DAY_PX[zoom];
+  const pxRef = useRef(px);
+  pxRef.current = px;
+  /**
+   * Where to scroll once a studio zoom or fit has laid the timeline out
+   * again: keep the day under the pointer, put a span's start in view, or
+   * centre the plan (after the first data or restored settings).
+   */
+  const pendingScrollRef = useRef<
+    | { kind: "anchor"; day: number; offset: number }
+    | { kind: "fit"; day: number; margin: number }
+    | { kind: "focus" }
+    | null
+  >(null);
+  /** A studio preset zoom keeps its own scroll (skip "centre today"). */
+  const skipFocusRef = useRef(false);
+  /** Header units and coarse labels follow the px per day (semantic zoom). */
+  const scaleZoom: GanttZoom = customPx != null ? scaleZoomForPx(customPx) : zoom;
+  /** How much each bar and link draws (adaptive detail; never the dates). */
+  const detail = ganttDetail(px, rowH);
   const baseTasks = useMemo(
     () =>
       horizon === "lookahead"
@@ -959,6 +1077,8 @@ function GanttViewInner({
         if (typeof p[k] === "boolean") out[k] = s[k];
       }
       if (typeof p.links === "string") out.links = s.links;
+      if (typeof p.trace === "string") out.trace = s.trace;
+      if (typeof p.linkStyle === "string") out.linkStyle = s.linkStyle;
       if (Array.isArray(p.columns)) out.columns = normalizeColumns(p.columns);
       if (p.window) out.window = s.window;
       if (Array.isArray(p.fields)) out.fields = s.fields;
@@ -977,6 +1097,8 @@ function GanttViewInner({
       if (!initialZoom && p.zoom) setZoom(p.zoom);
       if (p.deps !== undefined) setShowDeps(p.deps);
       if (p.links !== undefined) setLinkMode(p.links);
+      if (p.trace !== undefined) setLinkTrace(p.trace);
+      if (p.linkStyle !== undefined) setLinkStyle(p.linkStyle);
       if (p.critical !== undefined) setShowCritical(p.critical);
       if (p.baseline !== undefined) setShowBaseline(p.baseline);
       if (p.load !== undefined) setLoadStripOpen(p.load);
@@ -999,6 +1121,8 @@ function GanttViewInner({
           zoom,
           deps: showDeps,
           links: linkMode,
+          trace: linkTrace,
+          linkStyle,
           critical: showCritical,
           baseline: showBaseline,
           load: loadStripOpen,
@@ -1021,6 +1145,8 @@ function GanttViewInner({
     zoom,
     showDeps,
     linkMode,
+    linkTrace,
+    linkStyle,
     showCritical,
     showBaseline,
     loadStripOpen,
@@ -1043,12 +1169,16 @@ function GanttViewInner({
       critical: showCritical,
       deps: showDeps,
       links: linkMode,
+      trace: linkTrace,
+      linkStyle,
       load: loadStripOpen,
       fields: fieldCols,
       fieldFilter,
       sort: fieldSort,
     }),
     [
+      linkTrace,
+      linkStyle,
       quickFilter,
       fieldCols,
       fieldFilter,
@@ -1099,6 +1229,7 @@ function GanttViewInner({
     ? memberGroups.flatMap((g) => g.packages)
     : packages;
   const rows = useMemo(() => {
+    countGantt("rowsBuilt");
     if (!isMaster) return buildGanttRows(displayTasks, collapsed, rowOrder);
     return memberGroups.flatMap((g) =>
       collapsed.has(masterProjectGroupId(g.projectId))
@@ -1124,8 +1255,21 @@ function GanttViewInner({
   );
   const parents = useMemo(() => parentIds(displayTasks), [displayTasks]);
   const latestBaseline = baselines[baselines.length - 1] ?? null;
-  /** Task's own first-set baseline; a saved named baseline fills tasks that lack one. */
+  /** A saved baseline picked in the studio (1.25); gone or "auto" = the usual. */
+  const pickedBaseline = useMemo(
+    () => (baselinePick === "auto" ? null : (baselines.find((b) => b.id === baselinePick) ?? null)),
+    [baselinePick, baselines]
+  );
+  /**
+   * Task's own first-set baseline; a saved named baseline fills tasks that
+   * lack one. A baseline picked in the studio compares against it alone.
+   */
   const baselineById = useMemo(() => {
+    if (pickedBaseline) {
+      return new Map<string, { id: string; start_date: string | null; end_date: string | null }>(
+        pickedBaseline.tasks.map((b) => [b.id, b])
+      );
+    }
     const m = new Map<
       string,
       { id: string; start_date: string | null; end_date: string | null }
@@ -1140,7 +1284,7 @@ function GanttViewInner({
       }
     }
     return m;
-  }, [latestBaseline, tasks]);
+  }, [pickedBaseline, latestBaseline, tasks]);
   const hasBaseline = baselineById.size > 0;
   const anyBaselineMoved = useMemo(
     () => tasks.some((t) => baselineDatesMoved(t, baselineById.get(t.id))),
@@ -1226,16 +1370,19 @@ function GanttViewInner({
     horizon,
   ]);
 
-  const virt = useMemo(
-    () =>
-      virtualWindow({
-        scrollTop: virtScroll.top,
-        viewportHeight: virtScroll.height,
-        rowCount: lines.length,
-        rowHeight: ROW_H,
-      }),
-    [virtScroll, lines.length]
-  );
+  const virt = useMemo(() => {
+    const total = lines.length;
+    const end = Math.min(total, rowWin.end);
+    const start = Math.min(rowWin.start, end);
+    return {
+      start,
+      end,
+      padTop: start * rowH,
+      padBottom: (total - end) * rowH,
+      rendered: end - start,
+      total,
+    };
+  }, [rowWin, lines.length, rowH]);
   const visibleLines = useMemo(
     () => lines.slice(virt.start, virt.end),
     [lines, virt.start, virt.end]
@@ -1250,18 +1397,23 @@ function GanttViewInner({
         spans.push({ start: isoToDay(o.start), end: isoToDay(o.finish) });
       }
     }
-    return windowedRange(timelineRange(spans, today, zoom), dateWindow, isoToDay);
-  }, [horizon, baseAllRows, pkgSummaries, today, zoom, showOverlay, cpmOverlay, dateWindow]);
+    return windowedRange(timelineRange(spans, today, scaleZoom), dateWindow, isoToDay);
+  }, [horizon, baseAllRows, pkgSummaries, today, scaleZoom, showOverlay, cpmOverlay, dateWindow]);
   const windowOn =
     horizon !== "lookahead" && Boolean(dateWindow.from || dateWindow.to);
 
+  // Header cells and day shades for the whole range (layout only: worked out
+  // again on zoom or range change, never on scroll or hover). Skipped while
+  // the chart is on the second screen.
+  const chartShown = !dockedToPopout;
   const scale = useMemo(
-    () => buildScale(range, zoom, today, workCalendar),
-    [range, zoom, today, workCalendar]
+    () =>
+      chartShown ? buildScale(range, scaleZoom, today, workCalendar) : { top: [], bottom: [] },
+    [chartShown, range, scaleZoom, today, workCalendar]
   );
   const offDays = useMemo(
-    () => (isCoarseZoom(zoom) ? [] : nonWorkingDays(range, workCalendar)),
-    [range, zoom, workCalendar]
+    () => (!chartShown || isCoarseZoom(scaleZoom) ? [] : nonWorkingDays(range, workCalendar)),
+    [chartShown, range, scaleZoom, workCalendar]
   );
   const totalDays = range.end - range.start + 1;
   const timelineW = Math.ceil(totalDays * px);
@@ -1274,8 +1426,8 @@ function GanttViewInner({
   const calendarHpd = (workCalendar as { hoursPerDay?: number | null } | null)?.hoursPerDay ?? 8;
   /** Hours zoom (1.25): off-shift parts of working days, shaded. */
   const offShifts = useMemo(
-    () => (zoom === "hours" ? offShiftBands(range, workCalendar) : []),
-    [range, zoom, workCalendar]
+    () => (scaleZoom === "hours" ? offShiftBands(range, workCalendar) : []),
+    [range, scaleZoom, workCalendar]
   );
   /**
    * Part-day bars (1.25): where a task's first and last days start and end,
@@ -1286,15 +1438,15 @@ function GanttViewInner({
    */
   const barFrac = useCallback(
     (t: Task, summary: boolean, split: boolean): { start: number; end: number } | null => {
-      if (summary || split || t.milestone || (zoom !== "hours" && zoom !== "day")) return null;
-      if (zoom === "day" && !hasTimes(t)) return null;
+      if (summary || split || t.milestone || (scaleZoom !== "hours" && scaleZoom !== "day")) return null;
+      if (scaleZoom === "day" && !hasTimes(t)) return null;
       return barFractions(
         { start: t.start_date, finish: t.end_date, start_time: t.start_time, end_time: t.end_time },
-        zoom === "hours" ? "clock" : "work",
+        scaleZoom === "hours" ? "clock" : "work",
         workCalendar
       );
     },
-    [zoom, workCalendar]
+    [scaleZoom, workCalendar]
   );
   /** Only the columns near the screen are drawn (1.30.1). */
   const shownTop = useMemo(
@@ -1312,6 +1464,52 @@ function GanttViewInner({
   const shownOffShifts = useMemo(
     () => offShifts.filter((b) => inHorizontalWindow(hWin, x(b.start), b.days * px)),
     [offShifts, hWin, x, px]
+  );
+  /**
+   * Calendar and working days of a span, cached per calendar: rows re-render
+   * on scroll and selection, and a 30-year summary counts 11,000 days.
+   */
+  const spanStatsCache = useMemo(() => {
+    void workCalendar;
+    return new Map<string, { calendarDays: number; workingDays: number }>();
+  }, [workCalendar]);
+  const spanStatsOf = useCallback(
+    (span: Span | null) => {
+      if (!span) return { calendarDays: 0, workingDays: 0 };
+      const k = `${span.start}:${span.end}`;
+      let v = spanStatsCache.get(k);
+      if (!v) {
+        v = spanStats(span, workCalendar);
+        spanStatsCache.set(k, v);
+      }
+      return v;
+    },
+    [spanStatsCache, workCalendar]
+  );
+  barLeftRef.current = (id: string) => {
+    const r = rowById.get(id);
+    return r?.span ? x(r.span.start) : null;
+  };
+  /**
+   * Bars and links near the viewport: the same window as the columns, but
+   * only once the timeline is wide (gantt-viewport.ts); a narrow timeline
+   * draws every bar.
+   */
+  const hwin = useMemo(() => pxWindowFor(hWin, timelineW), [hWin, timelineW]);
+  const shortDaysShown = useMemo(
+    () => (scaleZoom === "day" ? shownBottom.filter((c) => c.shortHours != null) : []),
+    [scaleZoom, shownBottom]
+  );
+  const milestonesShown = useMemo<ChromeMilestone[]>(
+    () =>
+      contractMilestones
+        .map((m) => ({ id: m.id, label: m.label, day: isoToDay(m.date) }))
+        .filter((m) => inHorizontalWindow(hWin, x(m.day) - px, px * 3)),
+    [contractMilestones, hWin, x, px]
+  );
+  const shortWords = useCallback(
+    (hours: number) => shortDayLabel(hours, workCalendar),
+    [workCalendar]
   );
 
   const stats = useMemo(
@@ -1336,6 +1534,10 @@ function GanttViewInner({
   }, [stats.start, stats.end, today, x, px, scrollToToday]);
 
   useEffect(() => {
+    if (skipFocusRef.current) {
+      skipFocusRef.current = false;
+      return;
+    }
     scrollToFocus();
     // Re-centre only when the scale or horizon changes, not on every data refresh.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1373,6 +1575,8 @@ function GanttViewInner({
     setShowCritical(next.critical);
     setShowDeps(next.deps);
     setLinkMode(next.links);
+    setLinkTrace(next.trace);
+    setLinkStyle(next.linkStyle);
     setLoadStripOpen(next.load);
     setFieldCols(next.fields);
     setFieldSort(next.sort);
@@ -1423,6 +1627,75 @@ function GanttViewInner({
     refresh();
   }
 
+  // ---- Schedule data: from the server, or from the other window (1.31).
+  // The schedule page and its second screen share what either one fetched
+  // (gantt-sync.ts snapshots), so one live change costs one fetch, not one
+  // per window, and the pop-out opens without the server scheduling the
+  // project again.
+
+  /** When the data this window holds was fetched (ms; 0 = from the page). */
+  const dataRevRef = useRef(0);
+  /** Other windows on this channel: role, on screen, last heard. */
+  const peersRef = useRef(new Map<string, { role: "main" | "popout"; visible: boolean }>());
+  /** Another window said it is fetching: when it started, and until when to wait. */
+  const peerFetchRef = useRef({ startedAt: 0, until: 0 });
+  /** A live change arrived while this window was hidden. */
+  const staleRef = useRef(false);
+  /** A snapshot that arrived while hidden, applied on return. */
+  const pendingSnapshotRef = useRef<{ rev: number; data: GanttSnapshot } | null>(null);
+  /** The data this window holds, as a snapshot (answered to "want"). */
+  const holdingRef = useRef<GanttSnapshot | null>(null);
+  const heldWire = overallocWireRef.current;
+  holdingRef.current = {
+    tasks,
+    cpm,
+    contractDeadlines,
+    baselines,
+    segments,
+    overallocation: heldWire?.result === overallocation ? heldWire.wire : overallocation,
+    atRiskReasons,
+    linkWarnings,
+    defaultScheduleMode,
+    interfaceLinks,
+    cpmOverlay,
+  };
+  /** Waiting for the first data (second screen opened from the schedule). */
+  const [awaiting, setAwaiting] = useState(awaitSnapshot);
+  /** Second screen: a schedule window for this project is open and talking. */
+  const [mainLinked, setMainLinked] = useState(false);
+  const awaitingRef = useRef(awaitSnapshot);
+
+  const applySnapshot = useCallback(
+    (d: GanttSnapshot, opts?: { resetCollapse?: boolean }) => {
+      warnedFor.current = d.tasks;
+      setTasks(d.tasks);
+      setCpm(d.cpm);
+      setContractDeadlines(d.contractDeadlines);
+      setBaselines(d.baselines);
+      if (d.overallocation) {
+        const result = unpackOverallocation(d.overallocation);
+        overallocWireRef.current = { wire: d.overallocation, result };
+        setOverallocation(result);
+      }
+      if (d.atRiskReasons) setAtRiskReasons(d.atRiskReasons);
+      setSegments(d.segments ?? {});
+      if (d.linkWarnings) setLinkWarnings(d.linkWarnings);
+      if (d.defaultScheduleMode !== undefined) {
+        setDefaultScheduleMode(d.defaultScheduleMode === "auto" ? "auto" : "manual");
+      }
+      if (d.interfaceLinks) setInterfaceLinks(d.interfaceLinks);
+      if (d.cpmOverlay) setCpmOverlay(d.cpmOverlay);
+      if (opts?.resetCollapse) setCollapsed(new Set(defaultCollapsedParentIds(d.tasks)));
+      if (awaitingRef.current) {
+        awaitingRef.current = false;
+        setAwaiting(false);
+        pendingScrollRef.current = { kind: "focus" };
+      }
+    },
+    // State setters only (warnedFor is a ref).
+    [setTasks]
+  );
+
   /**
    * Only the newest read may land: a reply that a later read (or the import
    * reload) superseded is dropped, and so is everything after unmount.
@@ -1431,7 +1704,7 @@ function GanttViewInner({
    */
   const refreshSeq = useRef(0);
   const refreshRunning = useRef(false);
-  const refreshAgain = useRef(false);
+  const refreshAgain = useRef<{ resetCollapse?: boolean } | null>(null);
   const unmounted = useRef(false);
   useEffect(() => {
     unmounted.current = false;
@@ -1440,55 +1713,98 @@ function GanttViewInner({
     };
   }, []);
 
-  function refresh() {
+  /**
+   * Ask the server for the schedule; tell the other window first. Nothing
+   * is applied here: the caller drops the reply if a newer read superseded it.
+   */
+  async function fetchSchedule(): Promise<{
+    snap: GanttSnapshot;
+    fields: Awaited<ReturnType<typeof getGanttAction>>["fields"] | null;
+    startedAt: number;
+  } | null> {
+    countGantt("fetches");
+    const startedAt = Date.now();
+    if (peersRef.current.size) {
+      channelRef.current?.postMessage(fetchingMessage(projectId, originRef.current));
+    }
+    if (isMaster) {
+      const data = await getMasterGanttAction(projectId);
+      if (!data) return null;
+      return {
+        snap: {
+          tasks: data.tasks,
+          cpm: data.cpm,
+          contractDeadlines: data.contractDeadlines,
+          baselines: data.baselines,
+          interfaceLinks: data.interfaceLinks,
+          cpmOverlay: data.overlay,
+          overallocation: data.overallocation ?? undefined,
+          segments: data.segments ?? {},
+        },
+        fields: null,
+        startedAt,
+      };
+    }
+    // The second screen has no table: skip working out custom field values.
+    const data = await getGanttAction(projectId, chartOnly ? { fields: false } : undefined);
+    return {
+      snap: {
+        tasks: data.tasks,
+        cpm: data.cpm,
+        contractDeadlines: data.contractDeadlines,
+        baselines: data.baselines,
+        overallocation: data.overallocation ?? undefined,
+        atRiskReasons: data.atRiskReasons,
+        segments: data.segments ?? {},
+        linkWarnings: data.linkWarnings ?? {},
+        defaultScheduleMode: data.defaultScheduleMode === "auto" ? "auto" : "manual",
+      },
+      fields: chartOnly ? null : data.fields,
+      startedAt,
+    };
+  }
+
+  /** Read the plan and, unless a newer read superseded it, show and share it. */
+  async function readPlan(stale: () => boolean, opts?: { resetCollapse?: boolean }) {
+    const r = await fetchSchedule();
+    if (!r || stale()) return;
+    if (r.fields) setFieldState(r.fields, r.snap.tasks);
+    dataRevRef.current = r.startedAt;
+    applySnapshot(r.snap, opts);
+    shareSnapshot(r.snap);
+  }
+
+  /** Give the other window what this one just fetched (only if one is open). */
+  function shareSnapshot(d: GanttSnapshot) {
+    if (!peersRef.current.size || !channelRef.current) return;
+    channelRef.current.postMessage(snapshotMessage(projectId, originRef.current, dataRevRef.current, d));
+    countGantt("snapshotsSent");
+  }
+
+  function refresh(opts?: { resetCollapse?: boolean }) {
+    staleRef.current = false;
     if (unmounted.current) return;
     if (refreshRunning.current) {
-      refreshAgain.current = true;
+      refreshAgain.current = {
+        resetCollapse: Boolean(refreshAgain.current?.resetCollapse || opts?.resetCollapse),
+      };
       return;
     }
     refreshRunning.current = true;
     const seq = ++refreshSeq.current;
-    const stale = () => unmounted.current || refreshAgain.current || seq !== refreshSeq.current;
+    const stale = () => unmounted.current || refreshAgain.current != null || seq !== refreshSeq.current;
     startRefresh(async () => {
       try {
-        await readPlan(stale);
+        await readPlan(stale, opts);
       } finally {
         refreshRunning.current = false;
-        if (refreshAgain.current && !unmounted.current) {
-          refreshAgain.current = false;
-          refresh();
+        const again = refreshAgain.current;
+        if (again && !unmounted.current) {
+          refreshAgain.current = null;
+          refresh(again);
         }
       }
     });
-  }
-
-  async function readPlan(stale: () => boolean) {
-    if (isMaster) {
-      const data = await getMasterGanttAction(projectId);
-      if (!data || stale()) return;
-      setTasks(data.tasks);
-      setCpm(data.cpm);
-      setContractDeadlines(data.contractDeadlines);
-      setBaselines(data.baselines);
-      setInterfaceLinks(data.interfaceLinks);
-      setCpmOverlay(data.overlay);
-      if (data.overallocation) setOverallocation(data.overallocation);
-      setSegments(data.segments ?? {});
-      return;
-    }
-    const data = await getGanttAction(projectId);
-    if (stale()) return;
-    setFieldState(data.fields, data.tasks);
-    warnedFor.current = data.tasks;
-    setTasks(data.tasks);
-    setCpm(data.cpm);
-    setContractDeadlines(data.contractDeadlines);
-    setBaselines(data.baselines);
-    if (data.overallocation) setOverallocation(unpackOverallocation(data.overallocation));
-    setAtRiskReasons(data.atRiskReasons);
-    setSegments(data.segments ?? {});
-    setLinkWarnings(data.linkWarnings ?? {});
-    setDefaultScheduleMode(data.defaultScheduleMode === "auto" ? "auto" : "manual");
   }
 
   // Tasks changed here (an edit, a drag): ask for the link warnings again.
@@ -1590,33 +1906,11 @@ function GanttViewInner({
         if (id && !memberGroups.some((g) => g.projectId === id)) return;
       } else if (id && id !== projectId) return;
       // Supersedes any read in flight (its reply is dropped).
+      staleRef.current = false;
       const seq = ++refreshSeq.current;
       const stale = () => unmounted.current || seq !== refreshSeq.current;
       startRefresh(async () => {
-        if (isMaster) {
-          const data = await getMasterGanttAction(projectId);
-          if (!data || stale()) return;
-          setTasks(data.tasks);
-          setCpm(data.cpm);
-          setContractDeadlines(data.contractDeadlines);
-          setBaselines(data.baselines);
-          setInterfaceLinks(data.interfaceLinks);
-          setCpmOverlay(data.overlay);
-          setSegments(data.segments ?? {});
-          setCollapsed(new Set(defaultCollapsedParentIds(data.tasks)));
-          return;
-        }
-        const data = await getGanttAction(projectId);
-        if (stale()) return;
-        setFieldState(data.fields, data.tasks);
-        setTasks(data.tasks);
-        setCpm(data.cpm);
-        setContractDeadlines(data.contractDeadlines);
-        setBaselines(data.baselines);
-        if (data.overallocation) setOverallocation(unpackOverallocation(data.overallocation));
-        setAtRiskReasons(data.atRiskReasons);
-        setSegments(data.segments ?? {});
-        setCollapsed(new Set(defaultCollapsedParentIds(data.tasks)));
+        await readPlan(stale, { resetCollapse: true });
       });
     }
     window.addEventListener("pm-tu:gantt-refresh", onImportRefresh);
@@ -1637,19 +1931,86 @@ function GanttViewInner({
     };
   }, [drag, pendingMove, pieceDrag]);
 
+  // A live change (someone saved): fetch the schedule once for both windows.
+  // A hidden window waits until it is shown again; when the schedule page
+  // and its second screen are both on screen, the schedule page fetches and
+  // shares; a window that hears the other is already fetching waits for its
+  // snapshot (1.25).
+  const liveTimer = useRef<number | null>(null);
+  const liveFallback = useRef<number | null>(null);
+  const holdRef = useRef(false);
+  holdRef.current = Boolean(drag || pendingMove || pieceDrag);
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+  const memberGroupsRef = useRef(memberGroups);
+  memberGroupsRef.current = memberGroups;
   useEffect(() => {
+    function leaderElsewhere() {
+      // The second screen leaves fetching to a schedule page that is on screen.
+      if (!chartOnly) return false;
+      for (const p of peersRef.current.values()) if (p.role === "main" && p.visible) return true;
+      return false;
+    }
     function onLive(ev: Event) {
-      if (drag || pendingMove || pieceDrag) return;
+      if (holdRef.current) return;
       // Only changes this chart shows (1.30.1): not other projects, not
       // people's sign-ins or notifications.
-      const ids = new Set([projectId, ...memberGroups.map((g) => g.projectId)]);
+      const ids = new Set([projectId, ...memberGroupsRef.current.map((g) => g.projectId)]);
       if (!liveEventConcernsGantt((ev as CustomEvent<LiveEvent | undefined>).detail, ids)) return;
-      refresh();
+      if (document.visibilityState !== "visible") {
+        staleRef.current = true;
+        countGantt("refreshesSkipped");
+        return;
+      }
+      const heardAt = Date.now();
+      if (liveTimer.current != null) window.clearTimeout(liveTimer.current);
+      liveTimer.current = window.setTimeout(() => {
+        liveTimer.current = null;
+        const peer = peerFetchRef.current;
+        const peerFresh = peer.until > Date.now() && peer.startedAt >= heardAt - 250;
+        if (peerFresh || leaderElsewhere()) {
+          countGantt("refreshesSkipped");
+          // Safety net: no newer snapshot in time, so fetch after all. While
+          // the other window says it is still fetching (a slow server), keep
+          // waiting for it rather than asking the server a second time.
+          if (liveFallback.current != null) window.clearTimeout(liveFallback.current);
+          const check = () => {
+            liveFallback.current = null;
+            if (dataRevRef.current >= heardAt - 250 || holdRef.current) return;
+            const p = peerFetchRef.current;
+            if (p.until > Date.now() && p.startedAt >= heardAt - 250) {
+              liveFallback.current = window.setTimeout(check, Math.max(250, p.until - Date.now()));
+              return;
+            }
+            refreshRef.current();
+          };
+          liveFallback.current = window.setTimeout(check, peerFresh ? Math.max(1000, peer.until - Date.now()) : 8000);
+          return;
+        }
+        refreshRef.current();
+      }, 350);
+    }
+    function onVisible() {
+      if (document.visibilityState !== "visible") return;
+      const pending = pendingSnapshotRef.current;
+      pendingSnapshotRef.current = null;
+      if (pending && pending.rev > dataRevRef.current) {
+        dataRevRef.current = pending.rev;
+        applySnapshot(pending.data);
+        countGantt("snapshotsApplied");
+        staleRef.current = false;
+      }
+      if (staleRef.current && !holdRef.current) refreshRef.current();
     }
     window.addEventListener(LIVE_EVENT_NAME, onLive);
-    return () => window.removeEventListener(LIVE_EVENT_NAME, onLive);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, memberGroups, drag, pendingMove, pieceDrag]);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener(LIVE_EVENT_NAME, onLive);
+      document.removeEventListener("visibilitychange", onVisible);
+      if (liveTimer.current != null) window.clearTimeout(liveTimer.current);
+      if (liveFallback.current != null) window.clearTimeout(liveFallback.current);
+    };
+  }, [projectId, chartOnly, applySnapshot]);
 
   useEffect(() => {
     setSplit(readGanttSplit(projectId));
@@ -1690,36 +2051,28 @@ function GanttViewInner({
     return () => window.removeEventListener(WHATIF_REFRESH_EVENT, onWhatIf);
   }, [projectId, isMaster]);
 
+  const linesLenRef = useRef(lines.length);
+  linesLenRef.current = lines.length;
+  const rowHRef = useRef(rowH);
+  rowHRef.current = rowH;
   useEffect(() => {
     const panes = [tablePane.current, chartPane.current].filter(
       (el): el is HTMLDivElement => Boolean(el)
     );
     if (!panes.length) return;
-    const ro = new ResizeObserver(() => {
-      const el = tablePane.current ?? chartPane.current;
-      if (el) noteVirt(el);
-      if (chartPane.current) noteHWin(chartPane.current);
-    });
+    const ro = new ResizeObserver(() => noteVirt());
     for (const el of panes) ro.observe(el);
-    noteVirt(panes[0]!);
-    if (chartPane.current) noteHWin(chartPane.current);
+    noteVirt();
     return () => {
       ro.disconnect();
-      if (virtRaf.current != null) window.cancelAnimationFrame(virtRaf.current);
-      if (hRaf.current != null) window.cancelAnimationFrame(hRaf.current);
-      hRaf.current = null;
+      if (virtRaf.current != null) {
+        window.cancelAnimationFrame(virtRaf.current);
+        virtRaf.current = null;
+      }
     };
-  }, [chartOnly, dockedToPopout, lines.length]);
-
-  /** Follow the chart pane's horizontal scroll (snapped, so mostly no re-render). */
-  function noteHWin(el: HTMLDivElement) {
-    if (hRaf.current != null) return;
-    hRaf.current = window.requestAnimationFrame(() => {
-      hRaf.current = null;
-      const next = horizontalWindow(el.scrollLeft, el.clientWidth);
-      setHWin((prev) => (prev.from === next.from && prev.to === next.to ? prev : next));
-    });
-  }
+    // noteVirt reads the panes and refs, never render state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chartOnly, dockedToPopout, lines.length, rowH, timelineW]);
 
   function syncPaneScroll(
     source: HTMLDivElement,
@@ -1731,28 +2084,95 @@ function GanttViewInner({
     syncingScroll.current = false;
   }
 
-  function noteVirt(el: HTMLDivElement) {
+  /**
+   * Note the scroll position (once per frame). State changes only when the
+   * drawn rows or timeline slice must move (bucketed, gantt-viewport.ts),
+   * so most scroll frames cost React nothing.
+   */
+  function noteVirt() {
     if (virtRaf.current != null) return;
     virtRaf.current = window.requestAnimationFrame(() => {
       virtRaf.current = null;
-      const next = { top: el.scrollTop, height: el.clientHeight };
-      setVirtScroll((prev) =>
-        prev.top === next.top && prev.height === next.height ? prev : next
-      );
+      measureViewport();
     });
   }
+
+  function measureViewport() {
+    const v = tablePane.current ?? chartPane.current;
+    if (!v) return;
+    const rows = bucketedRowWindow({
+      scrollTop: v.scrollTop,
+      viewportHeight: v.clientHeight,
+      rowCount: linesLenRef.current,
+      rowHeight: rowHRef.current,
+    });
+    setRowWin((prev) => (prev.start === rows.start && prev.end === rows.end ? prev : rows));
+    const c = chartPane.current;
+    if (c) {
+      // Snapped steps (gantt-virtual.ts), so most frames change nothing.
+      const next = horizontalWindow(c.scrollLeft, c.clientWidth);
+      setHWin((prev) => (prev.from === next.from && prev.to === next.to ? prev : next));
+    }
+  }
+
+  /** Scroll the chart (and table) so a line shows, near the top third. */
+  const revealLine = useCallback((taskId: string, opts?: { horizontal?: boolean; flash?: boolean }) => {
+    requestAnimationFrame(() => {
+      // Read after the frame: a folded summary just opened has its rows now.
+      const idx = lineIndexRef.current.get(taskId);
+      const pane = tablePane.current ?? chartPane.current;
+      const h = rowHRef.current;
+      if (pane && idx !== undefined) {
+        const viewTop = pane.scrollTop;
+        const viewBottom = viewTop + pane.clientHeight - HEAD_H;
+        const y = idx * h;
+        if (y < viewTop || y + h > viewBottom) {
+          pane.scrollTop = scrollTopForIndex(idx, pane.clientHeight, h);
+        }
+      }
+      if (opts?.horizontal) {
+        const c = chartPane.current;
+        const left = barLeftRef.current(taskId);
+        if (c && left != null && (left < c.scrollLeft || left > c.scrollLeft + c.clientWidth - 80)) {
+          c.scrollLeft = scrollLeftFor(left, c.clientWidth, 0.15);
+        }
+      }
+      noteVirt();
+      if (opts?.flash) setFlashId(taskId);
+    });
+    // noteVirt and the refs never change identity in a way that matters here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  /** The schedule window told this one how its outline is folded. */
+  const gotCollapseRef = useRef(false);
+  /** The line the studio just jumped to (a brief ring). */
+  const [flashId, setFlashId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!flashId) return;
+    const t = window.setTimeout(() => setFlashId(null), 1700);
+    return () => window.clearTimeout(t);
+  }, [flashId]);
 
   useEffect(() => {
     const origin = originRef.current;
     const ch = openGanttChannel(projectId, popoutKind);
     channelRef.current = ch;
-    if (!ch) return;
+    if (!ch) {
+      if (awaitingRef.current) refreshRef.current({ resetCollapse: true });
+      return;
+    }
+    const role = chartOnly ? "popout" : "main";
+    const anyMain = () => [...peersRef.current.values()].some((p) => p.role === "main");
+    const sayPresence = () =>
+      ch.postMessage(presenceMessage(projectId, origin, role, document.visibilityState === "visible"));
     const onMessage = (ev: MessageEvent) => {
       const msg = parseGanttSync(ev.data, projectId);
       if (!msg || msg.origin === origin) return;
       if (msg.type === "hello") {
+        peersRef.current.set(msg.origin, { role: "popout", visible: true });
         if (!chartOnly) {
           setPopoutLive(true);
+          sayPresence();
           ch.postMessage(selectMessage(projectId, origin, selectedRef.current));
           ch.postMessage(
             collapseMessage(projectId, origin, collapsedRef.current)
@@ -1761,58 +2181,102 @@ function GanttViewInner({
         return;
       }
       if (msg.type === "bye") {
-        if (!chartOnly) setPopoutLive(false);
+        const was = peersRef.current.get(msg.origin);
+        peersRef.current.delete(msg.origin);
+        if (chartOnly) setMainLinked(anyMain());
+        else if (was?.role !== "main") setPopoutLive(false);
+        return;
+      }
+      if (msg.type === "presence") {
+        const known = peersRef.current.has(msg.origin);
+        peersRef.current.set(msg.origin, { role: msg.role, visible: msg.visible });
+        if (chartOnly && msg.role === "main") setMainLinked(true);
+        // A schedule window that just appeared hears that this second screen is open.
+        if (!known && chartOnly && msg.role === "main") sayPresence();
+        return;
+      }
+      if (msg.type === "want") {
+        peersRef.current.set(msg.origin, peersRef.current.get(msg.origin) ?? { role: "popout", visible: true });
+        // Only a window that holds the schedule answers (not one still waiting).
+        if (awaitingRef.current || !holdingRef.current) return;
+        ch.postMessage(snapshotMessage(projectId, origin, dataRevRef.current, holdingRef.current));
+        countGantt("snapshotsSent");
+        return;
+      }
+      if (msg.type === "fetching") {
+        peerFetchRef.current = { startedAt: Date.now(), until: msg.until };
+        return;
+      }
+      if (msg.type === "snapshot") {
+        peerFetchRef.current = { startedAt: 0, until: 0 };
+        // The first snapshot always lands; later ones only when newer.
+        if (!awaitingRef.current && msg.rev <= dataRevRef.current) return;
+        if (document.visibilityState !== "visible" && !awaitingRef.current) {
+          pendingSnapshotRef.current = { rev: msg.rev, data: msg.data };
+          return;
+        }
+        const first = awaitingRef.current;
+        dataRevRef.current = Math.max(dataRevRef.current, msg.rev);
+        applySnapshot(msg.data, { resetCollapse: first && !gotCollapseRef.current });
+        staleRef.current = false;
+        countGantt("snapshotsApplied");
         return;
       }
       if (msg.type === "collapse") {
+        gotCollapseRef.current = true;
         setCollapsed((prev) =>
           collapseIdsEqual(prev, msg.ids) ? prev : new Set(msg.ids)
         );
         return;
       }
+      if (chartOnly && !followMainRef.current) return;
       const taskId = msg.taskId;
       setSelected(taskId);
-      if (taskId) {
-        const idx = lineIndexRef.current.get(taskId);
-        requestAnimationFrame(() => {
-          const pane = tablePane.current ?? chartPane.current;
-          if (pane && idx !== undefined) {
-            const viewTop = pane.scrollTop;
-            const viewBottom = viewTop + pane.clientHeight;
-            const y = idx * ROW_H;
-            if (y < viewTop || y + ROW_H > viewBottom) {
-              pane.scrollTop = scrollTopForIndex(idx, pane.clientHeight);
-              noteVirt(pane);
-              return;
-            }
-          }
-          const row = splitRoot.current?.querySelector(
-            `[data-testid="gantt-row-${CSS.escape(taskId)}"], [data-testid="gantt-bar-${CSS.escape(taskId)}"]`
-          );
-          row?.scrollIntoView({ block: "nearest" });
-        });
-      }
+      if (taskId) revealLine(taskId, { horizontal: chartOnly });
     };
     ch.addEventListener("message", onMessage);
+    const onVisibility = () => sayPresence();
+    document.addEventListener("visibilitychange", onVisibility);
+    sayPresence();
+    let waitTimer: number | null = null;
     if (chartOnly) {
       ch.postMessage(helloMessage(projectId, origin));
+      if (awaitingRef.current) {
+        ch.postMessage(wantMessage(projectId, origin));
+        // No schedule window answered: fetch from the server instead.
+        waitTimer = window.setTimeout(() => {
+          waitTimer = null;
+          if (awaitingRef.current) refreshRef.current({ resetCollapse: true });
+        }, 1500);
+      }
       const onPageHide = () => ch.postMessage(byeMessage(projectId, origin));
       window.addEventListener("pagehide", onPageHide);
       window.addEventListener("beforeunload", onPageHide);
       return () => {
         onPageHide();
+        if (waitTimer != null) window.clearTimeout(waitTimer);
         window.removeEventListener("pagehide", onPageHide);
         window.removeEventListener("beforeunload", onPageHide);
+        document.removeEventListener("visibilitychange", onVisibility);
         ch.removeEventListener("message", onMessage);
         ch.close();
         if (channelRef.current === ch) channelRef.current = null;
       };
     }
+    // The schedule window says goodbye too, so the second screen knows it
+    // fetches its own updates from now on.
+    const onMainHide = () => ch.postMessage(byeMessage(projectId, origin));
+    window.addEventListener("pagehide", onMainHide);
     return () => {
+      onMainHide();
+      window.removeEventListener("pagehide", onMainHide);
+      document.removeEventListener("visibilitychange", onVisibility);
       ch.removeEventListener("message", onMessage);
       ch.close();
       if (channelRef.current === ch) channelRef.current = null;
     };
+    // applySnapshot / revealLine are stable; the rest is read through refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, chartOnly, popoutKind]);
 
   useEffect(() => {
@@ -1843,6 +2307,352 @@ function GanttViewInner({
     publishGanttDocked(dockedToPopout);
     return () => publishGanttDocked(false);
   }, [dockedToPopout, chartOnly]);
+
+  // ---- Planning studio (second screen, 1.25): zoom, fit, find, baseline.
+  // View only: nothing here changes a date, a link or a calculation.
+
+  /** Apply a scroll a studio zoom / fit asked for, once the new layout is in. */
+  useLayoutEffect(() => {
+    const p = pendingScrollRef.current;
+    const el = chartPane.current;
+    if (!p || !el) return;
+    pendingScrollRef.current = null;
+    if (p.kind === "focus") scrollToFocus();
+    else if (p.kind === "anchor") {
+      el.scrollLeft = anchoredScrollLeft({ anchorDay: p.day, anchorOffset: p.offset, rangeStart: range.start, px });
+    } else {
+      el.scrollLeft = scrollLeftFor((p.day - range.start) * px, el.clientWidth, p.margin);
+    }
+    // Move the drawn slice now, so the new scroll never paints empty.
+    measureViewport();
+  });
+
+  /** Zoom to any px per day, keeping the day under the pointer (or the centre) still. */
+  const zoomTo = useCallback(
+    (nextPx: number, anchorClientX?: number) => {
+      const target = clampPxPerDay(nextPx);
+      if (Math.abs(target - px) < 1e-4) return;
+      const el = chartPane.current;
+      if (el) {
+        const offset =
+          anchorClientX != null ? anchorClientX - el.getBoundingClientRect().left : el.clientWidth / 2;
+        pendingScrollRef.current = { kind: "anchor", day: range.start + (el.scrollLeft + offset) / px, offset };
+      }
+      setCustomPx(target);
+    },
+    [px, range.start]
+  );
+  const zoomPreset = useCallback(
+    (z: GanttZoom) => {
+      const el = chartPane.current;
+      if (customPx == null && z === zoom) return;
+      if (el) {
+        const offset = el.clientWidth / 2;
+        pendingScrollRef.current = { kind: "anchor", day: range.start + (el.scrollLeft + offset) / px, offset };
+      }
+      if (z !== zoom) skipFocusRef.current = true;
+      setCustomPx(null);
+      setZoom(z);
+    },
+    [customPx, zoom, range.start, px]
+  );
+
+  /** Fit a span of days across the chart (a little room each side). */
+  const fitSpan = useCallback(
+    (span: Span | null, margin = 0.04) => {
+      const el = chartPane.current;
+      if (!span || !el) return;
+      const next = fitPxPerDay(span.end - span.start + 1, el.clientWidth, margin);
+      if (Math.abs(next - px) < 1e-4) {
+        el.scrollLeft = scrollLeftFor(x(span.start), el.clientWidth, margin);
+        return;
+      }
+      pendingScrollRef.current = { kind: "fit", day: span.start, margin };
+      setCustomPx(next);
+    },
+    [px, x]
+  );
+  /** The selected task's top-level summary (its phase), or the task itself. */
+  const phaseOf = useCallback(
+    (taskId: string) => {
+      let cur = taskId;
+      const seen = new Set<string>();
+      for (;;) {
+        const parent = taskById.get(cur)?.parent_id ?? null;
+        if (!parent || seen.has(parent) || !taskById.has(parent)) return cur;
+        seen.add(parent);
+        cur = parent;
+      }
+    },
+    [taskById]
+  );
+  const studioFit = useCallback(
+    (kind: StudioFit) => {
+      if (kind === "project") {
+        if (stats.start === null || stats.end === null) return;
+        fitSpan({ start: stats.start, end: stats.end });
+        return;
+      }
+      if (!selected) return;
+      const id = kind === "phase" ? phaseOf(selected) : selected;
+      const span = rowById.get(id)?.span ?? null;
+      fitSpan(span, kind === "task" ? 0.2 : 0.04);
+      revealLine(id);
+    },
+    [stats.start, stats.end, fitSpan, selected, phaseOf, rowById, revealLine]
+  );
+
+  /** Select a task anywhere in the outline: open folded summaries above it, scroll to it. */
+  const revealTask = useCallback(
+    (taskId: string) => {
+      const above: string[] = [];
+      const seen = new Set<string>();
+      let cur = taskById.get(taskId)?.parent_id ?? null;
+      while (cur && !seen.has(cur)) {
+        seen.add(cur);
+        above.push(cur);
+        cur = taskById.get(cur)?.parent_id ?? null;
+      }
+      const t = taskById.get(taskId);
+      if (isMaster && t?.project_id) above.push(masterProjectGroupId(t.project_id));
+      if (above.some((id) => collapsed.has(id))) {
+        setCollapsed((prev) => {
+          const next = new Set(prev);
+          for (const id of above) next.delete(id);
+          return next;
+        });
+      }
+      setSelected(taskId);
+      revealLine(taskId, { horizontal: true, flash: true });
+    },
+    [taskById, isMaster, collapsed, revealLine]
+  );
+
+  /** Find by WBS (from its start) or name; WBS matches first. Second screen only. */
+  const searchIndex = useMemo(
+    () =>
+      chartOnly
+        ? allRows.map((r) => ({ row: r, wbs: r.wbs.toLowerCase(), name: r.task.title.toLowerCase() }))
+        : [],
+    [chartOnly, allRows]
+  );
+  const studioSearch = useCallback(
+    (q: string): StudioSearchHit[] => {
+      const needle = q.toLowerCase();
+      const byWbs: GanttRow[] = [];
+      const byName: GanttRow[] = [];
+      for (const { row, wbs, name } of searchIndex) {
+        if (wbs.startsWith(needle)) byWbs.push(row);
+        else if (byName.length < 60 && name.includes(needle)) byName.push(row);
+        if (byWbs.length >= 60) break;
+      }
+      return [...byWbs, ...byName].slice(0, 60).map((r) => ({
+        id: r.task.id,
+        wbs: r.wbs,
+        title: r.task.title,
+        start: r.span ? dayToIso(r.span.start) : null,
+        end: r.span ? dayToIso(r.span.end) : null,
+        critical: isCritical(r.task.id),
+        summary: r.hasChildren,
+      }));
+    },
+    [searchIndex, isCritical]
+  );
+  const studioPick = useCallback((hit: StudioSearchHit) => revealTask(hit.id), [revealTask]);
+
+  /** Activities finishing after the baseline compared against, in outline order. */
+  const slippedIds = useMemo(() => {
+    if (!chartOnly || !showBaseline) return [];
+    const out: string[] = [];
+    for (const r of allRows) {
+      if (r.hasChildren) continue;
+      const t = r.task;
+      const base = baselineById.get(t.id);
+      if (!base?.end_date || !t.end_date || !baselineDatesMoved(t, base)) continue;
+      if (isoToDay(t.end_date) > isoToDay(base.end_date)) out.push(t.id);
+    }
+    return out;
+  }, [chartOnly, showBaseline, allRows, baselineById]);
+  const nextSlip = useCallback(() => {
+    if (!slippedIds.length) return;
+    const at = selected ? slippedIds.indexOf(selected) : -1;
+    revealTask(slippedIds[(at + 1) % slippedIds.length]!);
+  }, [slippedIds, selected, revealTask]);
+
+  /** One bar per line for the overview strip (second screen, while it is open). */
+  const minimapBars = useMemo<(MinimapBar | null)[] | null>(() => {
+    if (!chartOnly || !minimapOpen) return null;
+    return lines.map((l): MinimapBar | null => {
+      if (l.kind === "task") {
+        const sp = l.row.span;
+        if (!sp) return null;
+        const t = l.row.task;
+        const tone: MinimapBar["tone"] = l.row.hasChildren
+          ? "summary"
+          : l.row.milestone
+            ? "milestone"
+            : showCritical && isCritical(t.id)
+              ? "critical"
+              : t.status === "done"
+                ? "done"
+                : "task";
+        return { start: sp.start, end: sp.end, tone };
+      }
+      if (l.kind === "package" && l.span) return { start: l.span.start, end: l.span.end, tone: "summary" };
+      return null;
+    });
+  }, [chartOnly, minimapOpen, lines, showCritical, isCritical]);
+
+  // Ctrl / ⌘ + wheel zooms about the pointer (one zoom per frame).
+  const zoomToRef = useRef(zoomTo);
+  zoomToRef.current = zoomTo;
+  useEffect(() => {
+    if (!chartOnly) return;
+    const el = chartPane.current;
+    if (!el) return;
+    let factor = 1;
+    let atX = 0;
+    let raf: number | null = null;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      factor *= Math.exp(-Math.max(-120, Math.min(120, e.deltaY)) * 0.0025);
+      atX = e.clientX;
+      if (raf != null) return;
+      raf = window.requestAnimationFrame(() => {
+        raf = null;
+        const f = factor;
+        factor = 1;
+        flushSync(() => zoomToRef.current(pxRef.current * f, atX));
+      });
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      if (raf != null) window.cancelAnimationFrame(raf);
+    };
+  }, [chartOnly, dockedToPopout]);
+
+  // Keys on the second screen: / find, + / − zoom, 0 fit project, F fit task, T today.
+  const [searchFocusKey, setSearchFocusKey] = useState(0);
+  const studioKeysRef = useRef({ zoomTo, studioFit, scrollToToday });
+  studioKeysRef.current = { zoomTo, studioFit, scrollToToday };
+  useEffect(() => {
+    if (!chartOnly) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t?.closest("input, textarea, select, [contenteditable='true'], [role='menu'], [role='dialog'], [role='listbox']")) {
+        return;
+      }
+      const k = studioKeysRef.current;
+      switch (e.key) {
+        case "/":
+          setSearchFocusKey((n) => n + 1);
+          break;
+        case "+":
+        case "=":
+          k.zoomTo(pxRef.current * 1.5);
+          break;
+        case "-":
+        case "_":
+          k.zoomTo(pxRef.current / 1.5);
+          break;
+        case "0":
+          k.studioFit("project");
+          break;
+        case "f":
+        case "F":
+          k.studioFit("task");
+          break;
+        case "t":
+        case "T":
+          k.scrollToToday();
+          break;
+        default:
+          return;
+      }
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [chartOnly]);
+
+  // The second screen keeps its own view per browser (zoom, density, links,
+  // baseline, overview), apart from the schedule page's.
+  const studioKey = `pm-tu:gantt-studio-view:${variant}:${projectId}`;
+  const [studioReadyFor, setStudioReadyFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (!chartOnly) return;
+    try {
+      const raw = window.localStorage.getItem(studioKey);
+      if (raw) {
+        const p = JSON.parse(raw) as Record<string, unknown>;
+        const v = parseViewSettings(p);
+        if (typeof p.zoom === "string" && p.zoom in ZOOM_DAY_PX) setZoom(v.zoom);
+        if (typeof p.px === "number" && Number.isFinite(p.px)) {
+          setCustomPx(clampPxPerDay(p.px));
+          pendingScrollRef.current = { kind: "focus" };
+        }
+        if (isGanttDensity(p.density)) setDensity(p.density);
+        if (typeof p.deps === "boolean") setShowDeps(p.deps);
+        if (typeof p.links === "string") setLinkMode(v.links);
+        if (typeof p.trace === "string") setLinkTrace(v.trace);
+        if (typeof p.linkStyle === "string") setLinkStyle(v.linkStyle);
+        if (typeof p.critical === "boolean") setShowCritical(p.critical);
+        if (typeof p.baseline === "boolean") setShowBaseline(p.baseline);
+        if (typeof p.baselinePick === "string") setBaselinePick(p.baselinePick);
+        if (typeof p.packageLevel === "number") setPackageLevel(Math.min(3, Math.max(1, Math.round(p.packageLevel))));
+        if (typeof p.minimap === "boolean") setMinimapOpen(p.minimap);
+        if (typeof p.follow === "boolean") setFollowMain(p.follow);
+      }
+    } catch {
+      /* private window / blocked storage: defaults are fine */
+    }
+    setStudioReadyFor(studioKey);
+  }, [chartOnly, studioKey]);
+  useEffect(() => {
+    if (!chartOnly || studioReadyFor !== studioKey) return;
+    try {
+      window.localStorage.setItem(
+        studioKey,
+        JSON.stringify({
+          zoom,
+          px: customPx,
+          density,
+          deps: showDeps,
+          links: linkMode,
+          trace: linkTrace,
+          linkStyle,
+          critical: showCritical,
+          baseline: showBaseline,
+          baselinePick,
+          packageLevel,
+          minimap: minimapOpen,
+          follow: followMain,
+        })
+      );
+    } catch {
+      /* ignore */
+    }
+  }, [
+    chartOnly,
+    studioReadyFor,
+    studioKey,
+    zoom,
+    customPx,
+    density,
+    showDeps,
+    linkMode,
+    linkTrace,
+    linkStyle,
+    showCritical,
+    showBaseline,
+    baselinePick,
+    packageLevel,
+    minimapOpen,
+    followMain,
+  ]);
 
   function onSplitPointerDown(e: ReactPointerEvent<HTMLButtonElement>) {
     if (e.button !== 0) return;
@@ -2320,7 +3130,7 @@ function GanttViewInner({
    * collapsed or filtered tasks.
    */
   const linkEdges = useMemo(() => {
-    const out: (LinkEdge & { type: DependencyType; lag: number; lagHours?: number | null; iface: boolean })[] = [];
+    const out: GanttLinkEdge[] = [];
     for (const t of tasks) {
       for (const link of dependencyList(t)) {
         out.push({
@@ -2351,16 +3161,25 @@ function GanttViewInner({
     () => new Map(linkEdges.map((e) => [e.key, e])),
     [linkEdges]
   );
+  /** Task → its work package (outline ancestor at `packageLevel`). */
+  const packageOf = useMemo(
+    () => workPackageResolver((id) => taskById.get(id)?.parent_id ?? null, packageLevel),
+    [taskById, packageLevel]
+  );
 
   /**
-   * Geometry for every link whose two ends have rows, memoised on layout
-   * (rows, zoom, dates), not on scroll. Milestones join at the diamond.
+   * Where every drawable link sits (rows, x extent, critical, between
+   * packages), as plain numbers: rebuilt on layout changes (rows, zoom,
+   * density, data), never on scroll or hover. Path strings are worked out
+   * later, only for links near the viewport. Nothing while the chart is on
+   * the second screen.
    */
-  const linkShapes = useMemo<GanttLinkShape[]>(() => {
-    if (!showDeps) return [];
+  const linkIndex = useMemo<LinkSlot[]>(() => {
+    if (!showDeps || !chartShown) return [];
+    countGantt("linkIndexBuilt");
     const box = (row: GanttRow, idx: number): BarBox => {
       const span = row.span!;
-      const y = idx * ROW_H + ROW_H / 2;
+      const y = idx * rowH + rowH / 2;
       if (row.milestone) {
         const cx = x(span.start) + px / 2;
         return { left: cx - 8, right: cx + 8, y };
@@ -2373,7 +3192,7 @@ function GanttViewInner({
       const left = x(span.start);
       return { left, right: left + Math.max(px, (span.end - span.start + 1) * px), y };
     };
-    const out: GanttLinkShape[] = [];
+    const out: LinkSlot[] = [];
     for (const e of linkEdges) {
       const pi = lineIndex.get(e.pred);
       const si = lineIndex.get(e.succ);
@@ -2381,86 +3200,81 @@ function GanttViewInner({
       const pred = rowById.get(e.pred);
       const succ = rowById.get(e.succ);
       if (!pred?.span || !succ?.span) continue;
-      const g = linkGeometry(e.type, box(pred, pi), box(succ, si), {
-        rowHeight: ROW_H,
-      });
+      const pb = box(pred, pi);
+      const sb = box(succ, si);
+      const ext = linkXExtent(e.type, pb, sb);
       out.push({
-        ...e,
-        critical:
-          !!cpmMap.get(e.pred)?.critical && !!cpmMap.get(e.succ)?.critical,
-        d: g.d,
-        arrow: g.arrow,
-        labelX: g.labelX,
-        labelY: g.labelY,
-        labelAnchor: g.labelAnchor,
+        edge: e,
+        pb,
+        sb,
+        lo: Math.min(pi, si),
+        hi: Math.max(pi, si),
         fromRow: pi,
         toRow: si,
+        xMin: ext.xMin,
+        xMax: ext.xMax,
+        critical: !!cpmMap.get(e.pred)?.critical && !!cpmMap.get(e.succ)?.critical,
+        cross: isCrossPackage(e, packageOf),
       });
     }
     return out;
-  }, [showDeps, linkEdges, lineIndex, rowById, x, px, cpmMap, barFrac, segments]);
+  }, [showDeps, chartShown, linkEdges, lineIndex, rowById, x, px, rowH, cpmMap, packageOf, barFrac, segments]);
 
-  // The lit chain: a hovered connector, else a hovered bar that has links,
-  // else the selected task.
-  const hoverTaskId = hover?.kind === "task" ? hover.id : null;
-  const linkHoverKey = linkHover?.key ?? null;
-  const chain = useMemo<LinkChain | null>(() => {
-    if (!showDeps) return null;
-    const hovered = linkHoverKey ? linkByKey.get(linkHoverKey) : undefined;
-    if (hovered) return linkChain(linkGraph, { link: hovered });
-    const hasLinks = (id: string) =>
-      Boolean(linkGraph.in.get(id)?.length || linkGraph.out.get(id)?.length);
-    const focus =
-      hoverTaskId && hasLinks(hoverTaskId) ? hoverTaskId : selected;
-    return focus ? linkChain(linkGraph, { task: focus }) : null;
-  }, [showDeps, linkHoverKey, linkByKey, linkGraph, hoverTaskId, selected]);
-  const chainLinks = chain?.links ?? null;
+  /** Tooltip words for a connector: type, lag, both ends' WBS and names. */
+  const describeLink = useCallback(
+    (key: string): LinkTip | null => {
+      const e = linkByKey.get(key);
+      if (!e) return null;
+      const view = e.iface
+        ? interfaceLinks.find((l) => `if:${l.pred_task_id}>${l.succ_task_id}` === e.key)
+        : undefined;
+      const end = (id: string, other?: { project_code: string; title: string }) => ({
+        wbs: rowById.get(id)?.wbs ?? null,
+        name: other ? `${other.project_code} · ${other.title}` : (taskById.get(id)?.title ?? "Unknown task"),
+      });
+      const pred = end(e.pred, view?.pred);
+      const succ = end(e.succ, view?.succ);
+      const critical =
+        showCritical && !!cpmMap.get(e.pred)?.critical && !!cpmMap.get(e.succ)?.critical;
+      const cross = !e.iface && isCrossPackage(e, packageOf);
+      return {
+        key: e.key,
+        type: e.type,
+        lag: e.lag,
+        lagHours: e.lagHours ?? null,
+        iface: e.iface,
+        critical,
+        cross,
+        pred,
+        succ,
+        slack: cpmMap.get(e.succ)?.slack ?? null,
+        sentence: relationshipSentence(e.type, e.lag, pred.name, e.lagHours),
+      };
+    },
+    [linkByKey, interfaceLinks, rowById, taskById, showCritical, cpmMap, packageOf]
+  );
 
-  /** Links to draw now: in the mode's pool and crossing the rendered rows. */
-  const drawnLinks = useMemo(() => {
-    const pool =
-      linkMode === "all"
-        ? linkShapes
-        : chainLinks
-          ? linkShapes.filter((l) => chainLinks.has(l.key))
-          : [];
-    return linksInRows(pool, virt.start, virt.end - 1);
-  }, [linkShapes, linkMode, chainLinks, virt.start, virt.end]);
-
-  const onLinkHover = useCallback((key: string, cx: number, cy: number) => {
-    setLinkHover((prev) =>
-      prev && prev.key === key && prev.x === cx && prev.y === cy
-        ? prev
-        : { key, x: cx, y: cy }
-    );
-  }, []);
-  const onLinkLeave = useCallback(() => setLinkHover(null), []);
-
-  const hoverCard = hover ? renderHover(hover) : null;
-
-  /** The connector under the mouse, with both task names for its tooltip. */
-  const tipLink = useMemo(() => {
-    const e = linkHoverKey ? linkByKey.get(linkHoverKey) : undefined;
-    if (!e) return null;
-    const view = e.iface
-      ? interfaceLinks.find(
-          (l) => `if:${l.pred_task_id}>${l.succ_task_id}` === e.key
-        )
-      : undefined;
-    const name = (id: string, end?: { project_code: string; title: string }) =>
-      end
-        ? `${end.project_code} · ${end.title}`
-        : (taskById.get(id)?.title ?? "Unknown task");
-    return {
-      ...e,
-      critical:
-        showCritical &&
-        !!cpmMap.get(e.pred)?.critical &&
-        !!cpmMap.get(e.succ)?.critical,
-      predName: name(e.pred, view?.pred),
-      succName: name(e.succ, view?.succ),
-    };
-  }, [linkHoverKey, linkByKey, interfaceLinks, taskById, showCritical, cpmMap]);
+  /** Hit test for bundled links (set by the link block; null when none). */
+  const linkHitRef = useRef<((x: number, y: number, clientX: number, clientY: number) => void) | null>(null);
+  const linkHitRaf = useRef<number | null>(null);
+  /** Pointer over the chart rows: find a bundled link under it (rAF-throttled). */
+  function onRowsPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
+    if (!linkHitRef.current || drag || pieceDrag) return;
+    if ((e.target as HTMLElement).closest('[role="button"], button')) {
+      if (hoverStore.get().link) hoverStore.setLink(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const lx = e.clientX - rect.left;
+    const ly = e.clientY - rect.top;
+    const cx = e.clientX;
+    const cy = e.clientY;
+    if (linkHitRaf.current != null) window.cancelAnimationFrame(linkHitRaf.current);
+    linkHitRaf.current = window.requestAnimationFrame(() => {
+      linkHitRaf.current = null;
+      linkHitRef.current?.(lx, ly, cx, cy);
+    });
+  }
 
   function renderHover(h: Hover) {
     if (h.kind === "task") {
@@ -2469,7 +3283,7 @@ function GanttViewInner({
       const t = row.task;
       const meta = cpmMap.get(t.id);
       const tone = barTone(t.status, row.span, row.progress, today);
-      const st = spanStats(row.span, workCalendar);
+      const st = spanStatsOf(row.span);
       const hoverPauses = pauseLabels(t.id);
       const hoverWork = splitWorkDays(t.id) ?? st.workingDays;
       const preds = (t.dependencies ?? [])
@@ -2870,6 +3684,24 @@ function GanttViewInner({
     const width = fr
       ? Math.max(4, (barEnd + fr.end - barStart - fr.start) * px)
       : Math.max(px, (barEnd - barStart + 1) * px);
+    // Off-screen sideways (a wide timeline): draw nothing for this row now.
+    // Its baseline and deadline count too, so a slipped bar's ghost still shows.
+    if (hwin.on && !drag && !pendingMove && !pieceDrag) {
+      let lo = left - 24;
+      let hi = left + width + LABEL_ROOM;
+      const b = showBaseline ? baselineById.get(t.id) : undefined;
+      if (b?.start_date) lo = Math.min(lo, x(isoToDay(b.start_date)));
+      if (b?.end_date) hi = Math.max(hi, x(isoToDay(b.end_date) + 1));
+      const dlIso = deadlineFor(t)?.date;
+      if (dlIso) {
+        lo = Math.min(lo, x(isoToDay(dlIso)));
+        hi = Math.max(hi, x(isoToDay(dlIso) + 1));
+      }
+      const ov = whatIfById.get(t.id) ?? (showOverlay ? overlayById.get(t.id) : undefined);
+      if (ov?.start) lo = Math.min(lo, x(isoToDay(ov.start)));
+      if (ov && "finish" in ov && ov.finish) hi = Math.max(hi, x(isoToDay(ov.finish) + 1));
+      if (!inPxWindow(hwin, lo, hi)) return null;
+    }
     const pauseWords = storedPieces && pieces ? pauseLabels(t.id) : [];
     // Deadline: a down-arrow at the end of its day, red once the bar
     // (as dragged) finishes after it.
@@ -3018,7 +3850,7 @@ function GanttViewInner({
     ) : null;
     const label = (
       <span className="text-muted-foreground pointer-events-none absolute top-1/2 ml-2 -translate-y-1/2 truncate text-[11px] whitespace-nowrap">
-        {!isCoarseZoom(zoom) ? t.title : null}
+        {!isCoarseZoom(scaleZoom) ? t.title : null}
         {t.assignee_name ? (
           <span className="text-foreground/70"> · {t.assignee_name}</span>
         ) : null}
@@ -3123,7 +3955,7 @@ function GanttViewInner({
               <span className="pointer-events-none absolute top-1/2 ml-2 -translate-y-1/2 text-[11px] font-extrabold whitespace-nowrap tabular-nums">
                 {row.progress}%
                 <span className="text-muted-foreground font-normal">
-                  {!isCoarseZoom(zoom) ? ` · ${t.title}` : ""}
+                  {!isCoarseZoom(scaleZoom) ? ` · ${t.title}` : ""}
                 </span>
               </span>
             </span>
@@ -3132,7 +3964,10 @@ function GanttViewInner({
       );
     }
 
-    const labelInside = width >= 46;
+    const labelInside = width >= 46 && detail !== "minimal";
+    const bar = barMetrics(rowH);
+    // Edge handles need room left over to grab the bar itself.
+    const handles = resizable && width >= 24;
     return (
       <>
         {baseBar}
@@ -3147,7 +3982,7 @@ function GanttViewInner({
           data-split={pieces ? "true" : undefined}
           data-schedule-mode={mode}
           className={cn(
-            "absolute top-[7px] z-10 h-[20px]",
+            "absolute z-10",
             pieces
               ? "rounded-sm"
               : "border-border bg-muted overflow-hidden rounded-sm border",
@@ -3162,6 +3997,8 @@ function GanttViewInner({
           style={{
             left,
             width,
+            top: bar.top,
+            height: bar.height,
             touchAction: "none",
             // Glow colour per canvas: --gantt-glow / --gantt-glow-risk (globals.css).
             ["--gantt-pulse" as string]: `var(--${tone === "overdue" ? "gantt-glow-risk" : "gantt-glow"})`,
@@ -3203,7 +4040,7 @@ function GanttViewInner({
               />
             </>
           ) : null}
-          {resizable ? (
+          {handles ? (
             <>
               <span
                 data-gantt-handle="start"
@@ -3225,21 +4062,27 @@ function GanttViewInner({
             </span>
           ) : null}
         </div>
-        <span className="absolute top-0 h-full" style={{ left: left + width }}>
-          <span className="relative block h-full">
-            {labelInside ? (
-              label
-            ) : (
-              <span className="pointer-events-none absolute top-1/2 ml-2 -translate-y-1/2 text-[11px] whitespace-nowrap">
-                <span className="font-extrabold tabular-nums">{pctLabel}</span>
-                <span className="text-muted-foreground">
-                  {!isCoarseZoom(zoom) ? ` · ${t.title}` : ""}
+        {detail === "minimal" && !slipTag ? null : (
+          <span className="absolute top-0 h-full" style={{ left: left + width }}>
+            <span className="relative block h-full">
+              {labelInside ? (
+                label
+              ) : detail === "minimal" ? (
+                <span className="pointer-events-none absolute top-1/2 ml-2 -translate-y-1/2 text-[11px] whitespace-nowrap">
+                  {slipTag}
                 </span>
-                {slipTag}
-              </span>
-            )}
+              ) : (
+                <span className="pointer-events-none absolute top-1/2 ml-2 -translate-y-1/2 text-[11px] whitespace-nowrap">
+                  <span className="font-extrabold tabular-nums">{pctLabel}</span>
+                  <span className="text-muted-foreground">
+                    {!isCoarseZoom(scaleZoom) ? ` · ${t.title}` : ""}
+                  </span>
+                  {slipTag}
+                </span>
+              )}
+            </span>
           </span>
-        </span>
+        )}
       </>
     );
   }
@@ -3357,7 +4200,7 @@ function GanttViewInner({
     }
     if (line.kind === "phase") {
       const span = phaseSpan(line.phase);
-      const st = spanStats(span, workCalendar);
+      const st = spanStatsOf(span);
       return gridRow(
         <div className="flex min-w-0 items-center gap-2 pl-[3.25rem]">
           <span
@@ -3411,7 +4254,7 @@ function GanttViewInner({
     const t = row.task;
     const tone = barTone(t.status, row.span, row.progress, today);
     const critical = cpmMap.get(t.id)?.critical;
-    const st = spanStats(row.span, workCalendar);
+    const st = spanStatsOf(row.span);
     return gridRow(
       <div
         className="flex min-w-0 items-center gap-1.5"
@@ -3780,19 +4623,6 @@ function GanttViewInner({
     [selected, chartOnly, isMaster, role, actorId, todayIso, tasks]
   );
 
-  const hoverPos = hover
-    ? {
-        left: Math.min(
-          hover.x + 14,
-          (typeof window === "undefined" ? 1200 : window.innerWidth) - 300
-        ),
-        top: Math.min(
-          hover.y + 14,
-          (typeof window === "undefined" ? 800 : window.innerHeight) - 280
-        ),
-      }
-    : null;
-
   return (
     <div
       className={
@@ -4139,27 +4969,70 @@ function GanttViewInner({
                   </DropdownMenuCheckboxItem>
                   <DropdownMenuRadioGroup
                     value={linkMode}
-                    onValueChange={(v) =>
-                      setLinkMode(v === "selected" ? "selected" : "all")
-                    }
+                    onValueChange={(v) => {
+                      const next = GANTT_LINK_VIEW_MODES.find((m) => m === v);
+                      if (next) setLinkMode(next);
+                    }}
                   >
-                    <DropdownMenuRadioItem
-                      className="rounded-sm pl-5"
-                      value="all"
-                      disabled={!showDeps}
-                      data-testid="gantt-links-all"
-                    >
-                      All links
-                    </DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem
-                      className="rounded-sm pl-5"
-                      value="selected"
-                      disabled={!showDeps}
-                      data-testid="gantt-links-selected"
-                    >
-                      Selected only
-                    </DropdownMenuRadioItem>
+                    {GANTT_LINK_VIEW_MODES.map((m) => (
+                      <DropdownMenuRadioItem
+                        key={m}
+                        className="rounded-sm pl-5"
+                        value={m}
+                        disabled={!showDeps}
+                        data-testid={`gantt-links-${m}`}
+                      >
+                        {m === "selected" ? "Selected only (full chain)" : LINK_MODE_LABEL[m]}
+                      </DropdownMenuRadioItem>
+                    ))}
                   </DropdownMenuRadioGroup>
+                  {showDeps && (modeNeedsFocus(linkMode) || linkMode === "all") ? (
+                    <>
+                    <DropdownMenuLabel className="pl-5 text-[11px] font-normal">Trace</DropdownMenuLabel>
+                    <DropdownMenuRadioGroup
+                      value={linkTrace}
+                      onValueChange={(v) => {
+                        const next = TRACE_DIRECTIONS.find((d) => d === v);
+                        if (next) setLinkTrace(next);
+                      }}
+                    >
+                      {TRACE_DIRECTIONS.map((d) => (
+                        <DropdownMenuRadioItem
+                          key={d}
+                          className="rounded-sm pl-8 text-xs"
+                          value={d}
+                          data-testid={`gantt-trace-${d}`}
+                        >
+                          {TRACE_LABEL[d]}
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                    </>
+                  ) : null}
+                  {showDeps && linkMode === "cross" ? (
+                    <>
+                    <DropdownMenuLabel className="pl-5 text-[11px] font-normal">Work package = outline level</DropdownMenuLabel>
+                    <DropdownMenuRadioGroup
+                      value={String(packageLevel)}
+                      onValueChange={(v) => setPackageLevel(Math.min(3, Math.max(1, Number(v) || 1)))}
+                    >
+                      {WORK_PACKAGE_LEVELS.map((l) => (
+                        <DropdownMenuRadioItem key={l} className="rounded-sm pl-8 text-xs" value={String(l)}>
+                          Level {l}
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                    </>
+                  ) : null}
+                  <DropdownMenuCheckboxItem
+                    className="rounded-sm pl-5"
+                    checked={linkStyle === "clean"}
+                    disabled={!showDeps}
+                    data-testid="gantt-links-clean"
+                    onCheckedChange={(v) => setLinkStyle(v ? "clean" : "standard")}
+                  >
+                    Clean links (presenting)
+                  </DropdownMenuCheckboxItem>
                   <DropdownMenuCheckboxItem
                     className="rounded-sm"
                     checked={showCritical}
@@ -4235,7 +5108,7 @@ function GanttViewInner({
                 canManage={canEdit}
               />
             )}
-            {showDeps && linkMode === "selected" && !selected && !dockedToPopout ? (
+            {showDeps && modeNeedsFocus(linkMode) && !selected && !dockedToPopout ? (
               <span className="text-muted-foreground hidden text-xs lg:inline">
                 Select a task to see its links
               </span>
@@ -4671,7 +5544,69 @@ function GanttViewInner({
           data-gantt-virtual-start={virt.start}
           data-gantt-virtual-end={virt.end}
           data-gantt-virtual-rendered={virt.rendered}
+          data-gantt-hvirtual={hwin.on ? "true" : undefined}
+          data-gantt-hwindow={hwin.on ? `${Math.round(hwin.from)}..${Math.round(hwin.to)}` : undefined}
+          data-gantt-px={Math.round(px * 100) / 100}
+          data-gantt-row-h={rowH}
+          data-gantt-detail={detail}
+          data-gantt-awaiting={awaiting ? "true" : undefined}
       >
+        {chartOnly ? (
+          <GanttStudio
+            zoom={zoom}
+            hoursZoom={showHoursZoom}
+            px={px}
+            custom={customPx != null}
+            onZoomPreset={zoomPreset}
+            onZoomBy={(f) => zoomTo(px * f)}
+            onZoomPx={zoomTo}
+            onFit={studioFit}
+            canFitPhase={Boolean(selected && rowById.has(selected))}
+            canFitTask={Boolean(selected && rowById.get(selected)?.span)}
+            onToday={scrollToToday}
+            density={density}
+            onDensity={setDensity}
+            detail={detail}
+            showDeps={showDeps}
+            onShowDeps={setShowDeps}
+            linkMode={linkMode}
+            onLinkMode={setLinkMode}
+            trace={linkTrace}
+            onTrace={setLinkTrace}
+            linkStyle={linkStyle}
+            onLinkStyle={setLinkStyle}
+            packageLevel={packageLevel}
+            onPackageLevel={setPackageLevel}
+            showCritical={showCritical}
+            onShowCritical={setShowCritical}
+            showBaseline={showBaseline}
+            onShowBaseline={setShowBaseline}
+            baselines={baselines}
+            baselinePick={pickedBaseline ? baselinePick : "auto"}
+            onBaselinePick={setBaselinePick}
+            slipped={slippedIds.length}
+            onNextSlip={nextSlip}
+            minimapOpen={minimapOpen}
+            onMinimap={setMinimapOpen}
+            followMain={followMain}
+            onFollowMain={setFollowMain}
+            linked={mainLinked}
+            awaiting={awaiting}
+            search={studioSearch}
+            onPick={studioPick}
+            searchFocusKey={searchFocusKey}
+            topOffset={HEAD_H}
+          />
+        ) : null}
+        {awaiting ? (
+          <div
+            className="text-muted-foreground absolute inset-0 z-[44] flex items-center justify-center text-sm"
+            role="status"
+            data-testid="gantt-awaiting"
+          >
+            Loading the schedule…
+          </div>
+        ) : null}
         {chartOnly ? null : (
           <div
             ref={tablePane}
@@ -4685,10 +5620,9 @@ function GanttViewInner({
               width: dockedToPopout ? "100%" : `${split * 100}%`,
             }}
             onScroll={(e) => {
-              if (hover) setHover(null);
-              if (linkHover) setLinkHover(null);
+              hoverStore.clear();
               syncPaneScroll(e.currentTarget, chartPane.current);
-              noteVirt(e.currentTarget);
+              noteVirt();
             }}
           >
             <div style={{ minWidth: tableLayout.minWidth }}>
@@ -4749,7 +5683,7 @@ function GanttViewInner({
                 </div>
               ) : (
                 <div
-                  style={{ height: lines.length * ROW_H }}
+                  style={{ height: lines.length * rowH }}
                   data-testid="gantt-table-rows"
                 >
                   {virt.padTop ? (
@@ -4773,7 +5707,7 @@ function GanttViewInner({
                           lineCompleted(line) &&
                             "text-muted-foreground opacity-60"
                         )}
-                        style={{ height: ROW_H }}
+                        style={{ height: rowH }}
                         data-testid={lineTestId(line, "table")}
                         data-gantt-selected={isSelected ? "true" : undefined}
                         {...lineAttrs(line)}
@@ -4839,14 +5773,12 @@ function GanttViewInner({
             className={cn("relative min-w-0 flex-1 overflow-auto", styles.pane)}
             data-testid="gantt-chart-pane"
             onScroll={(e) => {
-              if (hover) setHover(null);
-              if (linkHover) setLinkHover(null);
+              hoverStore.clear();
               if (!chartOnly)
                 syncPaneScroll(e.currentTarget, tablePane.current);
               if (loadScroll.current)
                 loadScroll.current.scrollLeft = e.currentTarget.scrollLeft;
-              noteVirt(e.currentTarget);
-              noteHWin(e.currentTarget);
+              noteVirt();
             }}
           >
             <div
@@ -4860,134 +5792,53 @@ function GanttViewInner({
               data-gantt-days={totalDays}
               data-testid="gantt-timeline"
             >
-              <div
-                className="bg-background sticky top-0 z-30 border-b"
-                style={{ height: 52 }}
-              >
-                <div className="absolute inset-x-0 top-0 h-6 border-b">
-                  {shownTop.map((c) => (
-                    <div
-                      key={c.key}
-                      className="absolute inset-y-0 truncate border-l px-2 text-[11px] leading-6 font-semibold"
-                      style={{ left: x(c.start), width: c.days * px }}
-                    >
-                      {c.label}
-                    </div>
-                  ))}
-                </div>
-                <div className="absolute inset-x-0 top-6 bottom-0">
-                  {shownBottom.map((c) => (
-                    <div
-                      key={c.key}
-                      className={cn(
-                        "absolute inset-y-0 flex items-center justify-center overflow-hidden border-l text-[10px] tabular-nums",
-                        c.weekend
-                          ? "bg-muted/60 text-muted-foreground"
-                          : "text-muted-foreground",
-                        c.shortHours != null && styles.shortDay,
-                        c.today && "text-primary font-extrabold"
-                      )}
-                      style={{ left: x(c.start), width: c.days * px }}
-                      title={
-                        c.shortHours != null
-                          ? `${formatIsoDate(dayToIso(c.start))}: ${shortDayLabel(c.shortHours, workCalendar)}`
-                          : undefined
-                      }
-                    >
-                      {c.days * px >= 16 ? c.label : ""}
-                    </div>
-                  ))}
-                </div>
-                <div
-                  className="pointer-events-none absolute bottom-0 z-10 -translate-x-1/2"
-                  style={{ left: todayX }}
-                >
-                  <span className="bg-primary text-primary-foreground relative mb-1 block px-1 text-[9px] leading-3 font-bold">
-                    TODAY
-                  </span>
-                </div>
-              </div>
+              <GanttTimelineHeader
+                top={shownTop}
+                bottom={shownBottom}
+                rangeStart={range.start}
+                px={px}
+                todayX={todayX}
+                height={HEAD_H}
+                shortWords={shortWords}
+              />
 
-              <div className="relative">
-                <div
-                  aria-hidden
-                  className="pointer-events-none absolute top-0 bottom-0"
-                  style={{ left: 0, width: timelineW }}
-                >
-                  {shownOffDays.map((d) => (
-                    <span
-                      key={d}
-                      className="bg-muted/45 absolute inset-y-0"
-                      style={{ left: x(d), width: px }}
-                    />
-                  ))}
-                  {shownOffShifts.map((b) => (
-                    <span
-                      key={`off-${b.start}`}
-                      className="bg-muted/45 absolute inset-y-0"
-                      style={{ left: x(b.start), width: b.days * px }}
-                      data-off-shift
-                    />
-                  ))}
-                  {zoom === "day"
-                    ? shownBottom
-                        .filter((c) => c.shortHours != null)
-                        .map((c) => (
-                          <span
-                            key={`short-${c.key}`}
-                            className={cn("absolute inset-y-0", styles.shortDay)}
-                            style={{ left: x(c.start), width: px }}
-                            data-short-day={dayToIso(c.start)}
-                            data-short-hours={c.shortHours}
-                          />
-                        ))
-                    : null}
-                  {shownBottom.map((c) => (
-                    <span
-                      key={c.key}
-                      className="border-border/50 absolute inset-y-0 border-l"
-                      style={{ left: x(c.start) }}
-                    />
-                  ))}
-                  <span
-                    className="bg-primary absolute inset-y-0 z-[5] w-0.5 -translate-x-1/2"
-                    style={{ left: todayX }}
-                  >
-                    <span className="bg-primary absolute top-0 left-1/2 size-2 -translate-x-1/2" />
-                    <span
-                      className={cn(
-                        "bg-primary absolute top-0 left-1/2 size-2 -translate-x-1/2",
-                        styles.todayPing
-                      )}
-                    />
-                  </span>
-                  {contractMilestones.map((m) => {
-                    const day = isoToDay(m.date);
-                    const left = x(day) + px / 2;
-                    return (
-                      <span
-                        key={m.id}
-                        title={m.label}
-                        className="absolute inset-y-0 z-[4] w-0.5 -translate-x-1/2 border-l border-dashed border-violet-600"
-                        style={{ left }}
-                      />
-                    );
-                  })}
-                </div>
-
-                <GanttLinkLayer
-                  links={drawnLinks}
-                  chain={chainLinks}
-                  mode={linkMode}
-                  showCritical={showCritical}
+              <div className="relative" onPointerMove={onRowsPointerMove}>
+                <GanttTimelineBackdrop
+                  offDays={shownOffDays}
+                  offShifts={shownOffShifts}
+                  shortDays={shortDaysShown}
+                  grid={shownBottom}
+                  milestones={milestonesShown}
+                  rangeStart={range.start}
+                  px={px}
+                  todayX={todayX}
                   width={timelineW}
-                  height={lines.length * ROW_H}
-                  onHover={onLinkHover}
-                  onLeave={onLinkLeave}
                 />
 
+                {showDeps ? (
+                  <GanttLinks
+                    slots={linkIndex}
+                    graph={linkGraph}
+                    byKey={linkByKey}
+                    mode={linkMode}
+                    trace={linkTrace}
+                    linkStyle={linkStyle}
+                    detail={detail}
+                    showCritical={showCritical}
+                    selected={selected}
+                    rowStart={virt.start}
+                    rowEnd={virt.end}
+                    hwin={hwin}
+                    rowH={rowH}
+                    width={timelineW}
+                    height={lines.length * rowH}
+                    store={hoverStore}
+                    hitRef={linkHitRef}
+                  />
+                ) : null}
+
                 <div
-                  style={{ height: lines.length * ROW_H }}
+                  style={{ height: lines.length * rowH }}
                   data-testid="gantt-chart-rows"
                 >
                   {virt.padTop ? (
@@ -5008,9 +5859,10 @@ function GanttViewInner({
                           "group/row hover:bg-foreground/[0.03] relative border-b",
                           isGroup && "bg-muted/50",
                           isSelected && "bg-primary/10",
-                          lineCompleted(line) && "opacity-60"
+                          lineCompleted(line) && "opacity-60",
+                          line.kind === "task" && flashId === line.row.task.id && styles.found
                         )}
-                        style={{ height: ROW_H }}
+                        style={{ height: rowH }}
                         data-testid={lineTestId(line, "chart")}
                         data-gantt-selected={isSelected ? "true" : undefined}
                         {...lineAttrs(line)}
@@ -5058,82 +5910,27 @@ function GanttViewInner({
         />
       )}
 
+      {chartOnly && minimapBars ? (
+        <GanttMinimap
+          bars={minimapBars}
+          rangeStart={range.start}
+          rangeEnd={range.end}
+          today={today}
+          pane={chartPane}
+          rowH={rowH}
+          headH={HEAD_H}
+          layoutKey={`${timelineW}:${lines.length}:${rowH}`}
+        />
+      ) : null}
+
       {dockedToPopout ? null : (
         <div className={chartOnly ? "shrink-0 px-3 py-1" : undefined}>
-          <Legend master={isMaster} shortDays={zoom === "day" && hasWorkingTimes(workCalendar)} />
+          <Legend master={isMaster} shortDays={scaleZoom === "day" && hasWorkingTimes(workCalendar)} />
         </div>
       )}
 
-      {hover && hoverCard && hoverPos ? (
-        <div
-          role="tooltip"
-          data-testid="gantt-hover"
-          className="bg-popover text-popover-foreground pointer-events-none fixed z-50 flex w-72 flex-col gap-2 border p-3 shadow-[var(--elevation-float-hover)]"
-          style={hoverPos}
-        >
-          {hoverCard}
-        </div>
-      ) : null}
-
-      {linkHover && tipLink ? (
-        <div
-          role="tooltip"
-          data-testid="gantt-link-tip"
-          data-link-key={tipLink.key}
-          className="bg-popover text-popover-foreground pointer-events-none fixed z-50 flex max-w-80 flex-col gap-1.5 border p-2.5 shadow-[var(--elevation-float-hover)]"
-          style={{
-            left: Math.min(
-              linkHover.x + 14,
-              (typeof window === "undefined" ? 1200 : window.innerWidth) - 340
-            ),
-            top: Math.min(
-              linkHover.y + 14,
-              (typeof window === "undefined" ? 800 : window.innerHeight) - 120
-            ),
-          }}
-        >
-          <div className="flex items-center gap-2">
-            <span
-              data-testid="gantt-link-tip-type"
-              className={cn(
-                "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] leading-none font-bold whitespace-nowrap tabular-nums",
-                tipLink.critical
-                  ? "border-health-delayed bg-health-delayed/10 text-health-delayed"
-                  : "border-primary/40 bg-primary/10 text-primary"
-              )}
-            >
-              {linkLabel(tipLink.type, tipLink.lag, tipLink.lagHours)}
-            </span>
-            <span className="text-muted-foreground text-[11px] whitespace-nowrap">
-              {DEPENDENCY_LABEL[tipLink.type]}
-              {tipLink.lagHours
-                ? ` · ${+Math.abs(tipLink.lagHours).toFixed(2)}h ${tipLink.lagHours > 0 ? "lag" : "lead"}`
-                : tipLink.lagHours === 0
-                  ? ""
-                  : tipLink.lag > 0
-                    ? ` · ${tipLink.lag}d lag`
-                    : tipLink.lag < 0
-                      ? ` · ${-tipLink.lag}d lead`
-                      : ""}
-            </span>
-          </div>
-          <p className="text-xs leading-snug" data-testid="gantt-link-tip-names">
-            <span className="font-semibold">{tipLink.predName}</span>
-            <span className="text-muted-foreground"> → </span>
-            <span className="font-semibold">{tipLink.succName}</span>
-          </p>
-          {tipLink.iface || tipLink.critical ? (
-            <p className="text-muted-foreground text-[10px]">
-              {[
-                tipLink.iface ? "Interface link (another project)" : null,
-                tipLink.critical ? "On the critical path" : null,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </p>
-          ) : null}
-        </div>
-      ) : null}
+      <GanttHoverCard store={hoverStore} render={renderHover} />
+      <GanttLinkTipView store={hoverStore} describe={describeLink} />
 
       {drawer}
       {newRecurringOpen ? (
@@ -5164,6 +5961,285 @@ function GanttViewInner({
           onDefaultModeChange={setDefaultScheduleMode}
           onApplied={refresh}
         />
+      ) : null}
+    </div>
+  );
+}
+
+/** One drawable link, placed (gantt-view linkIndex): numbers only, no paths. */
+type LinkSlot = {
+  edge: GanttLinkEdge;
+  pb: BarBox;
+  sb: BarBox;
+  lo: number;
+  hi: number;
+  fromRow: number;
+  toRow: number;
+  xMin: number;
+  xMax: number;
+  critical: boolean;
+  cross: boolean;
+};
+
+/** What a connector's tooltip says (1.25: WBS, the rule in words, slack). */
+type LinkTip = {
+  key: string;
+  type: DependencyType;
+  lag: number;
+  /** Lag in hours (part-day scheduling); null = in days. */
+  lagHours: number | null;
+  iface: boolean;
+  critical: boolean;
+  cross: boolean;
+  pred: { wbs: string | null; name: string };
+  succ: { wbs: string | null; name: string };
+  /** The successor's total slack (days), when scheduled. */
+  slack: number | null;
+  sentence: string;
+};
+
+/**
+ * The connectors near the viewport (1.25). Subscribes to the hovered task
+ * and link itself, so hovering lights the chain without re-rendering the
+ * Gantt; works out path strings only for links it draws, once per layout.
+ */
+const GanttLinks = memo(function GanttLinks({
+  slots,
+  graph,
+  byKey,
+  mode,
+  trace,
+  linkStyle,
+  detail,
+  showCritical,
+  selected,
+  rowStart,
+  rowEnd,
+  hwin,
+  rowH,
+  width,
+  height,
+  store,
+  hitRef,
+}: {
+  slots: readonly LinkSlot[];
+  graph: LinkGraph;
+  byKey: ReadonlyMap<string, GanttLinkEdge>;
+  mode: GanttLinkMode;
+  trace: TraceDirection;
+  linkStyle: GanttLinkStyle;
+  detail: ReturnType<typeof ganttDetail>;
+  showCritical: boolean;
+  selected: string | null;
+  rowStart: number;
+  rowEnd: number;
+  hwin: PxWindow;
+  rowH: number;
+  width: number;
+  height: number;
+  store: GanttHoverStore;
+  hitRef: { current: ((x: number, y: number, clientX: number, clientY: number) => void) | null };
+}) {
+  const hoverTask = useHoveredTaskId(store);
+  const hoverLink = useHoveredLinkKey(store);
+  const chain = useMemo(() => {
+    const focusLink = hoverLink ? (byKey.get(hoverLink) ?? null) : null;
+    const hasLinks = (id: string) => Boolean(graph.in.get(id)?.length || graph.out.get(id)?.length);
+    const focus = hoverTask && hasLinks(hoverTask) ? hoverTask : selected;
+    return litChain({ graph, mode, direction: trace, focusTask: focus, focusLink });
+  }, [graph, byKey, mode, trace, hoverTask, hoverLink, selected]);
+  const chainLinks = chain?.links ?? null;
+  const slotByKey = useMemo(() => new Map(slots.map((l) => [l.edge.key, l])), [slots]);
+  // Paths for this layout, worked out the first time a link comes near the viewport.
+  const cache = useMemo(() => {
+    void slots;
+    return new Map<string, GanttLinkShape>();
+  }, [slots]);
+  const near = useCallback(
+    (l: LinkSlot) =>
+      l.hi >= rowStart &&
+      l.lo <= rowEnd - 1 &&
+      (!hwin.on || (l.xMax >= hwin.from && l.xMin <= hwin.to)),
+    [rowStart, rowEnd, hwin]
+  );
+  const shapeOf = useCallback(
+    (l: LinkSlot): GanttLinkShape => {
+      const hit = cache.get(l.edge.key);
+      if (hit) return hit;
+      countGantt("linkGeometry");
+      const g = linkGeometry(l.edge.type, l.pb, l.sb, { rowHeight: rowH });
+      const shape: GanttLinkShape = {
+        key: l.edge.key,
+        pred: l.edge.pred,
+        succ: l.edge.succ,
+        type: l.edge.type,
+        lag: l.edge.lag,
+        iface: l.edge.iface,
+        critical: l.critical,
+        cross: l.cross,
+        d: g.d,
+        arrow: g.arrow,
+        labelX: g.labelX,
+        labelY: g.labelY,
+        labelAnchor: g.labelAnchor,
+        fromRow: l.fromRow,
+        toRow: l.toRow,
+        points: g.points,
+      };
+      cache.set(l.edge.key, shape);
+      return shape;
+    },
+    [cache, rowH]
+  );
+  /** The mode's links near the viewport (the chain is added below). */
+  const base = useMemo(() => {
+    const out: GanttLinkShape[] = [];
+    for (const l of slots) {
+      if (!near(l)) continue;
+      if (!linkInMode(mode, { key: l.edge.key, critical: l.critical, cross: l.cross }, null)) continue;
+      out.push(shapeOf(l));
+    }
+    return out;
+  }, [slots, near, mode, shapeOf]);
+  const shapes = useMemo(() => {
+    if (!chainLinks?.size) return base;
+    const have = new Set(base.map((l) => l.key));
+    const extra: GanttLinkShape[] = [];
+    for (const key of chainLinks) {
+      if (have.has(key)) continue;
+      const l = slotByKey.get(key);
+      if (l && near(l)) extra.push(shapeOf(l));
+    }
+    return extra.length ? [...base, ...extra] : base;
+  }, [base, chainLinks, slotByKey, near, shapeOf]);
+  const restCount = chainLinks ? shapes.filter((l) => !chainLinks.has(l.key)).length : shapes.length;
+  const bundled = restCount > LINK_BUNDLE_MIN;
+  // Bundled links have no element of their own to hover: find them by geometry.
+  useEffect(() => {
+    if (!bundled) {
+      hitRef.current = null;
+      return;
+    }
+    hitRef.current = (lx, ly, clientX, clientY) => {
+      const hit = hitTestLinks(shapes as (GanttLinkShape & { points: readonly [number, number][] })[], lx, ly, 5, chainLinks);
+      store.setLink(hit ? { key: hit.key, x: clientX, y: clientY } : null);
+    };
+    return () => {
+      hitRef.current = null;
+    };
+  }, [bundled, shapes, chainLinks, store, hitRef]);
+  const onHover = useCallback((key: string, cx: number, cy: number) => store.setLink({ key, x: cx, y: cy }), [store]);
+  const onLeave = useCallback(() => store.setLink(null), [store]);
+  return (
+    <GanttLinkLayer
+      links={shapes}
+      chain={chainLinks}
+      mode={mode}
+      showCritical={showCritical}
+      width={width}
+      height={height}
+      onHover={onHover}
+      onLeave={onLeave}
+      linkStyle={linkStyle}
+      detail={detail}
+    />
+  );
+});
+
+/** The hover card beside the mouse (subscribes to the hover store alone). */
+function GanttHoverCard({ store, render }: { store: GanttHoverStore; render: (h: Hover) => ReactNode }) {
+  const { hover } = useGanttHover(store);
+  if (!hover) return null;
+  const card = render(hover);
+  if (!card) return null;
+  return (
+    <div
+      role="tooltip"
+      data-testid="gantt-hover"
+      className="bg-popover text-popover-foreground pointer-events-none fixed z-50 flex w-72 flex-col gap-2 border p-3 shadow-[var(--elevation-float-hover)]"
+      style={{
+        left: Math.min(hover.x + 14, window.innerWidth - 300),
+        top: Math.min(hover.y + 14, window.innerHeight - 280),
+      }}
+    >
+      {card}
+    </div>
+  );
+}
+
+/** A connector's tooltip: the relationship, lag, both ends' WBS and names (1.25). */
+function GanttLinkTipView({
+  store,
+  describe,
+}: {
+  store: GanttHoverStore;
+  describe: (key: string) => LinkTip | null;
+}) {
+  const { link } = useGanttHover(store);
+  const key = link?.key ?? null;
+  const tip = useMemo(() => (key ? describe(key) : null), [key, describe]);
+  if (!link || !tip) return null;
+  const lag = lagWords(tip.lag, tip.lagHours);
+  return (
+    <div
+      role="tooltip"
+      data-testid="gantt-link-tip"
+      data-link-key={tip.key}
+      className="bg-popover text-popover-foreground pointer-events-none fixed z-50 flex w-80 max-w-[90vw] flex-col gap-1.5 border p-2.5 shadow-[var(--elevation-float-hover)]"
+      style={{
+        left: Math.min(link.x + 14, window.innerWidth - 340),
+        top: Math.min(link.y + 14, window.innerHeight - 170),
+      }}
+    >
+      <div className="flex items-center gap-2">
+        <span
+          data-testid="gantt-link-tip-type"
+          className={cn(
+            "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] leading-none font-bold whitespace-nowrap tabular-nums",
+            tip.critical
+              ? "border-health-delayed bg-health-delayed/10 text-health-delayed"
+              : "border-primary/40 bg-primary/10 text-primary"
+          )}
+        >
+          {linkLabel(tip.type, tip.lag, tip.lagHours)}
+        </span>
+        <span className="text-muted-foreground text-[11px] whitespace-nowrap" data-testid="gantt-link-tip-rule">
+          {LINK_TYPE_NAME[tip.type]}
+          {lag ? ` · ${lag}` : ""}
+        </span>
+      </div>
+      <div className="grid grid-cols-[auto_1fr] items-baseline gap-x-2 gap-y-0.5 text-xs leading-snug" data-testid="gantt-link-tip-names">
+        <span className="text-muted-foreground text-[10px] font-semibold uppercase">From</span>
+        <span className="min-w-0">
+          {tip.pred.wbs ? (
+            <span className="text-muted-foreground mr-1 tabular-nums" data-testid="gantt-link-tip-pred-wbs">
+              {tip.pred.wbs}
+            </span>
+          ) : null}
+          <span className="font-semibold">{tip.pred.name}</span>
+        </span>
+        <span className="text-muted-foreground text-[10px] font-semibold uppercase">To</span>
+        <span className="min-w-0">
+          {tip.succ.wbs ? (
+            <span className="text-muted-foreground mr-1 tabular-nums" data-testid="gantt-link-tip-succ-wbs">
+              {tip.succ.wbs}
+            </span>
+          ) : null}
+          <span className="font-semibold">{tip.succ.name}</span>
+        </span>
+      </div>
+      <p className="text-muted-foreground text-[11px] leading-snug">{tip.sentence}</p>
+      {tip.iface || tip.critical || tip.cross || tip.slack != null ? (
+        <p className="text-muted-foreground text-[10px]">
+          {[
+            tip.iface ? "Interface link (another project)" : null,
+            tip.cross ? "Between work packages" : null,
+            tip.critical ? "On the critical path" : null,
+            !tip.critical && tip.slack != null ? `Successor slack ${tip.slack}d` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
       ) : null}
     </div>
   );
