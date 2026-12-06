@@ -15,6 +15,15 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.32.1",
+    date: "2026-12-06",
+    title: "Smoother Gantt after changes elsewhere",
+    highlights: [
+      "The Schedule page no longer redraws the whole Gantt when the page refreshes but the schedule has not changed, for example after a change to something else in the project or when the connection comes back. On a 5,000-task programme each of those redraws took a fifth to almost half a second, and scrolling just after one was jerky. Any refresh that does change the schedule still shows it straight away.",
+      "With the second screen open, a refresh that leaves the schedule as it was no longer makes the second screen ask the server for the schedule again: the Schedule window tells it that what it shows is still up to date.",
+    ],
+  },
+  {
     version: "1.32.0",
     date: "2026-12-06",
     title: "Correct the critical path when calendars are mixed",

@@ -574,9 +574,18 @@ cancelled connections that could not finish signing in within 60 s.
    lands during a scroll makes the long tasks behind the worse vertical
    scroll at 5,000 (the run whose refresh landed elsewhere scrolled at
    50 ms p95). 1.30.1 ignored refreshed props, so it skipped this cost but
-   fetched the schedule again on every live change. Fix (1.31.1 candidate):
-   adopt only when the schedule changed, using a revision from the server
-   or a cheap fingerprint.
+   fetched the schedule again on every live change. Fixed in 1.32.1
+   (provisional number):
+   - The window compares the refreshed props with what it shows
+     (`sameData`). For 25,000 raw task rows of 70 fields, that takes
+     about 100–170 ms, against a rebuild of seconds.
+   - It keeps the per-render props (packages, calendar, milestones) as
+     the same objects when unchanged, so the line and link memos keep
+     their results.
+   - It tells the second screen, through a `fresh` message naming the
+     snapshot both windows hold, that its schedule is still current.
+   - New counters: `serverSnapshotsUnchanged` and `freshApplied`.
+   - Page-level re-measure: pending an image build.
 2. *Heap with two windows* is 9–17 MB higher on 1.31.0 (overview strip,
    link index, second copy of the snapshot). It is lower with one window.
 3. *Opening 25,000 tasks re-renders the page about 4 times* (22.7 MB of

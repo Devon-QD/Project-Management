@@ -100,6 +100,9 @@ import {
   collapseIdsEqual,
   collapseMessage,
   fetchingMessage,
+  freshMessage,
+  sameScheduleData,
+  showsSnapshot,
   helloMessage,
   heldGanttPopout,
   openGanttChannel,
@@ -208,6 +211,7 @@ import {
   type ChromeMilestone,
 } from "@/modules/schedule/gantt-timeline-chrome";
 import { countGantt } from "@/modules/schedule/gantt-perf";
+import { sameData } from "@/lib/same-data";
 import { GanttStudio, type StudioFit, type StudioSearchHit } from "@/modules/schedule/gantt-studio";
 import { GanttMinimap, type MinimapBar } from "@/modules/schedule/gantt-minimap";
 import { ResourceLoadStrip } from "@/modules/schedule/overalloc-heatmap";
@@ -441,6 +445,18 @@ const HEAD_H = 52;
 const LABEL_ROOM = 420;
 const PROC_GROUP = "__procurement";
 const EMPTY_MASTER_GROUPS: GanttMemberGroup[] = [];
+
+/**
+ * The value from the last render while a new one holds the same data
+ * (1.32.1). A page refresh sends every prop as a new object even when
+ * nothing changed, and the memos keyed on them (lines, links, calendar
+ * shading) would rebuild for nothing.
+ */
+function useSameData<T>(value: T): T {
+  const ref = useRef(value);
+  if (ref.current !== value && !sameData(ref.current, value)) ref.current = value;
+  return ref.current;
+}
 const EMPTY_SEGMENTS: Record<string, TaskSegment[]> = {};
 /** Table header text per optional column (the column chooser uses the long labels). */
 const COLUMN_HEAD: Record<GanttColumn, string> = {
@@ -638,22 +654,22 @@ function GanttViewInner({
   initialCpm,
   initialContractDeadlines,
   initialBaselines,
-  contractMilestones,
+  contractMilestones: contractMilestonesProp,
   canEdit,
   role,
   actorId,
   todayIso,
-  packages,
-  workCalendar,
+  packages: packagesProp,
+  workCalendar: workCalendarProp,
   initialZoom,
   initialOverallocation,
   initialAtRiskReasons,
   initialSegments,
   variant,
-  groups,
+  groups: groupsProp,
   initialInterfaceLinks,
   initialCpmOverlay,
-  interfacePicker,
+  interfacePicker: interfacePickerProp,
   canManageLinks,
   initialFields,
   initialLinkWarnings,
@@ -699,6 +715,12 @@ function GanttViewInner({
   const popoutKind: GanttPopoutKind = isMaster ? "master" : "project";
   // Benchmark counter: hovering and most scroll frames must not land here.
   countGantt("renders");
+  // The same objects across page refreshes that did not change them.
+  const contractMilestones = useSameData(contractMilestonesProp);
+  const packages = useSameData(packagesProp);
+  const workCalendar = useSameData(workCalendarProp);
+  const groups = useSameData(groupsProp);
+  const interfacePicker = useSameData(interfacePickerProp);
   const [cpm, setCpm] = useState(initialCpm);
   const [contractDeadlines, setContractDeadlines] = useState(initialContractDeadlines);
   const [baselines, setBaselines] = useState(initialBaselines);
@@ -1652,7 +1674,16 @@ function GanttViewInner({
   /** A live change arrived while this window was hidden. */
   const staleRef = useRef(false);
   /** A snapshot that arrived while hidden, applied on return. */
-  const pendingSnapshotRef = useRef<{ rev: number; data: GanttSnapshot } | null>(null);
+  const pendingSnapshotRef = useRef<{ rev: number; cid?: string; data: GanttSnapshot } | null>(null);
+  /**
+   * Which schedule this window last took in whole (1.32.1): `cid` names it
+   * (the window that fetched or rendered it, and when; null when unknown)
+   * and `snap` is it as applied. While the window still shows exactly that
+   * (no edit since), a "fresh" message about the same `cid` keeps it
+   * current without a fetch.
+   */
+  const cidRef = useRef<string | null>(null);
+  const appliedRef = useRef<GanttSnapshot | null>(null);
   /** The data this window holds, as a snapshot (answered to "want"). */
   const holdingRef = useRef<GanttSnapshot | null>(null);
   const heldWire = overallocWireRef.current;
@@ -1677,6 +1708,7 @@ function GanttViewInner({
 
   const applySnapshot = useCallback(
     (d: GanttSnapshot, opts?: { resetCollapse?: boolean }) => {
+      appliedRef.current = d;
       warnedFor.current = d.tasks;
       setTasks(d.tasks);
       setCpm(d.cpm);
@@ -1780,6 +1812,7 @@ function GanttViewInner({
     if (!r || stale()) return;
     if (r.fields) setFieldState(r.fields, r.snap.tasks);
     dataRevRef.current = r.startedAt;
+    cidRef.current = `${originRef.current}:${r.startedAt}`;
     applySnapshot(r.snap, opts);
     shareSnapshot(r.snap);
   }
@@ -1787,7 +1820,9 @@ function GanttViewInner({
   /** Give the other window what this one just fetched (only if one is open). */
   function shareSnapshot(d: GanttSnapshot) {
     if (!peersRef.current.size || !channelRef.current) return;
-    channelRef.current.postMessage(snapshotMessage(projectId, originRef.current, dataRevRef.current, d));
+    channelRef.current.postMessage(
+      snapshotMessage(projectId, originRef.current, dataRevRef.current, d, cidRef.current)
+    );
     countGantt("snapshotsSent");
   }
 
@@ -2022,6 +2057,7 @@ function GanttViewInner({
       pendingSnapshotRef.current = null;
       if (pending && pending.rev > dataRevRef.current) {
         dataRevRef.current = pending.rev;
+        cidRef.current = pending.cid ?? null;
         applySnapshot(pending.data);
         countGantt("snapshotsApplied");
         staleRef.current = false;
@@ -2041,17 +2077,17 @@ function GanttViewInner({
     };
   }, [projectId, chartOnly, applySnapshot, serverRenders]);
 
-  // The page re-rendered with a newer schedule (the live refresh, a resync,
-  // a server action): show it and pass it to the other window. The first
-  // render's data is already in state; a drag in progress keeps its rows
-  // (the save after the drop reads the plan again).
-  const serverSeenRef = useRef(serverTasks);
-  useEffect(() => {
-    if (!serverRenders || serverSeenRef.current === serverTasks) return;
-    serverSeenRef.current = serverTasks;
-    if (holdRef.current) return;
-    countGantt("serverSnapshots");
-    const snap: GanttSnapshot = {
+  // The page re-rendered (the live refresh, a resync, a server action).
+  // A schedule that changed is shown and passed to the other window. One
+  // that did not (a change that does not touch this schedule's data, a
+  // resync, this window's own save it already fetched) only marks this
+  // window current and tells the other window so: rebuilding rows and
+  // links for the same schedule took 200–430 ms at 5k–10k tasks and slowed
+  // scrolling (1.32.1). The first render's data is already in state; a drag
+  // in progress keeps its rows (the save after the drop reads the plan
+  // again).
+  function serverSnapshot(): GanttSnapshot {
+    return {
       tasks: serverTasks,
       cpm: initialCpm,
       contractDeadlines: initialContractDeadlines,
@@ -2066,9 +2102,53 @@ function GanttViewInner({
             defaultScheduleMode: initialDefaultScheduleMode === "auto" ? "auto" : "manual",
           }),
     };
-    if (initialFields && !chartOnly) setFieldState(initialFields, serverTasks);
+  }
+  // This page's first render: its state is that render's schedule.
+  if (serverRenders && !appliedRef.current) {
+    appliedRef.current = serverSnapshot();
+    cidRef.current = `${originRef.current}:0`;
+  }
+  const serverSeenRef = useRef(serverTasks);
+  useEffect(() => {
+    if (!serverRenders || serverSeenRef.current === serverTasks) return;
+    serverSeenRef.current = serverTasks;
+    if (holdRef.current) return;
+    const snap = serverSnapshot();
+    const fields = initialFields && !chartOnly ? initialFields : null;
     dataRevRef.current = Date.now();
     staleRef.current = false;
+    const held = holdingRef.current;
+    const sameSchedule = held != null && sameScheduleData(held, snap);
+    if (
+      fields &&
+      !(
+        sameSchedule &&
+        sameData(fieldDefs, fields.defs) &&
+        sameData(fieldValues?.ids, fields.ids) &&
+        sameData(fieldValues?.values, fields.values)
+      )
+    ) {
+      setFieldState(fields, sameSchedule ? tasks : serverTasks);
+    }
+    if (sameSchedule) {
+      countGantt("serverSnapshotsUnchanged");
+      const cid = cidRef.current;
+      if (cid && showsSnapshot(held, appliedRef.current)) {
+        // The other window holds this same schedule if it holds `cid`.
+        if (peersRef.current.size && channelRef.current) {
+          channelRef.current.postMessage(freshMessage(projectId, originRef.current, dataRevRef.current, cid));
+        }
+      } else {
+        // Edited here since (and saved: the server agrees): this is now
+        // the schedule; pass it on, as taking the render would have.
+        appliedRef.current = held;
+        cidRef.current = `${originRef.current}:${dataRevRef.current}`;
+        shareSnapshot(held);
+      }
+      return;
+    }
+    countGantt("serverSnapshots");
+    cidRef.current = `${originRef.current}:${dataRevRef.current}`;
     applySnapshot(snap);
     shareSnapshot(snap);
     // Only a new server render (new props) matters here.
@@ -2262,7 +2342,9 @@ function GanttViewInner({
         peersRef.current.set(msg.origin, peersRef.current.get(msg.origin) ?? { role: "popout", visible: true });
         // Only a window that holds the schedule answers (not one still waiting).
         if (awaitingRef.current || !holdingRef.current) return;
-        ch.postMessage(snapshotMessage(projectId, origin, dataRevRef.current, holdingRef.current));
+        // Named only while this window shows that schedule unedited.
+        const cid = showsSnapshot(holdingRef.current, appliedRef.current) ? cidRef.current : null;
+        ch.postMessage(snapshotMessage(projectId, origin, dataRevRef.current, holdingRef.current, cid));
         countGantt("snapshotsSent");
         return;
       }
@@ -2275,14 +2357,27 @@ function GanttViewInner({
         // The first snapshot always lands; later ones only when newer.
         if (!awaitingRef.current && msg.rev <= dataRevRef.current) return;
         if (document.visibilityState !== "visible" && !awaitingRef.current) {
-          pendingSnapshotRef.current = { rev: msg.rev, data: msg.data };
+          pendingSnapshotRef.current = { rev: msg.rev, cid: msg.cid, data: msg.data };
           return;
         }
         const first = awaitingRef.current;
         dataRevRef.current = Math.max(dataRevRef.current, msg.rev);
+        cidRef.current = msg.cid ?? null;
         applySnapshot(msg.data, { resetCollapse: first && !gotCollapseRef.current });
         staleRef.current = false;
         countGantt("snapshotsApplied");
+        return;
+      }
+      if (msg.type === "fresh") {
+        // The other window's page re-rendered with the schedule it already
+        // showed. If this window shows that same schedule, unedited, it is
+        // current too: no fetch. Otherwise it waits for a snapshot or
+        // fetches as before.
+        if (awaitingRef.current || !cidRef.current || cidRef.current !== msg.cid) return;
+        if (!showsSnapshot(holdingRef.current, appliedRef.current)) return;
+        if (msg.rev > dataRevRef.current) dataRevRef.current = msg.rev;
+        staleRef.current = false;
+        countGantt("freshApplied");
         return;
       }
       if (msg.type === "collapse") {

@@ -1,3 +1,4 @@
+import { sameData } from "@/lib/same-data";
 import type { CpmResult } from "@/lib/schedule/cpm";
 import type { LinkFix } from "@/lib/schedule/auto-schedule";
 import type { OverallocWire } from "@/lib/schedule/overallocation-pack";
@@ -67,7 +68,11 @@ export type GanttSyncMessage =
       projectId: string;
       type: "want";
     }
-  /** The schedule this window holds, newest `rev` wins (1.25). */
+  /**
+   * The schedule this window holds, newest `rev` wins (1.25). `cid` names
+   * that schedule (the window that fetched or rendered it, and when) while
+   * the sender shows it unchanged (1.32.1).
+   */
   | {
       v: typeof GANTT_SYNC_VERSION;
       origin: string;
@@ -75,6 +80,7 @@ export type GanttSyncMessage =
       type: "snapshot";
       rev: number;
       data: GanttSnapshot;
+      cid?: string;
     }
   /** "I am fetching the schedule now; wait for my snapshot until `until`" (1.25). */
   | {
@@ -92,6 +98,19 @@ export type GanttSyncMessage =
       type: "presence";
       role: GanttWindowRole;
       visible: boolean;
+    }
+  /**
+   * "My page re-rendered at `rev` and the server sent the schedule I
+   * already show, `cid`" (1.32.1): a window that shows that same schedule
+   * is current as of `rev` too, without a fetch.
+   */
+  | {
+      v: typeof GANTT_SYNC_VERSION;
+      origin: string;
+      projectId: string;
+      type: "fresh";
+      rev: number;
+      cid: string;
     };
 
 /** Interactive Gantt surfaces that can open a chart-only second-screen window. */
@@ -182,9 +201,10 @@ export function snapshotMessage(
   projectId: string,
   origin: string,
   rev: number,
-  data: GanttSnapshot
+  data: GanttSnapshot,
+  cid?: string | null
 ): GanttSyncMessage {
-  return { v: GANTT_SYNC_VERSION, origin, projectId, type: "snapshot", rev, data };
+  return { v: GANTT_SYNC_VERSION, origin, projectId, type: "snapshot", rev, data, ...(cid ? { cid } : {}) };
 }
 
 /** How long another window waits for a fetch it was told about. */
@@ -205,6 +225,61 @@ export function presenceMessage(
   visible: boolean
 ): GanttSyncMessage {
   return { v: GANTT_SYNC_VERSION, origin, projectId, type: "presence", role, visible };
+}
+
+export function freshMessage(
+  projectId: string,
+  origin: string,
+  rev: number,
+  cid: string
+): GanttSyncMessage {
+  return { v: GANTT_SYNC_VERSION, origin, projectId, type: "fresh", rev, cid };
+}
+
+const SNAPSHOT_KEYS = [
+  "tasks",
+  "cpm",
+  "contractDeadlines",
+  "baselines",
+  "segments",
+  "overallocation",
+  "atRiskReasons",
+  "linkWarnings",
+  "interfaceLinks",
+  "cpmOverlay",
+] as const satisfies readonly (keyof GanttSnapshot)[];
+
+const scheduleMode = (m: GanttSnapshot["defaultScheduleMode"]) => (m === "auto" ? "auto" : "manual");
+
+/**
+ * A window still shows exactly the schedule it last took in whole (1.32.1):
+ * every part of `applied` is the very object it holds, so nothing was
+ * edited since. Parts `applied` left out (it kept what it had) are not
+ * checked.
+ */
+export function showsSnapshot(held: GanttSnapshot | null, applied: GanttSnapshot | null): boolean {
+  if (!held || !applied) return false;
+  for (const k of SNAPSHOT_KEYS) {
+    if (applied[k] !== undefined && held[k] !== applied[k]) return false;
+  }
+  if (applied.defaultScheduleMode !== undefined) {
+    return held.defaultScheduleMode === scheduleMode(applied.defaultScheduleMode);
+  }
+  return true;
+}
+
+/**
+ * Taking `next` would change nothing this window shows (1.32.1). Parts
+ * `next` leaves out are kept on taking it, so they are not compared.
+ */
+export function sameScheduleData(shown: GanttSnapshot, next: GanttSnapshot): boolean {
+  for (const k of SNAPSHOT_KEYS) {
+    if (next[k] !== undefined && !sameData(shown[k], next[k])) return false;
+  }
+  if (next.defaultScheduleMode !== undefined) {
+    return scheduleMode(shown.defaultScheduleMode) === scheduleMode(next.defaultScheduleMode);
+  }
+  return true;
 }
 
 /** A snapshot worth applying: the right shape, at least. */
@@ -258,6 +333,7 @@ export function parseGanttSync(
     until?: unknown;
     role?: unknown;
     visible?: unknown;
+    cid?: unknown;
   };
   if (msg.v !== GANTT_SYNC_VERSION) return null;
   if (msg.projectId !== projectId) return null;
@@ -289,11 +365,17 @@ export function parseGanttSync(
   if (msg.type === "snapshot") {
     if (typeof msg.rev !== "number" || !Number.isFinite(msg.rev)) return null;
     if (!isGanttSnapshot(msg.data)) return null;
-    return { v: 1, origin: msg.origin, projectId, type: "snapshot", rev: msg.rev, data: msg.data };
+    const cid = typeof msg.cid === "string" && msg.cid ? { cid: msg.cid } : {};
+    return { v: 1, origin: msg.origin, projectId, type: "snapshot", rev: msg.rev, data: msg.data, ...cid };
   }
   if (msg.type === "fetching") {
     if (typeof msg.until !== "number" || !Number.isFinite(msg.until)) return null;
     return { v: 1, origin: msg.origin, projectId, type: "fetching", until: msg.until };
+  }
+  if (msg.type === "fresh") {
+    if (typeof msg.rev !== "number" || !Number.isFinite(msg.rev)) return null;
+    if (typeof msg.cid !== "string" || !msg.cid) return null;
+    return { v: 1, origin: msg.origin, projectId, type: "fresh", rev: msg.rev, cid: msg.cid };
   }
   if (msg.type === "presence") {
     if (msg.role !== "main" && msg.role !== "popout") return null;

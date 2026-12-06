@@ -6,6 +6,7 @@ import {
   collapseIdsEqual,
   collapseMessage,
   fetchingMessage,
+  freshMessage,
   ganttChannelName,
   ganttPopoutPath,
   ganttPopoutWindowName,
@@ -16,7 +17,9 @@ import {
   presenceMessage,
   publishGanttDocked,
   resetGanttPopoutsForTests,
+  sameScheduleData,
   selectMessage,
+  showsSnapshot,
   snapshotMessage,
   subscribeGanttDocked,
   wantMessage,
@@ -139,6 +142,72 @@ describe("gantt sync", () => {
       visible: false,
     });
     expect(parseGanttSync({ ...presenceMessage("p1", "o1", "main", true), role: "boss" }, "p1")).toBeNull();
+  });
+
+  it("names a snapshot's schedule and says when a re-render left it as it was (1.32.1)", () => {
+    const data: GanttSnapshot = { tasks: [], cpm: [], contractDeadlines: {}, baselines: [], segments: {} };
+    const named = parseGanttSync(snapshotMessage("p1", "o1", 5, data, "o1:5"), "p1");
+    expect(named).toMatchObject({ type: "snapshot", rev: 5, cid: "o1:5" });
+    // No name (the sender had edited what it holds): none is made up.
+    const unnamed = parseGanttSync(snapshotMessage("p1", "o1", 5, data, null), "p1");
+    expect(unnamed && "cid" in unnamed).toBe(false);
+    expect(parseGanttSync({ ...snapshotMessage("p1", "o1", 5, data), cid: 7 }, "p1")).not.toHaveProperty("cid");
+    expect(parseGanttSync(freshMessage("p1", "o1", 99, "o1:5"), "p1")).toEqual({
+      v: 1,
+      origin: "o1",
+      projectId: "p1",
+      type: "fresh",
+      rev: 99,
+      cid: "o1:5",
+    });
+    expect(parseGanttSync({ ...freshMessage("p1", "o1", 99, "x"), cid: "" }, "p1")).toBeNull();
+    expect(parseGanttSync({ ...freshMessage("p1", "o1", 99, "x"), rev: "99" }, "p1")).toBeNull();
+    expect(parseGanttSync(freshMessage("p2", "o1", 99, "x"), "p1")).toBeNull();
+  });
+
+  it("tells an unedited schedule from an edited one by identity (1.32.1)", () => {
+    const tasks = [{ id: "t1" }] as unknown as GanttSnapshot["tasks"];
+    const applied: GanttSnapshot = {
+      tasks,
+      cpm: [],
+      contractDeadlines: {},
+      baselines: [],
+      segments: {},
+      linkWarnings: {},
+      defaultScheduleMode: null,
+    };
+    // What the window holds: the same objects, plus parts the snapshot left out.
+    const held: GanttSnapshot = { ...applied, defaultScheduleMode: "manual", atRiskReasons: {}, cpmOverlay: [] };
+    expect(showsSnapshot(held, applied)).toBe(true);
+    expect(showsSnapshot({ ...held, tasks: [...tasks] }, applied)).toBe(false);
+    expect(showsSnapshot({ ...held, linkWarnings: {} }, applied)).toBe(false);
+    expect(showsSnapshot({ ...held, defaultScheduleMode: "auto" }, applied)).toBe(false);
+    expect(showsSnapshot(null, applied)).toBe(false);
+    expect(showsSnapshot(held, null)).toBe(false);
+  });
+
+  it("finds a page re-render that would change nothing shown (1.32.1)", () => {
+    const shown: GanttSnapshot = {
+      tasks: [{ id: "t1", name: "Dig", start: "2026-01-05" }] as unknown as GanttSnapshot["tasks"],
+      cpm: [],
+      contractDeadlines: { t1: "2026-02-01" },
+      baselines: [],
+      segments: {},
+      overallocation: { cells: [], over: [] },
+      linkWarnings: {},
+      defaultScheduleMode: "manual",
+    };
+    const again = JSON.parse(JSON.stringify(shown)) as GanttSnapshot;
+    expect(sameScheduleData(shown, again)).toBe(true);
+    // Left out on the re-render: kept as shown, so not a change.
+    expect(sameScheduleData(shown, { ...again, overallocation: undefined })).toBe(true);
+    expect(sameScheduleData(shown, { ...again, defaultScheduleMode: null })).toBe(true);
+    expect(sameScheduleData(shown, { ...again, defaultScheduleMode: "auto" })).toBe(false);
+    expect(sameScheduleData(shown, { ...again, contractDeadlines: { t1: "2026-02-02" } })).toBe(false);
+    const moved = JSON.parse(JSON.stringify(shown)) as GanttSnapshot;
+    (moved.tasks[0] as unknown as { start: string }).start = "2026-01-06";
+    expect(sameScheduleData(shown, moved)).toBe(false);
+    expect(sameScheduleData(shown, { ...again, atRiskReasons: { t1: "late" } })).toBe(false);
   });
 
   it("opens the project pop-out from the schedule page with ?from=main", () => {

@@ -433,6 +433,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.32.1",
+    notReported: "Speed only: the Gantt skips redrawing when a page refresh brings the same schedule, and the second screen is told its schedule is still current instead of fetching it again. Every date, link and figure a report shows is the same as before.",
+  },
+  {
     version: "1.32.0",
     blocks: ["schedule"],
     shows: "Critical tasks follow each task's own calendar: the report's critical list, the overdue critical count and the high severity of late critical tasks come from the Gantt's critical path, where tasks on 5-, 6- and 7-day calendars meet through real dates and float is counted on each task's calendar. The report now always names the same critical tasks as the Gantt and the project header.",
