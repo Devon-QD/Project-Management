@@ -2,9 +2,9 @@ import { LogIn } from "lucide-react";
 
 import { PasswordField } from "@/modules/auth/password-field";
 
-type Props = { error?: string; nextPath?: string };
+type Props = { error?: string; nextPath?: string; autoFocus?: boolean };
 
-export function LoginForm({ error, nextPath }: Props) {
+export function LoginForm({ error, nextPath, autoFocus = true }: Props) {
   return (
     <form className="pm-auth-form" method="post" action="/api/auth/login">
       {nextPath && nextPath !== "/" ? (
@@ -20,7 +20,7 @@ export function LoginForm({ error, nextPath }: Props) {
           type="email"
           autoComplete="username"
           required
-          autoFocus
+          autoFocus={autoFocus}
           placeholder="name@organization.org"
           className="pm-auth-input"
         />

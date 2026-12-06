@@ -19,6 +19,7 @@ import {
 } from "@/lib/rate-limit";
 import { portalHomeForEmail } from "@/lib/auth/portal-home";
 import { safeNextPath } from "@/lib/auth/request-url";
+import { passwordLoginAllowed, passwordLoginRefusal } from "@/lib/auth/sso-policy";
 import { newSessionId, type SessionPayload } from "@/lib/auth/session";
 import { recordSessionStart } from "@/lib/auth/user-sessions";
 import { trackRequestForPersistence } from "@/lib/persistence/request";
@@ -166,6 +167,20 @@ export async function authenticateLocalLogin(opts: {
       failure_reason: "bad_password",
     });
     return { ok: false, error: "Invalid email or password." };
+  }
+
+  // Microsoft / Google only, apart from administrators (1.43).
+  if (!passwordLoginAllowed(user)) {
+    await logAuthEvent({
+      org_id: user.org_id,
+      event_type: "login_failed",
+      user_id: user.id,
+      email_attempted: email,
+      ip,
+      user_agent: ua,
+      failure_reason: "password_login_off",
+    });
+    return { ok: false, error: passwordLoginRefusal() };
   }
 
   noteLoginSuccess(email);

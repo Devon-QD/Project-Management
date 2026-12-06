@@ -97,6 +97,38 @@ export async function verifySession(
   }
 }
 
+/**
+ * Sign a small JSON value for one `purpose` (1.43: the sign-in state cookie
+ * for Microsoft and Google). The purpose is part of what is signed, so a
+ * value signed for one use never verifies as a session or for another use.
+ */
+export async function signValue(purpose: string, value: { exp: number }): Promise<string> {
+  const body = b64urlFromString(JSON.stringify(value));
+  const key = await hmacKey();
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${purpose}.${body}`));
+  return `${body}.${b64urlFromBytes(sig)}`;
+}
+
+/** A value `signValue` signed for `purpose`, unless it is forged or expired. */
+export async function verifyValue<T extends { exp: number }>(
+  purpose: string,
+  token: string | undefined | null
+): Promise<T | null> {
+  if (!token) return null;
+  const [body, sig] = token.split(".");
+  if (!body || !sig) return null;
+  try {
+    const key = await hmacKey();
+    const ok = await crypto.subtle.verify("HMAC", key, fromB64url(sig), new TextEncoder().encode(`${purpose}.${body}`));
+    if (!ok) return null;
+    const value = JSON.parse(new TextDecoder().decode(fromB64url(body))) as T;
+    if (!(typeof value?.exp === "number") || value.exp * 1000 < Date.now()) return null;
+    return value;
+  } catch {
+    return null;
+  }
+}
+
 export function newSessionId() {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);

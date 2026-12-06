@@ -433,6 +433,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.43.0",
+    notReported: "About how people sign in (Microsoft 365 or Google). Sign-ins, accounts created and roles changed from groups are in the sign-in and audit logs, which the Audit page already shows; nothing new to report.",
+  },
+  {
     version: "1.42.0",
     notReported: "About how levelling looks for over-allocations (hour by hour on part-day projects). The times it saves are ordinary task times with a reason, which the report already shows; nothing new to report.",
   },

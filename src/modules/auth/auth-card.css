@@ -259,3 +259,53 @@
 .pm-auth-page .pm-btn.bg-primary:hover:not(:disabled) {
   background-color: #2f5fc4;
 }
+
+/* Sign in with Microsoft / Google (1.43). */
+.pm-auth-sso {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-bottom: 1.25rem;
+}
+
+.pm-auth-sso-button {
+  display: inline-flex;
+  height: 2.75rem;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  border: 1px solid #d4d4d8;
+  border-radius: 0.5rem;
+  background: #ffffff;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #18181b;
+  text-decoration: none;
+  transition: background-color 120ms ease;
+}
+
+.pm-auth-sso-button:hover {
+  background: #f4f4f5;
+}
+
+.pm-auth-sso-button:focus-visible {
+  outline: 3px solid rgba(59, 111, 216, 0.4);
+  outline-offset: 2px;
+}
+
+.pm-auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0.25rem 0 0;
+  font-size: 0.8rem;
+  color: #71717a;
+}
+
+.pm-auth-divider::before,
+.pm-auth-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid #e4e4e7;
+}

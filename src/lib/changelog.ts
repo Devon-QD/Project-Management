@@ -15,6 +15,17 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.43.0",
+    date: "2026-12-06",
+    title: "Sign in with Microsoft 365 or Google",
+    highlights: [
+      "People can sign in with their Microsoft 365 (Entra ID) or Google Workspace account. Once your IT administrator registers the app with Microsoft and adds its keys to the install, the sign-in page shows Sign in with Microsoft above the password form.",
+      "Entra groups can set roles: map a group to Project Manager or Viewer and the person's roles follow their groups each time they sign in. New people can get an account on their first sign-in, or an administrator adds them first.",
+      "The install can let only administrators use a password, so someone disabled in Microsoft 365 cannot get in with an old one. If Microsoft has already asked for multi-factor sign-in, the app does not ask for its own code as well.",
+      "Settings → Security shows whether it is on, the redirect address to register, and anything missing.",
+    ],
+  },
+  {
     version: "1.42.0",
     date: "2026-12-06",
     title: "Level resources hour by hour",

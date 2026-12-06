@@ -20,6 +20,9 @@ const PUBLIC_PREFIXES = [
   // Single-use invite / reset links (1.26.0): the token is the credential.
   "/set-password",
   "/api/auth/login",
+  // Microsoft / Google sign-in (1.43): the signed state cookie and the
+  // provider's ID token are the credential.
+  "/api/auth/oidc",
   "/api/health",
   "/api/inngest",
   "/api/v1",
