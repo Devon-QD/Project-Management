@@ -3977,6 +3977,25 @@ function GanttViewInner({
         <TriangleAlert className="size-3" aria-hidden />
       </button>
     ) : null;
+    // Edit table (1.33): a dot after the bar or diamond; drag it to the task
+    // that comes after this one.
+    const linkHandle = (x: number) =>
+      entryOn ? (
+        <span
+          role="button"
+          tabIndex={-1}
+          data-gantt-handle="link"
+          data-testid={`gantt-link-handle-${t.id}`}
+          aria-label={`Link from ${t.title}: drag to the task that comes after it`}
+          title="Drag to another bar: that task will come after this one"
+          className="bg-background border-primary hover:bg-primary absolute top-1/2 z-20 size-3 -translate-y-1/2 cursor-crosshair rounded-full border-2"
+          style={{ left: x, touchAction: "none" }}
+          onPointerDown={(e) => startLinkDrag(e, t.id)}
+          onPointerMove={moveLinkDrag}
+          onPointerUp={endLinkDrag}
+          onPointerCancel={() => setLinkFrom(null)}
+        />
+      ) : null;
     const mode = effectiveScheduleMode(t, row.hasChildren);
     // Manual tasks get square ends once the project schedules any task automatically.
     const manualEnds = usesAuto && mode === "manual" && !row.hasChildren;
@@ -4111,9 +4130,10 @@ function GanttViewInner({
             style={{ left: left + px / 2 }}
             {...handlers}
           />
+          {linkHandle(left + px / 2 + 10)}
           <span
             className="absolute top-0 h-full"
-            style={{ left: left + px / 2 + 8 }}
+            style={{ left: left + px / 2 + (entryOn ? 24 : 8) }}
           >
             <span className="relative block h-full">{label}</span>
           </span>
@@ -4293,22 +4313,7 @@ function GanttViewInner({
             </span>
           ) : null}
         </div>
-        {entryOn ? (
-          <span
-            role="button"
-            tabIndex={-1}
-            data-gantt-handle="link"
-            data-testid={`gantt-link-handle-${t.id}`}
-            aria-label={`Link from ${t.title}: drag to the task that comes after it`}
-            title="Drag to another bar: that task will come after this one"
-            className="bg-background border-primary hover:bg-primary absolute top-1/2 z-20 size-3 -translate-y-1/2 cursor-crosshair rounded-full border-2"
-            style={{ left: left + width + 3, touchAction: "none" }}
-            onPointerDown={(e) => startLinkDrag(e, t.id)}
-            onPointerMove={moveLinkDrag}
-            onPointerUp={endLinkDrag}
-            onPointerCancel={() => setLinkFrom(null)}
-          />
-        ) : null}
+        {linkHandle(left + width + 3)}
         {detail === "minimal" && !slipTag ? null : (
           <span className="absolute top-0 h-full" style={{ left: left + width }}>
             <span className="relative block h-full">
