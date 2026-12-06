@@ -104,9 +104,14 @@ test.describe("imports display like the source file", () => {
         const nth = seen.get(t.name) ?? 0;
         seen.set(t.name, nth + 1);
         if (t.summary || !t.start || !t.finish) continue;
-        // Zero-length tasks draw as milestones ("Milestone Name: …").
+        // Zero-length tasks draw as milestones ("Milestone Name: …"). A bar
+        // that breaks one of its links also has a warning button labelled
+        // "Name: Starts …": not the bar.
         const esc = t.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const bar = page.getByLabel(new RegExp(`^(Milestone |Summary )?${esc}:`)).nth(nth);
+        const bar = page
+          .getByLabel(new RegExp(`^(Milestone |Summary )?${esc}:`))
+          .and(page.locator(':not([data-testid^="gantt-link-warning-"])'))
+          .nth(nth);
         await expect(bar, t.name).toHaveAttribute(
           "aria-label",
           new RegExp(`${fmt(t.start)} to ${fmt(t.start === t.finish || t.milestone ? t.start : t.finish)}`)
