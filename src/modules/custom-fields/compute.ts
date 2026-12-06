@@ -27,9 +27,16 @@ import { projectRowDates, scheduleLeaves, tzDateIso } from "@/lib/schedule/progr
 import { projectScheduleCost } from "@/modules/budget/schedule-cost";
 import { listFieldDefs, normalizeDef } from "@/modules/custom-fields/store";
 import type { Project } from "@/modules/projects/store";
-import { dayToIso, rollupTasks, STATUS_LABEL } from "@/modules/schedule/gantt-model";
+import { buildGanttRows, dayToIso, rollupTasks, STATUS_LABEL } from "@/modules/schedule/gantt-model";
 import { contractDeadlineDates } from "@/modules/schedule/deadlines";
-import { memoTaskWorkCalendar, projectWorkCalendar } from "@/modules/schedule/import/store";
+import {
+  listAssignments,
+  listResources,
+  memoTaskWorkCalendar,
+  projectWorkCalendar,
+} from "@/modules/schedule/import/store";
+import { BUILTIN_PREFIX, builtinSpec, EXTRA_BUILTINS } from "@/modules/schedule/builtin-fields";
+import { formatPredecessorsCell } from "@/modules/schedule/grid-entry";
 import { projectCpm } from "@/modules/schedule/project-cpm";
 import type { Task } from "@/modules/tasks/store";
 
@@ -158,6 +165,20 @@ export function taskRowSource(
     return tasks.map((t) => rolled[t.id] ?? result.byTask[t.id] ?? 0);
   });
   const work = lazy(() => rolledSum((t) => (typeof t.work_hours === "number" ? t.work_hours : null)));
+  /** Assigned resources by name (as Project's Resource Names); the assignee when none. */
+  const resourceNames = lazy(() => {
+    const names = new Map(listResources(projectId).map((r) => [r.id, r.name]));
+    const byTask = new Map<string, string[]>();
+    for (const a of listAssignments(projectId)) {
+      const name = names.get(a.resource_id);
+      if (!name) continue;
+      const list = byTask.get(a.task_id);
+      if (list) {
+        if (!list.includes(name)) list.push(name);
+      } else byTask.set(a.task_id, [name]);
+    }
+    return tasks.map((t) => byTask.get(t.id)?.join(", ") ?? t.assignee_name ?? "");
+  });
   const calFor = lazy(() => memoTaskWorkCalendar(projectId));
   const getters: Record<string, () => (i: number) => FValue> = {
     name: () => (i) => tasks[i]!.title,
@@ -226,7 +247,10 @@ export function taskRowSource(
     },
     status: () => (i) => STATUS_LABEL[tasks[i]!.status] ?? tasks[i]!.status,
     priority: () => (i) => PRIORITY_WORD[tasks[i]!.priority] ?? tasks[i]!.priority,
-    resource_names: () => (i) => tasks[i]!.assignee_name ?? "",
+    resource_names: () => {
+      const col = resourceNames();
+      return (i) => col[i]!;
+    },
     wbs: () => (i) => tasks[i]!.wbs_code ?? "",
     outline_level: () => {
       const col = depth();
@@ -272,6 +296,62 @@ export function computeTaskFieldValues(
   if (!defs.length || !tasks.length) return { ids: tasks.map((t) => t.id), values: {} };
   const cols = computeFields(defs, "task", taskRowSource(projectId, tasks, opts), { keys: opts?.keys });
   return { ids: tasks.map((t) => t.id), values: wireColumns(cols) };
+}
+
+/**
+ * Built-in fields as Gantt columns (1.37): "@total_slack", "@cost"… worked
+ * out with the formula engine's built-ins, so they read as formulas do,
+ * plus Predecessors, Successors and Constraint. Only the keys asked for.
+ */
+export function computeBuiltinFieldValues(
+  projectId: string,
+  tasks: readonly Task[],
+  keys: readonly string[],
+  opts?: { today?: string; cpm?: readonly CpmResult[]; contractDeadlines?: Readonly<Record<string, string>> }
+): TaskFieldValues {
+  const ids = tasks.map((t) => t.id);
+  const wanted = keys.filter((k) => builtinSpec(k));
+  if (!wanted.length || !tasks.length) return { ids, values: {} };
+  const source = taskRowSource(projectId, tasks, opts);
+  const cols = new Map<string, Cell[]>();
+  const extra = new Map<string, WireValue[]>();
+  const wbs = lazy(() => new Map(buildGanttRows(tasks as Task[], new Set()).map((r) => [r.task.id, r.wbs])));
+  for (const key of wanted) {
+    const id = key.slice(BUILTIN_PREFIX.length);
+    if ((EXTRA_BUILTINS as readonly string[]).includes(id)) {
+      extra.set(key, extraColumn(id, tasks, wbs));
+      continue;
+    }
+    const get = source.builtin(id);
+    if (!get) continue;
+    cols.set(key, tasks.map((_, i) => get(i)));
+  }
+  return { ids, values: { ...wireColumns(cols), ...Object.fromEntries(extra) } };
+}
+
+function extraColumn(id: string, tasks: readonly Task[], wbs: () => Map<string, string>): WireValue[] {
+  if (id === "constraint") {
+    return tasks.map((t) => {
+      const type = t.constraint_type;
+      if (!type || type === "ASAP") return "";
+      return t.constraint_date ? `${type} ${t.constraint_date.slice(0, 10)}` : type;
+    });
+  }
+  const numbers = wbs();
+  const label = (taskId: string) => numbers.get(taskId);
+  if (id === "predecessors") return tasks.map((t) => formatPredecessorsCell(t.dependencies ?? [], label));
+  // Successors: the tasks that list this one, with their link type and lag.
+  const after = new Map<string, string[]>();
+  for (const t of tasks) {
+    for (const d of t.dependencies ?? []) {
+      const text = formatPredecessorsCell([{ ...d, depends_on_task_id: t.id }], label);
+      if (!text) continue;
+      const list = after.get(d.depends_on_task_id);
+      if (list) list.push(text);
+      else after.set(d.depends_on_task_id, [text]);
+    }
+  }
+  return tasks.map((t) => after.get(t.id)?.join(", ") ?? "");
 }
 
 /** One task's fields (the task drawer). */

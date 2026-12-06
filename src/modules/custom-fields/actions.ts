@@ -32,11 +32,15 @@ import { canViewProject } from "@/lib/permissions/project-acl";
 import { tzDateIso } from "@/lib/schedule/progress";
 import { requireSession } from "@/modules/auth/actions";
 import {
+  computeBuiltinFieldValues,
   computeProjectFieldValues,
   computeTaskFieldValues,
   taskFieldValuesFor,
   type TaskFieldValues,
 } from "@/modules/custom-fields/compute";
+import { builtinSpec } from "@/modules/schedule/builtin-fields";
+import { contractDeadlineDates } from "@/modules/schedule/deadlines";
+import { projectCpm } from "@/modules/schedule/project-cpm";
 import { fieldDefInputSchema, type FieldDefInput } from "@/modules/custom-fields/schemas";
 import {
   getFieldDef,
@@ -319,6 +323,26 @@ export async function taskFieldValuesAction(projectId: string): Promise<TaskFiel
   await reloadSqlCollections(new Set(["custom_field_defs", "tasks", "task_dependencies"]), { force: true });
   const defs = listFieldDefs().filter((d) => scopeOf(d) === "task").map(normalizeDef);
   return { ...computeTaskFieldValues(projectId, listTasks(projectId), { defs }), defs };
+}
+
+/**
+ * Built-in fields the Gantt shows, filters or groups by (1.37): Total Float,
+ * Cost, Resource Names… Asked for after a load and after tasks change.
+ */
+export async function ganttBuiltinFieldsAction(projectId: string, keys: string[]): Promise<TaskFieldValues> {
+  const session = await requireSession();
+  await requirePermission(session, "schedule.view", { projectId });
+  const wanted = [...new Set((Array.isArray(keys) ? keys : []).filter((k) => typeof k === "string" && builtinSpec(k)))].slice(0, 40);
+  if (!wanted.length) return { ids: [], values: {} };
+  await reloadSqlCollections(
+    new Set(["tasks", "task_dependencies", "schedule_assignments", "schedule_resources", "schedule_resource_rates"]),
+    { force: true }
+  );
+  const tasks = listTasks(projectId);
+  const needsCpm = wanted.some((k) => k === "@total_slack" || k === "@free_slack" || k === "@critical");
+  const contractDeadlines = contractDeadlineDates(tasks);
+  const cpm = needsCpm ? projectCpm(projectId, tasks, contractDeadlines) : undefined;
+  return computeBuiltinFieldValues(projectId, tasks, wanted, { cpm, contractDeadlines });
 }
 
 /** The task drawer: this task's fields with their values worked out. */

@@ -433,6 +433,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.37.0",
+    notReported: "About what the Gantt and its printout show: task fields as columns, filters with several conditions or highlighting, and Group by with totals. The figures they show are the ones the report already uses; nothing new to report.",
+  },
+  {
     version: "1.36.0",
     notReported: "A new way to state durations and lags (elapsed time, round the clock). It changes where the engines place tasks, and the reports show those dates and the critical path as for any other task; nothing new to report.",
   },

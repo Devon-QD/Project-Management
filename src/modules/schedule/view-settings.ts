@@ -48,8 +48,13 @@ export const GANTT_COLUMN_LABEL: Record<GanttColumn, string> = {
   duration: "Duration",
 };
 
-/** Custom field columns (1.22): their keys, in the order they were added. */
-export const MAX_FIELD_COLUMNS = 12;
+/**
+ * Field columns (custom fields 1.22; built-in fields such as Total Float,
+ * keyed "@total_slack", 1.37): their keys, in the order they were added.
+ */
+export const MAX_FIELD_COLUMNS = 20;
+/** Conditions in one filter (1.37). */
+export const MAX_FILTER_RULES = 10;
 /** Width of one custom field column (px). */
 export const FIELD_COLUMN_PX = 96;
 
@@ -60,6 +65,28 @@ export const FIELD_COLUMN_PX = 96;
 export const FIELD_FILTER_OPS = [...INDICATOR_OPS, "icon", "error"] as const;
 export type FieldFilterOp = (typeof FIELD_FILTER_OPS)[number];
 export type GanttFieldFilter = { key: string; op: FieldFilterOp; value: string };
+
+/** Group rows by a field's value, with totals per group (1.37). */
+export type GanttGroup = { key: string; dir: "asc" | "desc" };
+
+/** A view's field conditions as the Gantt holds them (1.37). */
+export type GanttFilterSpec = { rules: GanttFieldFilter[]; match: "all" | "any"; highlight: boolean };
+
+export const NO_FIELD_FILTER: GanttFilterSpec = Object.freeze({ rules: [], match: "all", highlight: false }) as GanttFilterSpec;
+
+/** Every field key a view reads: columns, conditions, sort and group (1.37). */
+export function viewFieldKeys(s: Pick<GanttViewSettings, "fields" | "filters" | "sort" | "group">): string[] {
+  return [...s.fields, ...s.filters.map((f) => f.key), ...(s.sort ? [s.sort.key] : []), ...(s.group ? [s.group.key] : [])];
+}
+
+/**
+ * Does a task pass the conditions? `test` checks one condition; every one
+ * must pass ("all") or any one ("any"). No conditions: every task passes.
+ */
+export function passesFieldFilter(spec: Pick<GanttFilterSpec, "rules" | "match">, test: (rule: GanttFieldFilter) => boolean): boolean {
+  if (!spec.rules.length) return true;
+  return spec.match === "any" ? spec.rules.some(test) : spec.rules.every(test);
+}
 
 /** Sort tasks among their siblings by a custom field. */
 export type GanttSort = { key: string; dir: "asc" | "desc" };
@@ -134,12 +161,18 @@ export type GanttViewSettings = {
   linkStyle: GanttLinkStyle;
   /** Resource load strip under the chart. */
   load: boolean;
-  /** Custom field columns (keys), after the built-in columns. */
+  /** Field columns (custom field keys, or "@id" for a built-in field), after the standard columns. */
   fields: string[];
-  /** Custom field filter, on top of the quick filter; null = none. */
-  fieldFilter: GanttFieldFilter | null;
-  /** Custom field sort (within each summary); null = outline order. */
+  /** Field conditions, on top of the quick filter (1.37; one condition before). */
+  filters: GanttFieldFilter[];
+  /** Every condition must hold ("all", And) or any one ("any", Or). */
+  filterMatch: "all" | "any";
+  /** Show every task and highlight the matches, instead of hiding the rest. */
+  highlight: boolean;
+  /** Field sort (within each summary); null = outline order. */
   sort: GanttSort | null;
+  /** Group tasks by a field, with totals per group (1.37); null = the outline. */
+  group: GanttGroup | null;
 };
 
 export const DEFAULT_VIEW_SETTINGS: GanttViewSettings = Object.freeze({
@@ -156,8 +189,11 @@ export const DEFAULT_VIEW_SETTINGS: GanttViewSettings = Object.freeze({
   linkStyle: "standard",
   load: true,
   fields: [],
-  fieldFilter: null,
+  filters: [],
+  filterMatch: "all",
+  highlight: false,
   sort: null,
+  group: null,
 }) as GanttViewSettings;
 
 export function defaultViewSettings(): GanttViewSettings {
@@ -166,6 +202,7 @@ export function defaultViewSettings(): GanttViewSettings {
     columns: [...DEFAULT_VIEW_SETTINGS.columns],
     window: { ...DEFAULT_VIEW_SETTINGS.window },
     fields: [],
+    filters: [],
   };
 }
 
@@ -199,6 +236,7 @@ const fieldFilterSchema = z
   });
 
 const sortSchema = z.object({ key: fieldKey, dir: z.enum(["asc", "desc"]) }).strict();
+const groupSchema = z.object({ key: fieldKey, dir: z.enum(["asc", "desc"]) }).strict();
 
 /** Strict shape the server accepts when saving (after {@link parseViewSettings}). */
 export const viewSettingsSchema = z
@@ -220,8 +258,11 @@ export const viewSettingsSchema = z
     linkStyle: z.enum(GANTT_LINK_STYLES),
     load: z.boolean(),
     fields: z.array(fieldKey).max(MAX_FIELD_COLUMNS),
-    fieldFilter: fieldFilterSchema.nullable(),
+    filters: z.array(fieldFilterSchema).max(MAX_FILTER_RULES),
+    filterMatch: z.enum(["all", "any"]),
+    highlight: z.boolean(),
     sort: sortSchema.nullable(),
+    group: groupSchema.nullable(),
   })
   .strict();
 
@@ -247,6 +288,21 @@ export function normalizeFieldColumns(raw: unknown): string[] {
     if (!key || key.length > 80 || out.includes(key)) continue;
     out.push(key);
     if (out.length === MAX_FIELD_COLUMNS) break;
+  }
+  return out;
+}
+
+/**
+ * Filter conditions: the valid ones, at most {@link MAX_FILTER_RULES}. A
+ * view saved before 1.37 kept one condition as `fieldFilter`.
+ */
+export function normalizeFilters(raw: Record<string, unknown>): GanttFieldFilter[] {
+  const list = Array.isArray(raw.filters) ? raw.filters : raw.fieldFilter ? [raw.fieldFilter] : [];
+  const out: GanttFieldFilter[] = [];
+  for (const f of list) {
+    const r = fieldFilterSchema.safeParse(f);
+    if (r.success) out.push(r.data);
+    if (out.length === MAX_FILTER_RULES) break;
   }
   return out;
 }
@@ -283,8 +339,11 @@ export function parseViewSettings(raw: unknown): GanttViewSettings {
     linkStyle: pick(z.enum(GANTT_LINK_STYLES), r.linkStyle, d.linkStyle),
     load: pick(z.boolean(), r.load, d.load),
     fields: normalizeFieldColumns(r.fields),
-    fieldFilter: pick(fieldFilterSchema.nullable(), r.fieldFilter ?? null, d.fieldFilter),
+    filters: normalizeFilters(r),
+    filterMatch: pick(z.enum(["all", "any"]), r.filterMatch, d.filterMatch),
+    highlight: pick(z.boolean(), r.highlight, d.highlight),
     sort: pick(sortSchema.nullable(), r.sort ?? null, d.sort),
+    group: pick(groupSchema.nullable(), r.group ?? null, d.group),
   };
 }
 

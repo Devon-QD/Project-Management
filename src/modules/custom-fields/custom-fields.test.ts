@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { DEFAULT_FIELD_DEFS, fieldDefsFor, insertFieldDef, listFieldDefs, normalizeDef, removeFieldDef } from "@/modules/custom-fields/store";
 import { adoptImportedFields, fieldsAddedNote } from "@/modules/custom-fields/import";
-import { computeProjectFieldValues, computeTaskFieldValues } from "@/modules/custom-fields/compute";
+import { computeBuiltinFieldValues, computeProjectFieldValues, computeTaskFieldValues } from "@/modules/custom-fields/compute";
 import {
   compareSortValues,
   fieldCellView,
@@ -13,7 +13,8 @@ import {
 import type { CustomFieldDef } from "@/lib/formula/fields";
 import { createProjectFromWizard } from "@/modules/projects/store";
 import { buildGanttRows, isoToDay } from "@/modules/schedule/gantt-model";
-import { printRows } from "@/modules/schedule/print-model";
+import { printGroups, printHighlights, printRows } from "@/modules/schedule/print-model";
+import { BUILTIN_DEFS } from "@/modules/schedule/builtin-fields";
 import { defaultViewSettings } from "@/modules/schedule/view-settings";
 import type { CanonicalSchedule } from "@/modules/schedule/import/types";
 import { createTask, listTasks, type Task } from "@/modules/tasks/store";
@@ -113,7 +114,7 @@ describe("Gantt filter and sort by a field", () => {
       settings: {
         ...defaultViewSettings(),
         fields: ["rag"],
-        fieldFilter: { key: "rag", op: "ge", value: "4" },
+        filters: [{ key: "rag", op: "ge", value: "4" }],
         sort: { key: "rag", dir: "asc" },
       },
       today: isoToDay("2026-03-16"),
@@ -211,5 +212,80 @@ describe("custom fields from an imported Project file", () => {
     const extra = insertFieldDef(normalizeDef({ id: "tmp", key: "tmp", label: "Tmp", field_type: "text", scope: "task" }));
     expect(extra).toMatchObject({ formula: null, indicators: null, options: null, rollup: null, decimals: null });
     removeFieldDef("tmp");
+  });
+});
+
+describe("built-in fields as Gantt columns and groups (1.37)", () => {
+  function linked() {
+    const { project, tasks, ids } = seed();
+    const list = tasks.map((t) =>
+      t.id === ids.b.id
+        ? { ...t, dependencies: [{ depends_on_task_id: ids.a.id, type: "FS" as const, lag_days: 2 }], assignee_name: "Sam" }
+        : t.id === ids.c.id
+          ? { ...t, dependencies: [{ depends_on_task_id: ids.b.id, type: null, lag_days: 0 }], constraint_type: "SNET", constraint_date: "2026-03-30" }
+          : t
+    );
+    return { project, tasks: list, ids };
+  }
+
+  it("works out Predecessors, Successors, Constraint and the formula engine's fields", () => {
+    const { project, tasks, ids } = linked();
+    const keys = ["@predecessors", "@successors", "@constraint", "@status", "@outline_level", "@summary", "@resource_names", "@nope", "rag"];
+    const out = computeBuiltinFieldValues(project.id, tasks, keys, { today: "2026-03-16" });
+    const at = (key: string, id: string) => out.values[key]?.[out.ids.indexOf(id)];
+    expect(at("@predecessors", ids.b.id)).toBe("1.1FS+2d");
+    expect(at("@predecessors", ids.c.id)).toBe("1.2");
+    expect(at("@successors", ids.a.id)).toBe("1.2FS+2d");
+    expect(at("@successors", ids.b.id)).toBe("1.3");
+    expect(at("@successors", ids.c.id)).toBe("");
+    expect(at("@constraint", ids.c.id)).toBe("SNET 2026-03-30");
+    expect(at("@constraint", ids.a.id)).toBe("");
+    expect(at("@status", ids.a.id)).toBe("To do");
+    expect(at("@outline_level", ids.a.id)).toBe(2);
+    expect(at("@summary", ids.sum.id)).toBe(true);
+    expect(at("@resource_names", ids.b.id)).toBe("Sam");
+    // Unknown and custom keys are not built-in: nothing is sent for them.
+    expect(Object.keys(out.values).sort()).toEqual(
+      ["@constraint", "@outline_level", "@predecessors", "@resource_names", "@status", "@successors", "@summary"]
+    );
+    expect(computeBuiltinFieldValues(project.id, tasks, ["rag"]).values).toEqual({});
+  });
+
+  it("prints groups with totals and highlights matches without hiding the rest", () => {
+    const { project, tasks, ids } = seed();
+    const custom = valueAccess(tasks, project.id, [RISK, RAG]);
+    const builtins = computeBuiltinFieldValues(project.id, tasks, ["@status"]);
+    const value = (taskId: string, key: string) =>
+      key.startsWith("@") ? builtins.values[key]?.[builtins.ids.indexOf(taskId)] : custom(taskId, key);
+    const fields = { defs: [RISK, RAG, ...BUILTIN_DEFS], value };
+    const settings = {
+      ...defaultViewSettings(),
+      fields: ["risk"],
+      filters: [{ key: "rag", op: "ge" as const, value: "8" }, { key: "risk", op: "le" as const, value: "1" }],
+      filterMatch: "any" as const,
+      highlight: true,
+      group: { key: "risk", dir: "desc" as const },
+    };
+    const today = isoToDay("2026-03-16");
+    const rows = printRows({ tasks, settings, today, critical: () => false, fields });
+    // Highlight keeps every row.
+    expect(rows).toHaveLength(4);
+    expect(printHighlights({ tasks, settings, today, fields })).toEqual(new Set([ids.a.id, ids.b.id, ids.sum.id]));
+    expect(printHighlights({ tasks, settings: { ...settings, highlight: false }, today, fields })).toBeNull();
+
+    const grouped = printGroups(rows, settings, fields)!;
+    expect(grouped.rows.map((r) => `${r.depth} ${r.task.title}`)).toEqual([
+      "0 Risk: 4 (1)",
+      "1 B",
+      "0 Risk: 2 (1)",
+      "1 C",
+      "0 Risk: 1 (1)",
+      "1 A",
+    ]);
+    const head = grouped.rows[0]!.task.id;
+    // A group's Risk is its tasks' max (Risk rolls up by max); a task's is its own.
+    expect(grouped.value(head, "risk")).toBe(4);
+    expect(grouped.value(ids.c.id, "risk")).toBe(2);
+    expect(printGroups(rows, { ...settings, group: null }, fields)).toBeNull();
   });
 });

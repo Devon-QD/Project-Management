@@ -34,7 +34,7 @@ import {
   type PrintLayout,
   type PrintPage,
 } from "@/modules/schedule/print-layout";
-import { printRange, printRows } from "@/modules/schedule/print-model";
+import { printGroups, printHighlights, printRange, printRows } from "@/modules/schedule/print-model";
 import {
   defaultViewSettings,
   windowLabel,
@@ -189,7 +189,7 @@ export function SchedulePrint(props: Props) {
         .filter((d): d is CustomFieldDef => Boolean(d)),
     [settings.fields, fieldData]
   );
-  const rows = useMemo(
+  const outlineRows = useMemo(
     () =>
       printRows({
         tasks: props.tasks,
@@ -202,6 +202,16 @@ export function SchedulePrint(props: Props) {
         fields: fieldAccess ?? undefined,
       }),
     [props.tasks, settings, dataDay, cpmMap, props.actorId, props.resourceTasks, deadlineFor, fieldAccess]
+  );
+  // Group by (1.37): group rows with their totals; the outline otherwise.
+  const grouped = useMemo(
+    () => printGroups(outlineRows, settings, fieldAccess ?? undefined),
+    [outlineRows, settings, fieldAccess]
+  );
+  const rows = grouped?.rows ?? outlineRows;
+  const highlights = useMemo(
+    () => printHighlights({ tasks: props.tasks, settings, today: dataDay, fields: fieldAccess ?? undefined }),
+    [props.tasks, settings, dataDay, fieldAccess]
   );
   const range = useMemo(() => printRange(rows, settings, dataDay), [rows, settings, dataDay]);
   const layout = useMemo(
@@ -280,8 +290,9 @@ export function SchedulePrint(props: Props) {
     contractMilestones: props.contractMilestones,
     deadlineFor,
     shownFields,
-    fieldValue: fieldAccess?.value ?? (() => undefined),
+    fieldValue: grouped?.value ?? fieldAccess?.value ?? (() => undefined),
     todayIso: props.today,
+    highlights,
   };
 
   return (
@@ -446,6 +457,8 @@ type BandProps = {
   shownFields: CustomFieldDef[];
   fieldValue: (taskId: string, key: string) => WireValue | undefined;
   todayIso: string;
+  /** Tasks the view's conditions highlight (1.37); null = none. */
+  highlights: Set<string> | null;
 };
 
 function tableTemplate(layout: PrintLayout) {
@@ -554,6 +567,7 @@ function TableRow({
   shownFields,
   fieldValue,
   todayIso,
+  highlights,
 }: BandProps & { row: GanttRow }) {
   const t = row.task;
   const deadline = deadlineFor(t);
@@ -604,7 +618,12 @@ function TableRow({
         row.hasChildren ? "sp-row--summary" : "",
         crit ? "sp-row--crit" : "",
       ].join(" ")}
-      style={{ gridTemplateColumns: tableTemplate(layout), height: `${layout.rowMm}mm` }}
+      style={{
+        gridTemplateColumns: tableTemplate(layout),
+        height: `${layout.rowMm}mm`,
+        ...(highlights?.has(t.id) ? { background: "#fde68a" } : {}),
+      }}
+      data-print-highlight={highlights?.has(t.id) ? "1" : undefined}
       data-print-row={t.id}
     >
       <span style={{ paddingLeft: `${0.8 + row.depth * 3 * layout.paper.scale}mm` }}>

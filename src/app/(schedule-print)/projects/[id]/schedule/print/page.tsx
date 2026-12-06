@@ -14,7 +14,9 @@ import { getGanttAction } from "@/modules/schedule/actions";
 import { listResources } from "@/modules/schedule/import/store";
 import { parsePaper } from "@/modules/schedule/print-layout";
 import { SchedulePrint } from "@/modules/schedule/schedule-print";
-import { parseViewSettings } from "@/modules/schedule/view-settings";
+import { computeBuiltinFieldValues } from "@/modules/custom-fields/compute";
+import { BUILTIN_DEFS, builtinKeysIn } from "@/modules/schedule/builtin-fields";
+import { parseViewSettings, viewFieldKeys } from "@/modules/schedule/view-settings";
 import { listViewsFor } from "@/modules/schedule/views-store";
 
 export const dynamic = "force-dynamic";
@@ -68,6 +70,21 @@ export default async function SchedulePrintPage({ params, searchParams }: Props)
     }
   }
   const resourceNames = Object.fromEntries(listResources(id).map((r) => [r.id, r.name]));
+  // Built-in fields any of these views shows, filters or groups by (1.37).
+  const builtinKeys = builtinKeysIn([
+    ...views.flatMap((v) => viewFieldKeys(parseViewSettings(v.settings))),
+    ...(screen ? viewFieldKeys(screen) : []),
+  ]);
+  const builtins = builtinKeys.length
+    ? computeBuiltinFieldValues(id, data.tasks, builtinKeys, { cpm: data.cpm, contractDeadlines: data.contractDeadlines })
+    : null;
+  const fields = data.fields
+    ? {
+        ...data.fields,
+        defs: [...data.fields.defs, ...BUILTIN_DEFS],
+        values: { ...data.fields.values, ...(builtins?.values ?? {}) },
+      }
+    : null;
 
   return (
     <SchedulePrint
@@ -85,7 +102,7 @@ export default async function SchedulePrintPage({ params, searchParams }: Props)
       today={tzDateIso()}
       actorId={session.sub}
       views={views}
-      fields={data.fields}
+      fields={fields}
       initial={{
         view: sp.view ?? null,
         screen,

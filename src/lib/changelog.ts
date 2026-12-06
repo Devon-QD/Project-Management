@@ -15,6 +15,17 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.37.0",
+    date: "2026-12-06",
+    title: "Columns, filters and Group by",
+    highlights: [
+      "The Gantt's Fields button now offers Microsoft Project's task fields as columns, beside your custom fields: Total Float, Free Float, Baseline Start and Finish, Start and Finish Variance, Actual Start and Finish, Work, Cost, Resource Names, Predecessors, Successors, Constraint, WBS and Critical. Up to 20 field columns; they sort and filter like any other.",
+      "Filter by up to 10 conditions on any of those fields, or on Name, Start, Finish, Duration, % Complete, Status, Priority, Deadline, Milestone, Summary and Outline Level, joined by Every condition (And) or Any condition (Or). Tick Highlight to keep every task on screen and mark the ones that match in amber instead, as Project's highlight filters do.",
+      "Group by any field, as in Project: tasks gather under one heading per value (dates by month, empty values last under “No …”), each heading with its tasks' dates, duration, % complete and a bar, and totals in the field columns: Work and Cost added up, the smallest Total Float, the latest Baseline Finish. Summary tasks are left out while grouped. Click a heading to fold it; the Edit table is off while grouped.",
+      "A saved view keeps the columns, the conditions, Highlight and the grouping, and its printout shows the same groups with totals and the highlighted tasks. Views saved before this release keep their one filter.",
+    ],
+  },
+  {
     version: "1.36.0",
     date: "2026-12-06",
     title: "Elapsed durations and lags",

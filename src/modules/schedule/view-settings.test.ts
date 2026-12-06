@@ -33,8 +33,11 @@ describe("view settings schema", () => {
       linkStyle: "standard",
       load: true,
       fields: [],
-      fieldFilter: null,
+      filters: [],
+      filterMatch: "all",
+      highlight: false,
       sort: null,
+      group: null,
     });
     // A fresh copy each time: changing one never changes the frozen default.
     const a = defaultViewSettings();
@@ -58,9 +61,15 @@ describe("view settings schema", () => {
       trace: "up",
       linkStyle: "clean",
       load: false,
-      fields: ["schedule_rag", "Text1"],
-      fieldFilter: { key: "schedule_rag", op: "icon", value: "circle-red" },
+      fields: ["schedule_rag", "Text1", "@total_slack"],
+      filters: [
+        { key: "schedule_rag", op: "icon", value: "circle-red" },
+        { key: "@critical", op: "eq", value: "Yes" },
+      ],
+      filterMatch: "any",
+      highlight: true,
       sort: { key: "Text1", dir: "desc" },
+      group: { key: "@resource_names", dir: "asc" },
     } as const;
     expect(parseViewSettings(s)).toEqual(s);
     expect(viewSettingsSchema.safeParse(s).success).toBe(true);
@@ -99,15 +108,16 @@ describe("view settings schema", () => {
     expect(parseViewSettings("critical")).toEqual(defaultViewSettings());
   });
 
-  it("keeps custom field columns, filter and sort (1.22)", () => {
+  it("keeps field columns, filter and sort (1.22), reading a 1.22 single filter as one condition", () => {
     const s = parseViewSettings({
-      fields: ["a", " a ", "b", 3, "", "x".repeat(81), ...Array.from({ length: 20 }, (_, i) => `f${i}`)],
+      fields: ["a", " a ", "b", 3, "", "x".repeat(81), ...Array.from({ length: 30 }, (_, i) => `f${i}`)],
       fieldFilter: { key: "rag", op: "lt", value: "0" },
       sort: { key: "rag", dir: "asc" },
     });
-    expect(s.fields).toHaveLength(12);
+    expect(s.fields).toHaveLength(20);
     expect(s.fields.slice(0, 3)).toEqual(["a", "b", "f0"]);
-    expect(s.fieldFilter).toEqual({ key: "rag", op: "lt", value: "0" });
+    expect(s.filters).toEqual([{ key: "rag", op: "lt", value: "0" }]);
+    expect(s.filterMatch).toBe("all");
     expect(s.sort).toEqual({ key: "rag", dir: "asc" });
     // Bad shapes fall back to none, without losing the rest of the view.
     const bad = parseViewSettings({
@@ -117,12 +127,21 @@ describe("view settings schema", () => {
       sort: { key: "rag", dir: "sideways" },
     });
     expect(bad).toEqual({ ...defaultViewSettings(), zoom: "day" });
-    expect(parseViewSettings({ fieldFilter: { key: "", op: "eq", value: "" } }).fieldFilter).toBeNull();
+    expect(parseViewSettings({ fieldFilter: { key: "", op: "eq", value: "" } }).filters).toEqual([]);
     expect(settingsForSave({ fields: ["rag"], fieldFilter: { key: "rag", op: "error", value: "" } })).toMatchObject({
       fields: ["rag"],
-      fieldFilter: { key: "rag", op: "error", value: "" },
+      filters: [{ key: "rag", op: "error", value: "" }],
       sort: null,
     });
+    // At most 10 conditions; bad ones are dropped one by one; a bad group or match falls back.
+    const many = parseViewSettings({
+      filters: [{ key: "a", op: "nope", value: "" }, ...Array.from({ length: 12 }, () => ({ key: "a", op: "eq", value: "1" }))],
+      filterMatch: "some",
+      group: { key: "", dir: "asc" },
+    });
+    expect(many.filters).toHaveLength(10);
+    expect(many.filterMatch).toBe("all");
+    expect(many.group).toBeNull();
     expect(viewSettingsSchema.safeParse({ ...defaultViewSettings(), sort: { key: "rag", dir: "up" } }).success).toBe(false);
   });
 

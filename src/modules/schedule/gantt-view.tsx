@@ -264,7 +264,10 @@ import {
   windowedRange,
   type GanttColumn,
   type GanttDateWindow,
-  type GanttFieldFilter,
+  NO_FIELD_FILTER,
+  passesFieldFilter,
+  type GanttFilterSpec,
+  type GanttGroup,
   type GanttLinkMode,
   type GanttLinkStyle,
   type GanttSort,
@@ -272,7 +275,9 @@ import {
 } from "@/modules/schedule/view-settings";
 import { scopeOf, type CustomFieldDef } from "@/lib/formula/fields";
 import { INDICATOR_ICONS, type WireValue } from "@/lib/formula/indicators";
-import { taskFieldValuesAction } from "@/modules/custom-fields/actions";
+import { ganttBuiltinFieldsAction, taskFieldValuesAction } from "@/modules/custom-fields/actions";
+import { BUILTIN_DEFS, builtinKeysIn, isBuiltinKey } from "@/modules/schedule/builtin-fields";
+import { groupRows, groupTotal, type FieldGroup } from "@/modules/schedule/gantt-groups";
 import type { GanttFields, TaskFieldValues } from "@/modules/custom-fields/compute";
 import {
   compareSortValues,
@@ -281,7 +286,7 @@ import {
   fieldSortValue,
 } from "@/modules/custom-fields/display";
 import { FieldCell, IndicatorIcon as IndicatorIconGlyphBase } from "@/modules/custom-fields/indicator-icon";
-import { fieldFilterLabel, GanttFieldControls } from "@/modules/custom-fields/gantt-field-controls";
+import { filterSpecLabel, GanttFieldControls } from "@/modules/custom-fields/gantt-field-controls";
 import {
   GanttDateWindowButton,
   GanttViewsMenu,
@@ -448,6 +453,8 @@ type Line =
       count: number;
       collapsed: boolean;
       completed?: boolean;
+      /** A Group by header (1.37): its tasks' span, progress and totals. */
+      field?: FieldGroup;
     }
   | {
       kind: "package";
@@ -836,11 +843,27 @@ function GanttViewInner({
   const fieldsForTasks = useRef<Task[] | null>(tasks);
   /** Custom field columns, filter and sort (saved with views). */
   const [fieldCols, setFieldCols] = useState<string[]>([]);
-  const [fieldFilter, setFieldFilterState] = useState<GanttFieldFilter | null>(null);
+  /** Field conditions (1.37: several, And/Or, or highlight the matches). */
+  const [fieldFilter, setFieldFilterState] = useState<GanttFilterSpec>(NO_FIELD_FILTER);
   const [fieldSort, setFieldSort] = useState<GanttSort | null>(null);
+  /** Group by a field, with totals per group (1.37); null = the outline. */
+  const [fieldGroup, setFieldGroup] = useState<GanttGroup | null>(null);
+  /** Built-in fields as columns, conditions and groups (1.37): one project only. */
+  const builtinsHere = !isMaster;
   const fieldDefByKey = useMemo(
-    () => new Map(fieldDefs.filter((d) => scopeOf(d) === "task").map((d) => [d.key, d])),
-    [fieldDefs]
+    () =>
+      new Map([
+        ...fieldDefs.filter((d) => scopeOf(d) === "task").map((d) => [d.key, d] as const),
+        ...(builtinsHere ? BUILTIN_DEFS.map((d) => [d.key, d] as const) : []),
+      ]),
+    [fieldDefs, builtinsHere]
+  );
+  /** Built-in field values (Total Float, Cost…), asked for when a view uses them. */
+  const [builtinValues, setBuiltinValues] = useState<TaskFieldValues | null>(null);
+  const builtinFor = useRef<{ tasks: Task[]; keys: string } | null>(null);
+  const builtinRowIndex = useMemo(
+    () => new Map((builtinValues?.ids ?? []).map((id, i) => [id, i])),
+    [builtinValues]
   );
   const shownFields = useMemo(
     () => fieldCols.map((k) => fieldDefByKey.get(k)).filter((d): d is CustomFieldDef => Boolean(d)),
@@ -852,10 +875,14 @@ function GanttViewInner({
   );
   const fieldValue = useCallback(
     (taskId: string, key: string): WireValue | undefined => {
+      if (isBuiltinKey(key)) {
+        const b = builtinRowIndex.get(taskId);
+        return b === undefined ? undefined : builtinValues?.values[key]?.[b];
+      }
       const i = fieldRowIndex.get(taskId);
       return i === undefined ? undefined : fieldValues?.values[key]?.[i];
     },
-    [fieldRowIndex, fieldValues]
+    [fieldRowIndex, fieldValues, builtinRowIndex, builtinValues]
   );
   const setFieldState = useCallback((f: GanttFields | null | undefined, forTasks: Task[]) => {
     if (!f) return;
@@ -1036,10 +1063,29 @@ function GanttViewInner({
     if (!quickFilter?.startsWith("res:")) return undefined;
     return new Set(overallocation.resourceTasks?.[quickFilter.slice(4)] ?? []);
   }, [quickFilter, overallocation]);
-  /** The field filter, while its field still exists. */
-  const activeFieldFilter = fieldFilter && fieldDefByKey.has(fieldFilter.key) ? fieldFilter : null;
+  /** The field conditions whose fields still exist. */
+  const activeFieldFilter = useMemo<GanttFilterSpec | null>(() => {
+    const rules = fieldFilter.rules.filter((r) => fieldDefByKey.has(r.key));
+    return rules.length ? { ...fieldFilter, rules } : null;
+  }, [fieldFilter, fieldDefByKey]);
+  const fieldRowPasses = useCallback(
+    (taskId: string) =>
+      !activeFieldFilter ||
+      passesFieldFilter(activeFieldFilter, (rule) =>
+        fieldFilterMatches(fieldDefByKey.get(rule.key)!, fieldValue(taskId, rule.key), rule, todayIso)
+      ),
+    [activeFieldFilter, fieldDefByKey, fieldValue, todayIso]
+  );
+  /** Highlight mode: every task stays, the matches are marked. */
+  const highlightIds = useMemo(() => {
+    if (!activeFieldFilter?.highlight) return null;
+    return new Set(baseTasks.filter((t) => fieldRowPasses(t.id)).map((t) => t.id));
+  }, [activeFieldFilter, baseTasks, fieldRowPasses]);
+  const hidingFieldFilter = activeFieldFilter && !activeFieldFilter.highlight ? activeFieldFilter : null;
   const filtered = useMemo(() => {
-    if (!quickFilter && !activeFieldFilter) return { tasks: baseTasks, matches: 0 };
+    if (!quickFilter && !hidingFieldFilter) {
+      return { tasks: baseTasks, matches: highlightIds ? highlightIds.size : 0 };
+    }
     const ctx = {
       today: isoToDay(todayIso),
       critical: isCritical,
@@ -1047,23 +1093,19 @@ function GanttViewInner({
       resourceTaskIds,
       deadline: (t: Task) => deadlineFor(t)?.date ?? null,
     };
-    const fieldDef = activeFieldFilter ? fieldDefByKey.get(activeFieldFilter.key)! : null;
     const ids = new Set(
       baseAllRows
         .filter((r) => !quickFilter || rowMatches(quickFilter, r, ctx))
-        .filter(
-          (r) =>
-            !activeFieldFilter ||
-            fieldFilterMatches(fieldDef!, fieldValue(r.task.id, activeFieldFilter.key), activeFieldFilter, todayIso)
-        )
+        .filter((r) => !hidingFieldFilter || fieldRowPasses(r.task.id))
         .map((r) => r.task.id)
     );
-    return { tasks: keepWithAncestors(baseTasks, ids), matches: ids.size };
+    const matches = highlightIds ? [...ids].filter((id) => highlightIds.has(id)).length : ids.size;
+    return { tasks: keepWithAncestors(baseTasks, ids), matches };
   }, [
     quickFilter,
-    activeFieldFilter,
-    fieldDefByKey,
-    fieldValue,
+    hidingFieldFilter,
+    highlightIds,
+    fieldRowPasses,
     baseTasks,
     baseAllRows,
     todayIso,
@@ -1089,8 +1131,8 @@ function GanttViewInner({
   /** Filtering opens every branch (matches would hide under collapsed parents); clearing restores it. */
   const quickFilterRef = useRef<QuickFilter | null>(null);
   quickFilterRef.current = quickFilter;
-  const fieldFilterRef = useRef<GanttFieldFilter | null>(null);
-  fieldFilterRef.current = fieldFilter;
+  const fieldFilterRef = useRef<boolean>(false);
+  fieldFilterRef.current = fieldFilter.rules.length > 0;
   /** Open every branch when the first filter goes on; restore when the last goes off. */
   const expandForFilter = useCallback((was: boolean, will: boolean) => {
     if (!was && will) {
@@ -1104,7 +1146,7 @@ function GanttViewInner({
   const setQuickFilter = useCallback(
     (next: QuickFilter | null, resourceName?: string) => {
       const prev = quickFilterRef.current;
-      const other = fieldFilterRef.current !== null;
+      const other = fieldFilterRef.current;
       expandForFilter(prev !== null || other, next !== null || other);
       quickFilterRef.current = next;
       setQuickFilterState(next);
@@ -1113,11 +1155,12 @@ function GanttViewInner({
     [expandForFilter]
   );
   const setFieldFilter = useCallback(
-    (next: GanttFieldFilter | null) => {
+    (next: GanttFilterSpec) => {
       const prev = fieldFilterRef.current;
+      const will = next.rules.length > 0;
       const other = quickFilterRef.current !== null;
-      expandForFilter(prev !== null || other, next !== null || other);
-      fieldFilterRef.current = next;
+      expandForFilter(prev || other, will || other);
+      fieldFilterRef.current = will;
       setFieldFilterState(next);
     },
     [expandForFilter]
@@ -1162,8 +1205,13 @@ function GanttViewInner({
       if (Array.isArray(p.columns)) out.columns = normalizeColumns(p.columns);
       if (p.window) out.window = s.window;
       if (Array.isArray(p.fields)) out.fields = s.fields;
-      if ("fieldFilter" in p) out.fieldFilter = s.fieldFilter;
+      if ("fieldFilter" in p || "filters" in p) {
+        out.filters = s.filters;
+        out.filterMatch = s.filterMatch;
+        out.highlight = s.highlight;
+      }
       if ("sort" in p) out.sort = s.sort;
+      if ("group" in p) out.group = s.group;
       return out;
     } catch {
       /* private window / blocked storage: defaults are fine */
@@ -1185,8 +1233,11 @@ function GanttViewInner({
       if (p.columns) setTableCols(p.columns);
       if (p.window) setDateWindow(p.window);
       if (p.fields) setFieldCols(p.fields);
-      if (p.fieldFilter !== undefined) setFieldFilter(p.fieldFilter);
+      if (p.filters !== undefined) {
+        setFieldFilter({ rules: p.filters, match: p.filterMatch ?? "all", highlight: p.highlight ?? false });
+      }
       if (p.sort !== undefined) setFieldSort(p.sort);
+      if (p.group !== undefined) setFieldGroup(p.group);
     }
     setPrefsReadyFor(prefsKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1209,8 +1260,11 @@ function GanttViewInner({
           columns: tableCols,
           window: dateWindow,
           fields: fieldCols,
-          fieldFilter,
+          filters: fieldFilter.rules,
+          filterMatch: fieldFilter.match,
+          highlight: fieldFilter.highlight,
           sort: fieldSort,
+          group: fieldGroup,
         })
       );
     } catch {
@@ -1235,6 +1289,7 @@ function GanttViewInner({
     fieldCols,
     fieldFilter,
     fieldSort,
+    fieldGroup,
   ]);
 
   /** What a saved view would keep of the Gantt as it is now. */
@@ -1253,8 +1308,11 @@ function GanttViewInner({
       linkStyle,
       load: loadStripOpen,
       fields: fieldCols,
-      fieldFilter,
+      filters: fieldFilter.rules,
+      filterMatch: fieldFilter.match,
+      highlight: fieldFilter.highlight,
       sort: fieldSort,
+      group: fieldGroup,
     }),
     [
       linkTrace,
@@ -1263,6 +1321,7 @@ function GanttViewInner({
       fieldCols,
       fieldFilter,
       fieldSort,
+      fieldGroup,
       horizon,
       zoom,
       tableCols,
@@ -1332,6 +1391,26 @@ function GanttViewInner({
   const rowById = useMemo(
     () => new Map(allRows.map((r) => [r.task.id, r])),
     [allRows]
+  );
+  /** Group by (1.37): the field while it still exists, and its groups of tasks. */
+  const activeGroup = !isMaster && fieldGroup && fieldDefByKey.has(fieldGroup.key) ? fieldGroup : null;
+  const fieldGroups = useMemo<FieldGroup[] | null>(() => {
+    if (!activeGroup) return null;
+    const def = fieldDefByKey.get(activeGroup.key)!;
+    return groupRows(allRows, def, (id) => fieldValue(id, activeGroup.key), activeGroup.dir);
+  }, [activeGroup, fieldDefByKey, allRows, fieldValue]);
+  /** A group's total in each field column (added up, earliest, latest…). */
+  const groupTotalText = useCallback(
+    (g: FieldGroup, key: string) => {
+      const def = fieldDefByKey.get(key);
+      if (!def) return "";
+      const v = groupTotal(
+        def,
+        g.rows.map((r) => fieldValue(r.task.id, key))
+      );
+      return fieldCellView(def, v, todayIso).text;
+    },
+    [fieldDefByKey, fieldValue, todayIso]
   );
   const parents = useMemo(() => parentIds(displayTasks), [displayTasks]);
   const latestBaseline = baselines[baselines.length - 1] ?? null;
@@ -1410,6 +1489,17 @@ function GanttViewInner({
       }
     }
 
+    if (!isMaster && fieldGroups) {
+      const out: Line[] = [];
+      for (const g of fieldGroups) {
+        const groupCollapsed = collapsed.has(g.id);
+        out.push({ kind: "group", id: g.id, label: g.label, count: g.rows.length, collapsed: groupCollapsed, field: g });
+        if (groupCollapsed) continue;
+        for (const row of g.rows) out.push({ kind: "task", row: row.depth ? { ...row, depth: 0 } : row });
+      }
+      return out;
+    }
+
     if (!isMaster) {
       const out: Line[] = rows.map((row) => ({ kind: "task", row }));
       if (horizon !== "lookahead") pushPackages(out, packages, PROC_GROUP);
@@ -1448,6 +1538,7 @@ function GanttViewInner({
     collapsed,
     pkgSummaries,
     horizon,
+    fieldGroups,
   ]);
 
   const virt = useMemo(() => {
@@ -1469,7 +1560,8 @@ function GanttViewInner({
   );
 
   // ---- Edit table (1.33)
-  const entryOn = entryMode && canEdit && !isMaster && !chartOnly && !dockedToPopout && !whatIfOn;
+  // The Edit table types into the outline: off while grouped (1.37).
+  const entryOn = entryMode && canEdit && !isMaster && !chartOnly && !dockedToPopout && !whatIfOn && !activeGroup;
   /** The WBS each task shows with nothing filtered: what the predecessors cell names. */
   const entryWbs = useMemo(
     () => (entryOn ? new Map(buildGanttRows(tasks, new Set()).map((r) => [r.task.id, r.wbs])) : null),
@@ -1724,7 +1816,8 @@ function GanttViewInner({
     setLoadStripOpen(next.load);
     setFieldCols(next.fields);
     setFieldSort(next.sort);
-    setFieldFilter(next.fieldFilter);
+    setFieldFilter({ rules: next.filters, match: next.filterMatch, highlight: next.highlight });
+    setFieldGroup(next.group);
     const resId = next.filter?.startsWith("res:") ? next.filter.slice(4) : null;
     const resName = resId
       ? overallocation.cells.find((c) => c.resourceId === resId)?.resourceName
@@ -2019,7 +2112,8 @@ function GanttViewInner({
 
   // Tasks changed here (an edit, a drag): ask for the field values again,
   // so formula columns follow. A refresh above already brings them.
-  const hasTaskFields = fieldDefByKey.size > 0;
+  // Custom fields only: built-in values have their own request below.
+  const hasTaskFields = useMemo(() => fieldDefs.some((d) => scopeOf(d) === "task"), [fieldDefs]);
   useEffect(() => {
     if (isMaster || chartOnly || !hasTaskFields || fieldsForTasks.current === tasks) return;
     const forTasks = tasks;
@@ -2032,6 +2126,42 @@ function GanttViewInner({
     }, 700);
     return () => window.clearTimeout(t);
   }, [tasks, projectId, isMaster, chartOnly, hasTaskFields, setFieldState]);
+
+  // Built-in fields the view uses (1.37): asked for when one is added, and
+  // again after tasks change (a refresh, an edit), so Total Float and Cost follow.
+  const neededBuiltins = useMemo(
+    () =>
+      builtinsHere
+        ? builtinKeysIn([...fieldCols, ...fieldFilter.rules.map((r) => r.key), fieldSort?.key, fieldGroup?.key])
+        : [],
+    [builtinsHere, fieldCols, fieldFilter, fieldSort, fieldGroup]
+  );
+  const neededBuiltinsKey = neededBuiltins.join(",");
+  const builtinAsk = useRef(0);
+  useEffect(() => {
+    if (!neededBuiltinsKey) return;
+    const keys = neededBuiltinsKey.split(",");
+    const last = builtinFor.current;
+    const haveKeys = Boolean(last && keys.every((k) => last.keys.split(",").includes(k)));
+    if (last && haveKeys && last.tasks === tasks) return;
+    const forTasks = tasks;
+    const ask = ++builtinAsk.current;
+    const t = window.setTimeout(
+      () => {
+        ganttBuiltinFieldsAction(projectId, keys)
+          .then((v) => {
+            if (ask !== builtinAsk.current) return;
+            builtinFor.current = { tasks: forTasks, keys: keys.join(",") };
+            setBuiltinValues(v);
+          })
+          .catch(() => {
+            /* keep the last values; the next change asks again */
+          });
+      },
+      haveKeys ? 700 : 0
+    );
+    return () => window.clearTimeout(t);
+  }, [neededBuiltinsKey, tasks, projectId]);
 
   useEffect(() => {
     if (undoEpoch === 0) return;
@@ -4385,7 +4515,13 @@ function GanttViewInner({
   }
 
   /** One table row: the task cell, then the view's optional columns in order. */
-  function gridRow(task: ReactNode, cells: Record<GanttColumn, ReactNode>, taskId?: string) {
+  function gridRow(
+    task: ReactNode,
+    cells: Record<GanttColumn, ReactNode>,
+    taskId?: string,
+    /** A Group by header's totals by field key (1.37). */
+    totals?: (key: string) => string
+  ) {
     return (
       <div
         className="grid h-full items-center text-xs"
@@ -4404,6 +4540,10 @@ function GanttViewInner({
                     view={fieldCellView(d, fieldValue(taskId, d.key), todayIso)}
                     testId={`gantt-field-${d.key}-${taskId}`}
                   />
+                </span>
+              ) : totals ? (
+                <span key={d.key} className="min-w-0 truncate pr-2 font-semibold tabular-nums" data-gantt-field={d.key}>
+                  {totals(d.key)}
                 </span>
               ) : (
                 <span key={d.key} />
@@ -5011,6 +5151,45 @@ function GanttViewInner({
   };
 
   function renderLeft(line: Line) {
+    if (line.kind === "group" && line.field) {
+      const g = line.field;
+      const st = g.span ? spanStatsOf(g.span) : null;
+      return gridRow(
+        <button
+          type="button"
+          className="hover:bg-muted/60 flex h-full min-w-0 items-center gap-2 px-3 text-left text-xs font-semibold"
+          aria-expanded={!line.collapsed}
+          data-testid="gantt-group-row"
+          data-group={line.label}
+          onClick={() => toggle(line.id)}
+        >
+          <Caret open={!line.collapsed} />
+          <span className="truncate">{line.label}</span>
+          <span className="text-muted-foreground font-normal">({line.count})</span>
+        </button>,
+        {
+          mode: <span />,
+          status: <span />,
+          progress: (
+            <div className="min-w-0 overflow-hidden pr-2">
+              <ProgressFill value={g.progress} layout="inline" compact label={`${line.label} progress`} />
+            </div>
+          ),
+          priority: <span />,
+          assignee: <span />,
+          start: <DateCell day={g.span?.start} />,
+          finish: <DateCell day={g.span?.end} />,
+          deadline: <span />,
+          duration: (
+            <span className="text-muted-foreground pr-3 text-right font-semibold tabular-nums" data-testid="gantt-group-duration">
+              {st ? `${st.workingDays}d` : "—"}
+            </span>
+          ),
+        },
+        undefined,
+        (key) => groupTotalText(g, key)
+      );
+    }
     if (line.kind === "group") {
       return (
         <button
@@ -5305,6 +5484,20 @@ function GanttViewInner({
 
   function renderTimeline(line: Line) {
     if (line.kind === "task") return renderTaskBar(line.row);
+    if (line.kind === "group" && line.field?.span) {
+      const s = line.field.span;
+      return (
+        <div
+          className="absolute top-1/2 z-10 h-2 -translate-y-1/2"
+          style={{ left: x(s.start), width: (s.end - s.start + 1) * px }}
+          title={`${line.label}: ${line.count} task${line.count === 1 ? "" : "s"}, ${line.field.progress}% complete`}
+          data-testid="gantt-group-bar"
+        >
+          <span className="bg-foreground/25 absolute inset-0" />
+          <span className="bg-foreground/70 absolute inset-y-0 left-0" style={{ width: `${line.field.progress}%` }} />
+        </div>
+      );
+    }
     if (line.kind === "group") return null;
     if (line.kind === "package") {
       return (
@@ -5433,6 +5626,7 @@ function GanttViewInner({
   function lineAttrs(line: Line) {
     return {
       "data-completed": lineCompleted(line) ? "1" : undefined,
+      "data-highlight": line.kind === "task" && highlightIds?.has(line.row.task.id) ? "1" : undefined,
       "data-progress":
         line.kind === "task"
           ? String(line.row.progress)
@@ -6020,13 +6214,16 @@ function GanttViewInner({
             )}
             {dockedToPopout || isMaster || !fieldValues ? null : (
               <GanttFieldControls
-                defs={[...fieldDefByKey.values()]}
+                defs={[...fieldDefByKey.values()].filter((d) => !isBuiltinKey(d.key))}
+                builtins={builtinsHere ? [...BUILTIN_DEFS] : []}
                 columns={fieldCols.filter((k) => fieldDefByKey.has(k))}
                 onColumns={setFieldCols}
-                filter={activeFieldFilter}
+                filter={activeFieldFilter ?? NO_FIELD_FILTER}
                 onFilter={setFieldFilter}
                 sort={activeSort}
                 onSort={setFieldSort}
+                group={activeGroup}
+                onGroup={setFieldGroup}
                 canManage={canEdit}
               />
             )}
@@ -6230,15 +6427,32 @@ function GanttViewInner({
               {activeFieldFilter ? (
                 <button
                   type="button"
-                  className="bg-primary text-primary-foreground flex h-7 items-center gap-1.5 px-2.5 text-xs"
+                  className={cn(
+                    "flex h-7 items-center gap-1.5 px-2.5 text-xs",
+                    activeFieldFilter.highlight
+                      ? "bg-amber-200 text-amber-950 dark:bg-amber-400/30 dark:text-amber-50"
+                      : "bg-primary text-primary-foreground"
+                  )}
                   data-testid="gantt-field-filter-chip"
                   title="Clear the field filter"
-                  onClick={() => setFieldFilter(null)}
+                  onClick={() => setFieldFilter(NO_FIELD_FILTER)}
                 >
-                  {activeFieldFilter.op === "icon" ? (
-                    <IndicatorIconGlyph icon={activeFieldFilter.value} />
+                  {activeFieldFilter.rules.length === 1 && activeFieldFilter.rules[0]!.op === "icon" ? (
+                    <IndicatorIconGlyph icon={activeFieldFilter.rules[0]!.value} />
                   ) : null}
-                  {fieldFilterLabel(fieldDefByKey.get(activeFieldFilter.key)!, activeFieldFilter)}
+                  {filterSpecLabel(activeFieldFilter, (k) => fieldDefByKey.get(k))}
+                  <span aria-hidden>×</span>
+                </button>
+              ) : null}
+              {activeGroup ? (
+                <button
+                  type="button"
+                  className="bg-primary text-primary-foreground flex h-7 items-center gap-1.5 px-2.5 text-xs"
+                  data-testid="gantt-group-chip"
+                  title="Stop grouping"
+                  onClick={() => setFieldGroup(null)}
+                >
+                  Grouped by {fieldDefByKey.get(activeGroup.key)?.label ?? activeGroup.key}
                   <span aria-hidden>×</span>
                 </button>
               ) : null}
@@ -6257,7 +6471,7 @@ function GanttViewInner({
                     data-testid="gantt-filter-clear"
                     onClick={() => {
                       setQuickFilter(null);
-                      setFieldFilter(null);
+                      setFieldFilter(NO_FIELD_FILTER);
                     }}
                   >
                     Clear
@@ -6744,6 +6958,7 @@ function GanttViewInner({
                         className={cn(
                           "group/row hover:bg-muted/80 border-b",
                           isGroup && "bg-muted/50",
+                          line.kind === "task" && highlightIds?.has(line.row.task.id) && "bg-amber-200/60 dark:bg-amber-400/20",
                           isSelected && "bg-primary/15",
                           lineCompleted(line) &&
                             "text-muted-foreground opacity-60"
@@ -6931,6 +7146,7 @@ function GanttViewInner({
                         className={cn(
                           "group/row hover:bg-foreground/[0.03] relative border-b",
                           isGroup && "bg-muted/50",
+                          line.kind === "task" && highlightIds?.has(line.row.task.id) && "bg-amber-200/40 dark:bg-amber-400/10",
                           isSelected && "bg-primary/10",
                           lineCompleted(line) && "opacity-60",
                           line.kind === "task" && flashId === line.row.task.id && styles.found
