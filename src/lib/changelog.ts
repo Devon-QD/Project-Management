@@ -23,6 +23,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       "Level resources can wait tasks in Standard order (earliest start, then least float, then priority) or Priority, Standard (higher priority first), as in Project.",
       "Clear levelling, in the Level resources dialog, puts back what levelling did. It clears levelling delays, returns tasks levelling moved to their dates before, and takes out the pauses it added. You see every change on the Gantt first. A task someone has moved since levelling is left as it is and listed.",
       "Project XML keeps each task's Priority number both ways, and backups (.pmtu) keep it too.",
+      "A baseline you have just saved stays in Save baseline's list, with its number, even when a page refresh that started before the save arrives after it.",
     ],
   },
   {

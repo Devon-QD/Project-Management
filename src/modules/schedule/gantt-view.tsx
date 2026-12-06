@@ -139,6 +139,7 @@ import {
 import { applyGridEditsAction, type GridEditResult, type GridOp } from "@/modules/schedule/grid-actions";
 import { progressLinePoints, type ProgressLineRow } from "@/modules/schedule/gantt-progress-line";
 import { UpdateProjectDialog, type UpdateProjectApplied } from "@/modules/schedule/update-project-dialog";
+import { type RecentBaseline, withRecentBaselines } from "@/modules/schedule/recent-baselines";
 import { SaveBaselineDialog } from "@/modules/schedule/save-baseline-dialog";
 import { formatPredecessorsCell, parsePasteBlock } from "@/modules/schedule/grid-entry";
 import {
@@ -770,6 +771,8 @@ function GanttViewInner({
   const [cpm, setCpm] = useState(initialCpm);
   const [contractDeadlines, setContractDeadlines] = useState(initialContractDeadlines);
   const [baselines, setBaselines] = useState(initialBaselines);
+  /** Saved here, not yet in a schedule this window was given (1.41). */
+  const recentBaselinesRef = useRef<RecentBaseline<Baseline>[]>([]);
   /** Date changes need a reason once the project has a baseline (1.33). */
   const reasonRequired = baselines.length > 0;
   /**
@@ -2025,7 +2028,10 @@ function GanttViewInner({
       setTasks(d.tasks);
       setCpm(d.cpm);
       setContractDeadlines(d.contractDeadlines);
-      setBaselines(d.baselines);
+      // A schedule read before a save here must not take that baseline away (1.41).
+      const kept = withRecentBaselines(d.baselines, recentBaselinesRef.current, Date.now());
+      recentBaselinesRef.current = kept.recent;
+      setBaselines(kept.list);
       if (d.overallocation) {
         const result = unpackOverallocation(d.overallocation);
         overallocWireRef.current = { wire: d.overallocation, result };
@@ -6475,6 +6481,11 @@ function GanttViewInner({
                     // A read that left before this save would bring the list
                     // back without it (1.40): drop that reply and read again.
                     if (refreshRunning.current) refresh();
+                    // So does the page's own refresh: keep it until a schedule includes it (1.41).
+                    recentBaselinesRef.current = [
+                      ...recentBaselinesRef.current,
+                      { baseline: saved, at: Date.now() },
+                    ];
                     // A number this one took is no longer the older baseline's.
                     setBaselines((b) => [
                       ...b.map((x) => (saved.slot != null && x.slot === saved.slot ? { ...x, slot: null } : x)),
