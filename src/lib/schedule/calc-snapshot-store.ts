@@ -22,6 +22,15 @@
 import type { Db, Queryable } from "@/lib/persistence/db";
 import type { Snapshot, SnapshotStore } from "@/lib/schedule/calc-cache";
 
+/**
+ * Largest snapshot written to Postgres (JSON characters). Measured on
+ * Postgres 16: a 2 MB load summary reads back in ~40 ms (against ~140 ms to
+ * recalculate), but a 7.8 MB one takes ~200 ms (slower than recalculating)
+ * and a 25 MB row crashed a 512 MB server while it parsed the jsonb.
+ * Bigger results stay in worker memory only.
+ */
+export const MAX_STORED_SNAPSHOT_CHARS = 8 * 1024 * 1024;
+
 export const CALC_SNAPSHOTS_DDL = `
 CREATE TABLE IF NOT EXISTS schedule_calc_snapshots (
   project_id text NOT NULL,
@@ -119,8 +128,9 @@ export function pgSnapshotStore(db: Db, orgOf?: (projectId: string) => string | 
       };
     },
     async write(s: Snapshot) {
-      await ensureTable(db);
       const payload = JSON.stringify(s.value);
+      if (payload === undefined || payload.length > MAX_STORED_SNAPSHOT_CHARS) return;
+      await ensureTable(db);
       await db.query(
         `INSERT INTO schedule_calc_snapshots
            (project_id, kind, org_id, digest, engine, computed_at, compute_ms, bytes, payload)

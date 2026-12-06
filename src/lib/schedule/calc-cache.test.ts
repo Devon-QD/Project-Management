@@ -12,7 +12,7 @@ import {
   type Snapshot,
   type SnapshotStore,
 } from "@/lib/schedule/calc-cache";
-import { pgSnapshotStore } from "@/lib/schedule/calc-snapshot-store";
+import { MAX_STORED_SNAPSHOT_CHARS, pgSnapshotStore } from "@/lib/schedule/calc-snapshot-store";
 
 describe("inputsDigest", () => {
   it("ignores key order and sees every value", () => {
@@ -189,6 +189,21 @@ describe("pgSnapshotStore on PGlite", { timeout: 30_000 }, () => {
     expect(await store.read("p", "cpm")).toMatchObject({ digest: "def", value: { rows: [] } });
     const org = await pg.query<{ org_id: string }>("SELECT org_id FROM schedule_calc_snapshots");
     expect(org.rows).toEqual([{ org_id: "org-1" }]);
+  });
+
+  it("keeps results too big for a row out of Postgres", async () => {
+    const store = pgSnapshotStore(db);
+    const big: Snapshot = {
+      projectId: "p-big",
+      kind: "load",
+      digest: "d",
+      engine: CALC_ENGINE_VERSION,
+      computedAt: "2026-12-06T00:00:00.000Z",
+      ms: 500,
+      value: { cells: "x".repeat(MAX_STORED_SNAPSHOT_CHARS) },
+    };
+    await store.write(big);
+    expect(await store.read("p-big", "load")).toBeNull();
   });
 
   it("serves cachedCalc across workers", async () => {
