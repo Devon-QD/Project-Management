@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { fixtureOverallocInput } from "@/lib/perf/engines";
 import { makeFixture } from "@/lib/perf/fixtures";
-import { fromDayEngine, intervalOverallocation, type LoadInput } from "@/lib/schedule/load-intervals";
+import { fromDayEngine, intervalOverallocation, loadState, updateLoad, type LoadInput } from "@/lib/schedule/load-intervals";
 import {
   resourceOverallocation,
   resourcePeaks,
@@ -205,4 +205,86 @@ describe("interval resource load matches the day engine", () => {
     const weekRows = Object.values(summary.weeks).reduce((n, w) => n + w.length, 0);
     expect(weekRows).toBeLessThan(day.cells.length / 3);
   }, 60_000);
+});
+
+/** One random edit (new arrays and objects; the old input is untouched). */
+function editInput(rnd: () => number, input: LoadInput): LoadInput {
+  const tasks = [...input.tasks];
+  const resources = [...input.resources];
+  const assignments = [...input.assignments];
+  const r = rnd();
+  if (r < 0.3 && tasks.length) {
+    const i = Math.floor(rnd() * tasks.length);
+    const t = tasks[i]!;
+    const shift = Math.floor(rnd() * 9) - 4;
+    const move = (d: string | null) => (d ? isoAt(Date.parse(`${d}T00:00:00Z`) + shift * DAY) : d);
+    tasks[i] = { ...t, start_date: move(t.start_date), end_date: rnd() < 0.5 ? move(t.end_date) : t.end_date };
+  } else if (r < 0.45 && tasks.length) {
+    const i = Math.floor(rnd() * tasks.length);
+    tasks[i] = { ...tasks[i]!, calendar_id: [null, "six", "four", "timed"][Math.floor(rnd() * 4)] };
+  } else if (r < 0.7 && assignments.length) {
+    const i = Math.floor(rnd() * assignments.length);
+    const a = assignments[i]!;
+    assignments[i] = {
+      ...a,
+      units: [0.5, 1, 2, 0.25][Math.floor(rnd() * 4)]!,
+      work_hours: rnd() < 0.3 ? Math.floor(rnd() * 80) : a.work_hours,
+      contour: rnd() < 0.2 ? "bell" : a.contour,
+      overtime_hours: rnd() < 0.1 ? 6 : a.overtime_hours,
+    };
+  } else if (r < 0.85 && resources.length) {
+    const i = Math.floor(rnd() * resources.length);
+    const res = resources[i]!;
+    resources[i] = {
+      ...res,
+      max_units: [0.5, 1, 2, null][Math.floor(rnd() * 4)],
+      type: rnd() < 0.15 ? (res.type === "material" ? "work" : "material") : res.type,
+      max_overtime_week: rnd() < 0.3 ? Math.floor(rnd() * 8) : res.max_overtime_week,
+      name: rnd() < 0.1 ? "Crew" : res.name,
+    };
+  } else if (r < 0.93 && tasks.length) {
+    // A new assignment (the full path).
+    assignments.push({ task_id: tasks[Math.floor(rnd() * tasks.length)]!.id, resource_id: resources[0]!.id, units: 1 });
+  } else if (assignments.length > 1) {
+    assignments.splice(Math.floor(rnd() * assignments.length), 1);
+  }
+  return { ...input, tasks, resources, assignments };
+}
+
+describe("incremental resource load matches a full calculation", () => {
+  it("random edit sequences", () => {
+    const rnd = rng(31);
+    for (let s = 0; s < 60; s++) {
+      let input = randomInput(rnd);
+      let state = loadState(input, { calendarsKey: "cal" });
+      for (let e = 0; e < 15; e++) {
+        input = editInput(rnd, input);
+        state = updateLoad(state, input, { calendarsKey: "cal" });
+        const full = intervalOverallocation(input).summary;
+        expect(state.result.summary).toEqual(full);
+      }
+    }
+  });
+
+  it("a date change on a 5,000-task programme recalculates only the resources on that task", () => {
+    const fx = makeFixture({ tasks: 5000, seed: 19 });
+    const input = fixtureOverallocInput(fx);
+    const state = loadState(input, { calendarsKey: "cal" });
+    const a = input.assignments[500]!;
+    const tasks = input.tasks.map((t) =>
+      t.id === a.task_id ? { ...t, end_date: isoAt(Date.parse(`${t.end_date}T00:00:00Z`) + 3 * DAY) } : t
+    );
+    const next = { ...input, tasks };
+    const after = updateLoad(state, next, { calendarsKey: "cal" });
+    const onTask = new Set(input.assignments.filter((x) => x.task_id === a.task_id).map((x) => x.resource_id));
+    expect(after.recalculated).toBe(onTask.size);
+    expect(after.result.summary).toEqual(intervalOverallocation(next).summary);
+  }, 60_000);
+
+  it("recalculates everything when the calendars change", () => {
+    const input = randomInput(rng(5));
+    const state = loadState(input, { calendarsKey: "v1" });
+    const after = updateLoad(state, input, { calendarsKey: "v2" });
+    expect(after.recalculated).toBe(state.recalculated);
+  });
 });

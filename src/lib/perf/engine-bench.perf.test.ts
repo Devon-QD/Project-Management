@@ -21,7 +21,7 @@ import { autoSchedule, linkWarnings } from "@/lib/schedule/auto-schedule";
 import { computeCpm } from "@/lib/schedule/cpm";
 import { resourceOverallocation, resourcePeaks, weeklyLoad } from "@/lib/schedule/overallocation";
 import { buildCpmGraph, cpmFull, updateCpm } from "@/lib/schedule/cpm-graph";
-import { intervalOverallocation } from "@/lib/schedule/load-intervals";
+import { intervalOverallocation, loadState, updateLoad } from "@/lib/schedule/load-intervals";
 import { inputsDigest } from "@/lib/schedule/calc-cache";
 
 const MODE = process.env.PM_TU_BENCH ?? "";
@@ -87,6 +87,18 @@ function bench(row: MatrixRow, opts: { runs?: number } = {}): BenchRow {
   });
 
   const intervals = stage("resource load (intervals)", () => intervalOverallocation(oaInput));
+  const loaded = loadState(oaInput, { calendarsKey: "cal" });
+  // One task three days longer: only the resources on it are recalculated.
+  const moved = oaInput.assignments[Math.floor(oaInput.assignments.length / 2)]!.task_id;
+  const shifted = {
+    ...oaInput,
+    tasks: oaInput.tasks.map((t) =>
+      t.id === moved && t.end_date
+        ? { ...t, end_date: new Date(Date.parse(`${t.end_date}T00:00:00Z`) + 3 * 86_400_000).toISOString().slice(0, 10) }
+        : t
+    ),
+  };
+  stage("resource load (1 edit, incremental)", () => updateLoad(loaded, shifted, { calendarsKey: "cal" }));
 
   return {
     family: row.family,

@@ -217,17 +217,45 @@ export function fromDayEngine(input: LoadInput, opts?: { from?: string | null; t
   };
 }
 
-function byIntervals(input: LoadInput, opts?: { from?: string | null; to?: string | null }): LoadResult {
-  const calendars = input.calendars;
+type CellRef = { cell: OverallocCell; index: number; day: number };
+
+/** One resource's share of the result (kept between updates; never changed after it is made). */
+type Row = {
+  res: OverallocResource;
+  firstDay: number;
+  lastDay: number;
+  firstIndex: number;
+  count: number;
+  peak: ResourcePeak;
+  weeks: WeekLoad[];
+  months: MonthLoad[];
+  over: CellRef[];
+  cells: CellRef[];
+  otWeeks: { week: OvertimeWeek; day: number; index: number }[];
+};
+
+type Entry = { a: OverallocAssignment; index: number; task: OverallocTask; res: OverallocResource };
+
+type Ctx = {
+  calendars: OverallocCalendars | undefined;
+  memo: Map<WorkCalendar | null, (k: number) => boolean>;
+  rangeFrom: number | null;
+  rangeTo: number | null;
+  wantCells: boolean;
+};
+
+function contextOf(input: LoadInput, opts?: { from?: string | null; to?: string | null }): Ctx {
+  const rangeFrom = opts?.from ? isoDayNumber(opts.from.slice(0, 10)) : null;
+  const rangeTo = opts?.to ? isoDayNumber(opts.to.slice(0, 10)) : null;
+  return { calendars: input.calendars, memo: new Map(), rangeFrom, rangeTo, wantCells: rangeFrom != null || rangeTo != null };
+}
+
+/** Assignments that load a work resource on a dated task, by resource, in assignment order. */
+function collect(input: LoadInput) {
   const taskById = new Map(input.tasks.map((t) => [t.id, t]));
   const resById = new Map(input.resources.map((r) => [r.id, r]));
   const resourceTasks: Record<string, string[]> = {};
-  const byRes = new Map<string, Part[]>();
-  const memo = new Map<WorkCalendar | null, (k: number) => boolean>();
-  const rangeFrom = opts?.from ? isoDayNumber(opts.from.slice(0, 10)) : null;
-  const rangeTo = opts?.to ? isoDayNumber(opts.to.slice(0, 10)) : null;
-  const wantCells = rangeFrom != null || rangeTo != null;
-
+  const byRes = new Map<string, Entry[]>();
   input.assignments.forEach((a, index) => {
     const res = resById.get(a.resource_id);
     if (!res || (res.type && res.type !== "work")) return;
@@ -235,286 +263,278 @@ function byIntervals(input: LoadInput, opts?: { from?: string | null; to?: strin
     if (!task?.start_date) return;
     const list = (resourceTasks[res.id] ??= []);
     if (!list.includes(task.id)) list.push(task.id);
-    const start = task.start_date.slice(0, 10);
-    const finish = (task.end_date ?? task.start_date).slice(0, 10);
-    const s = isoDayNumber(start);
-    const f = isoDayNumber(finish);
-    const part: Part = {
-      index,
-      a,
-      task,
-      calRes: res,
-      first: 0,
-      last: -1,
-      works: null,
-      units: Number.isFinite(a.units) ? a.units : 1,
-      share: null,
-      days: null,
-    };
-    if (s != null && f != null && isInterval(a, task, calendars)) {
-      part.first = s;
-      part.last = Math.min(Math.max(f, s), s + SPAN_DAYS - 1);
-      part.works = dayNumberWorks(task, res, calendars, memo);
-    } else {
-      part.days = spreadDays(part, calendars);
-      if (part.days.size) {
-        part.first = Math.min(...part.days.keys());
-        part.last = Math.max(...part.days.keys());
-      }
-    }
-    const parts = byRes.get(res.id);
-    if (parts) parts.push(part);
-    else byRes.set(res.id, [part]);
+    const entries = byRes.get(res.id);
+    const entry = { a, index, task, res };
+    if (entries) entries.push(entry);
+    else byRes.set(res.id, [entry]);
   });
+  return { resourceTasks, byRes, resById };
+}
 
-  type Row = {
-    res: OverallocResource;
-    firstDay: number;
-    firstIndex: number;
-    peak: ResourcePeak | null;
-    weeks: WeekLoad[];
-    months: MonthLoad[];
-    over: { cell: OverallocCell; index: number; day: number }[];
-    cells: { cell: OverallocCell; index: number; day: number }[];
-    otWeeks: { week: OvertimeWeek; day: number; index: number }[];
+function partOf(e: Entry, ctx: Ctx): Part {
+  const { a, index, task, res } = e;
+  const start = task.start_date!.slice(0, 10);
+  const finish = (task.end_date ?? task.start_date!).slice(0, 10);
+  const s = isoDayNumber(start);
+  const f = isoDayNumber(finish);
+  const part: Part = {
+    index,
+    a,
+    task,
+    calRes: res,
+    first: 0,
+    last: -1,
+    works: null,
+    units: Number.isFinite(a.units) ? a.units : 1,
+    share: null,
+    days: null,
   };
-  const rows: Row[] = [];
-  let cellCount = 0;
-  let firstAll: number | null = null;
-  let lastAll: number | null = null;
-
-  for (const [resId, parts] of byRes) {
-    const res = resById.get(resId)!;
-    let lo = Infinity;
-    let hi = -Infinity;
-    for (const p of parts) {
-      if (p.last < p.first) continue;
-      lo = Math.min(lo, p.first);
-      hi = Math.max(hi, p.last);
+  if (s != null && f != null && isInterval(a, task, ctx.calendars)) {
+    part.first = s;
+    part.last = Math.min(Math.max(f, s), s + SPAN_DAYS - 1);
+    part.works = dayNumberWorks(task, res, ctx.calendars, ctx.memo);
+  } else {
+    part.days = spreadDays(part, ctx.calendars);
+    if (part.days.size) {
+      part.first = Math.min(...part.days.keys());
+      part.last = Math.max(...part.days.keys());
     }
-    if (!Number.isFinite(lo)) continue;
-    const len = hi - lo + 1;
-    const units = new Float64Array(len);
-    const present = new Uint8Array(len);
-    const creator = new Int32Array(len);
-    let overtime: Float64Array | null = null;
+  }
+  return part;
+}
 
-    for (const p of parts) {
-      if (p.works) {
-        let n = 0;
-        for (let k = p.first; k <= p.last; k++) {
-          if (!p.works(k)) continue;
-          n += 1;
-          const i = k - lo;
-          if (present[i]) units[i]! += p.units;
-          else {
-            present[i] = 1;
-            units[i] = p.units;
-            creator[i] = p.index;
-          }
-        }
-        // Hours of a plain day when the calendars have no working times
-        // (the day engine's flat share); else read from the day engine.
-        if (n > 0 && !workingHoursTest(p.task, p.calRes, calendars)) {
-          const hpd = positive(calendars?.hoursPerDay?.(p.task) ?? null) || DEFAULT_HOURS_PER_DAY;
-          const hasWork = p.a.work_hours != null && Number.isFinite(p.a.work_hours);
-          const work = hasWork ? positive(p.a.work_hours) : Math.max(1, n) * hpd * positive(p.a.units);
-          p.share = work / n;
-        }
-      } else if (p.days) {
-        for (const [k, d] of p.days) {
-          const i = k - lo;
-          if (present[i]) units[i]! += d.units;
-          else {
-            present[i] = 1;
-            units[i] = d.units;
-            creator[i] = p.index;
-          }
-          if (d.overtime > 0) {
-            overtime ??= new Float64Array(len);
-            overtime[i]! += d.overtime;
-          }
-        }
-      }
-    }
+/** One resource's load (null when it has none). */
+function resourceRow(res: OverallocResource, entries: readonly Entry[], ctx: Ctx): Row | null {
+  const calendars = ctx.calendars;
+  const parts = entries.map((e) => partOf(e, ctx));
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const p of parts) {
+    if (p.last < p.first) continue;
+    lo = Math.min(lo, p.first);
+    hi = Math.max(hi, p.last);
+  }
+  if (!Number.isFinite(lo)) return null;
+  const len = hi - lo + 1;
+  const units = new Float64Array(len);
+  const present = new Uint8Array(len);
+  const creator = new Int32Array(len);
+  let overtime: Float64Array | null = null;
 
-    // Weekly overtime against the resource's cap (capOvertime).
-    const capReason = new Map<number, string>();
-    const otWeeks: Row["otWeeks"] = [];
-    const cap = res.max_overtime_week;
-    if (overtime && cap != null && Number.isFinite(cap) && cap >= 0) {
-      const weeks = new Map<string, { days: number[]; hours: number }>();
-      for (let i = 0; i < len; i++) {
-        if (!present[i] || !(overtime[i]! > 0)) continue;
-        const week = mondayIso(lo + i);
-        const w = weeks.get(week) ?? { days: [], hours: 0 };
-        w.days.push(i);
-        w.hours += overtime[i]!;
-        weeks.set(week, w);
-      }
-      for (const [week, w] of weeks) {
-        const over = w.hours > cap + 1e-6;
-        const reason = overtimeCapReason(cap, w.hours);
-        if (over) for (const i of w.days) capReason.set(i, reason);
-        otWeeks.push({
-          week: { resourceId: res.id, resourceName: res.name, week, hours: w.hours, cap, over, reason },
-          day: lo + w.days[0]!,
-          index: creator[w.days[0]!]!,
-        });
-      }
-    }
-
-    const maxUnits = res.max_units != null && res.max_units > 0 ? res.max_units : 1;
-    const row: Row = {
-      res,
-      firstDay: 0,
-      firstIndex: 0,
-      peak: null,
-      weeks: [],
-      months: [],
-      over: [],
-      cells: [],
-      otWeeks,
-    };
-    const weekAt = new Map<number, WeekLoad>();
-    const monthAt = new Map<string, MonthLoad>();
-    const needHours: number[] = [];
-    let month = "";
-    let monthEnd = -Infinity;
-    let seen = false;
-    for (let i = 0; i < len; i++) {
-      if (!present[i]) continue;
-      const k = lo + i;
-      cellCount += 1;
-      if (!seen) {
-        seen = true;
-        row.firstDay = k;
-        row.firstIndex = creator[i]!;
-        firstAll = firstAll == null ? k : Math.min(firstAll, k);
-      }
-      lastAll = lastAll == null ? k : Math.max(lastAll, k);
-      const u = units[i]!;
-      const load = maxUnits > 0 ? u / maxUnits : u;
-      const capText = capReason.get(i);
-      const isOver = u > maxUnits + 1e-9 || Boolean(capText);
-      const over = isOver ? 1 : 0;
-      // resourcePeaks
-      if (!row.peak) {
-        row.peak = {
-          resourceId: res.id,
-          name: res.name,
-          peak: load,
-          maxUnits,
-          overDays: over,
-          ...(capText ? { overtimeCap: capText } : {}),
-        };
-      } else {
-        row.peak.peak = Math.max(row.peak.peak, load);
-        row.peak.overDays += over;
-        if (capText && !row.peak.overtimeCap) row.peak.overtimeCap = capText;
-      }
-      // weeklyLoad
-      const week = mondayOf(k);
-      const w = weekAt.get(week);
-      if (!w) {
-        const nw: WeekLoad = { week, peak: load, overDays: over, units: u, maxUnits, ...(capText ? { overtimeCap: capText } : {}) };
-        weekAt.set(week, nw);
-        row.weeks.push(nw);
-      } else {
-        if (load > w.peak) {
-          w.peak = load;
-          w.units = u;
-        }
-        w.overDays += over;
-        if (capText) w.overtimeCap = capText;
-      }
-      // Months (broad zoom)
-      if (k >= monthEnd) {
-        const iso = dayNumberIso(k);
-        month = iso.slice(0, 7);
-        const [y, mo] = [Number(iso.slice(0, 4)), Number(iso.slice(5, 7))];
-        monthEnd = isoDayNumber(mo === 12 ? `${String(y + 1).padStart(4, "0")}-01-01` : `${iso.slice(0, 4)}-${String(mo + 1).padStart(2, "0")}-01`) ?? k + 1;
-      }
-      const m = monthAt.get(month);
-      if (!m) {
-        const nm: MonthLoad = { month, peak: load, overDays: over, days: 1 };
-        monthAt.set(month, nm);
-        row.months.push(nm);
-      } else {
-        m.peak = Math.max(m.peak, load);
-        m.overDays += over;
-        m.days += 1;
-      }
-      const inRange = wantCells && (rangeFrom == null || k >= rangeFrom) && (rangeTo == null || k <= rangeTo);
-      if (isOver || inRange) {
-        const ot = overtime && overtime[i]! > 0 ? overtime[i]! : 0;
-        const cell: OverallocCell = {
-          resourceId: res.id,
-          resourceName: res.name,
-          date: dayNumberIso(k),
-          units: u,
-          maxUnits,
-          hours: 0,
-          ...(ot > 0 ? { overtime: ot } : {}),
-          ...(capText ? { overtimeCap: capText } : {}),
-        };
-        needHours.push(i);
-        if (isOver) row.over.push({ cell, index: creator[i]!, day: k });
-        if (inRange) row.cells.push({ cell, index: creator[i]!, day: k });
-      }
-    }
-
-    // Assignments wholly on days off give the resource no load at all.
-    if (!seen) continue;
-
-    // Hours on the days that need a full cell, summed in assignment order.
-    if (needHours.length) {
-      const need = new Uint8Array(len);
-      for (const i of needHours) need[i] = 1;
-      const needPrefix = new Int32Array(len + 1);
-      for (let i = 0; i < len; i++) needPrefix[i + 1] = needPrefix[i]! + need[i]!;
-      const hours = new Float64Array(len);
-      const started = new Uint8Array(len);
-      const add = (i: number, h: number) => {
-        if (started[i]) hours[i]! += h;
+  for (const p of parts) {
+    if (p.works) {
+      let n = 0;
+      for (let k = p.first; k <= p.last; k++) {
+        if (!p.works(k)) continue;
+        n += 1;
+        const i = k - lo;
+        if (present[i]) units[i]! += p.units;
         else {
-          started[i] = 1;
-          hours[i] = h;
-        }
-      };
-      for (const p of parts) {
-        if (p.last < p.first) continue;
-        if (needPrefix[p.last - lo + 1]! - needPrefix[p.first - lo]! === 0) continue;
-        if (p.works && p.share != null) {
-          for (let k = p.first; k <= p.last; k++) {
-            const i = k - lo;
-            if (need[i] && p.works(k)) add(i, p.share);
-          }
-          continue;
-        }
-        p.days ??= spreadDays(p, calendars);
-        for (const [k, d] of p.days) {
-          const i = k - lo;
-          if (need[i]) add(i, d.hours);
+          present[i] = 1;
+          units[i] = p.units;
+          creator[i] = p.index;
         }
       }
-      const setHours = (list: { cell: OverallocCell; day: number }[]) => {
-        for (const c of list) c.cell.hours = hours[c.day - lo]!;
-      };
-      setHours(row.over);
-      setHours(row.cells);
+      // Hours of a plain day when the calendars have no working times
+      // (the day engine's flat share); else read from the day engine.
+      if (n > 0 && !workingHoursTest(p.task, p.calRes, calendars)) {
+        const hpd = positive(calendars?.hoursPerDay?.(p.task) ?? null) || DEFAULT_HOURS_PER_DAY;
+        const hasWork = p.a.work_hours != null && Number.isFinite(p.a.work_hours);
+        const work = hasWork ? positive(p.a.work_hours) : Math.max(1, n) * hpd * positive(p.a.units);
+        p.share = work / n;
+      }
+    } else if (p.days) {
+      for (const [k, d] of p.days) {
+        const i = k - lo;
+        if (present[i]) units[i]! += d.units;
+        else {
+          present[i] = 1;
+          units[i] = d.units;
+          creator[i] = p.index;
+        }
+        if (d.overtime > 0) {
+          overtime ??= new Float64Array(len);
+          overtime[i]! += d.overtime;
+        }
+      }
     }
-    rows.push(row);
   }
 
-  // Order as the day engine's sorted cells: name, then date, then the order
-  // the cells were made (the first assignment on that day).
-  const byNameDate = (a: { name: string; day: number; index: number }, b: { name: string; day: number; index: number }) =>
-    a.name.localeCompare(b.name) || a.day - b.day || a.index - b.index;
-  rows.sort((a, b) =>
-    byNameDate({ name: a.res.name, day: a.firstDay, index: a.firstIndex }, { name: b.res.name, day: b.firstDay, index: b.firstIndex })
-  );
+  // Weekly overtime against the resource's cap (capOvertime).
+  const capReason = new Map<number, string>();
+  const otWeeks: Row["otWeeks"] = [];
+  const cap = res.max_overtime_week;
+  if (overtime && cap != null && Number.isFinite(cap) && cap >= 0) {
+    const weeks = new Map<string, { days: number[]; hours: number }>();
+    for (let i = 0; i < len; i++) {
+      if (!present[i] || !(overtime[i]! > 0)) continue;
+      const week = mondayIso(lo + i);
+      const w = weeks.get(week) ?? { days: [], hours: 0 };
+      w.days.push(i);
+      w.hours += overtime[i]!;
+      weeks.set(week, w);
+    }
+    for (const [week, w] of weeks) {
+      const over = w.hours > cap + 1e-6;
+      const reason = overtimeCapReason(cap, w.hours);
+      if (over) for (const i of w.days) capReason.set(i, reason);
+      otWeeks.push({
+        week: { resourceId: res.id, resourceName: res.name, week, hours: w.hours, cap, over, reason },
+        day: lo + w.days[0]!,
+        index: creator[w.days[0]!]!,
+      });
+    }
+  }
 
+  const maxUnits = res.max_units != null && res.max_units > 0 ? res.max_units : 1;
+  let peak: ResourcePeak | null = null;
+  const weeks: WeekLoad[] = [];
+  const months: MonthLoad[] = [];
+  const over: CellRef[] = [];
+  const cells: CellRef[] = [];
+  const weekAt = new Map<number, WeekLoad>();
+  const monthAt = new Map<string, MonthLoad>();
+  const needHours: number[] = [];
+  let month = "";
+  let monthEnd = -Infinity;
+  let firstDay = 0;
+  let lastDay = 0;
+  let firstIndex = 0;
+  let count = 0;
+  for (let i = 0; i < len; i++) {
+    if (!present[i]) continue;
+    const k = lo + i;
+    if (!count) {
+      firstDay = k;
+      firstIndex = creator[i]!;
+    }
+    count += 1;
+    lastDay = k;
+    const u = units[i]!;
+    const load = maxUnits > 0 ? u / maxUnits : u;
+    const capText = capReason.get(i);
+    const isOver = u > maxUnits + 1e-9 || Boolean(capText);
+    const o = isOver ? 1 : 0;
+    // resourcePeaks
+    if (!peak) {
+      peak = { resourceId: res.id, name: res.name, peak: load, maxUnits, overDays: o, ...(capText ? { overtimeCap: capText } : {}) };
+    } else {
+      peak.peak = Math.max(peak.peak, load);
+      peak.overDays += o;
+      if (capText && !peak.overtimeCap) peak.overtimeCap = capText;
+    }
+    // weeklyLoad
+    const week = mondayOf(k);
+    const w = weekAt.get(week);
+    if (!w) {
+      const nw: WeekLoad = { week, peak: load, overDays: o, units: u, maxUnits, ...(capText ? { overtimeCap: capText } : {}) };
+      weekAt.set(week, nw);
+      weeks.push(nw);
+    } else {
+      if (load > w.peak) {
+        w.peak = load;
+        w.units = u;
+      }
+      w.overDays += o;
+      if (capText) w.overtimeCap = capText;
+    }
+    // Months (broad zoom)
+    if (k >= monthEnd) {
+      const iso = dayNumberIso(k);
+      month = iso.slice(0, 7);
+      const [y, mo] = [Number(iso.slice(0, 4)), Number(iso.slice(5, 7))];
+      monthEnd =
+        isoDayNumber(mo === 12 ? `${String(y + 1).padStart(4, "0")}-01-01` : `${iso.slice(0, 4)}-${String(mo + 1).padStart(2, "0")}-01`) ??
+        k + 1;
+    }
+    const m = monthAt.get(month);
+    if (!m) {
+      const nm: MonthLoad = { month, peak: load, overDays: o, days: 1 };
+      monthAt.set(month, nm);
+      months.push(nm);
+    } else {
+      m.peak = Math.max(m.peak, load);
+      m.overDays += o;
+      m.days += 1;
+    }
+    const inRange = ctx.wantCells && (ctx.rangeFrom == null || k >= ctx.rangeFrom) && (ctx.rangeTo == null || k <= ctx.rangeTo);
+    if (isOver || inRange) {
+      const ot = overtime && overtime[i]! > 0 ? overtime[i]! : 0;
+      const cell: OverallocCell = {
+        resourceId: res.id,
+        resourceName: res.name,
+        date: dayNumberIso(k),
+        units: u,
+        maxUnits,
+        hours: 0,
+        ...(ot > 0 ? { overtime: ot } : {}),
+        ...(capText ? { overtimeCap: capText } : {}),
+      };
+      needHours.push(i);
+      if (isOver) over.push({ cell, index: creator[i]!, day: k });
+      if (inRange) cells.push({ cell, index: creator[i]!, day: k });
+    }
+  }
+  // Assignments wholly on days off give the resource no load at all.
+  if (!peak) return null;
+
+  // Hours on the days that need a full cell, summed in assignment order.
+  if (needHours.length) {
+    const need = new Uint8Array(len);
+    for (const i of needHours) need[i] = 1;
+    const needPrefix = new Int32Array(len + 1);
+    for (let i = 0; i < len; i++) needPrefix[i + 1] = needPrefix[i]! + need[i]!;
+    const hours = new Float64Array(len);
+    const started = new Uint8Array(len);
+    const add = (i: number, h: number) => {
+      if (started[i]) hours[i]! += h;
+      else {
+        started[i] = 1;
+        hours[i] = h;
+      }
+    };
+    for (const p of parts) {
+      if (p.last < p.first) continue;
+      if (needPrefix[p.last - lo + 1]! - needPrefix[p.first - lo]! === 0) continue;
+      if (p.works && p.share != null) {
+        for (let k = p.first; k <= p.last; k++) {
+          const i = k - lo;
+          if (need[i] && p.works(k)) add(i, p.share);
+        }
+        continue;
+      }
+      p.days ??= spreadDays(p, calendars);
+      for (const [k, d] of p.days) {
+        const i = k - lo;
+        if (need[i]) add(i, d.hours);
+      }
+    }
+    for (const c of over) c.cell.hours = hours[c.day - lo]!;
+    for (const c of cells) c.cell.hours = hours[c.day - lo]!;
+  }
+  return { res, firstDay, lastDay, firstIndex, count, peak, weeks, months, over, cells, otWeeks };
+}
+
+/** Rows into the result, in the day engine's order (name, then date, then the cell's first assignment). */
+function assemble(list: readonly Row[], resourceTasks: Record<string, string[]>, wantCells: boolean): LoadResult {
+  const rows = [...list].sort(
+    (a, b) => a.res.name.localeCompare(b.res.name) || a.firstDay - b.firstDay || a.firstIndex - b.firstIndex
+  );
+  // Cells of rows whose names compare equal interleave by date; the rest follow row order.
+  const cellsOf = (pick: (r: Row) => CellRef[]) => {
+    const out: OverallocCell[] = [];
+    for (let i = 0; i < rows.length; ) {
+      let j = i + 1;
+      while (j < rows.length && rows[j]!.res.name.localeCompare(rows[i]!.res.name) === 0) j++;
+      if (j - i === 1) for (const c of pick(rows[i]!)) out.push(c.cell);
+      else {
+        const all = rows.slice(i, j).flatMap(pick).sort((a, b) => a.day - b.day || a.index - b.index);
+        for (const c of all) out.push(c.cell);
+      }
+      i = j;
+    }
+    return out;
+  };
   const overtimeWeeks = rows
     .flatMap((r) => r.otWeeks.map((w) => ({ ...w, name: r.res.name })))
     .sort((a, b) => a.name.localeCompare(b.name) || a.week.week.localeCompare(b.week.week) || a.day - b.day || a.index - b.index)
@@ -524,27 +544,26 @@ function byIntervals(input: LoadInput, opts?: { from?: string | null; to?: strin
     const prev = worst.get(w.resourceId);
     if (w.over && (!prev || w.hours > prev.hours)) worst.set(w.resourceId, w);
   }
-  const peaks = rows.map((r) => r.peak!).filter(Boolean);
-  for (const p of peaks) {
-    const w = worst.get(p.resourceId);
-    if (w) p.overtimeCap = w.reason;
-  }
+  // Copies: rows are shared between updates and never changed.
+  const peaks = rows.map((r) => {
+    const w = worst.get(r.res.id);
+    return w ? { ...r.peak, overtimeCap: w.reason } : { ...r.peak };
+  });
   peaks.sort((a, b) => b.peak - a.peak || b.overDays - a.overDays || a.name.localeCompare(b.name));
-
-  const cellOrder = (list: { cell: OverallocCell; index: number; day: number }[]) =>
-    list
-      .sort((a, b) => byNameDate({ name: a.cell.resourceName, day: a.day, index: a.index }, { name: b.cell.resourceName, day: b.day, index: b.index }))
-      .map((c) => c.cell);
-  const over = cellOrder(rows.flatMap((r) => r.over));
-  const cells = wantCells ? cellOrder(rows.flatMap((r) => r.cells)) : null;
 
   const weeks: Record<string, WeekLoad[]> = {};
   const months: Record<string, MonthLoad[]> = {};
   const names: Record<string, string> = {};
+  let cellCount = 0;
+  let first: number | null = null;
+  let last: number | null = null;
   for (const r of rows) {
     weeks[r.res.id] = r.weeks;
     months[r.res.id] = r.months;
     names[r.res.id] = r.res.name;
+    cellCount += r.count;
+    first = first == null ? r.firstDay : Math.min(first, r.firstDay);
+    last = last == null ? r.lastDay : Math.max(last, r.lastDay);
   }
   return {
     summary: {
@@ -552,15 +571,133 @@ function byIntervals(input: LoadInput, opts?: { from?: string | null; to?: strin
       peaks,
       weeks,
       months,
-      over,
+      over: cellsOf((r) => r.over),
       resourceTasks,
       ...(overtimeWeeks.length ? { overtimeWeeks } : {}),
       names,
-      first: firstAll == null ? null : dayNumberIso(firstAll),
-      last: lastAll == null ? null : dayNumberIso(lastAll),
+      first: first == null ? null : dayNumberIso(first),
+      last: last == null ? null : dayNumberIso(last),
     },
-    cells,
+    cells: wantCells ? cellsOf((r) => r.cells) : null,
   };
+}
+
+function byIntervals(input: LoadInput, opts?: { from?: string | null; to?: string | null }): LoadResult {
+  const ctx = contextOf(input, opts);
+  const { resourceTasks, byRes, resById } = collect(input);
+  const rows: Row[] = [];
+  for (const [id, entries] of byRes) {
+    const row = resourceRow(resById.get(id)!, entries, ctx);
+    if (row) rows.push(row);
+  }
+  return assemble(rows, resourceTasks, ctx.wantCells);
+}
+
+// ------------------------------------------------------------------ incremental
+
+/**
+ * Resource load kept between edits. `updateLoad` recalculates only the
+ * resources whose inputs changed (their row, their assignments, or the
+ * dates, calendar or pieces of the tasks they work on) and reuses the rest;
+ * the result is the same as a full calculation. Adding or removing
+ * assignments, or a calendar change (`calendarsKey`), recalculates all.
+ */
+export type LoadState = {
+  result: LoadResult;
+  rows: Map<string, Row>;
+  sigs: Map<string, string>;
+  pairs: string;
+  calendarsKey: string | null;
+  /** Resources recalculated by the last call. */
+  recalculated: number;
+};
+
+function signatures(byRes: Map<string, Entry[]>, calendars: OverallocCalendars | undefined): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [id, entries] of byRes) {
+    const r = entries[0]!.res;
+    const parts: unknown[] = [r.id, r.name, r.type ?? null, r.max_units ?? null, r.calendar_id ?? null, r.max_overtime_week ?? null];
+    for (const e of entries) {
+      const t = e.task as OverallocTask & { start_time?: string | null; end_time?: string | null };
+      parts.push(
+        e.index,
+        e.a.units,
+        e.a.work_hours ?? null,
+        e.a.contour ?? null,
+        e.a.days ?? null,
+        e.a.overtime_hours ?? null,
+        t.id,
+        t.start_date,
+        t.end_date,
+        t.calendar_id ?? null,
+        t.project_id ?? null,
+        t.start_time ?? null,
+        t.end_time ?? null,
+        calendars?.segments?.(t) ?? null,
+        calendars?.hoursPerDay?.(t) ?? null
+      );
+    }
+    out.set(id, JSON.stringify(parts, (_k, v) => (typeof v === "number" && !Number.isFinite(v) ? `#${v}` : Object.is(v, -0) ? "#-0" : v)));
+  }
+  return out;
+}
+
+const pairsOf = (input: LoadInput) => input.assignments.map((a) => `${a.task_id}\u0001${a.resource_id}`).join("\u0002");
+
+/** Full calculation, kept for `updateLoad`. `calendarsKey` names the calendars' content (any change → full). */
+export function loadState(input: LoadInput, opts?: { calendarsKey?: string | null }): LoadState {
+  const ctx = contextOf(input);
+  try {
+    const { resourceTasks, byRes, resById } = collect(input);
+    const rows = new Map<string, Row>();
+    for (const [id, entries] of byRes) {
+      const row = resourceRow(resById.get(id)!, entries, ctx);
+      if (row) rows.set(id, row);
+    }
+    return {
+      result: assemble([...rows.values()], resourceTasks, false),
+      rows,
+      sigs: signatures(byRes, input.calendars),
+      pairs: pairsOf(input),
+      calendarsKey: opts?.calendarsKey ?? null,
+      recalculated: byRes.size,
+    };
+  } catch (err) {
+    if (!(err instanceof OddDate)) throw err;
+    // No rows: the next update recalculates in full.
+    return { result: fromDayEngine(input), rows: new Map(), sigs: new Map(), pairs: "", calendarsKey: null, recalculated: -1 };
+  }
+}
+
+/** The load after an edit (see `LoadState`). */
+export function updateLoad(prev: LoadState, next: LoadInput, opts?: { calendarsKey?: string | null }): LoadState {
+  const calendarsKey = opts?.calendarsKey ?? null;
+  const pairs = pairsOf(next);
+  if (!prev.pairs || pairs !== prev.pairs || calendarsKey == null || calendarsKey !== prev.calendarsKey) {
+    return loadState(next, opts);
+  }
+  const ctx = contextOf(next);
+  try {
+    const { resourceTasks, byRes, resById } = collect(next);
+    const sigs = signatures(byRes, next.calendars);
+    const rows = new Map<string, Row>();
+    let recalculated = 0;
+    for (const [id, entries] of byRes) {
+      const sig = sigs.get(id)!;
+      if (prev.sigs.get(id) === sig) {
+        const kept = prev.rows.get(id);
+        if (kept) rows.set(id, kept);
+        continue;
+      }
+      recalculated += 1;
+      const row = resourceRow(resById.get(id)!, entries, ctx);
+      if (row) rows.set(id, row);
+    }
+    return { result: assemble([...rows.values()], resourceTasks, false), rows, sigs, pairs, calendarsKey, recalculated };
+  } catch (err) {
+    if (!(err instanceof OddDate)) throw err;
+    return { result: fromDayEngine(next), rows: new Map(), sigs: new Map(), pairs: "", calendarsKey: null, recalculated: -1 };
+  }
 }
 
 /** Monday of the week a day number falls in, as YYYY-MM-DD (capOvertime's `mondayIso`). */
