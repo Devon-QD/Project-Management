@@ -52,7 +52,9 @@ import {
   deadlineStatus,
   type ResolvedDeadline,
 } from "@/lib/schedule/deadline";
-import type { OverallocResult } from "@/lib/schedule/overallocation";
+import { unpackOverallocation, type OverallocWire } from "@/lib/schedule/overallocation-pack";
+import { liveEventConcernsGantt } from "@/lib/live/relevance";
+import type { LiveEvent } from "@/lib/live/types";
 import {
   pauseLabel,
   segmentDayTest,
@@ -142,6 +144,9 @@ import {
 } from "@/modules/schedule/lookahead";
 import {
   GANTT_DEFAULT_VIEWPORT,
+  GANTT_DEFAULT_VIEWPORT_W,
+  horizontalWindow,
+  inHorizontalWindow,
   scrollTopForIndex,
   virtualWindow,
 } from "@/modules/schedule/gantt-virtual";
@@ -320,7 +325,7 @@ type Props = {
   workCalendar?: WorkCalendar | null;
   /** From roadmap “Gantt · Quarter” or ?zoom=quarter. */
   initialZoom?: GanttZoom;
-  initialOverallocation?: OverallocResult;
+  initialOverallocation?: OverallocWire;
   /** Flagged task id → why ("status pulse", "late delivery"); from getGanttAction. */
   initialAtRiskReasons?: Record<string, string>;
   /** Split tasks' pieces by task id (getGanttAction). */
@@ -598,7 +603,7 @@ function GanttViewInner({
   packages: GanttPackage[];
   workCalendar: WorkCalendar | null;
   initialZoom?: GanttZoom;
-  initialOverallocation?: OverallocResult;
+  initialOverallocation?: OverallocWire;
   initialAtRiskReasons?: Record<string, string>;
   initialSegments: Record<string, TaskSegment[]>;
   variant: GanttViewVariant;
@@ -619,7 +624,7 @@ function GanttViewInner({
   const [contractDeadlines, setContractDeadlines] = useState(initialContractDeadlines);
   const [baselines, setBaselines] = useState(initialBaselines);
   const [overallocation, setOverallocation] = useState(
-    initialOverallocation ?? { cells: [], over: [] }
+    () => (initialOverallocation ? unpackOverallocation(initialOverallocation) : { cells: [], over: [] })
   );
   const [atRiskReasons, setAtRiskReasons] = useState<Record<string, string>>(
     initialAtRiskReasons ?? {}
@@ -760,7 +765,16 @@ function GanttViewInner({
   const [switchLoaded, setSwitchLoaded] = useState(false);
   const [conflictOpen, setConflictOpen] = useState(false);
   const [conflictLabel, setConflictLabel] = useState<string | undefined>();
+  /** A save is running (shown as "Saving…"). */
   const [pending, start] = useTransition();
+  /**
+   * The plan is being read again after a change elsewhere (shown as
+   * "Updating…"). Before 1.30.1 these reads shared the save transition, so
+   * merely viewing showed "Saving…" whenever anyone signed in.
+   */
+  const [refreshing, startRefresh] = useTransition();
+  /** Edits wait while either runs, as before, so a read cannot land over one. */
+  const busy = pending || refreshing;
   const recordUndo = useRecordTaskUndo();
   const splitRoot = useRef<HTMLDivElement>(null);
   const tablePane = useRef<HTMLDivElement>(null);
@@ -771,6 +785,9 @@ function GanttViewInner({
     top: 0,
     height: GANTT_DEFAULT_VIEWPORT,
   });
+  /** Timeline columns drawn: the chart pane's scroll window (gantt-virtual). */
+  const hRaf = useRef<number | null>(null);
+  const [hWin, setHWin] = useState(() => horizontalWindow(0, GANTT_DEFAULT_VIEWPORT_W));
   const originRef = useRef(ganttOriginId());
   const channelRef = useRef<BroadcastChannel | null>(null);
   const selectedRef = useRef<string | null>(null);
@@ -1279,6 +1296,23 @@ function GanttViewInner({
     },
     [zoom, workCalendar]
   );
+  /** Only the columns near the screen are drawn (1.30.1). */
+  const shownTop = useMemo(
+    () => scale.top.filter((c) => inHorizontalWindow(hWin, x(c.start), c.days * px)),
+    [scale, hWin, x, px]
+  );
+  const shownBottom = useMemo(
+    () => scale.bottom.filter((c) => inHorizontalWindow(hWin, x(c.start), c.days * px)),
+    [scale, hWin, x, px]
+  );
+  const shownOffDays = useMemo(
+    () => offDays.filter((d) => inHorizontalWindow(hWin, x(d), px)),
+    [offDays, hWin, x, px]
+  );
+  const shownOffShifts = useMemo(
+    () => offShifts.filter((b) => inHorizontalWindow(hWin, x(b.start), b.days * px)),
+    [offShifts, hWin, x, px]
+  );
 
   const stats = useMemo(
     () => scheduleStats(baseAllRows, isCritical, today),
@@ -1389,34 +1423,72 @@ function GanttViewInner({
     refresh();
   }
 
+  /**
+   * Only the newest read may land: a reply that a later read (or the import
+   * reload) superseded is dropped, and so is everything after unmount.
+   * Reads do not pile up either: a refresh asked for while one runs makes one
+   * more run after it, not a parallel one (each re-reads the whole plan).
+   */
+  const refreshSeq = useRef(0);
+  const refreshRunning = useRef(false);
+  const refreshAgain = useRef(false);
+  const unmounted = useRef(false);
+  useEffect(() => {
+    unmounted.current = false;
+    return () => {
+      unmounted.current = true;
+    };
+  }, []);
+
   function refresh() {
-    start(async () => {
-      if (isMaster) {
-        const data = await getMasterGanttAction(projectId);
-        if (!data) return;
-        setTasks(data.tasks);
-        setCpm(data.cpm);
-        setContractDeadlines(data.contractDeadlines);
-        setBaselines(data.baselines);
-        setInterfaceLinks(data.interfaceLinks);
-        setCpmOverlay(data.overlay);
-        if (data.overallocation) setOverallocation(data.overallocation);
-        setSegments(data.segments ?? {});
-        return;
+    if (unmounted.current) return;
+    if (refreshRunning.current) {
+      refreshAgain.current = true;
+      return;
+    }
+    refreshRunning.current = true;
+    const seq = ++refreshSeq.current;
+    const stale = () => unmounted.current || refreshAgain.current || seq !== refreshSeq.current;
+    startRefresh(async () => {
+      try {
+        await readPlan(stale);
+      } finally {
+        refreshRunning.current = false;
+        if (refreshAgain.current && !unmounted.current) {
+          refreshAgain.current = false;
+          refresh();
+        }
       }
-      const data = await getGanttAction(projectId);
-      setFieldState(data.fields, data.tasks);
-      warnedFor.current = data.tasks;
+    });
+  }
+
+  async function readPlan(stale: () => boolean) {
+    if (isMaster) {
+      const data = await getMasterGanttAction(projectId);
+      if (!data || stale()) return;
       setTasks(data.tasks);
       setCpm(data.cpm);
       setContractDeadlines(data.contractDeadlines);
       setBaselines(data.baselines);
+      setInterfaceLinks(data.interfaceLinks);
+      setCpmOverlay(data.overlay);
       if (data.overallocation) setOverallocation(data.overallocation);
-      setAtRiskReasons(data.atRiskReasons);
       setSegments(data.segments ?? {});
-      setLinkWarnings(data.linkWarnings ?? {});
-      setDefaultScheduleMode(data.defaultScheduleMode === "auto" ? "auto" : "manual");
-    });
+      return;
+    }
+    const data = await getGanttAction(projectId);
+    if (stale()) return;
+    setFieldState(data.fields, data.tasks);
+    warnedFor.current = data.tasks;
+    setTasks(data.tasks);
+    setCpm(data.cpm);
+    setContractDeadlines(data.contractDeadlines);
+    setBaselines(data.baselines);
+    if (data.overallocation) setOverallocation(unpackOverallocation(data.overallocation));
+    setAtRiskReasons(data.atRiskReasons);
+    setSegments(data.segments ?? {});
+    setLinkWarnings(data.linkWarnings ?? {});
+    setDefaultScheduleMode(data.defaultScheduleMode === "auto" ? "auto" : "manual");
   }
 
   // Tasks changed here (an edit, a drag): ask for the link warnings again.
@@ -1517,10 +1589,13 @@ function GanttViewInner({
       if (isMaster) {
         if (id && !memberGroups.some((g) => g.projectId === id)) return;
       } else if (id && id !== projectId) return;
-      start(async () => {
+      // Supersedes any read in flight (its reply is dropped).
+      const seq = ++refreshSeq.current;
+      const stale = () => unmounted.current || seq !== refreshSeq.current;
+      startRefresh(async () => {
         if (isMaster) {
           const data = await getMasterGanttAction(projectId);
-          if (!data) return;
+          if (!data || stale()) return;
           setTasks(data.tasks);
           setCpm(data.cpm);
           setContractDeadlines(data.contractDeadlines);
@@ -1532,12 +1607,13 @@ function GanttViewInner({
           return;
         }
         const data = await getGanttAction(projectId);
+        if (stale()) return;
         setFieldState(data.fields, data.tasks);
         setTasks(data.tasks);
         setCpm(data.cpm);
         setContractDeadlines(data.contractDeadlines);
         setBaselines(data.baselines);
-        if (data.overallocation) setOverallocation(data.overallocation);
+        if (data.overallocation) setOverallocation(unpackOverallocation(data.overallocation));
         setAtRiskReasons(data.atRiskReasons);
         setSegments(data.segments ?? {});
         setCollapsed(new Set(defaultCollapsedParentIds(data.tasks)));
@@ -1562,14 +1638,18 @@ function GanttViewInner({
   }, [drag, pendingMove, pieceDrag]);
 
   useEffect(() => {
-    function onLive() {
+    function onLive(ev: Event) {
       if (drag || pendingMove || pieceDrag) return;
+      // Only changes this chart shows (1.30.1): not other projects, not
+      // people's sign-ins or notifications.
+      const ids = new Set([projectId, ...memberGroups.map((g) => g.projectId)]);
+      if (!liveEventConcernsGantt((ev as CustomEvent<LiveEvent | undefined>).detail, ids)) return;
       refresh();
     }
     window.addEventListener(LIVE_EVENT_NAME, onLive);
     return () => window.removeEventListener(LIVE_EVENT_NAME, onLive);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, drag, pendingMove, pieceDrag]);
+  }, [projectId, memberGroups, drag, pendingMove, pieceDrag]);
 
   useEffect(() => {
     setSplit(readGanttSplit(projectId));
@@ -1618,14 +1698,28 @@ function GanttViewInner({
     const ro = new ResizeObserver(() => {
       const el = tablePane.current ?? chartPane.current;
       if (el) noteVirt(el);
+      if (chartPane.current) noteHWin(chartPane.current);
     });
     for (const el of panes) ro.observe(el);
     noteVirt(panes[0]!);
+    if (chartPane.current) noteHWin(chartPane.current);
     return () => {
       ro.disconnect();
       if (virtRaf.current != null) window.cancelAnimationFrame(virtRaf.current);
+      if (hRaf.current != null) window.cancelAnimationFrame(hRaf.current);
+      hRaf.current = null;
     };
   }, [chartOnly, dockedToPopout, lines.length]);
+
+  /** Follow the chart pane's horizontal scroll (snapped, so mostly no re-render). */
+  function noteHWin(el: HTMLDivElement) {
+    if (hRaf.current != null) return;
+    hRaf.current = window.requestAnimationFrame(() => {
+      hRaf.current = null;
+      const next = horizontalWindow(el.scrollLeft, el.clientWidth);
+      setHWin((prev) => (prev.from === next.from && prev.to === next.to ? prev : next));
+    });
+  }
 
   function syncPaneScroll(
     source: HTMLDivElement,
@@ -2085,7 +2179,7 @@ function GanttViewInner({
             role="menuitem"
             className={item}
             data-testid="gantt-menu-split"
-            disabled={!editable || !!splitWhy || pending}
+            disabled={!editable || !!splitWhy || busy}
             title={splitWhy ?? `The task pauses on ${formatDay(menu.day)} and its later work moves one working day`}
             onClick={() => {
               close();
@@ -2107,7 +2201,7 @@ function GanttViewInner({
               role="menuitem"
               className={item}
               data-testid="gantt-menu-join"
-              disabled={!editable || whatIfOn || pending}
+              disabled={!editable || whatIfOn || busy}
               title={whatIfOn ? "Turn what-if off to join pieces." : "Remove this pause; the later work moves in"}
               onClick={() => {
                 close();
@@ -2127,7 +2221,7 @@ function GanttViewInner({
               role="menuitem"
               className={item}
               data-testid="gantt-menu-respect-links"
-              disabled={!editable || whatIfOn || pending}
+              disabled={!editable || whatIfOn || busy}
               title={
                 whatIfOn
                   ? "Turn what-if off to move tasks."
@@ -4149,6 +4243,10 @@ function GanttViewInner({
             <div className="ml-auto flex items-center gap-2">
               {pending ? (
                 <span className="text-muted-foreground text-xs">Saving…</span>
+              ) : refreshing ? (
+                <span className="text-muted-foreground text-xs" data-testid="gantt-updating">
+                  Updating…
+                </span>
               ) : null}
               {dockedToPopout ? null : (
                 <Button
@@ -4158,7 +4256,7 @@ function GanttViewInner({
                   className="rounded-sm"
                   data-testid="whatif-toggle"
                   aria-pressed={whatIfOn}
-                  disabled={!(canEdit || canManageLinks) || pending}
+                  disabled={!(canEdit || canManageLinks) || busy}
                   title="Try date changes on an overlay without moving stored dates"
                   onClick={toggleWhatIf}
                 >
@@ -4173,7 +4271,7 @@ function GanttViewInner({
                   variant="outline"
                   className="rounded-sm"
                   data-testid="gantt-recover-finish"
-                  disabled={pending}
+                  disabled={busy}
                   title="Bring the finish back with overtime on the critical path, cheapest first, and see what it costs"
                   onClick={() => {
                     setRecoverLoaded(true);
@@ -4192,7 +4290,7 @@ function GanttViewInner({
                   variant="outline"
                   className="rounded-sm"
                   data-testid="gantt-switch-auto"
-                  disabled={pending}
+                  disabled={busy}
                   title="Let tasks follow their links, durations and calendar: preview every move first"
                   onClick={() => {
                     setSwitchLoaded(true);
@@ -4225,7 +4323,7 @@ function GanttViewInner({
                   size="sm"
                   variant="outline"
                   className="rounded-sm"
-                  disabled={pending}
+                  disabled={busy}
                   title="Save today's dates as a baseline to compare slips against"
                   onClick={() =>
                     start(async () => {
@@ -4374,7 +4472,7 @@ function GanttViewInner({
                 variant="outline"
                 className="rounded-sm"
                 data-testid="whatif-plus-7"
-                disabled={pending || !whatIfId}
+                disabled={busy || !whatIfId}
                 onClick={() => {
                   const task = tasks.find((t) => t.id === selected);
                   if (task) overlayShift(task, 7);
@@ -4477,7 +4575,7 @@ function GanttViewInner({
                 type="submit"
                 size="sm"
                 className="rounded-sm"
-                disabled={pending || (!whatIfOn && !moveReason.trim())}
+                disabled={busy || (!whatIfOn && !moveReason.trim())}
               >
                 {whatIfOn
                   ? "Overlay dates"
@@ -4748,6 +4846,7 @@ function GanttViewInner({
               if (loadScroll.current)
                 loadScroll.current.scrollLeft = e.currentTarget.scrollLeft;
               noteVirt(e.currentTarget);
+              noteHWin(e.currentTarget);
             }}
           >
             <div
@@ -4766,7 +4865,7 @@ function GanttViewInner({
                 style={{ height: 52 }}
               >
                 <div className="absolute inset-x-0 top-0 h-6 border-b">
-                  {scale.top.map((c) => (
+                  {shownTop.map((c) => (
                     <div
                       key={c.key}
                       className="absolute inset-y-0 truncate border-l px-2 text-[11px] leading-6 font-semibold"
@@ -4777,7 +4876,7 @@ function GanttViewInner({
                   ))}
                 </div>
                 <div className="absolute inset-x-0 top-6 bottom-0">
-                  {scale.bottom.map((c) => (
+                  {shownBottom.map((c) => (
                     <div
                       key={c.key}
                       className={cn(
@@ -4815,14 +4914,14 @@ function GanttViewInner({
                   className="pointer-events-none absolute top-0 bottom-0"
                   style={{ left: 0, width: timelineW }}
                 >
-                  {offDays.map((d) => (
+                  {shownOffDays.map((d) => (
                     <span
                       key={d}
                       className="bg-muted/45 absolute inset-y-0"
                       style={{ left: x(d), width: px }}
                     />
                   ))}
-                  {offShifts.map((b) => (
+                  {shownOffShifts.map((b) => (
                     <span
                       key={`off-${b.start}`}
                       className="bg-muted/45 absolute inset-y-0"
@@ -4831,7 +4930,7 @@ function GanttViewInner({
                     />
                   ))}
                   {zoom === "day"
-                    ? scale.bottom
+                    ? shownBottom
                         .filter((c) => c.shortHours != null)
                         .map((c) => (
                           <span
@@ -4843,7 +4942,7 @@ function GanttViewInner({
                           />
                         ))
                     : null}
-                  {scale.bottom.map((c) => (
+                  {shownBottom.map((c) => (
                     <span
                       key={c.key}
                       className="border-border/50 absolute inset-y-0 border-l"
@@ -4946,6 +5045,8 @@ function GanttViewInner({
           px={px}
           rangeStart={range.start}
           rangeEnd={range.end}
+          drawFrom={hWin.from}
+          drawTo={hWin.to}
           scrollRef={loadScroll}
           chartPane={chartPane}
           activeResourceId={

@@ -15,6 +15,18 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.30.1",
+    date: "2026-12-06",
+    title: "Faster large schedules",
+    highlights: [
+      "Every page of a large project opens faster. On a 5,000-task imported programme, working out the project header's schedule variance (how many days ahead of or behind plan the project is) took about 5 seconds on every page of the project; it now takes about 0.01 seconds. The S-curve takes 0.02 seconds instead of 0.3. Every percentage and day count is exactly the same as before.",
+      "\"Saving…\" now shows only while something is being saved. Before, the Gantt also showed it while it re-read the plan after a change elsewhere, and that happened every time anyone signed in or out. Re-reading now shows \"Updating…\", and people signing in no longer make open pages reload.",
+      "The Gantt draws only the part of the timeline near the screen (the date headings, grid lines, non-working days and the resource load strip) and draws more as you scroll. A 29-year plan used to draw about 20,000 of these at once, plus 13,700 cells in the load strip.",
+      "The resource load under the Gantt is sent in a compact form, so a large Schedule page downloads much less: the load for 350 resources over 29 years went from 6.3 MB to 1.1 MB. Nothing it shows changes.",
+      "Every page is quicker while a large project is in use: each request no longer rebuilds the links and checklists of every task in every project.",
+    ],
+  },
+  {
     version: "1.30.0",
     date: "2026-12-06",
     title: "Faster scheduling on long programmes",

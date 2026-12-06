@@ -22,6 +22,7 @@ import { publishTalk, takeQueuedTalk } from "@/lib/live/talk";
 import { topicFromCollection } from "@/lib/live/types";
 import {
   attachPromotedChildren,
+  clearEvictionOfUnopened,
   isTouchKick,
   lockDemoSeedMode,
   persistGlobal,
@@ -2492,8 +2493,9 @@ function applyLoadedSnapshot(snapshot: Map<string, Row[]>, keys?: Set<string>) {
   else {
     for (const [key, rows] of snapshot) g.snapshot.set(key, rows);
   }
+  // Re-attaches children for the reloaded parents only.
   rehydrateContainersFromSnapshot(keys);
-  attachPromotedChildren();
+  clearEvictionOfUnopened(keys ?? snapshot.keys());
   rebuildSynced(keys);
 }
 

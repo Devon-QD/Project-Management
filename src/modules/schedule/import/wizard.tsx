@@ -24,7 +24,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { resourcePeaks, type OverallocResult } from "@/lib/schedule/overallocation";
+import { resourcePeaks } from "@/lib/schedule/overallocation";
+import { unpackOverallocation, type OverallocWire } from "@/lib/schedule/overallocation-pack";
 import { cn } from "@/lib/utils";
 import {
   Dialog,
@@ -190,7 +191,8 @@ export function ScheduleImportBar({
   /** Open the empty wizard dialog on mount (project already chosen). */
   autoOpen?: boolean;
   /** Schedule page: drives the load column in the Resources drawer. */
-  overallocation?: OverallocResult | null;
+  /** Packed on the wire (lib/schedule/overallocation-pack). */
+  overallocation?: OverallocWire | null;
   historyCount?: number;
 }) {
   const router = useRouter();
@@ -222,9 +224,13 @@ export function ScheduleImportBar({
   const [resourcesOpen, setResourcesOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const pmtuApi = useRef<PmtuApi | null>(null);
-  const overloadedCount = useMemo(
-    () => (overallocation ? resourcePeaks(overallocation).filter((p) => p.peak > 1 + 1e-9).length : 0),
+  const overallocResult = useMemo(
+    () => (overallocation ? unpackOverallocation(overallocation) : null),
     [overallocation]
+  );
+  const overloadedCount = useMemo(
+    () => (overallocResult ? resourcePeaks(overallocResult).filter((p) => p.peak > 1 + 1e-9).length : 0),
+    [overallocResult]
   );
   const [exportStays, setExportStays] = useState<string[]>([
     ...EXPORT_STAYS_IN_PMTU,
@@ -865,7 +871,7 @@ export function ScheduleImportBar({
           projectId={projectId}
           calendars={calendars}
           resources={resources}
-          overallocation={overallocation}
+          overallocation={overallocResult}
           canManage={canManage}
           canEditResources={canEditResources}
           pending={pending}

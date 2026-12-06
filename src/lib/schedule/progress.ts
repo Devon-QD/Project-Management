@@ -162,6 +162,58 @@ function clockShare(time: string | null | undefined): number | null {
 }
 
 /**
+ * Planned % complete by day, with each leaf's weight and span worked out once
+ * (`plannedPctAt` parsed every leaf's dates again for every day asked;
+ * 1.30.1). The arithmetic is the same, step for step. `monotone` is true
+ * when every weight is a number: each leaf's share then never falls as the
+ * moment moves on (a span that ends before it starts is a step), so the
+ * curve never falls either.
+ */
+function plannedCurve(tasks: Task[], baseline?: BaselineDates) {
+  const leaves = scheduleLeaves(tasks);
+  const bounds = timelineBounds(leaves, baseline);
+  const n = leaves.length;
+  const weight = new Float64Array(n);
+  const start = new Float64Array(n);
+  const end = new Float64Array(n);
+  const dated = new Uint8Array(n);
+  let w = 0;
+  let monotone = true;
+  for (let i = 0; i < n; i++) {
+    const t = leaves[i]!;
+    const span = spanOf(t, baseline);
+    const wt = taskWeight(span);
+    weight[i] = wt;
+    w += wt;
+    if (span.start && span.end) {
+      dated[i] = 1;
+      const own = span.start === t.start_date && span.end === t.end_date;
+      start[i] = isoDay(span.start) + ((own ? clockShare(t.start_time) : null) ?? 0);
+      end[i] = isoDay(span.end) + ((own ? clockShare(t.end_time) : null) ?? 1);
+    }
+    if (!Number.isFinite(wt)) monotone = false;
+  }
+  /** Planned % at the end of `day`, or at "HH:MM" on it. */
+  const at = (day: number, time?: string | null): number => {
+    const atShare = clockShare(time);
+    const point = atShare == null ? day + 1 : day + atShare;
+    let acc = 0;
+    for (let i = 0; i < n; i++) {
+      const wt = weight[i]!;
+      if (dated[i]) {
+        const s = start[i]!;
+        const e = end[i]!;
+        acc += wt * clamp01(e > s ? (point - s) / (e - s) : point >= e ? 1 : 0);
+      } else if (bounds && day >= bounds.hi) {
+        acc += wt;
+      }
+    }
+    return w === 0 ? 0 : (acc / w) * 100;
+  };
+  return { bounds, at, monotone };
+}
+
+/**
  * Planned % complete at the end of `day`, from baseline dates (falling back
  * to current dates), each task earning its weight linearly across its span.
  * With part-day scheduling (1.25) the status moment may carry a time
@@ -174,26 +226,7 @@ export function plannedPctAt(
   baseline?: BaselineDates,
   at?: string | null
 ): number {
-  const leaves = scheduleLeaves(tasks);
-  const bounds = timelineBounds(leaves, baseline);
-  const atShare = clockShare(at);
-  const point = atShare == null ? day + 1 : day + atShare;
-  let w = 0;
-  let acc = 0;
-  for (const t of leaves) {
-    const span = spanOf(t, baseline);
-    const wt = taskWeight(span);
-    w += wt;
-    if (span.start && span.end) {
-      const own = span.start === t.start_date && span.end === t.end_date;
-      const s = isoDay(span.start) + ((own ? clockShare(t.start_time) : null) ?? 0);
-      const e = isoDay(span.end) + ((own ? clockShare(t.end_time) : null) ?? 1);
-      acc += wt * clamp01(e > s ? (point - s) / (e - s) : point >= e ? 1 : 0);
-    } else if (bounds && day >= bounds.hi) {
-      acc += wt;
-    }
-  }
-  return w === 0 ? 0 : (acc / w) * 100;
+  return plannedCurve(tasks, baseline).at(day, at);
 }
 
 /**
@@ -249,11 +282,12 @@ export function sCurve(
   days.add(hi);
   if (asOf >= lo) days.add(asOf);
   const current = weightedPctExact(tasks);
+  const curve = plannedCurve(tasks, opts.baseline);
   return [...days]
     .sort((a, b) => a - b)
     .map((d) => ({
       date: dayIso(d),
-      planned: round1(plannedPctAt(tasks, d, opts.baseline)),
+      planned: round1(curve.at(d)),
       actual:
         d > asOf
           ? null
@@ -282,18 +316,30 @@ export function scheduleVariance(
   opts: { asOf: string; baseline?: BaselineDates }
 ): ScheduleVariance {
   const asOf = isoDay(opts.asOf);
-  const planned = plannedPctAt(tasks, asOf, opts.baseline);
+  const curve = plannedCurve(tasks, opts.baseline);
+  const planned = curve.at(asOf);
   const actual = weightedPctExact(tasks);
-  const leaves = scheduleLeaves(tasks);
-  const bounds = timelineBounds(leaves, opts.baseline);
+  const bounds = curve.bounds;
   let svDays = 0;
   if (bounds && asOf >= bounds.lo) {
     // Earliest day the plan reached today's actual progress.
     let reached = bounds.hi;
     if (actual <= 0) reached = bounds.lo - 1;
-    else {
+    else if (curve.monotone) {
+      // The curve never falls, so the first day at or over the target is
+      // found by halving [lo, hi] (the same day the day-by-day walk finds,
+      // in ~14 looks instead of one per day of a 29-year plan; 1.30.1).
+      let lo = bounds.lo;
+      let hi = bounds.hi + 1;
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (curve.at(mid) >= actual - 1e-9) hi = mid;
+        else lo = mid + 1;
+      }
+      if (lo <= bounds.hi) reached = lo;
+    } else {
       for (let d = bounds.lo; d <= bounds.hi; d++) {
-        if (plannedPctAt(tasks, d, opts.baseline) >= actual - 1e-9) {
+        if (curve.at(d) >= actual - 1e-9) {
           reached = d;
           break;
         }

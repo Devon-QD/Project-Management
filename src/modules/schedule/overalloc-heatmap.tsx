@@ -47,6 +47,8 @@ export function ResourceLoadStrip({
   px,
   rangeStart,
   rangeEnd,
+  drawFrom = 0,
+  drawTo = Number.POSITIVE_INFINITY,
   scrollRef,
   chartPane,
   activeResourceId,
@@ -62,6 +64,12 @@ export function ResourceLoadStrip({
   px: number;
   rangeStart: number;
   rangeEnd: number;
+  /**
+   * Timeline px to draw week cells in (the chart's horizontal window). Cells
+   * outside stay undrawn: 350 resources over 29 years were 13,700 buttons.
+   */
+  drawFrom?: number;
+  drawTo?: number;
   scrollRef: RefObject<HTMLDivElement | null>;
   chartPane: RefObject<HTMLDivElement | null>;
   activeResourceId: string | null;
@@ -166,6 +174,7 @@ export function ResourceLoadStrip({
                       const left = Math.max(0, x(w.week));
                       const right = Math.min(timelineWidth, x(w.week + 7));
                       if (right - left <= 0) return null;
+                      if (right < drawFrom || left > drawTo) return null;
                       return (
                         <button
                           key={`${p.resourceId}:${w.week}`}

@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { liveLastSeq, subscribeLive } from "@/components/live/live-connection";
 import { installOfflineRefreshGuard } from "@/components/live/offline-refresh-guard";
 import { LIVE_CLIENT_REFRESH_DEBOUNCE_MS } from "@/lib/live/coalesce";
+import { liveEventConcernsPath } from "@/lib/live/relevance";
 import {
   LIVE_TOPICS,
   PANE_ONLY_TOPICS,
@@ -135,11 +136,13 @@ export function useLiveRefresh(opts?: {
       if (!eventMatches(event, projectId, topicsKey ? (topicsKey.split(",") as LiveTopic[]) : [])) {
         return;
       }
+      // Someone signing in elsewhere changes nothing on this page (1.30.1).
+      if (!liveEventConcernsPath(event, pathname)) return;
       window.dispatchEvent(new CustomEvent(LIVE_EVENT_NAME, { detail: event }));
       onEventRef.current?.(event);
       scheduleRefresh();
     },
-    [projectId, topicsKey, scheduleRefresh]
+    [projectId, topicsKey, scheduleRefresh, pathname]
   );
 
   // A refresh queued while online can still run after the network drops.

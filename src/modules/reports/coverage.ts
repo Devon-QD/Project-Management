@@ -433,6 +433,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.30.1",
+    notReported: "Speed only: schedule variance and the S-curve are worked out faster, the resource load is sent in a smaller form, and the Gantt draws less of the timeline at once. Every figure a report shows is the same as before.",
+  },
+  {
     version: "1.30.0",
     notReported:
       "Faster scheduling on long programmes: the same dates, floats, hours and costs, worked out faster. Nothing a report shows changes.",

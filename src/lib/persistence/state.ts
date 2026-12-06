@@ -270,7 +270,22 @@ export function rehydrateContainersFromSnapshot(keys?: Set<string>) {
     g.hydrated.add(c.key);
     g.sotEvicted.delete(c.key);
   }
-  attachPromotedChildren();
+  attachPromotedChildren(keys);
+}
+
+/**
+ * A collection no store has opened in this worker has no container for a
+ * reload to refill, so rehydrate never cleared its evicted mark. Once its rows
+ * are in the snapshot (a container opened later starts from them) it is not
+ * evicted any more. Before 1.30.1 such keys looked evicted forever and every
+ * request reloaded them, then re-attached children to every parent row.
+ */
+export function clearEvictionOfUnopened(keys: Iterable<string>) {
+  const g = persistGlobal();
+  if (!g.snapshot) return;
+  for (const key of keys) {
+    if (!g.containers.has(key) && g.snapshot.has(key)) g.sotEvicted.delete(key);
+  }
 }
 
 /** First-empty DB: replay `init()` into a boot-time empty placeholder. */
@@ -313,10 +328,22 @@ function fromSnapshot(key: string): Row[] | null {
  * Copy promoted sibling collections onto parent read-model fields.
  * Persistence writes those child tables from the sibling arrays, not from
  * nested parent properties.
+ *
+ * `keys` limits the work to parents whose own collection or a child
+ * collection is among them (what a reload just replaced). Without it every
+ * parent is rebuilt. Rebuilding all of them on each request's reload of one
+ * small table cost seconds once a project had thousands of tasks (1.30.1).
  */
-export function attachPromotedChildren() {
+export function attachPromotedChildren(keys?: ReadonlySet<string>) {
   const g = persistGlobal();
   for (const spec of ENTITY_SPECS) {
+    if (
+      keys &&
+      !keys.has(spec.key) &&
+      !(spec.children ?? []).some((c) => c.collectionKey && keys.has(c.collectionKey))
+    ) {
+      continue;
+    }
     const parent = g.containers.get(spec.key);
     if (!parent || parent.kind !== "array") continue;
     for (const child of spec.children ?? []) {
@@ -373,7 +400,7 @@ export function persistentArray<T extends object>(
     value: value as unknown as Row[],
     init: () => init() as unknown as Row[],
   });
-  if (PROMOTED_COLLECTION_KEYS.has(key)) attachPromotedChildren();
+  if (PROMOTED_COLLECTION_KEYS.has(key)) attachPromotedChildren(new Set([key]));
   return value;
 }
 

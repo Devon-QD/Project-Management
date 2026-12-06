@@ -50,3 +50,33 @@ export function scrollTopForIndex(
 ) {
   return Math.max(0, index * rowHeight - Math.max(0, viewportHeight) / 3);
 }
+
+/** SSR / first paint guess for the chart pane's width (px). */
+export const GANTT_DEFAULT_VIEWPORT_W = 1600;
+/** Window edges snap to this many px, so scrolling re-renders in steps. */
+const H_STEP = 256;
+
+/** Horizontal slice of the timeline that is drawn, in timeline px. */
+export type HorizontalWindow = { from: number; to: number };
+
+/**
+ * Columns of the timeline to draw (header cells, grid lines, non-working
+ * days, load-strip weeks): what is on screen plus at least a screen's width
+ * either side. Before 1.30.1 every column of the whole plan was drawn — a
+ * 29-year import put about 20,000 header, grid and shading elements and
+ * 13,700 load-strip cells in the page.
+ */
+export function horizontalWindow(scrollLeft: number, viewportWidth: number): HorizontalWindow {
+  const width = Math.max(1, viewportWidth);
+  const pad = Math.max(width, 800);
+  const left = Math.max(0, scrollLeft);
+  return {
+    from: Math.max(0, Math.floor((left - pad) / H_STEP) * H_STEP),
+    to: Math.ceil((left + width + pad) / H_STEP) * H_STEP,
+  };
+}
+
+/** Does [left, left + width] (timeline px) touch the window? */
+export function inHorizontalWindow(win: HorizontalWindow, left: number, width: number) {
+  return left + Math.max(0, width) >= win.from && left <= win.to;
+}

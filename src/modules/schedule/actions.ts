@@ -19,6 +19,7 @@ import {
   workingDayTest,
   workingHoursTest,
 } from "@/lib/schedule/overallocation";
+import { packOverallocation } from "@/lib/schedule/overallocation-pack";
 import type { TaskSegment } from "@/lib/schedule/segments";
 import { spreadAssignment } from "@/lib/schedule/timephased";
 import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
@@ -99,7 +100,8 @@ export async function getGanttAction(projectId: string, opts?: { fields?: boolea
     cpm,
     baselines: listBaselines(projectId),
     workCalendar: projectWorkCalendar(projectId),
-    overallocation,
+    /** Packed for the wire (6.3 MB → under 1 MB on a 5,000-task import); unpack to read cells. */
+    overallocation: packOverallocation(overallocation),
     atRiskReasons,
     contractDeadlines,
     /** Split tasks' pieces by task id (lib/schedule/segments.ts). */
