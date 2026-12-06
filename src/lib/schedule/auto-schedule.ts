@@ -65,6 +65,7 @@
  *   task under way resumes from that moment.
  */
 import { cpmDurationDays, type CpmLink } from "@/lib/schedule/cpm";
+import { elapsedLagText, expandElapsedAuto, isElapsedStep, type ElapsedStepInfo } from "@/lib/schedule/elapsed";
 import {
   clockMinutesBetween,
   finishAfter,
@@ -191,6 +192,8 @@ export type AutoDriver =
       lag: number;
       /** A lag given in hours (1.25). */
       lagHours?: number;
+      /** An elapsed lag (1.36), in clock hours (− = lead). */
+      elapsedHours?: number;
       /** The predecessor's date that binds (its start or finish), with a time when it has one. */
       date: string;
       /** The predecessor moved in this run ("now finishes"). */
@@ -320,7 +323,11 @@ const CONSTRAINT_WORDS: Record<string, string> = {
 };
 
 /** "+2 days lag" / "3 days lead" / "+4 hours lag" after a link, or "". */
-function lagWords(lag: number, hours?: number | null) {
+function lagWords(lag: number, hours?: number | null, elapsedHours?: number | null) {
+  if (typeof elapsedHours === "number" && elapsedHours) {
+    const text = elapsedLagText(elapsedHours / 24, elapsedHours);
+    return elapsedHours > 0 ? ` (${text} lag)` : ` (${text.slice(1)} lead)`;
+  }
   if (typeof hours === "number" && hours) {
     return hours > 0 ? ` (+${hoursWords(hours)} lag)` : ` (${hoursWords(-hours)} lead)`;
   }
@@ -340,9 +347,9 @@ function driverWords(d: AutoDriver): string {
   switch (d.kind) {
     case "link": {
       const now = d.moved ? "now " : "";
-      if (d.milestone) return `${quote(d.title)} is ${now}on ${autoDayLabel(d.date)}${lagWords(d.lag, d.lagHours)}`;
+      if (d.milestone) return `${quote(d.title)} is ${now}on ${autoDayLabel(d.date)}${lagWords(d.lag, d.lagHours, d.elapsedHours)}`;
       const verb = d.type === "FS" || d.type === "FF" ? "finishes" : "starts";
-      return `${quote(d.title)} ${now}${verb} ${autoDayLabel(d.date)}${lagWords(d.lag, d.lagHours)}`;
+      return `${quote(d.title)} ${now}${verb} ${autoDayLabel(d.date)}${lagWords(d.lag, d.lagHours, d.elapsedHours)}`;
     }
     case "constraint": {
       const w = CONSTRAINT_WORDS[d.type] ?? "constraint";
@@ -523,6 +530,10 @@ type Run = {
   loops: AutoLoop[];
   skipped: AutoScheduleResult["skipped"];
   holds: Record<string, AutoHold>;
+  /** Hidden elapsed-lag steps (1.36), by id; their nodes are already out of `list`. */
+  steps: Map<string, ElapsedStepInfo>;
+  /** The nodes of those steps, for link warnings. */
+  stepNodes: Map<string, Node>;
 };
 
 /**
@@ -594,7 +605,10 @@ function clockMinutes(n: Node, from: string, to: string): number {
   return Math.round(clockMinutesBetween(n.clock, from, to));
 }
 
-function run(input: AutoScheduleInput): Run {
+function run(raw: AutoScheduleInput): Run {
+  // Elapsed lags (1.36): each becomes a hidden step on the Elapsed calendar.
+  const expanded = expandElapsedAuto(raw.tasks);
+  const input: AutoScheduleInput = expanded.steps.size ? { ...raw, tasks: expanded.tasks } : raw;
   const asAuto = input.asAuto ?? null;
   const byId = new Map(input.tasks.map((t) => [t.id, t]));
   const children = new Map<string, AutoTask[]>();
@@ -1117,7 +1131,50 @@ function run(input: AutoScheduleInput): Run {
     if (!samePos(n.pos, was)) movedIds.add(t.id);
   }
 
-  return { list, loops, skipped, holds };
+  return withoutSteps({ list, loops, skipped, holds, steps: expanded.steps, stepNodes: new Map() }, movedIds);
+}
+
+/**
+ * Elapsed lags (1.36): take the hidden steps out of a run, and point what
+ * a step drove at the step's predecessor, with the elapsed lag.
+ */
+function withoutSteps(r: Run, movedIds: ReadonlySet<string>): Run {
+  if (!r.steps.size) return r;
+  const stepNodes = new Map<string, Node>();
+  for (const n of r.list) if (isElapsedStep(n.t.id)) stepNodes.set(n.t.id, n);
+  for (const n of r.list) {
+    const d = n.driver;
+    if (d?.kind !== "link" || !isElapsedStep(d.taskId)) continue;
+    const info = r.steps.get(d.taskId);
+    const step = stepNodes.get(d.taskId);
+    if (!info) continue;
+    const via = step?.driver?.kind === "link" ? step.driver : null;
+    const fromStart = info.type === "SS" || info.type === "SF";
+    n.driver = {
+      kind: "link",
+      taskId: info.predId,
+      title: via?.title ?? d.title,
+      type: info.type,
+      lag: 0,
+      elapsedHours: Math.round(info.days * 24 * 100) / 100,
+      date: via?.date ?? (step?.pos ? (fromStart ? step.pos.start : step.pos.finish) : d.date),
+      moved: via?.moved ?? movedIds.has(info.predId),
+      milestone: via?.milestone ?? false,
+    };
+  }
+  return {
+    list: r.list.filter((n) => !isElapsedStep(n.t.id)),
+    loops: r.loops
+      .map((l) => {
+        const keep = l.ids.map((id, i) => [id, l.titles[i]!] as const).filter(([id]) => !isElapsedStep(id));
+        return { ids: keep.map(([id]) => id), titles: keep.map(([, t]) => t) };
+      })
+      .filter((l) => l.ids.length),
+    skipped: r.skipped.filter((s) => !isElapsedStep(s.taskId)),
+    holds: Object.fromEntries(Object.entries(r.holds).filter(([id]) => !isElapsedStep(id))),
+    steps: r.steps,
+    stepNodes,
+  };
 }
 
 /** Tarjan's strongly connected components over `nodes` (edges = predecessors). */
@@ -1206,7 +1263,7 @@ export type LinkFix = {
 export function linkWarnings(
   input: Pick<AutoScheduleInput, "tasks" | "projectStart" | "statusDate">
 ): Record<string, LinkFix> {
-  const { list } = run(input);
+  const { list, steps } = run(input);
   const out: Record<string, LinkFix> = {};
   for (const n of list) {
     const t = n.t;
@@ -1238,22 +1295,26 @@ export function linkWarnings(
       const k = isWhole(short)
         ? plural(Math.round(short), "day")
         : hoursWords(clockMinutesBetween(n.clock, n.pos.sBound, placeAt(n, req, false).sBound) / 60);
-      const natural =
-        r.type === "FS"
+      // An elapsed lag (1.36) is a hidden step: name its predecessor and the lag.
+      const step = isElapsedStep(r.ownerId) ? steps.get(r.ownerId) : undefined;
+      const type = step?.type ?? r.type;
+      const natural = step
+        ? `${type === "FS" || type === "SS" ? "Starts" : "Finishes"} ${k} too early: it waits ${elapsedLagText(step.days)} after ${name} ${type === "FS" || type === "FF" ? "finishes" : "starts"}`
+        : type === "FS"
           ? `Starts ${k} before ${name} finishes`
-          : r.type === "SS"
+          : type === "SS"
             ? `Starts ${k} before ${name} starts`
-            : r.type === "FF"
+            : type === "FF"
               ? `Finishes ${k} before ${name} finishes`
               : `Finishes ${k} before ${name} starts`;
       warnings.push({
         taskId: t.id,
-        predId: r.ownerId,
+        predId: step?.predId ?? r.ownerId,
         predTitle: r.ownerTitle,
-        type: r.type,
+        type,
         lag: r.lag,
         days: short,
-        text: `${natural}${lagWords(r.lag, r.lagHours)}`,
+        text: step ? natural : `${natural}${lagWords(r.lag, r.lagHours)}`,
       });
     }
     if (!warnings.length || !Number.isFinite(need)) continue;

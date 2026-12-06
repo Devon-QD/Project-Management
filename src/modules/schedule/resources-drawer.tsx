@@ -27,6 +27,7 @@ import {
 } from "@/modules/schedule/level-resources-dialog";
 import { ResourceForm, type CostCodeOption } from "@/modules/schedule/resource-form";
 import { RESOURCE_TYPE_LABEL } from "@/modules/schedule/resource-schemas";
+import { projectCalendarOf } from "@/lib/schedule/elapsed";
 
 /** Monday-first, as people read a site week. `day` is 0 = Sunday. */
 const WEEK = [
@@ -232,7 +233,7 @@ export function ResourcesDrawer({
     setEditing(null);
     onResourceSaved(row);
   };
-  const projectCal = calendars.find((c) => c.is_project_calendar) ?? calendars[0] ?? null;
+  const projectCal = projectCalendarOf(calendars);
   const calById = useMemo(() => new Map(calendars.map((c) => [c.id, c])), [calendars]);
   const peakById = useMemo(
     () => new Map((overallocation ? resourcePeaks(overallocation) : []).map((p) => [p.resourceId, p])),

@@ -79,6 +79,7 @@ import {
 } from "@/lib/schedule/segments";
 import { calendarHoursOn, hasWorkingTimes, type TimedWorkCalendar } from "@/lib/schedule/working-time";
 import { countWorkingDays, isWorkingDay, type WorkCalendar } from "@/lib/working-days";
+import { projectCalendarOf } from "@/lib/schedule/elapsed";
 
 export const EFFORT_TYPES = ["fixed_duration", "fixed_units", "fixed_work"] as const;
 export type EffortType = (typeof EFFORT_TYPES)[number];
@@ -816,8 +817,6 @@ export function pickTaskCalendar<T extends { id: string; is_project_calendar: bo
 ): T | null {
   return (
     (calendarId ? calendars.find((c) => c.id === calendarId) : undefined) ??
-    calendars.find((c) => c.is_project_calendar) ??
-    calendars[0] ??
-    null
+    projectCalendarOf(calendars)
   );
 }

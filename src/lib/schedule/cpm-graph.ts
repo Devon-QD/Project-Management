@@ -28,6 +28,7 @@
  */
 import type { CpmLink, CpmOptions, CpmResult, CpmTask } from "@/lib/schedule/cpm";
 import { cpmCalendarGroups, cpmCalendarKey, type CpmCalendarSet } from "@/lib/schedule/cpm-calendars";
+import { expandElapsedCpm } from "@/lib/schedule/elapsed";
 
 type LinkCode = 0 | 1 | 2 | 3; // FS, SS, FF, SF
 
@@ -103,6 +104,8 @@ export type CpmGraph = {
   alap: Int32Array;
   /** Input rows → node, so results come back in input order (duplicates included). */
   rows: Int32Array;
+  /** The rows as given (before elapsed lags became steps, 1.36). */
+  source: readonly CpmTask[];
   /** The origin date offsets count from (calendars need it), null when not given. */
   origin: string | null;
   /**
@@ -112,8 +115,13 @@ export type CpmGraph = {
   cal: { group: Int32Array; set: CpmCalendarSet } | null;
 };
 
-/** The graph for these tasks (see the file comment). */
-export function buildCpmGraph(tasks: readonly CpmTask[], opts?: CpmOptions): CpmGraph {
+/**
+ * The graph for these tasks (see the file comment). An elapsed lag (1.36)
+ * adds a hidden step node after the tasks (lib/schedule/elapsed.ts); results
+ * come back for the input rows only.
+ */
+export function buildCpmGraph(input: readonly CpmTask[], opts?: CpmOptions): CpmGraph {
+  const tasks = expandElapsedCpm(input);
   const node = new Map<string, number>();
   const ids: string[] = [];
   const task: CpmTask[] = [];
@@ -211,7 +219,8 @@ export function buildCpmGraph(tasks: readonly CpmTask[], opts?: CpmOptions): Cpm
     backOrder,
     backRank,
     alap: Int32Array.from(alap),
-    rows: Int32Array.from(tasks.map((t) => node.get(t.id)!)),
+    rows: Int32Array.from(input.map((t) => node.get(t.id)!)),
+    source: input,
     origin,
     cal: cpmCalendarGroups(task, origin),
   };
@@ -511,6 +520,7 @@ function sameLinks(a: CpmTask, b: CpmTask): boolean {
     const x = la[i]!;
     const y = lb[i]!;
     if (x.id !== y.id || (x.type ?? "FS") !== (y.type ?? "FS") || !Object.is(lagOf(x), lagOf(y))) return false;
+    if (!Object.is(x.elapsed ?? 0, y.elapsed ?? 0)) return false;
   }
   return true;
 }
@@ -628,7 +638,7 @@ export function updateCpm(prev: CpmState, next: readonly CpmTask[], opts?: CpmOp
   if (!diff.changed.length) return prev;
 
   // Same graph (no duplicates, same order: row i is node i), new inputs on some nodes.
-  const g: CpmGraph = { ...old, task: [...next], dur: Float64Array.from(old.dur) };
+  const g: CpmGraph = { ...old, task: [...next], source: next, dur: Float64Array.from(old.dur) };
   const isSeed = new Uint8Array(g.ids.length);
   const seeds: number[] = [];
   for (const id of diff.changed) {
@@ -742,6 +752,6 @@ export function updateCpm(prev: CpmState, next: readonly CpmTask[], opts?: CpmOp
   return st;
 }
 
-function rowsTasks(g: CpmGraph): CpmTask[] {
-  return Array.from(g.rows, (n) => g.task[n]!);
+function rowsTasks(g: CpmGraph): readonly CpmTask[] {
+  return g.source;
 }

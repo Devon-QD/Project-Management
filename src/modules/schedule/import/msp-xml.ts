@@ -23,6 +23,7 @@ import {
   type TimeRange,
   type WeekTimes,
 } from "@/lib/schedule/working-time";
+import { elapsedWorkingEstimate } from "@/lib/schedule/part-day";
 import { isWorkingDay } from "@/lib/working-days";
 import { lagFromMspdi, resolveLagNotes } from "@/modules/schedule/import/lag";
 import {
@@ -414,6 +415,21 @@ function lagHoursOf(linkLag: string | null, lagFormat: string | null, minutesPer
   return Math.round((minutes / 60) * 100) / 100;
 }
 
+/**
+ * An elapsed lag (1.36): formats 4 (em), 6 (eh), 8 (ed), 10 (ew), 12 (emo)
+ * and their estimated twins, in clock hours. Elapsed percent lags (20) are
+ * not one: they stay a share of the predecessor.
+ */
+function elapsedLagOf(linkLag: string | null, lagFormat: string | null): { hours: number; unit: "ed" | "eh" } | null {
+  const raw = lagFormat == null || lagFormat === "" ? null : Number(lagFormat);
+  const fmt = raw != null && Number.isFinite(raw) && raw >= 35 ? raw - 32 : raw;
+  if (fmt == null || ![4, 6, 8, 10, 12].includes(fmt)) return null;
+  const minutes = num(linkLag, 0) / 10;
+  if (!minutes) return null;
+  const hours = Math.round((minutes / 60) * 100) / 100;
+  return { hours, unit: fmt === 4 || fmt === 6 ? "eh" : "ed" };
+}
+
 function num(raw: string | null, fallback = 0) {
   if (raw == null || raw === "") return fallback;
   const n = Number(raw);
@@ -611,6 +627,26 @@ function bump(
 /** MSPDI duration/lag formats that count calendar (24h) time. */
 const ELAPSED_FORMATS = new Set([4, 6, 8, 10, 12, 20, 36, 38, 40, 42, 44, 52]);
 
+/** A task with an elapsed duration (1.36): em/eh/ed/ew/emo and their estimated twins. */
+function isElapsedTask(block: string): boolean {
+  if (tag(block, "Summary") === "1" || tag(block, "Milestone") === "1") return false;
+  const fmt = Number(tag(block, "DurationFormat"));
+  return ELAPSED_FORMATS.has(fmt) && fmt !== 20 && fmt !== 52;
+}
+
+/**
+ * An elapsed task that ends at midnight ends with the day before (1.36):
+ * three elapsed days from Monday 00:00 finish on Wednesday, not Thursday.
+ */
+function elapsedMidnightFinish(block: string): { finish: string; finishTime: null } | Record<string, never> {
+  const raw = tag(block, "Finish");
+  const day = toIsoDate(raw);
+  const start = toIsoDate(tag(block, "Start"));
+  if (!day || !start || day <= start || toTime(raw) !== "00:00") return {};
+  const prev = new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+  return { finish: prev, finishTime: null };
+}
+
 /**
  * MS Project features EdgeProjects cannot show the same way. Each becomes one
  * plain-language "will look different" row instead of being dropped silently.
@@ -622,10 +658,6 @@ function noteMspTaskQuirks(
 ) {
   if (tag(block, "Active") === "0") {
     bump(into, "task", "Inactive tasks (imported as normal tasks)", name);
-  }
-  const fmt = Number(tag(block, "DurationFormat"));
-  if (ELAPSED_FORMATS.has(fmt)) {
-    bump(into, "task", "Elapsed (24h) durations (shown on working days)", name);
   }
   const extra = blocks(block, "Baseline").filter((b) => num(tag(b, "Number")) > 0);
   if (extra.length) {
@@ -780,6 +812,17 @@ function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
   const predecessors = blocks(block, "PredecessorLink").map((p) => {
     const lag = lagOf(tag(p, "LinkLag"), tag(p, "LagFormat"), minutesPerDay);
     const lagHours = lagHoursOf(tag(p, "LinkLag"), tag(p, "LagFormat"), minutesPerDay);
+    const elapsed = elapsedLagOf(tag(p, "LinkLag"), tag(p, "LagFormat"));
+    if (elapsed) {
+      // An elapsed lag (1.36) is kept exactly, in clock hours.
+      return {
+        uid: num(tag(p, "PredecessorUID")),
+        type: PRED_FROM_MSP[tag(p, "Type") ?? "1"] ?? "FS",
+        lagDays: elapsedWorkingEstimate(elapsed.hours),
+        lagHours: elapsed.hours,
+        lagElapsed: elapsed.unit,
+      };
+    }
     return {
       uid: num(tag(p, "PredecessorUID")),
       type: PRED_FROM_MSP[tag(p, "Type") ?? "1"] ?? "FS",
@@ -847,6 +890,8 @@ function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
     finishTime: toTime(tag(block, "Finish")),
     actualStartTime: toTime(tag(block, "ActualStart")),
     actualFinishTime: toTime(tag(block, "ActualFinish")),
+    // Elapsed durations (1.36): the task runs round the clock.
+    ...(isElapsedTask(block) ? { elapsedDuration: true, ...elapsedMidnightFinish(block) } : {}),
     effortType:
       typeRaw != null && typeRaw !== "" ? effortTypeFromMsp(Number(typeRaw)) : null,
     effortDriven:
@@ -1626,6 +1671,18 @@ function timeTag(time: string | null | undefined, fallback: string): string {
   return time && /^\d{2}:\d{2}$/.test(time) ? `${time}:00` : fallback;
 }
 
+/**
+ * An elapsed task's `<Finish>` (1.36): one that runs to the end of its last
+ * day finishes at the next midnight, as Project writes it.
+ */
+function elapsedFinishTag(t: { elapsed?: boolean; end_date: string | null; end_time?: string | null }): string | null {
+  if (!t.elapsed || !t.end_date) return null;
+  const end = t.end_time && /^\d{2}:\d{2}$/.test(t.end_time) && t.end_time !== "24:00" ? t.end_time : null;
+  if (end) return `${t.end_date}T${end}:00`;
+  const next = new Date(Date.parse(`${t.end_date.slice(0, 10)}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  return `${next}T00:00:00`;
+}
+
 /** A part-day task's `<Duration>` from its working hours (1.25): "PT4H30M0S". */
 function hoursDurationTag(hours: number): string {
   const total = Math.max(0, Math.round(hours * 60));
@@ -1678,14 +1735,18 @@ export type ExportInput = {
       lag_days: number | null;
       /** A lag given in hours (1.25): written as `<LagFormat>` 5 (hours). */
       lag_hours?: number | null;
+      /** "ed"/"eh": an elapsed lag (1.36), `lag_hours` in clock hours (formats 8 and 6). */
+      lag_unit?: "ed" | "eh" | null;
     }[];
     /** Part-day times (1.25), "HH:MM"; absent = the day's 08:00 / 17:00. */
     start_time?: string | null;
     end_time?: string | null;
     actual_start_time?: string | null;
     actual_finish_time?: string | null;
-    /** Working hours from start to finish of a task with times (its `<Duration>`). */
+    /** Working hours from start to finish of a task with times (its `<Duration>`); clock hours when elapsed. */
     duration_hours?: number | null;
+    /** An elapsed duration (1.36): `<DurationFormat>` 8 (ed) or 6 (eh), and midnight edges. */
+    elapsed?: boolean;
     baseline_start: string | null;
     baseline_due: string | null;
     constraint_type?: string | null;
@@ -1833,16 +1894,19 @@ ${days}
     .map((t, rowIndex) => {
       const preds = t.dependencies
         .map((d) => {
-          // Hour lags (1.25) go out in hours (format 5), others in days.
+          // Hour lags (1.25) go out in hours (format 5), elapsed ones (1.36)
+          // in elapsed days (8) or hours (6), others in days.
           const hourLag = d.lag_hours != null && Number.isFinite(d.lag_hours);
+          const elapsed = hourLag && (d.lag_unit === "ed" || d.lag_unit === "eh") ? d.lag_unit : null;
           const lag = hourLag
             ? Math.round(d.lag_hours! * 600)
             : Math.round((d.lag_days ?? 0) * minutes * 10);
+          const format = elapsed === "ed" ? 8 : elapsed === "eh" ? 6 : hourLag ? 5 : 7;
           return `        <PredecessorLink>
           <PredecessorUID>${d.predUid}</PredecessorUID>
           <Type>${PRED_TO_MSP[d.type ?? "FS"]}</Type>
           <LinkLag>${lag}</LinkLag>
-          <LagFormat>${hourLag ? 5 : 7}</LagFormat>
+          <LagFormat>${format}</LagFormat>
         </PredecessorLink>`;
         })
         .join("\n");
@@ -1914,15 +1978,19 @@ ${days}
         <WBS>${esc(t.wbs ?? String(t.outlineLevel))}</WBS>
         <OutlineLevel>${t.outlineLevel}</OutlineLevel>
         <Priority>${priorityToMsp(t.priority)}</Priority>
-        <Start>${isoDateTime(t.start_date, timeTag(t.start_time, "08:00:00"))}</Start>
-        <Finish>${isoDateTime(t.end_date, timeTag(t.end_time, "17:00:00"))}</Finish>
+        <Start>${isoDateTime(t.start_date, timeTag(t.start_time, t.elapsed ? "00:00:00" : "08:00:00"))}</Start>
+        <Finish>${elapsedFinishTag(t) ?? isoDateTime(t.end_date, timeTag(t.end_time, "17:00:00"))}</Finish>
         <Duration>${
           t.segments && t.segments.length >= 2
             ? splitDurationTag(t.segments, hours)
             : t.duration_hours != null && Number.isFinite(t.duration_hours)
               ? hoursDurationTag(t.duration_hours)
               : durationTag(t.start_date, t.end_date, hours)
-        }</Duration>${work}
+        }</Duration>${
+          t.elapsed && t.duration_hours != null
+            ? `\n        <DurationFormat>${Math.abs(t.duration_hours / 24 - Math.round(t.duration_hours / 24)) < 1e-6 ? 8 : 6}</DurationFormat>`
+            : ""
+        }${work}
         <EffortDriven>${t.effort_driven || effortType === "fixed_work" ? 1 : 0}</EffortDriven>${
           t.recurring && t.summary ? "\n        <Recurring>1</Recurring>" : ""
         }
@@ -2205,6 +2273,9 @@ export function tasksToExportShape(
       type: d.type,
       lag_days: d.lag_days,
       ...(d.lag_unit === "h" && typeof d.lag_hours === "number" ? { lag_hours: d.lag_hours } : {}),
+      ...((d.lag_unit === "ed" || d.lag_unit === "eh") && typeof d.lag_hours === "number"
+        ? { lag_hours: d.lag_hours, lag_unit: d.lag_unit }
+        : {}),
     })),
     ...(t.start_time ? { start_time: t.start_time } : {}),
     ...(t.end_time ? { end_time: t.end_time } : {}),

@@ -3,6 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
+import { elapsedWorkingEstimate } from "@/lib/schedule/part-day";
 import { cn } from "@/lib/utils";
 import {
   setTaskDependenciesAction,
@@ -20,14 +21,18 @@ import type { DependencyType, Task, TaskDependency } from "@/modules/tasks/store
 
 const fieldClass = "border-input bg-background h-8 rounded-md border px-2 text-sm";
 
-/** A link's lag as edited: whole days, or hours (1.25, `lag_unit` "h"). */
-export type LagValue = { lag_days: number; lag_unit?: "h" | null; lag_hours?: number | null };
+/**
+ * A link's lag as edited: whole days, hours (1.25, `lag_unit` "h"), or
+ * elapsed days or hours (1.36, "ed"/"eh": `lag_hours` is clock hours).
+ */
+export type LagValue = { lag_days: number; lag_unit?: "h" | "ed" | "eh" | null; lag_hours?: number | null };
 
-/** A link's lag fields for saving: hours only when given in hours. */
+/** A link's lag fields for saving: hours only when given in hours or elapsed time. */
 export function lagFields(d: { lag_days?: number | null; lag_unit?: string | null; lag_hours?: number | null }): LagValue {
   const days = Number.isFinite(d.lag_days) ? Math.trunc(d.lag_days as number) : 0;
-  if (d.lag_unit === "h" && typeof d.lag_hours === "number" && Number.isFinite(d.lag_hours)) {
-    return { lag_days: days, lag_unit: "h", lag_hours: d.lag_hours };
+  const u = d.lag_unit;
+  if ((u === "h" || u === "ed" || u === "eh") && typeof d.lag_hours === "number" && Number.isFinite(d.lag_hours)) {
+    return { lag_days: days, lag_unit: u, lag_hours: d.lag_hours };
   }
   return { lag_days: days };
 }
@@ -36,7 +41,9 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /**
  * Lag box: whole days, or with part-day scheduling (1.25) days or hours
- * ("4" + h is a 4 hour lag). A lag already in hours shows in hours.
+ * ("4" + h is a 4 hour lag). A lag already in hours shows in hours. Elapsed
+ * days and hours (1.36, "ed", "eh") count clock time, weekends and nights
+ * included.
  */
 export function LagInput({
   value,
@@ -56,8 +63,24 @@ export function LagInput({
   disabled?: boolean;
   className?: string;
 }) {
-  const hours = value.lag_unit === "h";
+  const unit = value.lag_unit === "h" || value.lag_unit === "ed" || value.lag_unit === "eh" ? value.lag_unit : "d";
+  const hours = unit === "h" || unit === "eh";
   const hpd = hoursPerDay > 0 ? hoursPerDay : 8;
+  const shown =
+    unit === "h" || unit === "eh"
+      ? (value.lag_hours ?? 0)
+      : unit === "ed"
+        ? round2((value.lag_hours ?? 0) / 24)
+        : value.lag_days;
+  /** The value in a unit, from a number typed in it. */
+  const inUnit = (u: string, n: number): LagValue =>
+    u === "h"
+      ? { lag_days: Math.round(n / hpd), lag_unit: "h", lag_hours: round2(n) }
+      : u === "ed"
+        ? { lag_days: elapsedWorkingEstimate(n * 24), lag_unit: "ed", lag_hours: round2(n * 24) }
+        : u === "eh"
+          ? { lag_days: elapsedWorkingEstimate(n), lag_unit: "eh", lag_hours: round2(n) }
+          : { lag_days: Math.trunc(n) };
   return (
     <>
       <input
@@ -66,38 +89,24 @@ export function LagInput({
         min={hours ? -8760 : -365}
         max={hours ? 8760 : 365}
         step={hours ? 0.5 : 1}
-        value={hours ? (value.lag_hours ?? 0) : value.lag_days}
+        value={shown}
         disabled={disabled}
-        onChange={(e) => {
-          const n = Number(e.target.value) || 0;
-          onChange(
-            hours
-              ? { lag_days: Math.round(n / hpd), lag_unit: "h", lag_hours: round2(n) }
-              : { lag_days: Math.trunc(n) }
-          );
-        }}
+        onChange={(e) => onChange(inUnit(unit, Number(e.target.value) || 0))}
         className={className}
       />
-      {partDay || hours ? (
-        <select
-          aria-label={`${label("days").replace(/ days\b/, "")} unit`}
-          value={hours ? "h" : "d"}
-          disabled={disabled}
-          onChange={(e) =>
-            onChange(
-              e.target.value === "h"
-                ? { lag_days: value.lag_days, lag_unit: "h", lag_hours: round2(value.lag_days * hpd) }
-                : { lag_days: Math.round((value.lag_hours ?? 0) / hpd) }
-            )
-          }
-          className={cn(className, "w-auto px-1")}
-        >
-          <option value="d">d</option>
-          <option value="h">h</option>
-        </select>
-      ) : (
-        <span className="text-muted-foreground">d</span>
-      )}
+      <select
+        aria-label={`${label("days").replace(/ days\b/, "")} unit`}
+        value={unit}
+        disabled={disabled}
+        onChange={(e) => onChange(inUnit(e.target.value, shown))}
+        className={cn(className, "w-auto px-1")}
+        title="d: working days · h: working hours · ed, eh: elapsed days and hours, weekends and nights included"
+      >
+        <option value="d">d</option>
+        {partDay || unit === "h" ? <option value="h">h</option> : null}
+        <option value="ed">ed</option>
+        <option value="eh">eh</option>
+      </select>
     </>
   );
 }

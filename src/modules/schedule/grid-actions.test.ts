@@ -269,7 +269,7 @@ describe("applyGridEditsAction: typing a programme", () => {
     expect(again).toMatchObject({ ok: false, message: expect.stringContaining("already comes after") });
   });
 
-  it("refuses loops, unknown WBS numbers and elapsed units, keeping what saved before", async () => {
+  it("refuses loops, unknown WBS numbers and unreadable durations, keeping what saved before", async () => {
     const p = project();
     await programme(p.id);
     const ex = byTitle(p.id, "Excavate");
@@ -282,7 +282,7 @@ describe("applyGridEditsAction: typing a programme", () => {
       projectId: p.id,
       ops: [
         { op: "title", taskId: ex.id, title: "Dig" },
-        { op: "duration", taskId: ex.id, text: "3ed" },
+        { op: "duration", taskId: ex.id, text: "3 days please" },
       ],
     });
     expect(partial).toMatchObject({ ok: false, error: "partial", applied: 1, at: 1 });

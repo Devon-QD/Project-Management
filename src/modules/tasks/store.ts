@@ -41,11 +41,15 @@ export type TaskDependency = {
   depends_on_task_id: string;
   /** NULL on rows written before link types existed = FS. */
   type: DependencyType | null;
-  /** Working days. With `lag_unit` "h" the nearest whole days; `lag_hours` is exact. */
+  /**
+   * Working days. With `lag_unit` "h" the nearest whole days; `lag_hours` is
+   * exact. With "ed"/"eh" (elapsed, 1.36) a working-day estimate; the engines
+   * use `lag_hours`.
+   */
   lag_days: number | null;
   /** "h" = the lag was given in working hours (part-day dates, 1.25). Null / "d" = days. */
-  lag_unit?: "d" | "h" | null;
-  /** The lag in working hours when `lag_unit` is "h". */
+  lag_unit?: "d" | "h" | "ed" | "eh" | null;
+  /** The lag in working hours when `lag_unit` is "h"; in clock hours when "ed" or "eh". */
   lag_hours?: number | null;
 };
 
@@ -171,6 +175,12 @@ export type Task = {
   schedule_mode?: TaskScheduleMode | null;
   /** Working days an automatic task waits after its early start (levelling). */
   leveling_delay?: number | null;
+  /**
+   * An elapsed duration (1.36, "5ed"): the task runs on the project's
+   * Elapsed calendar (every day, round the clock) and shows its duration
+   * in elapsed days or hours.
+   */
+  elapsed_duration?: boolean | null;
   /**
    * Part-day dates (1.25, lib/schedule/part-day.ts): "HH:MM" on the start
    * and finish dates. Null = the start (or end) of the calendar's working
@@ -337,6 +347,8 @@ export function listTaskChecklist(taskId: string) {
  * A stored link row for `taskId`. Every writer (one task or the bulk import
  * paths) goes through here, so hour lags (1.25) keep their unit and hours.
  */
+const KEPT_LAG_UNITS = new Set(["h", "ed", "eh"]);
+
 function dependencyRow(taskId: string, d: TaskDependency): TaskDependencyRow {
   return {
     id: crypto.randomUUID(),
@@ -344,8 +356,8 @@ function dependencyRow(taskId: string, d: TaskDependency): TaskDependencyRow {
     depends_on_task_id: d.depends_on_task_id,
     type: d.type,
     lag_days: d.lag_days,
-    lag_unit: d.lag_unit === "h" ? "h" : null,
-    lag_hours: d.lag_unit === "h" && Number.isFinite(d.lag_hours) ? d.lag_hours! : null,
+    lag_unit: KEPT_LAG_UNITS.has(d.lag_unit ?? "") && Number.isFinite(d.lag_hours) ? d.lag_unit! : null,
+    lag_hours: KEPT_LAG_UNITS.has(d.lag_unit ?? "") && Number.isFinite(d.lag_hours) ? d.lag_hours! : null,
   };
 }
 
@@ -444,6 +456,7 @@ export type CreateTaskInput = {
   /** Set only when given, so tasks stay manual (null) by default. */
   schedule_mode?: TaskScheduleMode | null;
   leveling_delay?: number | null;
+  elapsed_duration?: boolean | null;
   /** Part-day times (1.25), "HH:MM"; set only when given. */
   start_time?: string | null;
   end_time?: string | null;
@@ -546,6 +559,7 @@ function buildTaskRow(input: CreateTaskInput, wbsCode: string | null, id?: strin
     target_quarter: null,
     ...(input.schedule_mode ? { schedule_mode: input.schedule_mode } : {}),
     ...(input.leveling_delay ? { leveling_delay: input.leveling_delay } : {}),
+    ...(input.elapsed_duration ? { elapsed_duration: true } : {}),
     ...(input.start_time ? { start_time: input.start_time } : {}),
     ...(input.end_time ? { end_time: input.end_time } : {}),
     ...(input.actual_start_time ? { actual_start_time: input.actual_start_time } : {}),

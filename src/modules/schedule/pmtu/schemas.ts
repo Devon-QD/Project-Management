@@ -15,7 +15,7 @@ const depSchema = z.object({
   type: z.enum(["FS", "SS", "FF", "SF"]).nullable(),
   lag_days: z.number().int().nullable().optional(),
   /** Hour lags (1.25.0+): exact hours; lag_days holds the nearest whole days. */
-  lag_unit: z.enum(["d", "h"]).nullable().optional(),
+  lag_unit: z.enum(["d", "h", "ed", "eh"]).nullable().optional(),
   lag_hours: z.number().min(-8760).max(8760).nullable().optional(),
 });
 
@@ -88,6 +88,8 @@ export const pmtuTaskSchema = z.object({
   schedule_mode: z.enum(["manual", "auto"]).nullable().optional(),
   /** Levelling delay in working days (1.23.0+). */
   leveling_delay: z.number().min(0).max(3650).nullable().optional(),
+  /** Elapsed duration (1.36.0+). */
+  elapsed_duration: z.boolean().nullable().optional(),
   /** Part-day times (1.25.0+), "HH:MM". */
   start_time: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
   end_time: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),

@@ -1,4 +1,4 @@
-import { formatLag, isHourLag, type LagLike } from "@/lib/schedule/part-day";
+import { elapsedLagDays, formatLag, isHourLag, type LagLike } from "@/lib/schedule/part-day";
 import type { DependencyType, Task, TaskDependency } from "@/modules/tasks/store";
 
 export const DEPENDENCY_TYPES: DependencyType[] = ["FS", "SS", "FF", "SF"];
@@ -36,6 +36,12 @@ export function linkLagHours(d: LagLike): number | null {
   return isHourLag(d) ? d.lag_hours! : null;
 }
 
+/** Calendar days of an elapsed lag (1.36), rounded up; else the lag in days. */
+function calendarLag(d: TaskDependency): number {
+  const e = elapsedLagDays(d);
+  return e != null ? Math.ceil(e - 1e-9) : linkLag(d);
+}
+
 /** "+4h" for an hour lag, "+2d" / "-1d" for days, "" for none. */
 export function lagSuffix(lag: number, hours?: number | null): string {
   if (hours != null) return formatLag({ lag_unit: "h", lag_hours: hours }).replace("−", "-");
@@ -43,6 +49,7 @@ export function lagSuffix(lag: number, hours?: number | null): string {
 }
 
 export function formatLink(d: TaskDependency) {
+  if (elapsedLagDays(d) != null) return `${linkType(d)}${formatLag(d).replace("−", "-")}`;
   return `${linkType(d)}${lagSuffix(linkLag(d), linkLagHours(d))}`;
 }
 
@@ -285,7 +292,7 @@ export function waitingOn(
     )
       continue;
     const type = linkType(d);
-    const lag = linkLag(d);
+    const lag = calendarLag(d);
     const needsFinish = type === "FS" || (target === "done" && type === "FF");
     const needsStart = type === "SS" || (target === "done" && type === "SF");
     if (needsFinish) {
@@ -374,7 +381,7 @@ export function planSuccessorShifts(tasks: Task[], changedId: string): Successor
       let minStart = -Infinity;
       for (const d of dependencyList(succ)) {
         if (d.depends_on_task_id !== predId) continue;
-        const lag = linkLag(d);
+        const lag = calendarLag(d);
         const type = linkType(d);
         const req =
           type === "FS" ? p.e + 1 + lag

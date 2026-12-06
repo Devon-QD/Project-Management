@@ -279,7 +279,9 @@ export function DependencyGraphView({
         type: (d.type ?? "FS") as string,
         lag_days: d.lag_days ?? 0,
         // Hour lags (1.25) keep their hours.
-        ...(d.lag_unit === "h" ? { lag_unit: "h" as const, lag_hours: d.lag_hours ?? null } : {}),
+        ...(d.lag_unit === "h" || d.lag_unit === "ed" || d.lag_unit === "eh"
+          ? { lag_unit: d.lag_unit, lag_hours: d.lag_hours ?? null }
+          : {}),
       })),
       { depends_on_task_id: predecessorId, type: "FS", lag_days: 0 },
     ];
@@ -314,7 +316,9 @@ export function DependencyGraphView({
         type: (d.type ?? "FS") as string,
         lag_days: d.lag_days ?? 0,
         // Hour lags (1.25) keep their hours.
-        ...(d.lag_unit === "h" ? { lag_unit: "h" as const, lag_hours: d.lag_hours ?? null } : {}),
+        ...(d.lag_unit === "h" || d.lag_unit === "ed" || d.lag_unit === "eh"
+          ? { lag_unit: d.lag_unit, lag_hours: d.lag_hours ?? null }
+          : {}),
       }));
     start(async () => {
       const res = await setTaskDependenciesAction({

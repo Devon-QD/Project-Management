@@ -1,6 +1,7 @@
 import { cpmCalendarGroups, type CpmCalendarRef } from "@/lib/schedule/cpm-calendars";
+import { expandElapsedCpm } from "@/lib/schedule/elapsed";
 import { computeCpmFast } from "@/lib/schedule/cpm-graph";
-import { hasTimes, isHourLag, linkLagDays, spanWorkDays, workClock, type LagLike } from "@/lib/schedule/part-day";
+import { elapsedLagDays, hasTimes, isHourLag, linkLagDays, spanWorkDays, workClock, type LagLike } from "@/lib/schedule/part-day";
 import {
   countWorkingDays,
   workingDaysBetween,
@@ -14,6 +15,11 @@ export type CpmLink = {
   lag?: number | null;
   /** The lag in working hours when it was given in hours (1.25): `lag` is then exact, not whole days. */
   hours?: number | null;
+  /**
+   * An elapsed lag (1.36, "3ed", "12eh"): calendar days, fractional for
+   * hours, negative for a lead. `lag` is then ignored (lib/schedule/elapsed.ts).
+   */
+  elapsed?: number | null;
 };
 
 export type CpmConstraintType =
@@ -140,7 +146,13 @@ export function computeCpm(tasks: CpmTask[], opts?: CpmOptions): CpmResult[] {
  * list out of link order). The reference the graph engine is tested against;
  * not for production use on large schedules.
  */
-export function computeCpmSweeps(tasks: CpmTask[], opts?: CpmOptions): CpmResult[] {
+export function computeCpmSweeps(input: CpmTask[], opts?: CpmOptions): CpmResult[] {
+  // Elapsed lags (1.36) become hidden steps after the rows: drop their results.
+  const tasks = expandElapsedCpm(input) as CpmTask[];
+  return sweeps(tasks, opts).slice(0, input.length);
+}
+
+function sweeps(tasks: CpmTask[], opts?: CpmOptions): CpmResult[] {
   const byId = new Map(tasks.map((t) => [t.id, t]));
   // Calendars (1.32.0): each id's group, and the conversions a link makes.
   const rowsById = [...byId.values()];
@@ -339,12 +351,16 @@ export function cpmLinks(
   hoursPerDay?: number | null
 ): CpmLink[] {
   const list = Array.isArray(deps) ? deps : [];
-  return list.map((d) => ({
-    id: d.depends_on_task_id,
-    type: d.type,
-    lag: linkLagDays(d, hoursPerDay),
-    ...(isHourLag(d) ? { hours: d.lag_hours } : {}),
-  }));
+  return list.map((d) => {
+    const elapsed = elapsedLagDays(d);
+    if (elapsed != null) return { id: d.depends_on_task_id, type: d.type, lag: 0, elapsed };
+    return {
+      id: d.depends_on_task_id,
+      type: d.type,
+      lag: linkLagDays(d, hoursPerDay),
+      ...(isHourLag(d) ? { hours: d.lag_hours } : {}),
+    };
+  });
 }
 
 export function durationDays(start: string | null, end: string | null) {

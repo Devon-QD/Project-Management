@@ -17,8 +17,8 @@ export type SuccessorLink = {
   type: DependencyType;
   /** Days; negative = lead. */
   lag_days: number;
-  /** A lag given in hours (1.25): "h" and the exact hours. */
-  lag_unit?: "h" | null;
+  /** A lag given in hours (1.25): "h" and the exact hours; "ed"/"eh": elapsed clock hours (1.36). */
+  lag_unit?: "h" | "ed" | "eh" | null;
   lag_hours?: number | null;
 };
 
@@ -29,12 +29,11 @@ export function successorLinks(tasks: Task[], taskId: string): SuccessorLink[] {
     if (t.id === taskId) continue;
     const d = dependencyList(t).find((x) => x.depends_on_task_id === taskId);
     if (d) {
-      const hours = linkLagHours(d);
       out.push({
         task: t,
         type: linkType(d),
         lag_days: linkLag(d),
-        ...(hours != null ? { lag_unit: "h" as const, lag_hours: hours } : {}),
+        ...keptLag(d),
       });
     }
   }
@@ -43,6 +42,19 @@ export function successorLinks(tasks: Task[], taskId: string): SuccessorLink[] {
       (a.task.start_date ?? "9999").localeCompare(b.task.start_date ?? "9999") ||
       a.task.title.localeCompare(b.task.title)
   );
+}
+
+/** A lag's unit and exact hours when it has them: working hours (1.25) or elapsed time (1.36). */
+function keptLag(d: { lag_unit?: string | null; lag_hours?: number | null }): {
+  lag_unit?: "h" | "ed" | "eh";
+  lag_hours?: number;
+} {
+  const h = linkLagHours(d);
+  if (h != null) return { lag_unit: "h", lag_hours: h };
+  if ((d.lag_unit === "ed" || d.lag_unit === "eh") && typeof d.lag_hours === "number" && Number.isFinite(d.lag_hours)) {
+    return { lag_unit: d.lag_unit, lag_hours: d.lag_hours };
+  }
+  return {};
 }
 
 /**
@@ -89,19 +101,16 @@ export function successorOptions(
 export function withSuccessorLink(
   successor: Pick<Task, "dependencies">,
   predecessorId: string,
-  link: { type: DependencyType; lag_days: number; lag_unit?: "h" | null; lag_hours?: number | null } | null
+  link: { type: DependencyType; lag_days: number; lag_unit?: "h" | "ed" | "eh" | null; lag_hours?: number | null } | null
 ): {
   depends_on_task_id: string;
   type: DependencyType;
   lag_days: number;
-  lag_unit?: "h" | null;
+  lag_unit?: "h" | "ed" | "eh" | null;
   lag_hours?: number | null;
 }[] {
-  // Hour lags (1.25) keep their hours, on this link and the others.
-  const hoursOf = (d: { lag_unit?: string | null; lag_hours?: number | null }) => {
-    const h = linkLagHours(d);
-    return h != null ? { lag_unit: "h" as const, lag_hours: h } : {};
-  };
+  // Hour lags (1.25) and elapsed lags (1.36) keep their hours, on this link and the others.
+  const hoursOf = keptLag;
   const rows = dependencyList(successor as Pick<Task, "dependencies">)
     .filter((d) => d.depends_on_task_id !== predecessorId)
     .map((d: TaskDependency) => ({

@@ -345,6 +345,21 @@ export function parseDuration(raw: string, hoursPerDay?: number | null): ParsedD
   return { days, hours: days * hpd, unit: "d" };
 }
 
+/**
+ * Elapsed time typed as "3ed", "12eh", "2ew" or "1emo" (1.36): hours of
+ * clock time (a week is 7 days, a month 30), and the unit to show it in
+ * ("eh" for hours, "ed" otherwise). Null when it is not elapsed time.
+ */
+export function parseElapsed(raw: string): { hours: number; unit: "ed" | "eh" } | null {
+  const m = /^\s*([-+−]?\d+(?:[.,]\d+)?)\s*(eh|ehr|ehrs|ehours?|ed|edays?|ew|ewks?|eweeks?|emo|emons?|emonths?)\s*$/i.exec(raw ?? "");
+  if (!m) return null;
+  const n = Number(m[1]!.replace(",", ".").replace("−", "-"));
+  if (!Number.isFinite(n)) return null;
+  const u = m[2]!.toLowerCase();
+  const per = u.startsWith("eh") ? 1 : u.startsWith("ew") ? 168 : u.startsWith("emo") ? 720 : 24;
+  return { hours: Math.round(n * per * 100) / 100, unit: u.startsWith("eh") ? "eh" : "ed" };
+}
+
 function trimNum(n: number, places = 2): string {
   const f = 10 ** places;
   return String(Math.round(n * f) / f);
@@ -384,6 +399,23 @@ export function isHourLag(l: LagLike): boolean {
   return l.lag_unit === "h" && typeof l.lag_hours === "number" && Number.isFinite(l.lag_hours);
 }
 
+/**
+ * An elapsed lag (1.36: "ed", "eh"): its calendar days (fractional for
+ * hours, − for a lead), from `lag_hours`, which holds it exactly. Null when
+ * the lag is in working time. `lag_days` keeps a working-day estimate
+ * (5 of every 7 days) for the engines that move whole working days.
+ */
+export function elapsedLagDays(l: LagLike): number | null {
+  if (l.lag_unit !== "ed" && l.lag_unit !== "eh") return null;
+  if (typeof l.lag_hours !== "number" || !Number.isFinite(l.lag_hours)) return null;
+  return l.lag_hours / 24;
+}
+
+/** A working-day estimate of an elapsed lag, for `lag_days`. */
+export function elapsedWorkingEstimate(hours: number): number {
+  return Math.round(((hours / 24) * 5) / 7) || 0;
+}
+
 /** The lag in working days for the engines: hours ÷ hours per day for an hour lag. */
 export function linkLagDays(l: LagLike, hoursPerDay?: number | null): number | null {
   if (isHourLag(l)) {
@@ -393,8 +425,17 @@ export function linkLagDays(l: LagLike, hoursPerDay?: number | null): number | n
   return l.lag_days ?? null;
 }
 
-/** "+4h", "−2d", "" for no lag: hours when the lag was given in hours. */
+/** "+4h", "−2d", "+3ed", "" for no lag: hours when the lag was given in hours. */
 export function formatLag(l: LagLike): string {
+  const elapsed = elapsedLagDays(l);
+  if (elapsed != null) {
+    const h = l.lag_hours!;
+    if (!h) return "";
+    const sign = h > 0 ? "+" : "−";
+    return l.lag_unit === "ed" && Math.abs(h / 24 - Math.round(h / 24)) < 1e-9
+      ? `${sign}${Math.abs(Math.round(h / 24))}ed`
+      : `${sign}${trimNum(Math.abs(h))}eh`;
+  }
   if (isHourLag(l)) {
     const h = l.lag_hours!;
     if (!h) return "";
@@ -413,7 +454,9 @@ export function formatLag(l: LagLike): string {
 export function parseLag(
   raw: string,
   hoursPerDay?: number | null
-): { lag_days: number; lag_unit: "h" | null; lag_hours: number | null } | null {
+): { lag_days: number; lag_unit: "h" | "ed" | "eh" | null; lag_hours: number | null } | null {
+  const e = parseElapsed(raw);
+  if (e) return { lag_days: elapsedWorkingEstimate(e.hours), lag_unit: e.unit, lag_hours: e.hours };
   const p = parseDuration(raw, hoursPerDay);
   if (!p) return null;
   if (p.unit === "h" || Math.abs(p.days - Math.round(p.days)) > 1e-6) {

@@ -433,6 +433,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.36.0",
+    notReported: "A new way to state durations and lags (elapsed time, round the clock). It changes where the engines place tasks, and the reports show those dates and the critical path as for any other task; nothing new to report.",
+  },
+  {
     version: "1.35.0",
     blocks: ["schedule", "cost"],
     shows: "When the project has a status date, the planned %, schedule variance and earned value are measured to it rather than to the report's date, and the schedule variance says “to status date” with the date. Progress saved by Update Project shows in the task figures like any other progress.",

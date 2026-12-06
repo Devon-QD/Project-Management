@@ -82,6 +82,8 @@ export type PmtuTaskRow = {
   /** Optional: files from before 1.23 have none (manual). */
   schedule_mode?: "manual" | "auto" | null;
   leveling_delay?: number | null;
+  /** Elapsed duration (1.36.0+); absent = working time. */
+  elapsed_duration?: boolean | null;
   /** Part-day times (1.25.0+), "HH:MM"; absent = whole days. */
   start_time?: string | null;
   end_time?: string | null;
@@ -296,6 +298,7 @@ function taskRow(t: Task, series: Map<string, TaskRecurrence> = new Map()): Pmtu
     deadline: t.deadline ?? null,
     ...(t.schedule_mode ? { schedule_mode: t.schedule_mode } : {}),
     ...(t.leveling_delay ? { leveling_delay: t.leveling_delay } : {}),
+    ...(t.elapsed_duration ? { elapsed_duration: true } : {}),
     ...(t.start_time ? { start_time: t.start_time } : {}),
     ...(t.end_time ? { end_time: t.end_time } : {}),
     ...(t.actual_start_time ? { actual_start_time: t.actual_start_time } : {}),

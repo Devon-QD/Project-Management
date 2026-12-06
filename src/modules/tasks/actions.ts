@@ -17,6 +17,7 @@ import { getCostCode, listCostCodes } from "@/modules/budget/store";
 import { dismissLinkedNotices } from "@/modules/notifications/dismiss";
 import { autoWbsNumberingEnabled, getProject } from "@/modules/projects/store";
 import { listLocalUsers } from "@/lib/auth/local-users";
+import { elapsedWorkingEstimate } from "@/lib/schedule/part-day";
 import { tzDateIso } from "@/lib/schedule/progress";
 import {
   planSuccessorShifts,
@@ -682,8 +683,8 @@ export async function setTaskDependenciesAction(input: {
     depends_on_task_id: string;
     type: string;
     lag_days: number;
-    /** "h": the lag is `lag_hours` working hours (part-day dates, 1.25). */
-    lag_unit?: "d" | "h" | null;
+    /** "h": the lag is `lag_hours` working hours (part-day dates, 1.25); "ed"/"eh": clock hours (1.36). */
+    lag_unit?: "d" | "h" | "ed" | "eh" | null;
     lag_hours?: number | null;
   }[];
   /** Also preview the successor shifts after this task (a predecessor). */
@@ -724,6 +725,22 @@ export async function setTaskDependenciesAction(input: {
     if (seen.has(pred.id)) continue;
     seen.add(pred.id);
     const hourLag = d.lag_unit === "h" && typeof d.lag_hours === "number" && Number.isFinite(d.lag_hours);
+    const elapsed =
+      (d.lag_unit === "ed" || d.lag_unit === "eh") && typeof d.lag_hours === "number" && Number.isFinite(d.lag_hours)
+        ? d.lag_unit
+        : null;
+    if (elapsed) {
+      // Elapsed lag (1.36): clock hours; lag_days keeps a working-day estimate.
+      const hours = Math.round(d.lag_hours! * 100) / 100;
+      links.push({
+        depends_on_task_id: pred.id,
+        type: d.type,
+        lag_days: elapsedWorkingEstimate(hours),
+        lag_unit: elapsed,
+        lag_hours: hours,
+      });
+      continue;
+    }
     links.push({
       depends_on_task_id: pred.id,
       type: d.type,

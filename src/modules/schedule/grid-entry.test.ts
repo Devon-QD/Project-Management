@@ -32,9 +32,10 @@ describe("parseDurationCell", () => {
     expect(parseDurationCell("0d")).toEqual({ ok: true, milestone: true });
   });
 
-  it("refuses elapsed units, words and blanks", () => {
-    expect(parseDurationCell("3ed")).toMatchObject({ ok: false, message: expect.stringContaining("Elapsed") });
-    expect(parseDurationCell("4eh")).toMatchObject({ ok: false, message: expect.stringContaining("Elapsed") });
+  it("reads elapsed durations (1.36) and refuses words and blanks", () => {
+    expect(parseDurationCell("3ed")).toEqual({ ok: true, milestone: false, duration: "3", days: 3, elapsed: true });
+    expect(parseDurationCell("36eh")).toEqual({ ok: true, milestone: false, duration: "36h", days: 1.5, elapsed: true });
+    expect(parseDurationCell("1ew")).toMatchObject({ ok: true, duration: "7", elapsed: true });
     expect(parseDurationCell("soon")).toMatchObject({ ok: false });
     expect(parseDurationCell("")).toMatchObject({ ok: false });
     expect(parseDurationCell("-2d")).toMatchObject({ ok: false });
@@ -85,10 +86,17 @@ describe("parsePredecessorsCell", () => {
     });
   });
 
-  it("clears with an empty cell and refuses repeats and elapsed lags", () => {
+  it("clears with an empty cell, refuses repeats and reads elapsed lags (1.36)", () => {
     expect(parsePredecessorsCell("  ")).toEqual({ ok: true, links: [] });
     expect(parsePredecessorsCell("2, 2SS")).toMatchObject({ ok: false, message: expect.stringContaining("twice") });
-    expect(parsePredecessorsCell("2FS+3ed")).toMatchObject({ ok: false, message: expect.stringContaining("Elapsed") });
+    expect(parsePredecessorsCell("2FS+3ed")).toEqual({
+      ok: true,
+      links: [{ ref: "2", type: "FS", lagDays: 2, lagHours: 72, lagUnit: "ed" }],
+    });
+    expect(parsePredecessorsCell("2SS-12eh")).toEqual({
+      ok: true,
+      links: [{ ref: "2", type: "SS", lagDays: 0, lagHours: -12, lagUnit: "eh" }],
+    });
     expect(parsePredecessorsCell("two words")).toMatchObject({ ok: false });
   });
 

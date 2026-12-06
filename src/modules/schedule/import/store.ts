@@ -19,6 +19,7 @@ import {
   type WeekTimes,
 } from "@/lib/schedule/working-time";
 import type { WorkCalendar } from "@/lib/working-days";
+import { projectCalendarOf } from "@/lib/schedule/elapsed";
 
 export type ScheduleCalendarException = {
   date: string;
@@ -291,7 +292,7 @@ export function workCalendarOf(row: ScheduleCalendar): WorkCalendar {
 
 export function projectWorkCalendar(projectId: string) {
   const list = listCalendars(projectId);
-  const row = list.find((c) => c.is_project_calendar) ?? list[0] ?? null;
+  const row = projectCalendarOf(list);
   if (!row) return null;
   return workCalendarOf(row);
 }
@@ -338,7 +339,7 @@ export function taskCalendarRow(
   }
   if (!projectId) return null;
   const list = listCalendars(projectId);
-  return list.find((c) => c.is_project_calendar) ?? list[0] ?? null;
+  return projectCalendarOf(list);
 }
 
 /** Calendar lookups for one over-allocation pass (each calendar read once). */

@@ -32,6 +32,7 @@ import { extendSegmentsTo } from "@/lib/schedule/segments";
 import { buildGanttRows, type GanttZoom } from "@/modules/schedule/gantt-model";
 import type { UsageData } from "@/modules/schedule/usage-data";
 import type { Task } from "@/modules/tasks/store";
+import { projectCalendarOf } from "@/lib/schedule/elapsed";
 
 export type UsageMode = "task" | "resource";
 export type UsageGrain = "day" | "week" | "month";
@@ -168,7 +169,7 @@ export type UsageCalc = {
 /** Calendar lookups from the usage payload, same rules as the server's. */
 export function usageCalendars(data: Pick<UsageData, "calendars" | "segments">): OverallocCalendars {
   const byId = new Map(data.calendars.map((c) => [c.id, c]));
-  const project = data.calendars.find((c) => c.is_project_calendar) ?? data.calendars[0] ?? null;
+  const project = projectCalendarOf(data.calendars);
   return {
     // A finish moved on screen grows the last piece, as saving will.
     segments: (task) => extendSegmentsTo(data.segments?.[task.id], task.end_date),

@@ -136,6 +136,7 @@ import {
 } from "@/modules/contracts/store";
 import { ensureContractLibrary } from "@/modules/contracts/library";
 import { customFieldsSnap } from "@/modules/custom-fields/report";
+import { projectCalendarOf } from "@/lib/schedule/elapsed";
 
 const GANTT_MAX_ROWS = 28;
 
@@ -255,7 +256,7 @@ function peopleWorkloadForPeriod(input: {
   const people = buildWorkloadPeople(input.members, workloadTasks, capacities);
   const calendars = listCalendars(input.projectId);
   const projectCal =
-    calendars.find((c) => c.is_project_calendar) ?? calendars[0] ?? null;
+    projectCalendarOf(calendars);
   const defaultHpd = projectCal?.hours_per_day ?? DEFAULT_HOURS_PER_DAY;
   const capacityCalendar = projectCal ? workCalendarOf(projectCal) : null;
   const matrix = aggregateWorkload({

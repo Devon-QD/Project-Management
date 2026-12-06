@@ -30,7 +30,8 @@ import {
   renumberedCodes,
   type OutlineNode,
 } from "@/modules/schedule/grid-entry";
-import { taskWorkCalendar } from "@/modules/schedule/import/store";
+import { ensureElapsedCalendar } from "@/modules/schedule/elapsed-calendar";
+import { getCalendar, taskWorkCalendar } from "@/modules/schedule/import/store";
 import { projectHoursPerDay, resolveTaskDates, taskHoursPerDay } from "@/modules/schedule/part-day-server";
 import { auditDateChange, changeTaskDatesWithSegments } from "@/modules/tasks/date-change-server";
 import { wouldCreateCycle } from "@/modules/tasks/dependencies";
@@ -102,6 +103,8 @@ export type GridRawOp =
     }
   /** A task's constraint (Update Project, 1.35). */
   | { op: "set-constraint"; taskId: string; type: string | null; date: string | null }
+  /** A task's calendar, and whether its duration is elapsed (1.36). */
+  | { op: "set-calendar"; taskId: string; calendarId: string | null; elapsed: boolean }
   | { op: "set-links"; taskId: string; links: TaskDependency[] }
   | { op: "set-outline"; parents: { taskId: string; parentId: string | null }[]; codes: { taskId: string; code: string | null }[] }
   | { op: "remove"; taskId: string }
@@ -226,6 +229,9 @@ export async function applyGridEditsAction(input: {
       for (const d of [op.actualStart, op.actualFinish]) {
         if (d != null && !ISO_DAY.test(d)) return fail("invalid", "Actual dates are written 2027-02-01.", i);
       }
+    }
+    if (op.op === "set-calendar" && op.calendarId != null && getCalendar(op.calendarId)?.project_id !== projectId) {
+      return fail("invalid", "That calendar is not in this project.", i);
     }
     if (op.op === "set-constraint") {
       if (op.type != null && !CONSTRAINTS.has(op.type)) return fail("invalid", "Unknown constraint.", i);
@@ -360,6 +366,8 @@ export async function applyGridEditsAction(input: {
         return setProgress(op);
       case "set-constraint":
         return setConstraint(op);
+      case "set-calendar":
+        return setCalendar(op);
       case "indent":
         return indent(idOf(op.taskId));
       case "outdent":
@@ -392,11 +400,16 @@ export async function applyGridEditsAction(input: {
     const start = typedStart ?? above?.start_date?.slice(0, 10) ?? new Date().toISOString().slice(0, 10);
     const cell = parseDurationCell(op.duration?.trim() ? op.duration : "1", taskHoursPerDay(projectId, null));
     if (!cell.ok) return { ok: false, message: cell.message };
+    // An elapsed duration (1.36) puts the task on the project's Elapsed calendar.
+    const elapsedCal = !cell.milestone && cell.elapsed ? ensureElapsedCalendar(projectId, session.org_id) : null;
     let end = start;
     let startTime: string | null = null;
     let endTime: string | null = null;
     if (!cell.milestone) {
-      const r = resolveTaskDates({ project_id: projectId, calendar_id: null }, { start_date: start, end_date: null, duration: cell.duration });
+      const r = resolveTaskDates(
+        { project_id: projectId, calendar_id: elapsedCal?.id ?? null },
+        { start_date: start, end_date: null, duration: cell.duration }
+      );
       if (!r.ok) return { ok: false, message: r.message };
       end = r.end_date ?? start;
       startTime = r.start_time ?? null;
@@ -422,6 +435,7 @@ export async function applyGridEditsAction(input: {
       ...(startTime ? { start_time: startTime } : {}),
       ...(endTime ? { end_time: endTime } : {}),
       milestone: cell.milestone,
+      ...(elapsedCal ? { calendar_id: elapsedCal.id, elapsed_duration: true } : {}),
       wbs_code: autoWbs ? (codes.get(PLACE) ?? null) : null,
       ...(autoMode
         ? {
@@ -545,7 +559,8 @@ export async function applyGridEditsAction(input: {
     const before = getTask(taskId);
     if (!before) return { ok: false as const, message: "That task is gone." };
     if (isSummary(taskId)) return { ok: false as const, message: `“${before.title}” is a summary: its dates come from its subtasks.` };
-    const hpd = taskHoursPerDay(projectId, before.calendar_id);
+    // A working duration typed on an elapsed task takes it back to the project calendar.
+    const hpd = taskHoursPerDay(projectId, before.elapsed_duration ? null : before.calendar_id);
     const cell = parseDurationCell(text, hpd);
     if (!cell.ok) return { ok: false as const, message: cell.message };
     const start = before.start_date?.slice(0, 10) ?? new Date().toISOString().slice(0, 10);
@@ -556,7 +571,18 @@ export async function applyGridEditsAction(input: {
       if (!before.milestone) updateTask(taskId, { milestone: true });
       return { ok: true as const, undo: [datesUndo(snapshot)], tasks: [getTask(taskId) ?? r.task] };
     }
-    const resolved = resolveTaskDates(before, {
+    // Elapsed (1.36): switch calendars first, so the dates resolve on the new one.
+    const undoCal: GridRawOp[] = [];
+    let current = before;
+    const wantElapsed = Boolean(cell.elapsed);
+    if (wantElapsed !== Boolean(before.elapsed_duration)) {
+      const calendarId = wantElapsed ? ensureElapsedCalendar(projectId, session.org_id).id : null;
+      const c = await setCalendar({ op: "set-calendar", taskId, calendarId, elapsed: wantElapsed });
+      if (!c.ok) return c;
+      undoCal.push(...c.undo);
+      current = c.tasks[0]!;
+    }
+    const resolved = resolveTaskDates(current, {
       start_date: start,
       end_date: before.end_date,
       start_time: before.start_time ?? null,
@@ -565,13 +591,50 @@ export async function applyGridEditsAction(input: {
     });
     if (!resolved.ok) return { ok: false as const, message: resolved.message };
     const r = await writeDates(
-      before,
+      current,
       { start: resolved.start_date, finish: resolved.end_date, startTime: resolved.start_time, endTime: resolved.end_time },
       { ...opts, hand: false }
     );
     if (!r.ok) return r;
     if (before.milestone) updateTask(taskId, { milestone: false });
-    return { ok: true as const, undo: [datesUndo(snapshot)], tasks: [getTask(taskId) ?? r.task] };
+    // Undo runs last-first: the dates go back, then the calendar.
+    return { ok: true as const, undo: [...undoCal, datesUndo(snapshot)], tasks: [getTask(taskId) ?? r.task] };
+  }
+
+  async function setCalendar(op: Extract<GridRawOp, { op: "set-calendar" }>) {
+    const before = getTask(idOf(op.taskId));
+    if (!before) return { ok: false as const, message: "That task is gone." };
+    const prev: GridRawOp = {
+      op: "set-calendar",
+      taskId: before.id,
+      calendarId: before.calendar_id ?? null,
+      elapsed: Boolean(before.elapsed_duration),
+    };
+    const prevData = { calendar_id: before.calendar_id ?? null, elapsed_duration: Boolean(before.elapsed_duration) };
+    const res = updateTask(
+      before.id,
+      { calendar_id: op.calendarId, elapsed_duration: op.elapsed ? true : null } as Partial<Task>,
+      undefined,
+      { actor }
+    );
+    if (!res.ok) return { ok: false as const, message: `Could not update “${before.title}”.` };
+    await logAudit({
+      session,
+      org_id: session.org_id,
+      action: "update",
+      entity_type: "task",
+      entity_id: before.id,
+      entity_label: res.task.title,
+      project_id: projectId,
+      before_data: prevData,
+      after_data: {
+        calendar_id: res.task.calendar_id ?? null,
+        elapsed_duration: Boolean(res.task.elapsed_duration),
+        source: input.reason ? input.reason : "gantt-table",
+      },
+      changed_fields: ["calendar_id", "elapsed_duration"],
+    });
+    return { ok: true as const, undo: [prev], tasks: [res.task] };
   }
 
   async function setStart(taskId: string, text: string, opts?: { fresh?: boolean }) {
@@ -727,7 +790,7 @@ export async function applyGridEditsAction(input: {
         depends_on_task_id: predId,
         type: l.type,
         lag_days: l.lagDays,
-        ...(l.lagHours != null ? { lag_unit: "h" as const, lag_hours: l.lagHours } : {}),
+        ...(l.lagHours != null ? { lag_unit: l.lagUnit ?? ("h" as const), lag_hours: l.lagHours } : {}),
       });
     }
     return setLinks(taskId, links);
@@ -756,7 +819,9 @@ export async function applyGridEditsAction(input: {
         depends_on_task_id: pred.id,
         type: l.type ?? "FS",
         lag_days: l.lag_days ?? 0,
-        ...(l.lag_unit === "h" && typeof l.lag_hours === "number" ? { lag_unit: "h" as const, lag_hours: l.lag_hours } : {}),
+        ...((l.lag_unit === "h" || l.lag_unit === "ed" || l.lag_unit === "eh") && typeof l.lag_hours === "number"
+          ? { lag_unit: l.lag_unit, lag_hours: l.lag_hours }
+          : {}),
       };
       clean.push(link);
       self.dependencies.push(link);
@@ -982,7 +1047,7 @@ function storedCodes(projectId: string): Map<string, string | null> {
 function sameLinks(a: readonly TaskDependency[], b: readonly TaskDependency[]) {
   if (a.length !== b.length) return false;
   const key = (d: TaskDependency) =>
-    `${d.depends_on_task_id}|${d.type ?? "FS"}|${d.lag_days ?? 0}|${d.lag_unit === "h" ? d.lag_hours : ""}`;
+    `${d.depends_on_task_id}|${d.type ?? "FS"}|${d.lag_days ?? 0}|${d.lag_unit === "h" || d.lag_unit === "ed" || d.lag_unit === "eh" ? `${d.lag_unit}${d.lag_hours}` : ""}`;
   const sa = a.map(key).sort();
   const sb = b.map(key).sort();
   return sa.every((k, i) => k === sb[i]);

@@ -52,6 +52,7 @@ import {
 } from "@/components/ui/dialog";
 import { cpmTaskDuration, type CpmResult } from "@/lib/schedule/cpm";
 import { barFractions, formatDuration, hasTimes } from "@/lib/schedule/part-day";
+import { elapsedHoursOf, formatElapsedDuration } from "@/lib/schedule/elapsed";
 import {
   deadlineOf,
   deadlineStatus,
@@ -4419,6 +4420,8 @@ function GanttViewInner({
     if (!row.span) return "";
     if (row.milestone) return "0d";
     const t = row.task;
+    const elapsedHours = !row.hasChildren && t.elapsed_duration ? elapsedHoursOf(t) : null;
+    if (elapsedHours != null) return formatElapsedDuration(elapsedHours);
     const days =
       !row.hasChildren && hasTimes(t)
         ? cpmTaskDuration(t, workCalendar, calendarHpd)
@@ -5287,7 +5290,9 @@ function GanttViewInner({
             }
           >
             {row.span
-              ? !row.hasChildren && hasTimes(t)
+              ? !row.hasChildren && t.elapsed_duration && elapsedHoursOf(t) != null
+                ? formatElapsedDuration(elapsedHoursOf(t)!)
+                : !row.hasChildren && hasTimes(t)
                 ? formatDuration(cpmTaskDuration(t, workCalendar, calendarHpd), calendarHpd)
                 : `${st.calendarDays}d`
               : "—"}

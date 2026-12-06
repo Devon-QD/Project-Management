@@ -165,7 +165,7 @@ export const setDependenciesSchema = z.object({
           .max(365, "Lag must be within ±365 days")
           .default(0),
         /** "h": a lag given in hours, kept exactly in lag_hours (1.25). */
-        lag_unit: z.enum(["d", "h"]).nullable().optional(),
+        lag_unit: z.enum(["d", "h", "ed", "eh"]).nullable().optional(),
         lag_hours: z
           .number()
           .min(-8760, "Lag must be within ±8760 hours")

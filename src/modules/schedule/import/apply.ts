@@ -10,6 +10,7 @@ import {
 } from "@/modules/projects/store";
 import { createBaseline, removeBaselines } from "@/modules/schedule/baselines";
 import { constraintFromMsp } from "@/modules/schedule/constraints";
+import { ensureElapsedCalendar } from "@/modules/schedule/elapsed-calendar";
 import type {
   CanonicalSchedule,
   ImportMode,
@@ -97,6 +98,7 @@ function snapshotTask(t: Task): Record<string, unknown> {
     parent_id: t.parent_id,
     milestone: t.milestone ?? false,
     calendar_id: t.calendar_id ?? null,
+    elapsed_duration: t.elapsed_duration ?? null,
     constraint_type: t.constraint_type ?? null,
     constraint_date: t.constraint_date ?? null,
     deadline: t.deadline ?? null,
@@ -394,14 +396,19 @@ export function applyCanonical(input: {
     });
   }
 
+  let elapsedCalId: string | undefined;
   for (const t of importTasks) {
     while (stack.length && stack[stack.length - 1]!.level >= t.outlineLevel)
       stack.pop();
     const parentId = stack.length ? stack[stack.length - 1]!.id : null;
     const start = t.start;
     const finish = t.milestone && start && !t.finish ? start : t.finish;
-    const calendar_id =
-      t.calendarUid != null ? (calIdByUid.get(t.calendarUid) ?? null) : null;
+    // An elapsed duration (1.36) runs on the project's Elapsed calendar.
+    const calendar_id = t.elapsedDuration
+      ? (elapsedCalId ??= ensureElapsedCalendar(project_id, org_id).id)
+      : t.calendarUid != null
+        ? (calIdByUid.get(t.calendarUid) ?? null)
+        : null;
     // Part-day dates (1.25): the file's times, off the day's edges only.
     const times = importedTimes(project_id, calendar_id, { ...t, start, finish }, t.milestone);
     if (times && Object.values(times).some(Boolean)) partDayFound = true;
@@ -427,6 +434,7 @@ export function applyCanonical(input: {
         wbs_code: t.wbs || match.wbs_code,
         milestone: t.milestone,
         calendar_id,
+        elapsed_duration: t.elapsedDuration ? true : null,
         constraint_type: constraintFromMsp(t.constraintType),
         constraint_date: t.constraintDate,
         // Only what the file states: formats without deadlines keep ours.
@@ -471,6 +479,7 @@ export function applyCanonical(input: {
       wbs_code: t.wbs || null,
       milestone: t.milestone,
       calendar_id,
+      ...(t.elapsedDuration ? { elapsed_duration: true } : {}),
       constraint_type: constraintFromMsp(t.constraintType),
       constraint_date: t.constraintDate,
       deadline: t.deadline ?? null,
@@ -530,10 +539,10 @@ export function applyCanonical(input: {
         depends_on_task_id: predId,
         type: p.type,
         lag_days: p.lagDays,
-        // Hour lags (1.25) keep their hours.
-        ...(p.lagHours != null ? { lag_unit: "h" as const, lag_hours: p.lagHours } : {}),
+        // Hour lags (1.25) keep their hours; elapsed lags (1.36) their clock hours.
+        ...(p.lagHours != null ? { lag_unit: p.lagElapsed ?? ("h" as const), lag_hours: p.lagHours } : {}),
       };
-      if (p.lagHours != null) partDayFound = true;
+      if (p.lagHours != null && !p.lagElapsed) partDayFound = true;
       deps.push(link);
       cycleGuard.accept(id, predId);
     }

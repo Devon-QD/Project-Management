@@ -12,6 +12,7 @@ import { requirePermission } from "@/lib/permissions/check";
 import { isUpload } from "@/lib/files/store";
 import type { WorkCalendar } from "@/lib/working-days";
 import { dayEndTime, dayStartTime, hasTimes, spanWorkMinutes, workClock } from "@/lib/schedule/part-day";
+import { elapsedHoursOf, projectCalendarOf } from "@/lib/schedule/elapsed";
 import { hasWorkingTimes } from "@/lib/schedule/working-time";
 import { taskHoursPerDay } from "@/modules/schedule/part-day-server";
 import { deadlineDate } from "@/lib/schedule/deadline";
@@ -727,17 +728,24 @@ export async function exportScheduleXmlAction(projectId: string) {
     // cost (cancelled, N/A) keep their own figure.
     const total = rolled[t.id] ?? (t.summary ? null : own);
     const fixed = !t.summary && !resourceCostTasks.has(t.id) && own != null && own > 0 ? own : null;
+    // Elapsed durations (1.36) need no calendar in Project: they run round the clock.
+    const elapsed = !t.summary && !t.milestone && Boolean(taskById.get(t.id)?.elapsed_duration) && Boolean(t.start_date);
     return {
       ...t,
-      calendarUid: calendarId ? calUidById.get(calendarId) : undefined,
+      calendarUid: calendarId && !elapsed ? calUidById.get(calendarId) : undefined,
       cost_amount: total,
       fixed_cost: fixed,
       deadline: deadlineDate(taskById.get(t.id) ?? t, contractDeadlines),
       segments: t.summary ? null : (pieces.get(t.id) ?? null),
       overtime_hours: t.summary ? null : (overtimeByTask.get(t.id) ?? null),
       // Part-day dates (1.25): a task with times exports its working hours.
-      duration_hours: !t.summary && t.start_date && hasTimes(t) ? partDayHours(t, calendarId ?? null) : null,
+      duration_hours: elapsed
+        ? elapsedHoursOf(t)
+        : !t.summary && t.start_date && hasTimes(t)
+          ? partDayHours(t, calendarId ?? null)
+          : null,
       ...dayEdges(t, calendarId ?? null),
+      ...(elapsed ? { elapsed: true } : {}),
     };
   });
   // Custom task fields (1.22): definitions, and each task's values (formulas worked out now).
@@ -751,7 +759,7 @@ export async function exportScheduleXmlAction(projectId: string) {
     for (const [k, col] of Object.entries(fields.values)) row[k] = col[i] ?? null;
     fieldValues[t.id] = row;
   }
-  const projectCalendar = cals.find((c) => c.is_project_calendar) ?? cals[0];
+  const projectCalendar = projectCalendarOf(cals) ?? undefined;
   const xml = exportMspXml({
     projectName: project.code
       ? `${project.code} · ${project.name}`

@@ -178,6 +178,8 @@ export type CanonicalPredecessor = {
    * day, kept exactly in hours (`lagDays` is then the nearest whole days).
    */
   lagHours?: number;
+  /** An elapsed lag (1.36): `lagHours` is then clock hours, shown in "eh" or "ed". */
+  lagElapsed?: "ed" | "eh";
 };
 
 export type CanonicalTask = {
@@ -194,6 +196,8 @@ export type CanonicalTask = {
   milestone: boolean;
   summary: boolean;
   calendarUid: number | null;
+  /** An elapsed duration (1.36, Project's "ed"/"eh"); absent = working time. */
+  elapsedDuration?: boolean;
   predecessors: CanonicalPredecessor[];
   baselineStart: string | null;
   baselineFinish: string | null;

@@ -9,13 +9,25 @@
  * keep every row where it is on screen, as in Microsoft Project.
  */
 
+import { elapsedLagDays, elapsedWorkingEstimate, formatLag, parseElapsed } from "@/lib/schedule/part-day";
 import type { DependencyType } from "@/modules/tasks/store";
 
 // ------------------------------------------------------------ durations
 
 export type DurationCell =
   | { ok: true; milestone: true }
-  | { ok: true; milestone: false; /** What the date-change path takes: "10" (days) or "4h". */ duration: string; days: number }
+  | {
+      ok: true;
+      milestone: false;
+      /** What the date-change path takes: "10" (days) or "4h". */
+      duration: string;
+      days: number;
+      /**
+       * An elapsed duration (1.36, "5ed", "36eh"): the task goes on the
+       * Elapsed calendar, where `duration` is clock time (24 h a day).
+       */
+      elapsed?: boolean;
+    }
   | { ok: false; message: string };
 
 const DURATION_RE =
@@ -30,8 +42,19 @@ const DURATION_RE =
 export function parseDurationCell(raw: string, hoursPerDay = 8): DurationCell {
   const text = (raw ?? "").trim();
   if (!text) return { ok: false, message: "Type a duration, such as 5d, 3h or 2w." };
-  if (/\b(e(d|h|w|mo)|edays?|ehrs?)\b/i.test(text) || /^\s*\d+(?:[.,]\d+)?\s*e/i.test(text)) {
-    return { ok: false, message: "Elapsed durations (ed, eh) are not supported yet. Use working days or hours." };
+  if (/^\s*\d+(?:[.,]\d+)?\s*e/i.test(text)) {
+    const e = parseElapsed(text.replace(/\?\s*$/, ""));
+    if (!e || e.hours < 0) return { ok: false, message: "Write an elapsed duration as 5ed, 36eh or 1ew." };
+    if (e.hours === 0) return { ok: true, milestone: true };
+    if (e.hours > 36500 * 24) return { ok: false, message: "That duration is longer than a hundred years." };
+    const whole = Math.abs(e.hours / 24 - Math.round(e.hours / 24)) < 1e-9;
+    return {
+      ok: true,
+      milestone: false,
+      duration: whole ? String(Math.round(e.hours / 24)) : `${trimNum(e.hours)}h`,
+      days: e.hours / 24,
+      elapsed: true,
+    };
   }
   const m = DURATION_RE.exec(text);
   if (!m) return { ok: false, message: "Write a duration as 5d, 3h, 2w or 0 for a milestone." };
@@ -114,20 +137,22 @@ export type PredecessorSpec = {
   type: DependencyType;
   /** Working days (rounded for an hour lag). */
   lagDays: number;
-  /** Exact working hours when the lag was given in hours, else null. */
+  /** Exact working hours when the lag was given in hours (clock hours when elapsed), else null. */
   lagHours: number | null;
+  /** "ed"/"eh": an elapsed lag (1.36), `lagHours` in clock hours. Absent = working time. */
+  lagUnit?: "ed" | "eh";
 };
 
 export type PredecessorCell = { ok: true; links: PredecessorSpec[] } | { ok: false; message: string };
 
 const LINK_RE =
-  /^(.+?)\s*(FS|SS|FF|SF)?\s*(?:([+-])\s*(\d+(?:[.,]\d+)?)\s*(h|hr|hrs|hours?|d|days?|w|wks?|weeks?|ed|eh|edays?|ehrs?)?)?$/i;
+  /^(.+?)\s*(FS|SS|FF|SF)?\s*(?:([+-])\s*(\d+(?:[.,]\d+)?)\s*(h|hr|hrs|hours?|d|days?|w|wks?|weeks?|edays?|ed|ehrs?|ehours?|eh|ewks?|ew|emo)?)?$/i;
 
 /**
  * Predecessors typed in a cell, separated by commas or semicolons: a WBS
  * ("1.2"), then a type (FS when left out), then a lag ("+2d", "-1d", "+4h",
  * "+1w"). Lags in days count working days; hours count working hours.
- * Elapsed lags (ed, eh) are rejected until they are supported.
+ * Elapsed lags (1.36: "+3ed", "+12eh", "+1ew") count clock time.
  */
 export function parsePredecessorsCell(raw: string, hoursPerDay = 8): PredecessorCell {
   const text = (raw ?? "").trim();
@@ -149,7 +174,14 @@ export function parsePredecessorsCell(raw: string, hoursPerDay = 8): Predecessor
       const n = Number(m[4]!.replace(",", "."));
       const unit = (m[5] ?? "d").toLowerCase();
       if (unit.startsWith("e")) {
-        return { ok: false, message: "Elapsed lags (ed, eh) are not supported yet. Use working days or hours." };
+        const per = unit.startsWith("eh") ? 1 : unit.startsWith("ew") ? 168 : unit.startsWith("emo") ? 720 : 24;
+        lagHours = Math.round(sign * n * per * 100) / 100;
+        lagDays = elapsedWorkingEstimate(lagHours);
+        if (links.some((l) => l.ref === ref)) {
+          return { ok: false, message: `${ref} is listed twice. A task links to another task once.` };
+        }
+        links.push({ ref, type, lagDays, lagHours, lagUnit: unit.startsWith("eh") ? "eh" : "ed" });
+        continue;
       }
       if (unit.startsWith("h")) {
         lagHours = Math.round(sign * n * 100) / 100;
@@ -174,7 +206,7 @@ export function parsePredecessorsCell(raw: string, hoursPerDay = 8): Predecessor
 
 /** "1.2", "1.2SS", "3FS+2d", "4FF-1d", "5FS+4h": a task's links as the cell shows them. */
 export function formatPredecessorsCell(
-  deps: readonly { depends_on_task_id: string; type: DependencyType | null; lag_days: number | null; lag_unit?: "d" | "h" | null; lag_hours?: number | null }[],
+  deps: readonly { depends_on_task_id: string; type: DependencyType | null; lag_days: number | null; lag_unit?: string | null; lag_hours?: number | null }[],
   wbsOf: (taskId: string) => string | undefined
 ): string {
   const out: string[] = [];
@@ -182,6 +214,10 @@ export function formatPredecessorsCell(
     const ref = wbsOf(d.depends_on_task_id);
     if (!ref) continue;
     const type = d.type ?? "FS";
+    if (elapsedLagDays(d) != null) {
+      out.push(`${ref}${type}${formatLag(d).replace("−", "-")}`);
+      continue;
+    }
     const hours = d.lag_unit === "h" && typeof d.lag_hours === "number" ? d.lag_hours : null;
     const lag = hours != null ? hours : Math.trunc(d.lag_days ?? 0);
     const unit = hours != null ? "h" : "d";

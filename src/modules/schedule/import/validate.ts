@@ -274,7 +274,7 @@ function criticalTaskCount(parsed: CanonicalSchedule): number {
       type: p.type,
       lag_days: p.lagDays,
       // As apply: an hour lag keeps its hours.
-      ...(p.lagHours != null ? { lag_unit: "h" as const, lag_hours: p.lagHours } : {}),
+      ...(p.lagHours != null ? { lag_unit: p.lagElapsed ?? ("h" as const), lag_hours: p.lagHours } : {}),
     })),
   }));
   const input = scheduleCpmInput(rows, {

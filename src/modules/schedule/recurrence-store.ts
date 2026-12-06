@@ -12,6 +12,7 @@ import {
 import { toWorkCalendar } from "@/lib/working-days";
 import { listCalendars } from "@/modules/schedule/import/store";
 import { getTask, listTasks, updateTask } from "@/modules/tasks/store";
+import { projectCalendarOf } from "@/lib/schedule/elapsed";
 
 /**
  * A recurring task's pattern (`task_recurrences`, release E). The series is
@@ -154,7 +155,7 @@ export function pruneOrphanRecurrences(projectId: string) {
  */
 export function recurrenceCalendarFor(projectId: string): { calendar: RecurrenceCalendar; name: string | null } {
   const list = listCalendars(projectId);
-  const row = list.find((c) => c.is_project_calendar) ?? list[0] ?? null;
+  const row = projectCalendarOf(list);
   if (!row) return { calendar: null, name: null };
   return {
     calendar: { weekdays: toWorkCalendar(row).weekdays, exceptions: row.exceptions },

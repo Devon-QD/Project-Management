@@ -16,6 +16,7 @@ import {
   type WorkloadPersonSeed,
 } from "@/modules/tasks/workload-view";
 import { DEFAULT_HOURS_PER_DAY } from "@/modules/tasks/workload";
+import { projectCalendarOf } from "@/lib/schedule/elapsed";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -57,7 +58,7 @@ export default async function ProjectWorkloadPage({ params }: Props) {
 
   const calendars = listCalendars(id);
   const projectCal =
-    calendars.find((c) => c.is_project_calendar) ?? calendars[0] ?? null;
+    projectCalendarOf(calendars);
   const hoursPerDay = projectCal?.hours_per_day ?? DEFAULT_HOURS_PER_DAY;
   const workCalendar = projectCal ? workCalendarOf(projectCal) : null;
 

@@ -607,6 +607,8 @@ export const ENTITY_SPECS: EntitySpec[] = [
       schedule_mode: "text",
       /** Working days an automatic task waits after its early start (levelling). */
       leveling_delay: "float",
+      /** An elapsed duration (1.36): the task is on the Elapsed calendar and shows "ed". */
+      elapsed_duration: "bool",
       /**
        * Part-day dates (1.25, lib/schedule/part-day.ts): the clock time
        * ("HH:MM") a task starts and finishes. Null = the start (or end) of

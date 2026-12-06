@@ -18,6 +18,7 @@ import {
   withSuccessorLink,
   type SuccessorLink,
 } from "@/modules/tasks/successors";
+import { formatLag } from "@/lib/schedule/part-day";
 import { linkLabel } from "@/modules/tasks/activity";
 
 const fieldClass = "border-input bg-background h-7 rounded-md border px-2 text-xs";
@@ -94,7 +95,7 @@ export function SuccessorsEditor({
     const saved: Draft = {
       type: l.type,
       lag_days: l.lag_days,
-      ...(l.lag_unit === "h" ? { lag_unit: "h" as const, lag_hours: l.lag_hours ?? 0 } : {}),
+      ...(l.lag_unit ? { lag_unit: l.lag_unit, lag_hours: l.lag_hours ?? 0 } : {}),
     };
     const cur: Draft = draft ?? saved;
     const dirty = Boolean(draft) && (draft!.type !== l.type || !sameLag(draft!, saved));
@@ -103,8 +104,10 @@ export function SuccessorsEditor({
         <li key={l.task.id} data-successor-row className="flex flex-wrap items-center gap-1.5 text-xs">
           <span className="min-w-0 flex-1 truncate font-medium">{l.task.title}</span>
           <span className="text-muted-foreground tabular-nums" title={DEPENDENCY_LABEL[l.type]}>
-            {linkLabel(l.type, l.lag_days, l.lag_unit === "h" ? l.lag_hours : null)}
-            {lagWords(l.lag_days, l.lag_unit === "h" ? l.lag_hours : null)
+            {l.lag_unit === "ed" || l.lag_unit === "eh"
+              ? `${l.type}${formatLag(l)} · elapsed`
+              : linkLabel(l.type, l.lag_days, l.lag_unit === "h" ? l.lag_hours : null)}
+            {l.lag_unit !== "ed" && l.lag_unit !== "eh" && lagWords(l.lag_days, l.lag_unit === "h" ? l.lag_hours : null)
               ? ` · ${lagWords(l.lag_days, l.lag_unit === "h" ? l.lag_hours : null)}`
               : ""}
           </span>

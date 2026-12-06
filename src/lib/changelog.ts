@@ -15,6 +15,17 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.36.0",
+    date: "2026-12-06",
+    title: "Elapsed durations and lags",
+    highlights: [
+      "Durations and lags can now be elapsed time, as Microsoft Project's “ed” and “eh”: time that runs round the clock, every day, whatever the calendars say. Concrete that cures for 3 elapsed days over a weekend is ready on Monday, not on Wednesday.",
+      "In the Gantt's Edit table, type a duration as 3ed (elapsed days), 36eh (elapsed hours) or 1ew (elapsed weeks). The task then runs on the project's new “Elapsed (every day, 24 hours)” calendar, made the first time it is needed. Typing a working duration again (2d, 4h) puts the task back on the project calendar, and Undo switches it back.",
+      "Lags can be elapsed too: type 4FS+3ed or 5SS-12eh in the Predecessors column, or pick ed or eh beside the lag in a task's links. An elapsed lag counts straight through weekends and holidays, then the next task starts at the first working time after it, as in Project. Automatic scheduling and the critical path both count it that way, and the reason a task starts when it does says “+3ed lag”.",
+      "Microsoft Project files keep both: elapsed durations and lags are read from an XML file as they were entered and written back the same way. Imports used to note elapsed durations as “shown on working days”, and counted elapsed lags as working days.",
+    ],
+  },
+  {
     version: "1.35.0",
     date: "2026-12-06",
     title: "Status date and Update Project",
