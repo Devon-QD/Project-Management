@@ -12,6 +12,8 @@
  * compiling and working.
  */
 import fs from "node:fs";
+import v8 from "node:v8";
+import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 
 import { fixtureAutoTasks, fixtureCpmInput, fixtureOverallocInput } from "@/lib/perf/engines";
@@ -37,8 +39,29 @@ type BenchRow = {
   counts: ReturnType<typeof makeFixture>["counts"];
   stages: StageRow[];
   bytes: Record<string, number>;
+  /** Heap each result keeps alive after a full GC (bytes), with PM_TU_BENCH_MEM=1. */
+  retained?: Record<string, number>;
   cells: number;
 };
+
+/** A full collection, when PM_TU_BENCH_MEM asks for memory figures. */
+const gc: (() => void) | null = process.env.PM_TU_BENCH_MEM
+  ? (v8.setFlagsFromString("--expose-gc"), vm.runInNewContext("gc") as () => void)
+  : null;
+
+/** Heap still held by `fn`'s result after a full GC, against before it ran. */
+function retainedBytes(fn: () => unknown): number {
+  if (!gc) return 0;
+  gc();
+  gc();
+  const before = process.memoryUsage().heapUsed;
+  const keep = fn();
+  gc();
+  gc();
+  const after = process.memoryUsage().heapUsed;
+  void keep;
+  return Math.max(0, after - before);
+}
 
 const RUNS = Number(process.env.PM_TU_BENCH_RUNS ?? 0);
 /** Stage names (substrings) to time only once, e.g. "auto schedule" on the old engine. */
@@ -100,11 +123,22 @@ function bench(row: MatrixRow, opts: { runs?: number } = {}): BenchRow {
   };
   stage("resource load (1 edit, incremental)", () => updateLoad(loaded, shifted, { calendarsKey: "cal" }));
 
+  const retained = gc
+    ? {
+        "cpm results (sweeps)": retainedBytes(() => computeCpm(cpmInput)),
+        "cpm state (graph)": retainedBytes(() => cpmFull(cpmInput)),
+        "resource load (day cells)": retainedBytes(() => resourceOverallocation(oaInput)),
+        "resource load (intervals)": retainedBytes(() => intervalOverallocation(oaInput)),
+        "resource load state (incremental)": retainedBytes(() => loadState(oaInput, { calendarsKey: "cal" })),
+      }
+    : undefined;
+
   return {
     family: row.family,
     label: row.label,
     counts: fx.counts,
     stages,
+    retained,
     cells: overalloc.cells.length,
     bytes: {
       tasks: jsonBytes(fx.tasks),
@@ -132,6 +166,13 @@ function print(rows: BenchRow[]) {
         .map(([k, v]) => `${k} ${(v / 1024).toFixed(0)} KiB`)
         .join(", ")}`
     );
+    if (r.retained) {
+      lines.push(
+        `retained heap: ${Object.entries(r.retained)
+          .map(([k, v]) => `${k} ${(v / 1024 / 1024).toFixed(1)} MiB`)
+          .join(", ")}`
+      );
+    }
   }
   console.log(lines.join("\n"));
 }
