@@ -17,7 +17,7 @@ import {
   setScenarioDate,
   type ScenarioOverlay,
 } from "@/modules/schedule/scenario-store";
-import { setTaskSegments } from "@/modules/schedule/segments-store";
+import { segmentsByTask, setTaskSegments } from "@/modules/schedule/segments-store";
 import { autoSchedule } from "@/lib/schedule/auto-schedule";
 import { taskEditScopeNeeded } from "@/lib/permissions/scope";
 import {
@@ -29,6 +29,7 @@ import {
 } from "@/modules/schedule/auto-reschedule";
 import {
   isSwitchScenario,
+  CLEAR_LEVEL_SCENARIO_NAME,
   LEVEL_SCENARIO_NAME,
   SWITCH_AUTO_KEEP_SCENARIO_NAME,
 } from "@/modules/schedule/scenario-names";
@@ -279,6 +280,81 @@ async function setLevellingDelays(session: Session, projectId: string, starts: R
 }
 
 /**
+ * Clear levelling Apply (1.41): every levelling delay on the project goes
+ * (audited per task), so automatic tasks follow their links again.
+ */
+async function clearLevellingDelays(session: Session, projectId: string) {
+  for (const task of listTasks(projectId)) {
+    const before = task.leveling_delay ?? null;
+    if (!before) continue;
+    const res = updateTask(task.id, { leveling_delay: null });
+    if (!res.ok) continue;
+    await logAudit({
+      session,
+      org_id: session.org_id,
+      action: "update",
+      entity_type: "task",
+      entity_id: task.id,
+      entity_label: task.title,
+      project_id: task.project_id,
+      before_data: { leveling_delay: before },
+      after_data: { leveling_delay: null, reason: CLEAR_LEVEL_SCENARIO_NAME },
+      changed_fields: ["leveling_delay"],
+    });
+  }
+}
+
+/**
+ * Clear levelling Apply: each task in the preview takes its previewed dates
+ * (audited date change; tasks levelling moved go back to their dates
+ * before), pauses levelling added are taken out, every levelling delay is
+ * cleared, and one reschedule settles the automatic tasks.
+ */
+async function applyClearLevelling(
+  session: Session,
+  view: NonNullable<ReturnType<typeof scenarioView>>,
+  reason: string,
+  reasons: Record<string, string>
+) {
+  const projectId = view.scenario.project_id;
+  if (!projectId) return { ok: false as const, error: "invalid", promoted: 0 };
+  await requirePermission(session, "schedule.manage", { projectId });
+  const pieces = segmentsByTask([projectId]);
+  let promoted = 0;
+  const errors: string[] = [];
+  for (const row of view.overlay.filter((o) => o.wouldMove)) {
+    const task = getTask(row.task_id);
+    if (!task || task.project_id !== projectId) continue;
+    const pauses = (pieces.get(task.id) ?? []).slice(1);
+    const unpause = pauses.length > 0 && pauses.every((g) => g.source === "leveling");
+    // Automatic tasks too: the preview is where they sit with no delays,
+    // and one with no links keeps its stored start as its anchor.
+    const res = await saveDraftDates(
+      session,
+      task,
+      unpause ? { ...row, draftSegments: true, segments: [] } : row,
+      promoteReason(reason, reasons[row.task_id]),
+      false
+    );
+    if (!res.ok) {
+      errors.push(res.message);
+      continue;
+    }
+    promoted += 1;
+  }
+  await clearLevellingDelays(session, projectId);
+  const outcome = await rescheduleProject(projectId, `the what-if “${view.scenario.name}” was applied`, {
+    session,
+    reasons,
+  });
+  errors.push(...outcome.errors);
+  discardScenario(view.scenario.id);
+  revalidatePath(`/projects/${projectId}/schedule`);
+  await flushPersistence(null);
+  return { ok: true as const, promoted, errors };
+}
+
+/**
  * Switch to automatic Apply: the draft's tasks become automatic (audited
  * each), tasks with nothing before them keep their start as "Start no
  * earlier than" when the preview said so, and one reschedule moves them to
@@ -371,6 +447,9 @@ export async function promoteWhatIfAction(input: {
   if (!view) return { ok: false as const, error: "not_found", promoted: 0 };
   if (isSwitchScenario(view.scenario.name)) {
     return applySwitchToAutomatic(session, view, reason);
+  }
+  if (view.scenario.name === CLEAR_LEVEL_SCENARIO_NAME) {
+    return applyClearLevelling(session, view, reason, reasons);
   }
   const levelling = view.scenario.name === LEVEL_SCENARIO_NAME;
   let promoted = 0;

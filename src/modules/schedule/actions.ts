@@ -11,9 +11,11 @@ import {
   LEVEL_MODES,
   levelResources,
   type LevelBooking,
+  type LevelProtected,
   type LevelResult,
   type LevelTask,
 } from "@/lib/schedule/leveling";
+import { LEVEL_ORDERS, type LevelOrder } from "@/lib/schedule/level-priority";
 import {
   resourceOverallocation,
   workingDayTest,
@@ -55,13 +57,15 @@ import {
   type ScenarioOverlay,
 } from "@/modules/schedule/scenario-store";
 import { segmentsByTask, setTaskSegments } from "@/modules/schedule/segments-store";
-import { isAutoLeaf, projectLinkWarnings } from "@/modules/schedule/auto-reschedule";
-import { LEVEL_SCENARIO_NAME } from "@/modules/schedule/scenario-names";
+import { autoInputFor, isAutoLeaf, projectLinkWarnings, summaryIds } from "@/modules/schedule/auto-reschedule";
+import { autoSchedule } from "@/lib/schedule/auto-schedule";
+import { CLEAR_LEVEL_SCENARIO_NAME, LEVEL_SCENARIO_NAME } from "@/modules/schedule/scenario-names";
 import { countWorkingDays, workingDayAxis } from "@/lib/working-days";
 import { changeTaskDatesAction } from "@/modules/tasks/actions";
 import { atRiskReason } from "@/modules/tasks/activity";
 import {
   getTask,
+  listDateChanges,
   listStatusUpdates,
   listTasks,
   type Task,
@@ -240,6 +244,7 @@ const levelSchema = z
     split: z.boolean().nullish(),
     minPieceDays: z.number().int().min(1).max(60).nullish(),
     maxSplits: z.number().int().min(1).max(10).nullish(),
+    order: z.enum(LEVEL_ORDERS).nullish(),
   })
   .refine((d) => !d.from || !d.to || d.from <= d.to, {
     message: "The end of the levelling dates is before the start.",
@@ -276,6 +281,7 @@ function levelTask(
     constraint_type: t.constraint_type ?? null,
     constraint_date: dayOf(t.constraint_date),
     priority: t.priority,
+    level_priority: t.level_priority ?? null,
     status: t.status,
     progress: t.progress,
     actual_start: dayOf(t.actual_start),
@@ -374,6 +380,8 @@ export type LevelProjectResponse =
       canApply: boolean;
       /** Tasks an earlier what-if overlay had moved, now replaced. */
       replaced: number;
+      /** Clear levelling: automatic tasks whose levelling delay goes. */
+      cleared?: number;
     }
   | { ok: false; error: string };
 
@@ -392,6 +400,8 @@ export async function levelProjectAction(input: {
   split?: boolean | null;
   minPieceDays?: number | null;
   maxSplits?: number | null;
+  /** Levelling order (1.41): "standard" (default) or "priority". */
+  order?: LevelOrder | null;
 }): Promise<LevelProjectResponse> {
   const session = await requireSession();
   const parsed = levelSchema.safeParse(input);
@@ -475,6 +485,7 @@ export async function levelProjectAction(input: {
       split: Boolean(parsed.data.split),
       minPieceDays: parsed.data.minPieceDays ?? null,
       maxSplits: parsed.data.maxSplits ?? null,
+      order: parsed.data.order ?? "standard",
       // Work up to today is in the past: never paused.
       statusDate: tzDateIso(),
     },
@@ -514,4 +525,187 @@ export async function levelProjectAction(input: {
     revalidatePath(`/projects/${projectId}/schedule`);
   }
   return { ok: true, result, scenarioId, overlay, canApply, replaced };
+}
+
+const CLEAR_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const clearDayLabel = (iso: string) => {
+  const [y, m, d] = iso.split("-").map(Number);
+  return `${d} ${CLEAR_MONTHS[(m ?? 1) - 1]} ${y}`;
+};
+
+/**
+ * Clear levelling (1.41), as Project's Clear Leveling, previewed in the
+ * what-if draft first:
+ * - automatic tasks lose their levelling delay and follow their links;
+ * - a task whose last date change was levelling goes back to the dates
+ *   before it (its date history says what they were);
+ * - pauses levelling added are taken out, keeping the task's working days
+ *   (a task with pauses set by hand as well keeps them all, and is listed).
+ * Apply = `promoteWhatIfAction`, which clears the delays and reschedules.
+ */
+export async function clearLevellingAction(input: { projectId: string }): Promise<LevelProjectResponse> {
+  const session = await requireSession();
+  const projectId = typeof input?.projectId === "string" ? input.projectId : "";
+  const project = projectId ? getProject(projectId) : null;
+  if (!project || project.org_id !== session.org_id) {
+    return { ok: false, error: "Project not found." };
+  }
+  await requirePermission(session, "schedule.edit", {
+    projectId,
+    entityType: "project",
+    entityId: projectId,
+  });
+  if (!canWriteProject(session, projectId)) {
+    return { ok: false, error: "You can view this project but not change its schedule." };
+  }
+  await reloadSqlCollections(new Set(["tasks", "task_dependencies", "task_date_changes"]), { force: true });
+  await reloadSqlCollections(
+    new Set(["schedule_calendars", "schedule_scenarios", "schedule_scenario_dates", "task_segments"])
+  );
+
+  const tasks = listTasks(projectId);
+  const summaries = summaryIds(tasks);
+  const pieces = segmentsByTask([projectId]);
+  const calFor = memoTaskWorkCalendar(projectId);
+  const kept: LevelProtected[] = [];
+  /** Manual tasks back to their dates before levelling. */
+  const back = new Map<string, { start: string; finish: string }>();
+  /** Tasks whose pauses all came from levelling: their working days, kept whole. */
+  const unpause = new Map<string, number>();
+  for (const t of tasks) {
+    if (summaries.has(t.id)) continue;
+    const segs = pieces.get(t.id) ?? [];
+    const levelPauses = segs.slice(1).some((g) => g.source === "leveling");
+    if (levelPauses) {
+      if (segs.slice(1).some((g) => g.source !== "leveling")) {
+        kept.push({ taskId: t.id, title: t.title, why: "Has pauses set by hand as well" });
+        continue;
+      }
+      const cal = calFor(t.calendar_id);
+      unpause.set(
+        t.id,
+        segs.reduce((n, g) => n + countWorkingDays(g.start, g.finish, cal), 0)
+      );
+    }
+    // Manual or automatic: an automatic task with no links keeps its own
+    // start as its anchor, so levelling's move is undone the same way.
+    const changes = listDateChanges(t.id);
+    const k = changes.findIndex((c) => c.reason.startsWith(LEVEL_SCENARIO_NAME));
+    if (k < 0) continue;
+    const last = changes[k]!;
+    const start = dayOf(last.old_start);
+    const finish = dayOf(last.old_due);
+    if (!start || !finish) continue;
+    if (k > 0 || dayOf(last.new_start) !== dayOf(t.start_date) || dayOf(last.new_due) !== dayOf(t.end_date)) {
+      // Someone moved it since: theirs stands. (Automatic tasks follow their
+      // links again anyway once the delays go.)
+      if (t.schedule_mode !== "auto") kept.push({ taskId: t.id, title: t.title, why: "Moved again since levelling" });
+      continue;
+    }
+    if (t.date_locked) {
+      kept.push({ taskId: t.id, title: t.title, why: "Dates locked" });
+      continue;
+    }
+    back.set(t.id, { start, finish });
+  }
+  const delayed = tasks.filter(
+    (t) => !summaries.has(t.id) && t.schedule_mode === "auto" && (t.leveling_delay ?? 0) > 0
+  );
+  const cleared = tasks.map((t) => {
+    const b = back.get(t.id);
+    if (b) return { ...t, start_date: b.start, end_date: b.finish };
+    if ((t.leveling_delay ?? 0) > 0) return { ...t, leveling_delay: null };
+    return t;
+  });
+  const auto = tasks.some((t) => t.schedule_mode === "auto")
+    ? autoSchedule(autoInputFor(projectId, cleared))
+    : null;
+  const delayOf = new Map(delayed.map((t) => [t.id, t.leveling_delay ?? 0]));
+
+  const moves: LevelResult["moves"] = [];
+  for (const t of tasks) {
+    if (summaries.has(t.id)) continue;
+    const from = { start: dayOf(t.start_date), finish: dayOf(t.end_date) };
+    if (!from.start || !from.finish) continue;
+    const b = back.get(t.id);
+    const placed = b ?? (t.schedule_mode === "auto" ? auto?.dates[t.id] : null) ?? null;
+    let to = placed ? { start: placed.start.slice(0, 10), finish: placed.finish.slice(0, 10) } : { ...from } as { start: string; finish: string };
+    const work = unpause.get(t.id);
+    if (work != null) {
+      // Pauses out: the same working days from its start, in one piece.
+      const axis = workingDayAxis(to.start, calFor(t.calendar_id));
+      to = { start: to.start, finish: axis.at(axis.index(to.start) + Math.max(1, work) - 1) };
+    }
+    if (to.start === from.start && to.finish === from.finish && work == null) continue;
+    const delay = delayOf.get(t.id);
+    const reason = b
+      ? `Back to its dates before levelling (${clearDayLabel(b.start)} – ${clearDayLabel(b.finish)})`
+      : delay
+        ? `Levelling delay of ${delay} working day${delay === 1 ? "" : "s"} cleared`
+        : work != null
+          ? "Pauses levelling added are taken out"
+          : "Follows its links once the levelling delays are cleared";
+    moves.push({
+      taskId: t.id,
+      title: t.title,
+      from: from as { start: string; finish: string },
+      to,
+      days: 0,
+      cause: "logic",
+      resourceId: null,
+      resourceName: null,
+      blockedById: null,
+      blockedByTitle: null,
+      waitsForId: null,
+      waitsForTitle: null,
+      reason: work != null && (b || delay) ? `${reason}; pauses levelling added are taken out` : reason,
+    });
+  }
+  const leafFinish = (list: { finish: string | null }[]) =>
+    list.map((x) => x.finish).filter((d): d is string => Boolean(d)).sort().at(-1) ?? null;
+  const before = leafFinish(tasks.filter((t) => !summaries.has(t.id)).map((t) => ({ finish: dayOf(t.end_date) })));
+  const movedTo = new Map(moves.map((m) => [m.taskId, m.to.finish]));
+  const after = leafFinish(
+    tasks.filter((t) => !summaries.has(t.id)).map((t) => ({ finish: movedTo.get(t.id) ?? dayOf(t.end_date) }))
+  );
+  const pcal = projectWorkCalendar(projectId);
+  const finishDays =
+    before && after && before !== after
+      ? (after > before ? 1 : -1) *
+        (countWorkingDays(after > before ? before : after, after > before ? after : before, pcal) - 1)
+      : 0;
+  const result: LevelResult = {
+    mode: "allow_finish",
+    moves,
+    conflicts: [],
+    protected: kept,
+    finish: { before, after, days: finishDays },
+    resources: [],
+  };
+
+  const canApply = hasPermission(session, "schedule.manage", { projectId });
+  let scenarioId: string | null = null;
+  let overlay: ScenarioOverlay[] = [];
+  let replaced = 0;
+  if (canApply && (moves.length || delayed.length)) {
+    const existing = getDraftScenario({ org_id: session.org_id, project_id: projectId });
+    if (existing) {
+      replaced = overlayForScenario(existing.id).filter((o) => o.wouldMove).length;
+      discardScenario(existing.id);
+    }
+    const scenario = ensureDraftScenario({
+      org_id: session.org_id,
+      project_id: projectId,
+      created_by: session.sub,
+      name: CLEAR_LEVEL_SCENARIO_NAME,
+    });
+    for (const m of moves) {
+      setScenarioDate({ scenario_id: scenario.id, task_id: m.taskId, start_date: m.to.start, end_date: m.to.finish });
+    }
+    scenarioId = scenario.id;
+    overlay = overlayForScenario(scenario.id);
+    await flushPersistence(null);
+    revalidatePath(`/projects/${projectId}/schedule`);
+  }
+  return { ok: true, result, scenarioId, overlay, canApply, replaced, cleared: delayed.length };
 }

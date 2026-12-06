@@ -88,6 +88,7 @@ export const pmtuTaskSchema = z.object({
   schedule_mode: z.enum(["manual", "auto"]).nullable().optional(),
   /** Levelling delay in working days (1.23.0+). */
   leveling_delay: z.number().min(0).max(3650).nullable().optional(),
+  level_priority: z.number().int().min(0).max(1000).nullable().optional(),
   /** Elapsed duration (1.36.0+). */
   elapsed_duration: z.boolean().nullable().optional(),
   /** Part-day times (1.25.0+), "HH:MM". */

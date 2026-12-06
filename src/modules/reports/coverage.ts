@@ -433,6 +433,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.41.0",
+    notReported: "About how levelling chooses and undoes its moves (priorities 0–1000, levelling order, Clear levelling). The dates it saves are ordinary task dates with a reason, which the report already shows; nothing new to report.",
+  },
+  {
     version: "1.40.0",
     blocks: ["schedule", "cost"],
     shows: "Over-allocation in the schedule block compares each day's load with the units the resource has that day (its availability periods), not one Max units for all time. Costs use the rate table chosen on each assignment (A to E).",

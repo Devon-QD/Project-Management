@@ -36,6 +36,7 @@ import {
   SCHEDULE_MODE_LABEL,
   type LinkFix,
 } from "@/lib/schedule/auto-schedule";
+import { normalizeLevelPriority, priorityNumber, DO_NOT_LEVEL } from "@/lib/schedule/level-priority";
 import { deadlineStatus } from "@/lib/schedule/deadline";
 import { respectLinksAction, scheduleModeStateAction } from "@/modules/schedule/auto-actions";
 import { RecurrenceSection } from "@/modules/schedule/recurrence-editor";
@@ -1039,6 +1040,49 @@ export function TaskDrawer({
                   </option>
                 ))}
               </select>
+            </label>
+            <label
+              className="grid gap-1 text-xs"
+              title="Microsoft Project's Priority, 0 to 1000. Levelling delays lower numbers first; 1000 means levelling never moves the task. Blank = the number for its priority."
+            >
+              <span className="text-muted-foreground font-semibold uppercase">
+                Levelling priority
+              </span>
+              <Input
+                key={`${task.id}-lp-${task.version}`}
+                type="number"
+                min={0}
+                max={1000}
+                step={1}
+                inputMode="numeric"
+                defaultValue={task.level_priority ?? ""}
+                placeholder={String(priorityNumber(task.priority))}
+                aria-label="Levelling priority"
+                data-testid="task-level-priority"
+                className="h-8 rounded-md"
+                disabled={!canEdit || pending}
+                onBlur={(e) => {
+                  const raw = e.target.value.trim();
+                  const level_priority = raw === "" ? null : normalizeLevelPriority(raw);
+                  if (raw !== "" && level_priority == null) return;
+                  if (level_priority === (task.level_priority ?? null)) return;
+                  start(async () => {
+                    const res = await updateTaskAction({
+                      taskId: task.id,
+                      version: task.version,
+                      level_priority,
+                    });
+                    if (res.ok) {
+                      applySaved(res);
+                    } else noteSaveError(res);
+                  });
+                }}
+              />
+              {(task.level_priority ?? 0) >= DO_NOT_LEVEL ? (
+                <span className="text-muted-foreground" data-testid="task-do-not-level">
+                  Do not level
+                </span>
+              ) : null}
             </label>
             <label className="grid gap-1 text-xs">
               <span className="text-muted-foreground font-semibold uppercase">

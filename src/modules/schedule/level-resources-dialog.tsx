@@ -26,9 +26,15 @@ import {
   type LevelMode,
   type LevelResult,
 } from "@/lib/schedule/leveling";
+import {
+  LEVEL_ORDER_HINT,
+  LEVEL_ORDER_LABEL,
+  LEVEL_ORDERS,
+  type LevelOrder,
+} from "@/lib/schedule/level-priority";
 import { loadPercent, type ResourcePeak } from "@/lib/schedule/overallocation";
 import { cn } from "@/lib/utils";
-import { levelProjectAction } from "@/modules/schedule/actions";
+import { clearLevellingAction, levelProjectAction } from "@/modules/schedule/actions";
 import type { ScheduleResource } from "@/modules/schedule/import/store";
 import {
   RESOURCES_CHANGED_EVENT,
@@ -42,12 +48,18 @@ import {
 
 /** The audited reason on each applied move, before the move's own words. */
 const APPLY_REASON = "Resource levelling";
+/** The same for Clear levelling (1.41). */
+const CLEAR_REASON = "Clear levelling";
 
 type Preview = {
   result: LevelResult;
   scenarioId: string | null;
   canApply: boolean;
   replaced: number;
+  /** "clear": Clear levelling's preview (1.41). */
+  kind?: "level" | "clear";
+  /** Clear levelling: automatic tasks whose levelling delay goes. */
+  cleared?: number;
 };
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -93,6 +105,7 @@ export function LevelResourcesDialog({
   const router = useRouter();
   const [pending, start] = useTransition();
   const [mode, setMode] = useState<LevelMode>("within_float");
+  const [order, setOrder] = useState<LevelOrder>("standard");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [scope, setScope] = useState<"all" | "some">("all");
@@ -147,6 +160,7 @@ export function LevelResourcesDialog({
         split,
         minPieceDays: split ? wholeIn(minPiece, 1, 60, LEVEL_SPLIT_MIN_PIECE_DAYS) : null,
         maxSplits: split ? wholeIn(maxSplits, 1, 10, LEVEL_SPLIT_MAX_SPLITS) : null,
+        order,
       });
       if (!res.ok) {
         setError(res.error);
@@ -162,13 +176,33 @@ export function LevelResourcesDialog({
     });
   };
 
+  const runClear = () => {
+    setError(null);
+    start(async () => {
+      const res = await clearLevellingAction({ projectId });
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      onPreviewChange({
+        result: res.result,
+        scenarioId: res.scenarioId,
+        canApply: res.canApply,
+        replaced: res.replaced,
+        kind: "clear",
+        cleared: res.cleared ?? 0,
+      });
+      if (res.scenarioId) tellGantt(projectId);
+    });
+  };
+
   const apply = () => {
     if (!preview?.scenarioId) return;
     const reasons = Object.fromEntries(preview.result.moves.map((m) => [m.taskId, m.reason]));
     start(async () => {
       const res = await promoteWhatIfAction({
         scenarioId: preview.scenarioId!,
-        reason: APPLY_REASON,
+        reason: preview.kind === "clear" ? CLEAR_REASON : APPLY_REASON,
         reasons,
       });
       if (!res.ok) {
@@ -218,7 +252,9 @@ export function LevelResourcesDialog({
         data-testid="level-dialog"
       >
         <DialogHeader>
-          <DialogTitle>{result ? "Levelling preview" : "Level resources"}</DialogTitle>
+          <DialogTitle>
+            {result ? (preview?.kind === "clear" ? "Clear levelling preview" : "Levelling preview") : "Level resources"}
+          </DialogTitle>
           <DialogDescription>
             {result
               ? preview?.scenarioId
@@ -257,6 +293,28 @@ export function LevelResourcesDialog({
                     </span>
                   </label>
                 ))}
+              </fieldset>
+
+              <fieldset className="grid gap-2" data-testid="level-order">
+                <legend className="mb-1 font-medium">Which tasks wait first?</legend>
+                <div className="flex flex-wrap gap-3">
+                  {LEVEL_ORDERS.map((o) => (
+                    <label key={o} className="flex items-center gap-2" title={LEVEL_ORDER_HINT[o]}>
+                      <input
+                        type="radio"
+                        name="level-order"
+                        value={o}
+                        checked={order === o}
+                        onChange={() => setOrder(o)}
+                      />
+                      {LEVEL_ORDER_LABEL[o]}
+                    </label>
+                  ))}
+                </div>
+                <p className="text-muted-foreground text-xs">
+                  {LEVEL_ORDER_HINT[order]} Set a task&rsquo;s levelling priority (0–1000) in its panel; 1000
+                  means levelling never moves it.
+                </p>
               </fieldset>
 
               <fieldset className="grid gap-2">
@@ -403,7 +461,7 @@ export function LevelResourcesDialog({
                 <li>Tasks only ever move later, never earlier, and links and lags are kept.</li>
                 <li>
                   Never moved: locked dates, &ldquo;must start/finish on&rdquo; dates, contract deadlines,
-                  time-bar tasks and tasks already under way
+                  time-bar tasks, tasks at priority 1000 and tasks already under way
                   {split ? " (with splitting on, a task under way may still pause after today)" : ""}.
                 </li>
                 <li>Time the same person is booked on other projects counts as taken.</li>
@@ -465,7 +523,9 @@ export function LevelResourcesDialog({
                     onClick={apply}
                     data-testid="level-apply"
                   >
-                    Apply {plural(result.moves.length, "move")}
+                    {preview.kind === "clear" && !result.moves.length
+                      ? "Clear the delays"
+                      : `Apply ${plural(result.moves.length, "move")}`}
                   </Button>
                 </>
               ) : (
@@ -485,6 +545,18 @@ export function LevelResourcesDialog({
             </>
           ) : (
             <>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="rounded-md sm:mr-auto"
+                disabled={pending}
+                onClick={runClear}
+                data-testid="level-clear"
+                title="Put back what levelling did: clear levelling delays, return tasks levelling moved to their dates before, and take out the pauses it added. You see it first."
+              >
+                Clear levelling…
+              </Button>
               <Button
                 type="button"
                 size="sm"
@@ -519,13 +591,19 @@ function PreviewBody({ preview }: { preview: Preview }) {
     <div className="grid gap-4 text-sm" data-testid="level-result">
       <div className="grid gap-1">
         <p className="font-medium" data-testid="level-headline">
-          {result.moves.length
-            ? `${plural(result.moves.length, "task")} delayed`
-            : result.conflicts.length
-              ? "Nothing can move without breaking a rule"
-              : "Nothing needs to move: no one is over-booked"}
-          {" · "}
-          {LEVEL_MODE_LABEL[result.mode].toLowerCase()}
+          {preview.kind === "clear"
+            ? result.moves.length
+              ? `${plural(result.moves.length, "task")} go back`
+              : preview.cleared
+                ? `${plural(preview.cleared, "levelling delay")} cleared; no dates change`
+                : "Nothing to clear: levelling has not moved anything here"
+            : `${
+                result.moves.length
+                  ? `${plural(result.moves.length, "task")} delayed`
+                  : result.conflicts.length
+                    ? "Nothing can move without breaking a rule"
+                    : "Nothing needs to move: no one is over-booked"
+              } · ${LEVEL_MODE_LABEL[result.mode].toLowerCase()}`}
         </p>
         <p
           data-testid="level-finish"
@@ -558,7 +636,9 @@ function PreviewBody({ preview }: { preview: Preview }) {
               <tr>
                 <th className="p-2 font-medium">Task</th>
                 <th className="p-2 font-medium whitespace-nowrap">Now</th>
-                <th className="p-2 font-medium whitespace-nowrap">Levelled</th>
+                <th className="p-2 font-medium whitespace-nowrap">
+                  {preview.kind === "clear" ? "After clearing" : "Levelled"}
+                </th>
                 <th className="p-2 font-medium">Why</th>
               </tr>
             </thead>
@@ -623,7 +703,9 @@ function PreviewBody({ preview }: { preview: Preview }) {
       {result.protected.length ? (
         <details className="text-xs">
           <summary className="cursor-pointer">
-            Not moved: {plural(result.protected.length, "protected task")}
+            {preview.kind === "clear"
+              ? `Left as they are: ${plural(result.protected.length, "task")}`
+              : `Not moved: ${plural(result.protected.length, "protected task")}`}
           </summary>
           <ul className="mt-1 grid gap-0.5">
             {result.protected.map((p) => (

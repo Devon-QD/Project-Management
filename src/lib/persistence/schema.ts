@@ -607,6 +607,8 @@ export const ENTITY_SPECS: EntitySpec[] = [
       schedule_mode: "text",
       /** Working days an automatic task waits after its early start (levelling). */
       leveling_delay: "float",
+      /** Project's Priority, 0–1000 (1.41); null = from priority. 1000 = do not level. */
+      level_priority: "int",
       /** An elapsed duration (1.36): the task is on the Elapsed calendar and shows "ed". */
       elapsed_duration: "bool",
       /**

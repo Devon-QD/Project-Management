@@ -87,6 +87,8 @@ export const updateTaskSchema = z.object({
   /** Automatic scheduling (1.23). */
   schedule_mode: z.enum(["manual", "auto"]).optional(),
   leveling_delay: z.number().min(0).max(3650).nullable().optional(),
+  /** Project's Priority, 0–1000 (1.41); null = from priority. */
+  level_priority: z.number().int().min(0).max(1000).nullable().optional(),
   /** Switch a contract-date task to automatic anyway (asked first). */
   contract_ok: z.boolean().optional(),
   checklist: z
@@ -221,6 +223,7 @@ export type TaskPatch = Pick<
   | "custom_fields"
   | "schedule_mode"
   | "leveling_delay"
+  | "level_priority"
 >;
 
 /** Fields in `patch` whose values differ from `task`. */

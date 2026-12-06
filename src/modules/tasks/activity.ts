@@ -397,6 +397,7 @@ export const TASK_FIELD_LABEL: Record<string, string> = {
   date_locked: "Dates locked",
   schedule_mode: "Scheduling",
   leveling_delay: "Levelling delay",
+  level_priority: "Levelling priority",
 };
 
 /** Fields whose values are long, ids or lists: name them, don't print them. */

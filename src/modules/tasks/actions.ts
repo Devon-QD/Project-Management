@@ -184,6 +184,8 @@ export async function updateTaskAction(input: {
   schedule_mode?: "manual" | "auto";
   /** Working days an automatic task waits after its early start (levelling). */
   leveling_delay?: number | null;
+  /** Project's Priority, 0–1000 (1.41); null = from priority. */
+  level_priority?: number | null;
   /** Switch a task tied to a contract date to automatic anyway (asked first). */
   contract_ok?: boolean;
   /** PM override when predecessors are not yet satisfied (requires tasks.manage). */

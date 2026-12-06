@@ -15,6 +15,17 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.41.0",
+    date: "2026-12-06",
+    title: "Levelling priorities 0–1000, and Clear levelling",
+    highlights: [
+      "Each task has a levelling priority from 0 to 1000, as Microsoft Project's Priority, in the task panel. Levelling delays lower numbers first. At 1000 (Do not level), levelling never moves the task. A task without its own number levels at its everyday priority: low 200, medium 500, high 700, critical 900.",
+      "Level resources can wait tasks in Standard order (earliest start, then least float, then priority) or Priority, Standard (higher priority first), as in Project.",
+      "Clear levelling, in the Level resources dialog, puts back what levelling did. It clears levelling delays, returns tasks levelling moved to their dates before, and takes out the pauses it added. You see every change on the Gantt first. A task someone has moved since levelling is left as it is and listed.",
+      "Project XML keeps each task's Priority number both ways, and backups (.pmtu) keep it too.",
+    ],
+  },
+  {
     version: "1.40.0",
     date: "2026-12-06",
     title: "Resource availability over time, and rate tables A–E",

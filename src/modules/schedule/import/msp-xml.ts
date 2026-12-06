@@ -13,6 +13,7 @@ import {
   assignmentDays,
   typedDaysFromTimephased,
 } from "@/lib/schedule/timephased";
+import { levelPriorityOf, priorityFromNumber, storedLevelPriority } from "@/lib/schedule/level-priority";
 import type { MspRecurringData } from "@/lib/schedule/recurrence";
 import {
   formatHm,
@@ -658,15 +659,7 @@ function makeUnassignedResource(): CanonicalSchedule["resources"][number] {
 }
 
 function priorityFromMsp(raw: string | null): TaskPriority {
-  const n = num(raw, 500);
-  if (n <= 200) return "low";
-  if (n <= 500) return "medium";
-  if (n <= 750) return "high";
-  return "critical";
-}
-
-function priorityToMsp(p: TaskPriority) {
-  return { low: 200, medium: 500, high: 700, critical: 900 }[p];
+  return priorityFromNumber(num(raw, 500));
 }
 
 function lagOf(
@@ -943,6 +936,8 @@ function parseTask(block: string, minutesPerDay: number): CanonicalTask | null {
     finish: toIsoDate(tag(block, "Finish")),
     percent,
     priority: priorityFromMsp(tag(block, "Priority")),
+    // Project's 0–1000 when it says more than low / medium / high / critical (1.41).
+    levelPriority: storedLevelPriority(num(tag(block, "Priority"), 500)),
     milestone: tag(block, "Milestone") === "1",
     summary: tag(block, "Summary") === "1",
     calendarUid: (() => {
@@ -1870,6 +1865,8 @@ export type ExportInput = {
     schedule_mode?: "manual" | "auto" | null;
     /** Working days: `<LevelingDelay>` (format 7, days). */
     leveling_delay?: number | null;
+    /** Project's Priority, 0–1000 (1.41); null = from `priority`. */
+    level_priority?: number | null;
     /**
      * A recurring task's summary: written as `<Recurring>1</Recurring>`,
      * with its occurrences as its subtasks (what Project itself writes).
@@ -2084,7 +2081,7 @@ ${days}
         <Type>${effortTypeToMsp(effortType)}</Type>
         <WBS>${esc(t.wbs ?? String(t.outlineLevel))}</WBS>
         <OutlineLevel>${t.outlineLevel}</OutlineLevel>
-        <Priority>${priorityToMsp(t.priority)}</Priority>
+        <Priority>${levelPriorityOf(t)}</Priority>
         <Start>${isoDateTime(t.start_date, timeTag(t.start_time, t.elapsed ? "00:00:00" : "08:00:00"))}</Start>
         <Finish>${elapsedFinishTag(t) ?? isoDateTime(t.end_date, timeTag(t.end_time, "17:00:00"))}</Finish>
         <Duration>${
@@ -2426,6 +2423,7 @@ export function tasksToExportShape(
     work_hours: t.work_hours ?? null,
     schedule_mode: t.schedule_mode ?? null,
     leveling_delay: t.leveling_delay ?? null,
+    level_priority: t.level_priority ?? null,
     recurring: Boolean(t.recurrence_id) && t.occurrence_index == null && children.has(t.id),
     uid: idToUid.get(t.id) ?? 0,
   }));

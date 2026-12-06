@@ -176,6 +176,11 @@ export type Task = {
   /** Working days an automatic task waits after its early start (levelling). */
   leveling_delay?: number | null;
   /**
+   * Project's Priority, 0–1000 (1.41, lib/schedule/level-priority.ts).
+   * Null = the number for `priority`; 1000 = levelling never moves it.
+   */
+  level_priority?: number | null;
+  /**
    * An elapsed duration (1.36, "5ed"): the task runs on the project's
    * Elapsed calendar (every day, round the clock) and shows its duration
    * in elapsed days or hours.
@@ -456,6 +461,7 @@ export type CreateTaskInput = {
   /** Set only when given, so tasks stay manual (null) by default. */
   schedule_mode?: TaskScheduleMode | null;
   leveling_delay?: number | null;
+  level_priority?: number | null;
   elapsed_duration?: boolean | null;
   /** Part-day times (1.25), "HH:MM"; set only when given. */
   start_time?: string | null;
@@ -559,6 +565,7 @@ function buildTaskRow(input: CreateTaskInput, wbsCode: string | null, id?: strin
     target_quarter: null,
     ...(input.schedule_mode ? { schedule_mode: input.schedule_mode } : {}),
     ...(input.leveling_delay ? { leveling_delay: input.leveling_delay } : {}),
+    ...(input.level_priority != null ? { level_priority: input.level_priority } : {}),
     ...(input.elapsed_duration ? { elapsed_duration: true } : {}),
     ...(input.start_time ? { start_time: input.start_time } : {}),
     ...(input.end_time ? { end_time: input.end_time } : {}),

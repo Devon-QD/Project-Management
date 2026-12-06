@@ -271,6 +271,12 @@ export type CanonicalTask = {
    * the format has none (re-import keeps ours).
    */
   levelingDelayDays?: number | null;
+  /**
+   * `<Priority>` when it says more than `priority` (1.41): 0–1000; null =
+   * the number `priority` stands for (500 is medium), absent = the format
+   * has none.
+   */
+  levelPriority?: number | null;
 };
 
 export type CanonicalCalendar = {

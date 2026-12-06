@@ -405,6 +405,7 @@ export function restorePmtuPackage(input: {
       deadline: t.deadline ?? null,
       schedule_mode: t.schedule_mode ?? null,
       leveling_delay: t.leveling_delay ?? null,
+      level_priority: t.level_priority ?? null,
       elapsed_duration: t.elapsed_duration ?? null,
       start_time: t.start_time ?? null,
       end_time: t.end_time ?? null,

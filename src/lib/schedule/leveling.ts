@@ -20,9 +20,11 @@
  *    - tasks in a loop of links.
  *    So is time the same person is booked on other projects
  *    (`foldOrgResources`: one pool per `user_id`).
+ *    - priority 1000, Project's "Do not level" (1.41).
  * 2. The rest are placed once all their predecessors are placed, earliest
- *    start first, then least total float, then priority (critical first),
- *    then id, so the same input always gives the same result.
+ *    start first, then least total float, then priority (0–1000, higher
+ *    first; `level-priority.ts`), then id, so the same input always gives
+ *    the same result. Order "Priority, Standard" puts priority first.
  * 3. Each task starts at its stored start or later (it is only ever delayed),
  *    and no earlier than its links allow given where its predecessors now
  *    are. If it is in scope, it slides on, one working day at a time, until
@@ -86,6 +88,7 @@
  *   does not resolve clashes within a day; place those by hand.
  */
 import { unitsByDay, type AvailabilityPeriod } from "@/lib/schedule/availability";
+import { DO_NOT_LEVEL, levelPriorityOf, type LevelOrder } from "@/lib/schedule/level-priority";
 import type { Contour } from "@/lib/schedule/contours";
 import {
   foldOrgResources,
@@ -134,6 +137,8 @@ export type LevelTask = {
   constraint_type?: string | null;
   constraint_date?: string | null;
   priority?: string | null;
+  /** Project's Priority, 0–1000 (1.41); null = from `priority`. 1000 = do not level. */
+  level_priority?: number | null;
   status?: string | null;
   progress?: number | null;
   actual_start?: string | null;
@@ -206,6 +211,8 @@ export type LevelBooking = {
 
 export type LevelOptions = {
   mode: LevelMode;
+  /** Levelling order (1.41): "standard" (default) or "priority" first. */
+  order?: LevelOrder | null;
   /** Only tasks starting on or after this date are delayed for resources. */
   from?: string | null;
   /** Only tasks starting on or before this date are delayed for resources. */
@@ -336,7 +343,6 @@ function dayLabel(iso: string): string {
   return `${d} ${MONTHS[(m ?? 1) - 1]} ${y}`;
 }
 
-const PRIORITY_RANK: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 
 function linkTypeOf(raw: string | null | undefined): LinkType {
   const t = (raw ?? "FS").toUpperCase();
@@ -414,7 +420,8 @@ type FixedWhy =
   | "MFO"
   | "finished"
   | "started"
-  | "loop";
+  | "loop"
+  | "do_not_level";
 
 /** "… which is under way". */
 const FIXED_PHRASE: Record<FixedWhy, string> = {
@@ -426,6 +433,7 @@ const FIXED_PHRASE: Record<FixedWhy, string> = {
   finished: "is finished",
   started: "is under way",
   loop: "is in a loop of links",
+  do_not_level: "has priority 1000 (do not level)",
 };
 
 /** The protected list in the dialog. */
@@ -438,6 +446,7 @@ const FIXED_LABEL: Record<FixedWhy, string> = {
   finished: "Finished",
   started: "Under way",
   loop: "Loop of links",
+  do_not_level: "Priority 1000 (do not level)",
 };
 
 type Pool = {
@@ -694,7 +703,8 @@ export function levelResources(input: LevelInput): LevelResult {
       ub: Infinity,
       ubWhy: { kind: "none" },
       floatUb: Infinity,
-      rank: PRIORITY_RANK[t.priority ?? ""] ?? 2,
+      // Higher priority first: rank is the priority, negated.
+      rank: -levelPriorityOf(t),
       placed: false,
       pIdx: sIdx,
       pS: sDay,
@@ -834,7 +844,9 @@ export function levelResources(input: LevelInput): LevelResult {
                 ? "finished"
                 : started
                   ? "started"
-                  : null;
+                  : levelPriorityOf(t) >= DO_NOT_LEVEL
+                    ? "do_not_level"
+                    : null;
   }
 
   // Loops: whatever a topological sort cannot reach stays where it is.
@@ -1248,7 +1260,9 @@ export function levelResources(input: LevelInput): LevelResult {
   };
   for (const n of list) if (!n.placed && waiting.get(n) === 0) makeReady(n);
 
+  const byPriority = options.order === "priority";
   const precedes = (a: Ready, b: Ready) =>
+    (byPriority ? a.n.rank - b.n.rank : 0) ||
     a.esDay - b.esDay ||
     a.float - b.float ||
     a.n.rank - b.n.rank ||
