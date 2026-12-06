@@ -16,7 +16,8 @@ import { parsePaper } from "@/modules/schedule/print-layout";
 import { SchedulePrint } from "@/modules/schedule/schedule-print";
 import { computeBuiltinFieldValues } from "@/modules/custom-fields/compute";
 import { BUILTIN_DEFS, builtinKeysIn } from "@/modules/schedule/builtin-fields";
-import { parseViewSettings, viewFieldKeys } from "@/modules/schedule/view-settings";
+import { reportPreset, reportViewSettings } from "@/modules/schedule/report-presets";
+import { defaultViewSettings, parseViewSettings, viewFieldKeys } from "@/modules/schedule/view-settings";
 import { listViewsFor } from "@/modules/schedule/views-store";
 
 export const dynamic = "force-dynamic";
@@ -69,6 +70,9 @@ export default async function SchedulePrintPage({ params, searchParams }: Props)
       screen = null;
     }
   }
+  // A standard report (1.39): its filter, columns, sort and group over the settings handed over.
+  const report = sp.view?.startsWith("report:") ? reportPreset(sp.view.slice("report:".length)) : null;
+  if (report) screen = reportViewSettings(report, screen ?? defaultViewSettings());
   const resourceNames = Object.fromEntries(listResources(id).map((r) => [r.id, r.name]));
   // Built-in fields any of these views shows, filters or groups by (1.37).
   const builtinKeys = builtinKeysIn([
@@ -104,8 +108,9 @@ export default async function SchedulePrintPage({ params, searchParams }: Props)
       views={views}
       fields={fields}
       initial={{
-        view: sp.view ?? null,
+        view: report ? null : (sp.view ?? null),
         screen,
+        report: report ? { id: report.id, name: report.name, description: report.description } : null,
         paper: parsePaper(sp.paper),
         fit: sp.fit !== "0",
         revision: (sp.rev ?? "").slice(0, 40),

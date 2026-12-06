@@ -291,6 +291,15 @@ import {
   GanttDateWindowButton,
   GanttViewsMenu,
 } from "@/modules/schedule/views-menu";
+import { reportViewSettings } from "@/modules/schedule/report-presets";
+import {
+  fieldExportValue,
+  ganttExportFile,
+  ganttExportName,
+  ganttExportTable,
+  type ExportCell,
+  type GanttExportLine,
+} from "@/modules/schedule/gantt-table-export";
 import {
   ensureWhatIfAction,
   getWhatIfAction,
@@ -1825,6 +1834,102 @@ function GanttViewInner({
       ? overallocation.cells.find((c) => c.resourceId === resId)?.resourceName
       : undefined;
     setQuickFilter(next.filter, resName);
+  }
+
+  /**
+   * Export table (1.39), as Project's copy of a table to Excel: the lines
+   * the table shows now (filter, sort, Group by, collapsed outline), its
+   * columns in order, then its field columns, with Group by totals.
+   */
+  function exportTable(format: "xlsx" | "csv", label: string | null) {
+    const columns = tableLayout.columns;
+    const iso = (day: number | null | undefined) => (day == null ? null : dayToIso(day));
+    const out: GanttExportLine[] = [];
+    for (const line of lines) {
+      if (line.kind === "group") {
+        const g = line.field;
+        out.push({
+          kind: "group",
+          label: line.label,
+          count: line.count,
+          fields: g
+            ? Object.fromEntries(
+                shownFields.map((d) => [
+                  d.key,
+                  fieldExportValue(
+                    d,
+                    groupTotal(
+                      d,
+                      g.rows.map((r) => fieldValue(r.task.id, d.key))
+                    )
+                  ),
+                ])
+              )
+            : undefined,
+        });
+      } else if (line.kind === "package") {
+        out.push({ kind: "group", label: line.pkg.title, count: line.pkg.phases.length });
+      } else if (line.kind === "phase") {
+        const ph = line.phase;
+        out.push({
+          kind: "task",
+          wbs: "",
+          depth: 1,
+          name: ph.name,
+          columns: {
+            status: ph.status.replace("_", " "),
+            progress: ph.pct,
+            start: ph.start,
+            finish: ph.end,
+          },
+          fields: {},
+        });
+      } else {
+        const row = line.row;
+        const t = row.task;
+        const st = spanStatsOf(row.span);
+        const cells: Partial<Record<GanttColumn, ExportCell>> = {
+          mode: SCHEDULE_MODE_LABEL[effectiveScheduleMode(t, row.hasChildren)],
+          status: STATUS_LABEL[t.status],
+          progress: t.status === "na" ? "N/A" : row.progress,
+          priority: PRIORITY_LABEL[t.priority],
+          assignee: t.assignee_name ?? null,
+          start: iso(row.span?.start),
+          finish: iso(row.span?.end),
+          deadline: deadlineFor(t)?.date ?? null,
+          duration: row.span
+            ? !row.hasChildren && t.elapsed_duration && elapsedHoursOf(t) != null
+              ? formatElapsedDuration(elapsedHoursOf(t)!)
+              : !row.hasChildren && hasTimes(t)
+                ? formatDuration(cpmTaskDuration(t, workCalendar, calendarHpd), calendarHpd)
+                : `${st.calendarDays}d`
+            : null,
+        };
+        out.push({
+          kind: "task",
+          wbs: row.wbs,
+          depth: row.depth,
+          name: row.milestone ? `◆ ${t.title}` : t.title,
+          columns: cells,
+          fields: Object.fromEntries(shownFields.map((d) => [d.key, fieldExportValue(d, fieldValue(t.id, d.key))])),
+        });
+      }
+    }
+    const table = ganttExportTable({
+      columns,
+      fields: shownFields.map((d) => ({ key: d.key, label: d.label })),
+      lines: out,
+    });
+    const file = ganttExportFile(table, format, ganttExportName(["Gantt", label], todayIso), label ?? "Gantt");
+    const url = URL.createObjectURL(new Blob([file.data as BlobPart], { type: file.type }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = file.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setNotice(`Exported ${table.rows.length} line${table.rows.length === 1 ? "" : "s"} to ${file.name}`);
   }
 
   function applyBrowserDefault() {
@@ -5869,6 +5974,11 @@ function GanttViewInner({
                   applyViewSettings(v.settings);
                 }}
                 onDefault={applyBrowserDefault}
+                onReport={(r) => {
+                  setActiveViewId(null);
+                  applyViewSettings(reportViewSettings(r, viewSettings));
+                }}
+                onExport={exportTable}
               />
             )}
             {dockedToPopout ? null : (

@@ -433,6 +433,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.39.0",
+    notReported: "About ways to look at and export the schedule: ready-made Gantt reports and the table to Excel or CSV. They show figures the report already uses; nothing new to report.",
+  },
+  {
     version: "1.38.0",
     blocks: ["cost"],
     shows: "Earned value's planned cost and the baseline cost come from what the newest baseline kept when it was saved (from 1.38 on), not from its dates costed at today's rates; a baseline saved before keeps the old way.",

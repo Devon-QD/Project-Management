@@ -42,6 +42,7 @@ import {
   type GanttViewSettings,
 } from "@/modules/schedule/view-settings";
 import { linkEnds, linkGeometry, type BarBox } from "@/modules/schedule/gantt-links";
+import { REPORT_PRESETS } from "@/modules/schedule/report-presets";
 import { formatLink, linkType } from "@/modules/tasks/dependencies";
 import type { Task } from "@/modules/tasks/store";
 import type { CustomFieldDef } from "@/lib/formula/fields";
@@ -82,6 +83,8 @@ type Props = {
     view: string | null;
     /** Settings handed over from the Gantt (`?s=`), when no saved view was picked. */
     screen: GanttViewSettings | null;
+    /** A standard report (`?view=report:critical`, 1.39): `screen` holds its settings. */
+    report?: { id: string; name: string; description: string } | null;
     paper: PaperKey;
     fit: boolean;
     revision: string;
@@ -128,6 +131,7 @@ function shortDay(day: number) {
 }
 
 function viewKeyOf(initial: Props["initial"], views: PrintViewOption[]) {
+  if (initial.report && initial.screen) return `report:${initial.report.id}`;
   if (initial.view && views.some((v) => v.id === initial.view)) return initial.view;
   if (initial.screen) return "screen";
   return "default";
@@ -143,17 +147,21 @@ export function SchedulePrint(props: Props) {
   const [previewZoom, setPreviewZoom] = useState(1);
 
   const view = views.find((v) => v.id === viewKey) ?? null;
+  const reportKey = initial.report ? `report:${initial.report.id}` : null;
+  const onReport = viewKey === reportKey;
   const settings: GanttViewSettings =
     view?.settings ??
-    (viewKey === "screen" && initial.screen ? initial.screen : defaultViewSettings());
-  const viewName = view?.name ?? (viewKey === "screen" ? "As on screen" : "All tasks");
+    ((viewKey === "screen" || onReport) && initial.screen ? initial.screen : defaultViewSettings());
+  const viewName =
+    view?.name ?? (onReport && initial.report ? initial.report.name : viewKey === "screen" ? "As on screen" : "All tasks");
 
   // Keep the address in step so the link can be shared or bookmarked.
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     q.delete("view");
-    if (viewKey !== "screen") q.delete("s");
+    if (viewKey !== "screen" && !onReport) q.delete("s");
     if (view) q.set("view", view.id);
+    if (onReport && reportKey) q.set("view", reportKey);
     q.set("paper", paper);
     q.set("fit", fit ? "1" : "0");
     if (revision.trim()) q.set("rev", revision.trim());
@@ -161,7 +169,7 @@ export function SchedulePrint(props: Props) {
     if (dataDate && dataDate !== props.today) q.set("date", dataDate);
     else q.delete("date");
     window.history.replaceState(null, "", `${window.location.pathname}?${q.toString()}`);
-  }, [viewKey, view, paper, fit, revision, dataDate, props.today]);
+  }, [viewKey, view, onReport, reportKey, paper, fit, revision, dataDate, props.today]);
 
   const dataDay = isoToDay(/^\d{4}-\d{2}-\d{2}$/.test(dataDate) ? dataDate : props.today);
   const cpmMap = useMemo(() => new Map(props.cpm.map((c) => [c.id, c])), [props.cpm]);
@@ -315,9 +323,19 @@ export function SchedulePrint(props: Props) {
           <select
             aria-label="View to print"
             value={viewKey}
-            onChange={(e) => setViewKey(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              // Another report: the server works out the fields it shows.
+              if (next.startsWith("report:") && next !== reportKey) {
+                const q = new URLSearchParams(window.location.search);
+                q.set("view", next);
+                window.location.search = q.toString();
+                return;
+              }
+              setViewKey(next);
+            }}
           >
-            {initial.screen ? <option value="screen">As on screen</option> : null}
+            {initial.screen && !initial.report ? <option value="screen">As on screen</option> : null}
             <option value="default">All tasks (default)</option>
             {views.map((v) => (
               <option key={v.id} value={v.id}>
@@ -325,6 +343,13 @@ export function SchedulePrint(props: Props) {
                 {v.shared ? " · shared" : ""}
               </option>
             ))}
+            <optgroup label="Reports">
+              {REPORT_PRESETS.map((r) => (
+                <option key={r.id} value={`report:${r.id}`}>
+                  {r.name}
+                </option>
+              ))}
+            </optgroup>
           </select>
         </label>
         <label>

@@ -15,6 +15,16 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.39.0",
+    date: "2026-12-06",
+    title: "Standard reports, and the Gantt table to Excel",
+    highlights: [
+      "The Gantt's Views menu has Reports, like Microsoft Project's built-in reports: Critical tasks, Milestones, Slipping tasks, Late tasks, Starting soon, Cost overview and Work by resource. Each one sets the Gantt's filter, columns, sort and grouping for that question and keeps your zoom and dates. Print one from the same menu and the printout is titled with the report's name. Save it as a view to change it and keep it.",
+      "Export table to Excel or as CSV, from the Views menu: what the Gantt table shows now, as it shows it. That means the filter, sort, groups with their totals and the collapsed outline, with the table's columns in order and then the field columns. Numbers and costs arrive as numbers, so Excel can add them up.",
+      "CSV files from the app (the Gantt table, task and resource usage) no longer let a name that starts with =, +, - or @ run as a formula when opened in Excel. It now shows as text, with an apostrophe in front.",
+    ],
+  },
+  {
     version: "1.38.0",
     date: "2026-12-06",
     title: "Baselines keep duration, work and cost",

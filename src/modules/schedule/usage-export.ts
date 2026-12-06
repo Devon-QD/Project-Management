@@ -43,10 +43,19 @@ export function usageTable(input: {
   return { header, rows };
 }
 
-function csvField(v: string | number | null): string {
+/** Text that only looks like a number ("-2", "+1.5", "12%"): left as it is. */
+const PLAIN_NUMBER = /^[-+]?\d[\d,]*(\.\d+)?%?$/;
+
+/**
+ * One CSV cell. Text Excel would run as a formula (starting =, +, -, @, a
+ * tab or a carriage return) gets a leading apostrophe, which Excel shows as
+ * text: quoting alone does not stop it (1.39).
+ */
+export function csvField(v: string | number | null): string {
   if (v == null) return "";
-  const s = String(v);
-  return /[",\n\r]/.test(s) || /^[=+\-@]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  let s = String(v);
+  if (typeof v === "string" && /^[=+\-@\t\r]/.test(s) && !PLAIN_NUMBER.test(s)) s = `'${s}`;
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 /** CSV with a byte-order mark so Excel reads the accents. */

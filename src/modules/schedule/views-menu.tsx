@@ -1,7 +1,7 @@
 "use client";
 
-import { CalendarRange, Check, ChevronDown, Printer, Users } from "lucide-react";
-import { useCallback, useEffect, useState, useTransition } from "react";
+import { CalendarRange, Check, ChevronDown, FileSpreadsheet, FileText, Printer, Users } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -27,6 +27,7 @@ import {
   saveScheduleViewAction,
   updateScheduleViewAction,
 } from "@/modules/schedule/view-actions";
+import { activeReportOf, REPORT_PRESETS, schedulePrintHref, type ReportPreset } from "@/modules/schedule/report-presets";
 import {
   sameViewSettings,
   windowLabel,
@@ -34,17 +35,6 @@ import {
   type GanttViewSettings,
 } from "@/modules/schedule/view-settings";
 import type { ScheduleViewListItem } from "@/modules/schedule/views-store";
-
-/** Print route for a saved view, or for the settings on screen now. */
-export function schedulePrintHref(
-  projectId: string,
-  activeViewId: string | null,
-  settings: GanttViewSettings
-) {
-  const base = `/projects/${projectId}/schedule/print`;
-  if (activeViewId) return `${base}?view=${encodeURIComponent(activeViewId)}`;
-  return `${base}?s=${encodeURIComponent(JSON.stringify(settings))}`;
-}
 
 type Dialogs =
   | { kind: "save" }
@@ -58,6 +48,8 @@ export function GanttViewsMenu({
   activeViewId,
   onPick,
   onDefault,
+  onReport,
+  onExport,
 }: {
   projectId: string;
   /** What the Gantt shows now. */
@@ -67,6 +59,10 @@ export function GanttViewsMenu({
   onPick: (view: ScheduleViewListItem) => void;
   /** Go back to this browser's own default (and no picked view). */
   onDefault: () => void;
+  /** Open a standard report on the Gantt (1.39). */
+  onReport?: (report: ReportPreset) => void;
+  /** Save what the table shows as Excel or CSV (1.39). */
+  onExport?: (format: "xlsx" | "csv", viewName: string | null) => void;
 }) {
   const [views, setViews] = useState<ScheduleViewListItem[]>([]);
   const [canShare, setCanShare] = useState(false);
@@ -100,6 +96,7 @@ export function GanttViewsMenu({
 
   const active = views.find((v) => v.id === activeViewId) ?? null;
   const changed = active ? !sameViewSettings(active.settings, settings) : false;
+  const report = useMemo(() => (active ? null : activeReportOf(settings)), [active, settings]);
   const sharedViews = views.filter((v) => v.shared);
   const myViews = views.filter((v) => !v.shared);
 
@@ -194,11 +191,18 @@ export function GanttViewsMenu({
               className={cn(buttonVariants({ variant: "outline", size: "sm" }), "max-w-64 rounded-sm")}
               data-testid="gantt-views-menu"
               data-active-view={active?.name ?? ""}
-              title={active ? `View: ${active.name}${changed ? " (changed)" : ""}` : "Saved views"}
+              data-active-report={report?.id ?? ""}
+              title={
+                active
+                  ? `View: ${active.name}${changed ? " (changed)" : ""}`
+                  : report
+                    ? `Report: ${report.name}`
+                    : "Saved views and reports"
+              }
             />
           }
         >
-          <span className="truncate">{active ? active.name : "Views"}</span>
+          <span className="truncate">{active ? active.name : report ? report.name : "Views"}</span>
           {changed ? (
             <span className="text-primary font-extrabold" aria-label="changed">
               •
@@ -212,7 +216,7 @@ export function GanttViewsMenu({
             data-view-item="__default"
             onClick={onDefault}
           >
-            <Check className={cn("size-3.5", activeViewId ? "opacity-0" : "opacity-100")} aria-hidden />
+            <Check className={cn("size-3.5", activeViewId || report ? "opacity-0" : "opacity-100")} aria-hidden />
             My default (this browser)
           </DropdownMenuItem>
           {sharedViews.length ? (
@@ -227,6 +231,31 @@ export function GanttViewsMenu({
               <DropdownMenuSeparator />
               <DropdownMenuLabel>Only you</DropdownMenuLabel>
               {myViews.map(viewItem)}
+            </>
+          ) : null}
+          {onReport ? (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>Reports</DropdownMenuLabel>
+              {REPORT_PRESETS.map((r) => (
+                <DropdownMenuItem
+                  key={r.id}
+                  className="items-start rounded-sm"
+                  data-report-item={r.id}
+                  data-active={report?.id === r.id ? "true" : undefined}
+                  title={r.description}
+                  onClick={() => onReport(r)}
+                >
+                  <Check
+                    className={cn("mt-0.5 size-3.5 shrink-0", report?.id === r.id ? "opacity-100" : "opacity-0")}
+                    aria-hidden
+                  />
+                  <span className="grid min-w-0 flex-1">
+                    <span className="truncate">{r.name}</span>
+                    <span className="text-muted-foreground truncate text-xs">{r.description}</span>
+                  </span>
+                </DropdownMenuItem>
+              ))}
             </>
           ) : null}
           <DropdownMenuSeparator />
@@ -272,12 +301,28 @@ export function GanttViewsMenu({
             className="rounded-sm"
             data-testid="gantt-view-print"
             onClick={() =>
-              window.open(schedulePrintHref(projectId, activeViewId, settings), "_blank", "noopener")
+              window.open(
+                schedulePrintHref(projectId, activeViewId ?? (report ? `report:${report.id}` : null), settings),
+                "_blank",
+                "noopener"
+              )
             }
           >
             <Printer className="size-3.5" aria-hidden />
             Print or save as PDF…
           </DropdownMenuItem>
+          {onExport ? (
+            <>
+              <DropdownMenuItem className="rounded-sm" data-testid="gantt-export-xlsx" onClick={() => onExport("xlsx", active?.name ?? report?.name ?? null)}>
+                <FileSpreadsheet className="size-3.5" aria-hidden />
+                Export table to Excel
+              </DropdownMenuItem>
+              <DropdownMenuItem className="rounded-sm" data-testid="gantt-export-csv" onClick={() => onExport("csv", active?.name ?? report?.name ?? null)}>
+                <FileText className="size-3.5" aria-hidden />
+                Export table as CSV
+              </DropdownMenuItem>
+            </>
+          ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
       {notice ? (
