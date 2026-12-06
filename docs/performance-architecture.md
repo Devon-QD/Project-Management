@@ -120,10 +120,34 @@ against a target of no more than 1.2–1.3× for routine interactions.
 The fixture task rows carry 21 fields; stored tasks carry about 70, so the
 real task payload is larger than shown.
 
-**Browser, API and database baseline.** Pending from the Orion and studio
-sessions (cold and warm loads, payloads and timings of the real Orion
-project, query counts and plans, DOM size, heap, long tasks, frame rates,
-second screen). Asked on 2026-12-05.
+**Real Orion, page level (measured by the Orion session).** Orion
+(780efd8a) from a read-only dump of the live data, on the 1.24.1 production
+image:
+
+| Measure | 1.24.1 |
+|---|---|
+| Schedule page GET | 12.8–14.7 s, 25.4 MB (SSR HTML 7.1 MB) |
+| In the Flight payload | tasks 9.7 MB, over-allocation 6.32 MB (35,568 cells), CPM 0.65 MB, baselines 0.48 MB |
+| CPU profile of an open | 9 s `isoDay` in `scheduleVariance`'s day-by-day planned search, 4.3 s `isWorkingDay`/`ymd`, 2.2 s `Date`, 1.4 s `countWorkingDays`, 0.9 s `plannedPctAt`, 0.9 s `computeCpm` |
+| CPM runs per Schedule page | 2: the layout's header KPIs (`criticalTaskIds`, `scheduleVariance`) and `getGanttAction` |
+| A tiny project's schedule while Orion is loaded | 3.5–3.8 s, of which 2.3 s is `attachPromotedChildren()` on every request (collections a worker never opened stayed evicted and reloaded each time) |
+| /projects | 11.3–12.6 s (`projectKpis` for every project; staging holds two Orion copies) |
+| DOM (SSR) | 13,699 load-strip week buttons, 19,906 spans, 2,360 divs; rows were already virtual, the timeline was not |
+| Writes while viewing | login + one Orion GET: 1 `user_sessions`, 1 `audit_log`, 1 `live_events` row and 1 generation bump; no task rows; 15 s idle wrote nothing |
+| Each flush | `computeOps` stringifies every row of a touched collection: ~0.1 s CPU with 20,223 task rows in RAM (14,140 soft-deleted) |
+
+"Saving…" while viewing was a re-read, not a save: `user_session` live
+events passed the Gantt's filter and `refresh()` ran inside the save
+transition for the whole ~13 s re-read. The Orion session's 1.26.1 fixes
+that (session events no longer reach the Gantt, reads show "Updating…",
+refreshes coalesce) and makes `scheduleVariance` 4,833 → 12 ms, the header
+critical count 2,022 → 47 ms, `sCurve` 272 → 23 ms and the Gantt's CPM with
+inputs 2,449 → 49 ms, with identical output; it packs over-allocation
+6.32 MB → 1.10 MB and windows the timeline's header, grid, off-days and
+load strip to the screen.
+
+Gantt rendering at 5k/10k/25k (DOM, heap, frames, long tasks, two windows)
+is the studio session's and still running when this was written.
 
 ## 3. Bottlenecks, ranked by measured impact
 
@@ -137,6 +161,9 @@ second screen). Asked on 2026-12-05.
 | B6 | Collection-wide generations: any write to any project's tasks makes every worker reload the whole tasks table | `reloadChanged` reloads whole collections; Gantt open forces it | High with several projects and users | 9 (Orion) |
 | B7 | Per-task linear scans (`getTask`, `isAutoLeaf`, `listTasks` in loops) | `rescheduleProject` calls `getTask` per move: O(moves × all tasks) | Medium; quadratic in edits that move many tasks | 9 |
 | B8 | Link warnings run a whole automatic-scheduling pass on every open | 533 ms at 5,000 tasks (115 ms with B1 fixed) | Medium | 5, 7 |
+| B9 | Header KPIs: `scheduleVariance` searches planned dates day by day, and CPM runs again in the layout | 9 s of `isoDay` in Orion's CPU profile; 4.8 s per call | Critical: every page of the project | Orion session (1.26.1) |
+| B10 | Collections a worker never opened stay evicted and reload on every request (`attachPromotedChildren`) | 2.3 s on a tiny project's schedule while Orion is loaded | High: every user, every project | Orion session (1.26.1) |
+| B11 | Each flush stringifies every row of each touched collection | ~0.1 s CPU per flush at 20,223 task rows | Medium: grows with soft-deleted rows | Import session (owns `sync.ts`) |
 
 ## 4. Roadmap (priority order)
 
@@ -378,6 +405,14 @@ over ~250 ms (`storeAfterMs`), never over-allocated cells.
   tasks).
 - **Scale tested.** Engines measured to 25,000 tasks. 50,000 has not been
   run: the host had about 1.2 GB free and full swap during this work.
+- **Found, not changed: CPM mixes calendars.** `projectCpm` turns each
+  task's constraint and deadline into working days on that task's own
+  calendar, then compares them all on one axis. Orion has 8,060 of 8,285
+  links crossing calendars, and the critical count differs by rule set:
+  4,336 (Gantt), 1,423 (header KPI), 631 (import report), 2,535 (date-based
+  CPM on each task's own calendar), found by the Orion session with an
+  independent CPM. A correctness question for the owner, not a performance
+  one: this work keeps every result exactly as it was.
 - **Engine level only.** HTTP, browser, multi-user and import-to-first-
   render numbers come from the Orion and studio sessions and the 1.25.0
   import jobs.
@@ -428,7 +463,10 @@ CPM 6 + link warnings 116 (22 when kept) + resource load 376 ≈ 0.5 s
 worker race). Those four files pass on their own (60 of 60).
 
 **Coordination (2026-12-06).**
-- The Orion session has uncommitted 1.24.2 work that also rewrites
+- Landing order as of 2026-12-06: release I (1.25.0), internet safety
+  (1.26.0), the Orion session's 1.26.1 (on a65b3b0), then this branch
+  (1.27.0). The Orion session's `cpm.ts` and `working-days.ts` are final.
+- The Orion session's 1.26.1 work (first written as 1.24.2) also rewrites
   `computeCpm` (Kahn ordering) and `countWorkingDays` (512-day block
   counts). Checked against the 1.24.1 `computeCpm` on 1,600 random
   schedules (NaN lags, repeated ids, loops): identical, so both are correct.
