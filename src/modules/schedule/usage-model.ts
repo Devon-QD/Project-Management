@@ -12,6 +12,7 @@
  * typed day. Every assignment on that task gets 0 h on the new days it was
  * not given, so nobody else's days change when the finish moves.
  */
+import { rateTableOf } from "@/lib/schedule/availability";
 import { overtimeRateOn, standardRateOn, weekStart, type RateRow } from "@/lib/schedule/cost-loading";
 import {
   resourceOverallocation,
@@ -223,12 +224,22 @@ export function computeUsage(input: {
   const calendars = prior?.calendars ?? usageCalendars(data);
   const taskById = new Map(input.tasks.map((t) => [t.id, t]));
   const resById = new Map(data.resources.map((r) => [r.id, r]));
+  // Rate rows by resource and table (1.40); a table B–E with none uses table A.
   const ratesByRes = new Map<string, RateRow[]>();
   for (const r of data.rates) {
-    const list = ratesByRes.get(r.resource_id) ?? [];
+    const key = `${r.resource_id}\u0000${rateTableOf(r.rate_table)}`;
+    const list = ratesByRes.get(key) ?? [];
     list.push(r);
-    ratesByRes.set(r.resource_id, list);
+    ratesByRes.set(key, list);
   }
+  const ratesFor = (resourceId: string, table: string | null | undefined): RateRow[] => {
+    const t = rateTableOf(table);
+    return (
+      (t !== "A" ? ratesByRes.get(`${resourceId}\u0000${t}`) : undefined) ??
+      ratesByRes.get(`${resourceId}\u0000A`) ??
+      []
+    );
+  };
   const work = data.assignments.filter((a) => {
     const r = resById.get(a.resource_id);
     return r && r.type === "work" && taskById.has(a.task_id);
@@ -332,7 +343,7 @@ export function computeUsage(input: {
         { works, hoursOn, timesCalendar }
       );
     }
-    const rows = ratesByRes.get(a.resource_id) ?? [];
+    const rows = ratesFor(a.resource_id, a.rate_table);
     const costByDay = new Map<string, number>();
     const overtimeCostByDay = new Map<string, number>();
     let cost = 0;
@@ -387,6 +398,7 @@ export function computeUsage(input: {
       max_units: r.max_units,
       calendar_id: r.calendar_id,
       max_overtime_week: r.max_overtime_week ?? null,
+      ...(r.availability?.length ? { availability: r.availability } : {}),
     })),
     assignments: tallied.map((a) => {
       const c = byAssignment.get(a.id)!;

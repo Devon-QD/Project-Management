@@ -437,6 +437,7 @@ export async function levelProjectAction(input: {
     name: r.name,
     type: r.type,
     max_units: r.max_units,
+    availability: r.availability ?? null,
     user_id: r.user_id,
     calendar: r.calendar_id ? calendars.byId(r.calendar_id) : null,
   }));

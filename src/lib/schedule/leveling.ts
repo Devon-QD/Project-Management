@@ -85,6 +85,7 @@
  *   one-person crew) is not seen, because the day's total fits. Levelling
  *   does not resolve clashes within a day; place those by hand.
  */
+import { unitsByDay, type AvailabilityPeriod } from "@/lib/schedule/availability";
 import type { Contour } from "@/lib/schedule/contours";
 import {
   foldOrgResources,
@@ -171,6 +172,8 @@ export type LevelResource = {
   type?: string | null;
   /** 1 = 100%. Null or 0 reads as 1. */
   max_units?: number | null;
+  /** Units over time (1.40); none = `max_units` for all time. */
+  availability?: readonly AvailabilityPeriod[] | null;
   /** Directory person: the same person on other projects shares one pool. */
   user_id?: string | null;
   /** The resource's own calendar, if any. */
@@ -441,6 +444,8 @@ type Pool = {
   key: string;
   name: string;
   cap: number;
+  /** Units available on a day (availability periods, 1.40); `cap` when it never changes. */
+  capAt: (day: number) => number;
   resourceIds: string[];
   inScope: boolean;
 };
@@ -565,6 +570,8 @@ function mainHolder(cell: Cell | undefined): Holder | null {
 }
 
 function fits(existing: number, units: number, cap: number) {
+  // Not available that day (1.40): nothing fits.
+  if (cap <= EPS) return units <= EPS;
   return existing + units <= cap + EPS || (units > cap + EPS && existing <= EPS);
 }
 
@@ -622,6 +629,7 @@ export function levelResources(input: LevelInput): LevelResult {
       type: "work",
       max_units: r.max_units,
       user_id: r.user_id ?? null,
+      ...(r.availability?.length ? { availability: r.availability } : {}),
     }))
   );
   const scopeIds = new Set((options.resourceIds ?? []).filter(Boolean));
@@ -631,6 +639,10 @@ export function levelResources(input: LevelInput): LevelResult {
       key: f.id,
       name: "",
       cap: f.max_units != null && f.max_units > 0 ? f.max_units : 1,
+      capAt: (() => {
+        const u = unitsByDay([f], dayNum);
+        return u.constant != null ? () => u.constant! : u.at;
+      })(),
       resourceIds: [],
       inScope: scopeIds.size === 0,
     });
@@ -1041,7 +1053,7 @@ export function levelResources(input: LevelInput): LevelResult {
       const days = ledger.get(u.pool.key);
       for (const [day, units] of loadsOn(u, pieces)) {
         const cell = days?.get(day);
-        if (!fits(cell?.units ?? 0, units, u.pool.cap)) {
+        if (!fits(cell?.units ?? 0, units, u.pool.capAt(day))) {
           return { use: u, day, holder: mainHolder(cell) };
         }
       }
@@ -1087,7 +1099,7 @@ export function levelResources(input: LevelInput): LevelResult {
         const p = u.profile;
         const units = p ? p[Math.min(p.length - 1, Math.floor((k * p.length) / d))]! : u.units;
         const cell = ledger.get(u.pool.key)?.get(day);
-        if (!fits(cell?.units ?? 0, units, u.pool.cap)) {
+        if (!fits(cell?.units ?? 0, units, u.pool.capAt(day))) {
           if (!blockedBy.has(w)) blockedBy.set(w, { use: u, day, holder: mainHolder(cell) });
           return false;
         }
@@ -1355,10 +1367,16 @@ export function levelResources(input: LevelInput): LevelResult {
     const cause: LevelMove["cause"] =
       fromLogic && fromResource ? "both" : fromResource ? "resource" : "logic";
     const block = fromResource ? n.blockAtEs : null;
+    // No other task in the way: the resource has too few units that day (1.40).
+    const short = block && !block.holder ? block.use.pool.capAt(block.day) : null;
     const busy = block
-      ? `${block.use.resource.name} busy on ${quote(block.holder?.title ?? "another task")}${
-          block.holder?.project ? ` (${block.holder.project})` : ""
-        }`
+      ? short != null
+        ? short <= EPS
+          ? `${block.use.resource.name} not available on ${dayLabel(isoOf(block.day))}`
+          : `${block.use.resource.name} has ${Math.round(short * 100)}% on ${dayLabel(isoOf(block.day))}`
+        : `${block.use.resource.name} busy on ${quote(block.holder?.title ?? "another task")}${
+            block.holder?.project ? ` (${block.holder.project})` : ""
+          }`
       : null;
     const waits = fromLogic ? `waits for ${quote(n.esFrom!.title)}, which moved` : null;
     const why = [waits, busy].filter(Boolean).join(", and ");
@@ -1394,7 +1412,7 @@ export function levelResources(input: LevelInput): LevelResult {
   const overDays = (l: Ledger, pool: Pool) => {
     const out: [number, Cell][] = [];
     for (const [day, cell] of l.get(pool.key) ?? []) {
-      if (!inWindow(day) || cell.units <= pool.cap + EPS) continue;
+      if (!inWindow(day) || cell.units <= pool.capAt(day) + EPS) continue;
       if (cell.holders.some((h) => h.node)) out.push([day, cell]);
     }
     return out.sort((a, b) => a[0] - b[0]);
@@ -1471,7 +1489,11 @@ export function levelResources(input: LevelInput): LevelResult {
       if (aloneNode && g.cells.every(([, c]) => c.holders.length === 1)) {
         lead = aloneNode;
         const u = aloneNode.uses.find((x) => x.pool === pool)!;
-        reason = `${quote(aloneNode.title)} alone needs ${Math.round(u.units * 100)}% of ${pool.name}, which has ${Math.round(pool.cap * 100)}%.`;
+        const has = pool.capAt(first);
+        reason =
+          has > EPS
+            ? `${quote(aloneNode.title)} alone needs ${Math.round(u.units * 100)}% of ${pool.name}, which has ${Math.round(has * 100)}%.`
+            : `${pool.name} is not available on ${isoOf(first)}, which ${quote(aloneNode.title)} needs.`;
       } else if (failedNode) {
         lead = failedNode;
         const other = mainHolder({

@@ -1,3 +1,4 @@
+import type { AvailabilityPeriod } from "@/lib/schedule/availability";
 import { contourOf, type Contour } from "@/lib/schedule/contours";
 import type { TaskSegment } from "@/lib/schedule/segments";
 import type { DayHours } from "@/lib/schedule/timephased";
@@ -33,12 +34,16 @@ export type UsageData = {
     user_id: string | null;
     /** Most planned overtime hours a week; null = no cap. */
     max_overtime_week?: number | null;
+    /** Units over time (1.40); none = max units for all time. */
+    availability?: AvailabilityPeriod[] | null;
   }[];
   rates: {
     resource_id: string;
     effective_from: string | null;
     standard_rate: number;
     overtime_rate: number | null;
+    /** Project's rate table, A to E (1.40); null = A. */
+    rate_table?: string | null;
   }[];
   assignments: {
     id: string;
@@ -50,6 +55,8 @@ export type UsageData = {
     days: DayHours[] | null;
     /** Planned overtime within the work (release D); null = none. */
     overtime_hours?: number | null;
+    /** The rate table it is costed at (1.40); null = A. */
+    rate_table?: string | null;
   }[];
   /** Approved timesheet hours booked to a task, by day. */
   actuals: { task_id: string; date: string; hours: number; overtime_hours: number; name: string }[];
@@ -85,12 +92,14 @@ export function usageDataFor(
       max_units: r.max_units ?? null,
       user_id: r.user_id,
       max_overtime_week: r.max_overtime_week ?? null,
+      ...(r.availability?.length ? { availability: r.availability } : {}),
     })),
     rates: listProjectResourceRates(projectId).map((r) => ({
       resource_id: r.resource_id,
       effective_from: r.effective_from,
       standard_rate: r.standard_rate,
       overtime_rate: r.overtime_rate ?? null,
+      ...(r.rate_table && r.rate_table !== "A" ? { rate_table: r.rate_table } : {}),
     })),
     assignments: withTypedDays(listAssignments(projectId), [projectId]).map((a) => ({
       id: a.id,
@@ -101,6 +110,7 @@ export function usageDataFor(
       contour: contourOf(a.contour),
       days: a.days,
       overtime_hours: a.overtime_hours ?? null,
+      ...(a.rate_table && a.rate_table !== "A" ? { rate_table: a.rate_table } : {}),
     })),
     segments: Object.fromEntries(segmentsByTask([projectId])),
     actuals: listTimesheetEntries(projectId)

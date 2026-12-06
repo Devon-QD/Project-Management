@@ -28,6 +28,7 @@ import {
 import { ResourceForm, type CostCodeOption } from "@/modules/schedule/resource-form";
 import { RESOURCE_TYPE_LABEL } from "@/modules/schedule/resource-schemas";
 import { projectCalendarOf } from "@/lib/schedule/elapsed";
+import { describeAvailability } from "@/lib/schedule/availability";
 
 /** Monday-first, as people read a site week. `day` is 0 = Sunday. */
 const WEEK = [
@@ -467,6 +468,7 @@ export function ResourcesDrawer({
                               r.type === "material" ? r.unit_label : null,
                               rate,
                               r.type === "work" && r.max_overtime_week != null ? `overtime cap ${r.max_overtime_week} h/week` : null,
+                              r.type === "work" && r.availability?.length ? `available ${describeAvailability(r.availability)}` : null,
                             ]
                               .filter(Boolean)
                               .join(" · ")}

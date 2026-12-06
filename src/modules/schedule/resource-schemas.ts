@@ -1,5 +1,12 @@
 import { z } from "zod";
 
+import {
+  MAX_AVAILABILITY_PERIODS,
+  MAX_AVAILABLE_UNITS,
+  overlappingPeriods,
+  parseAvailability,
+  RATE_TABLES,
+} from "@/lib/schedule/availability";
 import { EFFORT_TYPES } from "@/lib/schedule/effort";
 
 /** Upper bound for units: 100 = 10,000% (a hundred crews). */
@@ -37,6 +44,32 @@ export const rateRowsSchema = z
     "Two rates start on the same date."
   );
 
+const isoOrNull = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2027-03-01.")
+  .nullable();
+
+/** One period of a resource's availability (1.40); null dates = open. */
+export const availabilityPeriodSchema = z.object({
+  from: isoOrNull,
+  to: isoOrNull,
+  /** 1 = 100%. */
+  units: z.number().min(0, "Units can't be negative.").max(MAX_AVAILABLE_UNITS),
+});
+
+export const availabilitySchema = z
+  .array(availabilityPeriodSchema)
+  .max(MAX_AVAILABILITY_PERIODS)
+  .refine((rows) => rows.every((r) => !r.from || !r.to || r.from <= r.to), "A period ends before it starts.")
+  .refine((rows) => !overlappingPeriods(parseAvailability(rows)), "Two availability periods overlap.");
+
+/** Project's rate tables B–E (1.40); table A is `rates`. */
+export const otherRateTablesSchema = z
+  .object({ B: rateRowsSchema, C: rateRowsSchema, D: rateRowsSchema, E: rateRowsSchema })
+  .partial();
+
+export const rateTableSchema = z.enum(RATE_TABLES);
+
 /** Fields a person sets on a schedule resource (create and edit). */
 export const resourceFieldsSchema = z.object({
   name: z.string().trim().min(1, "Give the resource a name.").max(120),
@@ -57,6 +90,10 @@ export const resourceFieldsSchema = z.object({
    * `standard_rate` becomes the rate in force today.
    */
   rates: rateRowsSchema.optional(),
+  /** Rate tables B–E; each one given replaces the saved one (1.40). */
+  other_rates: otherRateTablesSchema.optional(),
+  /** Units over time (work resources, 1.40); empty or null = Max units for all time. */
+  availability: availabilitySchema.nullable().optional(),
 });
 
 export type ResourceFields = z.infer<typeof resourceFieldsSchema>;
@@ -75,6 +112,8 @@ export const assignmentRowSchema = z.object({
   work_hours: z.number().min(0).max(1_000_000).nullable().optional(),
   /** Planned overtime within the hours (release D). Omitted = keep what is saved. */
   overtime_hours: z.number().min(0).max(1_000_000).nullable().optional(),
+  /** The resource's rate table to cost it at (1.40). Omitted = keep; null = A. */
+  rate_table: rateTableSchema.nullable().optional(),
 });
 
 /** The task-level effort settings saved with its assignments. */

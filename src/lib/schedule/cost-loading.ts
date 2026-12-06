@@ -30,6 +30,7 @@
  * task's) and by week (weeks start on Monday). Tasks with no dates are in the
  * totals but cannot be placed in time; `undated` says how much that is.
  */
+import { rateTableOf } from "@/lib/schedule/availability";
 import type { Contour } from "@/lib/schedule/contours";
 import {
   spreadAssignment,
@@ -49,7 +50,11 @@ export type RateRow = {
   overtime_rate?: number | null;
 };
 
-export type CostRate = RateRow & { resource_id: string };
+export type CostRate = RateRow & {
+  resource_id: string;
+  /** Project's rate table, A to E (1.40); null = A. */
+  rate_table?: string | null;
+};
 
 export type CostResource = {
   id: string;
@@ -87,6 +92,8 @@ export type CostAssignment = {
   days?: readonly DayHours[] | null;
   /** Planned overtime within the work (release D). */
   overtime_hours?: number | null;
+  /** The resource's rate table to cost at, A to E (1.40); null = A. */
+  rate_table?: string | null;
 };
 
 export type TaskCalendar = {
@@ -248,12 +255,19 @@ export function costLoad(input: CostLoadingInput): CostLoadingResult {
   const ratesByRes = new Map<string, RateRow[]>();
   for (const r of input.rates ?? []) {
     if (!Number.isFinite(r.standard_rate)) continue;
-    const list = ratesByRes.get(r.resource_id) ?? [];
+    const key = `${r.resource_id}\u0000${rateTableOf(r.rate_table)}`;
+    const list = ratesByRes.get(key) ?? [];
     list.push(r);
-    ratesByRes.set(r.resource_id, list);
+    ratesByRes.set(key, list);
   }
-  const rateRows = (res: CostResource): RateRow[] => {
-    const saved = ratesByRes.get(res.id);
+  /** The assignment's rate table (1.40); a table B–E with no rates uses table A. */
+  const rateRows = (res: CostResource, table?: string | null): RateRow[] => {
+    const t = rateTableOf(table);
+    if (t !== "A") {
+      const other = ratesByRes.get(`${res.id}\u0000${t}`);
+      if (other?.length) return other;
+    }
+    const saved = ratesByRes.get(`${res.id}\u0000A`);
     if (saved?.length) return saved;
     return res.standard_rate != null && Number.isFinite(res.standard_rate)
       ? [{ effective_from: null, standard_rate: res.standard_rate }]
@@ -312,7 +326,7 @@ export function costLoad(input: CostLoadingInput): CostLoadingResult {
     const task = taskById.get(a.task_id);
     const res = resById.get(a.resource_id);
     if (!task || !res) continue;
-    const rows = rateRows(res);
+    const rows = rateRows(res, a.rate_table);
     const code = res.cost_code_id || task.cost_code_id || null;
     const isWork = res.type === "work";
     const units = positive(a.units);

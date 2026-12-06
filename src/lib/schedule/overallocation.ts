@@ -1,3 +1,4 @@
+import { hasAvailability, mergeAvailability, unitsOn, type AvailabilityPeriod } from "@/lib/schedule/availability";
 import type { Contour } from "@/lib/schedule/contours";
 import { spreadAssignment, type DayHours, type SpreadSegment } from "@/lib/schedule/timephased";
 import { bothCalendarsHoursOn, calendarHoursOn } from "@/lib/schedule/working-time";
@@ -20,6 +21,8 @@ export type OverallocResource = {
   name: string;
   type?: string | null;
   max_units?: number | null;
+  /** Units over time (1.40); none = `max_units` for all time (lib/schedule/availability). */
+  availability?: readonly AvailabilityPeriod[] | null;
   user_id?: string | null;
   /** Resource's own working week (e.g. a 6-day crew). */
   calendar_id?: string | null;
@@ -252,8 +255,6 @@ function tally(
     if (!res || (res.type && res.type !== "work")) continue;
     const task = taskById.get(a.task_id);
     if (!task?.start_date) continue;
-    const maxUnits =
-      res.max_units != null && res.max_units > 0 ? res.max_units : 1;
     const list = (resourceTasks[res.id] ??= []);
     if (!list.includes(task.id)) list.push(task.id);
     const calRes =
@@ -274,7 +275,7 @@ function tally(
           resourceName: res.name,
           date: day.date,
           units: day.units,
-          maxUnits,
+          maxUnits: unitsOn(res, day.date),
           hours: day.hours,
           ...(day.overtime > 0 ? { overtime: day.overtime } : {}),
         });
@@ -342,6 +343,7 @@ export function foldOrgResources(resources: OverallocResource[]): {
 } {
   const remap = new Map<string, string>();
   const folded = new Map<string, OverallocResource>();
+  const members = new Map<string, OverallocResource[]>();
   for (const r of resources) {
     const id = r.user_id ? `user:${r.user_id}` : r.id;
     remap.set(r.id, id);
@@ -357,8 +359,14 @@ export function foldOrgResources(resources: OverallocResource[]): {
         max_units: maxUnits,
         user_id: r.user_id ?? null,
         ...(cap != null ? { max_overtime_week: cap } : {}),
+        ...(hasAvailability(r) ? { availability: r.availability } : {}),
       });
+      members.set(id, [r]);
     } else {
+      members.get(id)!.push(r);
+      // One person, the most units any of their projects gives them each day.
+      const merged = mergeAvailability(members.get(id)!);
+      if (merged) prev.availability = merged;
       prev.max_units = Math.max(prev.max_units ?? 1, maxUnits);
       // One person, one cap: the strictest one set on any project.
       if (cap != null) prev.max_overtime_week = Math.min(prev.max_overtime_week ?? cap, cap);
@@ -421,7 +429,10 @@ export function resourcePeaks(result: OverallocResult): ResourcePeak[] {
         ...(c.overtimeCap ? { overtimeCap: c.overtimeCap } : {}),
       });
     } else {
-      prev.peak = Math.max(prev.peak, load);
+      if (load > prev.peak) {
+        prev.peak = load;
+        prev.maxUnits = c.maxUnits;
+      }
       prev.overDays += over;
       if (c.overtimeCap && !prev.overtimeCap) prev.overtimeCap = c.overtimeCap;
     }
@@ -480,6 +491,7 @@ export function weeklyLoad(result: OverallocResult): Map<string, Map<number, Wee
       if (load > prev.peak) {
         prev.peak = load;
         prev.units = c.units;
+        prev.maxUnits = c.maxUnits;
       }
       prev.overDays += over;
       if (c.overtimeCap) prev.overtimeCap = c.overtimeCap;

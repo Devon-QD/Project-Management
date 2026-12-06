@@ -182,9 +182,23 @@ export const pmtuResourceSchema = z.object({
           .nullable(),
         standard_rate: z.number().min(0),
         overtime_rate: z.number().min(0).nullable().optional(),
+        /** Project's table B–E (1.40); absent = A. */
+        rate_table: z.enum(["A", "B", "C", "D", "E"]).nullable().optional(),
       })
     )
-    .max(200)
+    .max(1000)
+    .optional(),
+  /** Units over time (1.40); absent = Max units for all time. */
+  availability: z
+    .array(
+      z.object({
+        from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+        to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+        units: z.number().min(0).max(100),
+      })
+    )
+    .max(50)
+    .nullable()
     .optional(),
 });
 
@@ -199,6 +213,8 @@ export const pmtuAssignmentSchema = z.object({
   overtime_hours: z.number().min(0).nullable().optional(),
   /** Work contour (lib/schedule/contours.ts); absent = flat. */
   contour: z.string().max(40).nullable().optional(),
+  /** The resource's rate table B–E it is costed at (1.40); absent = A. */
+  rate_table: z.enum(["A", "B", "C", "D", "E"]).nullable().optional(),
   /** Days whose hours were typed in the usage grid. */
   days: z
     .array(

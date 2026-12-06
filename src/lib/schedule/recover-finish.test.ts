@@ -90,6 +90,18 @@ describe("Recover the finish", () => {
     expect(r.shortfall).toBeNull();
   });
 
+  it("costs the overtime at the assignment's rate table (1.40)", () => {
+    const r = planRecovery({
+      tasks: TASKS,
+      resources: RESOURCES,
+      assignments: ASSIGNMENTS.map((a) => (a.id === "a-frame" ? { ...a, rate_table: "B" } : a)),
+      // Carpenters' table B: overtime TT$100 an hour, TT$20 over the standard rate.
+      rates: [...RATES, { resource_id: "carp", effective_from: null, standard_rate: 80, overtime_rate: 100, rate_table: "B" }],
+      options: { days: 2, statusDate: STATUS },
+    });
+    expect(r.changes[0]).toMatchObject({ taskId: "frame", addedHours: 16, addedCost: 320 });
+  });
+
   it("moves the tasks after a shortened one earlier, keeping their length", () => {
     const r = plan(2);
     const fit = r.moves.find((m) => m.taskId === "fit");

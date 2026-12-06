@@ -24,6 +24,7 @@
  * `resourcePeaks` and `.over` of the day engine), monthly summaries for
  * broad zoom, and full day cells only for a requested date range.
  */
+import { unitsByDay } from "@/lib/schedule/availability";
 import { contourOf } from "@/lib/schedule/contours";
 import { DEFAULT_HOURS_PER_DAY } from "@/lib/schedule/effort";
 import {
@@ -385,7 +386,8 @@ function resourceRow(res: OverallocResource, entries: readonly Entry[], ctx: Ctx
     }
   }
 
-  const maxUnits = res.max_units != null && res.max_units > 0 ? res.max_units : 1;
+  // Units over time (1.40): the same each day unless the resource has periods.
+  const avail = unitsByDay([res], (iso) => isoDayNumber(iso) ?? 0);
   let peak: ResourcePeak | null = null;
   const weeks: WeekLoad[] = [];
   const months: MonthLoad[] = [];
@@ -410,6 +412,7 @@ function resourceRow(res: OverallocResource, entries: readonly Entry[], ctx: Ctx
     count += 1;
     lastDay = k;
     const u = units[i]!;
+    const maxUnits = avail.constant ?? avail.at(k);
     const load = maxUnits > 0 ? u / maxUnits : u;
     const capText = capReason.get(i);
     const isOver = u > maxUnits + 1e-9 || Boolean(capText);
@@ -418,7 +421,10 @@ function resourceRow(res: OverallocResource, entries: readonly Entry[], ctx: Ctx
     if (!peak) {
       peak = { resourceId: res.id, name: res.name, peak: load, maxUnits, overDays: o, ...(capText ? { overtimeCap: capText } : {}) };
     } else {
-      peak.peak = Math.max(peak.peak, load);
+      if (load > peak.peak) {
+        peak.peak = load;
+        peak.maxUnits = maxUnits;
+      }
       peak.overDays += o;
       if (capText && !peak.overtimeCap) peak.overtimeCap = capText;
     }
@@ -433,6 +439,7 @@ function resourceRow(res: OverallocResource, entries: readonly Entry[], ctx: Ctx
       if (load > w.peak) {
         w.peak = load;
         w.units = u;
+        w.maxUnits = maxUnits;
       }
       w.overDays += o;
       if (capText) w.overtimeCap = capText;
@@ -615,7 +622,7 @@ function signatures(byRes: Map<string, Entry[]>, calendars: OverallocCalendars |
   const out = new Map<string, string>();
   for (const [id, entries] of byRes) {
     const r = entries[0]!.res;
-    const parts: unknown[] = [r.id, r.name, r.type ?? null, r.max_units ?? null, r.calendar_id ?? null, r.max_overtime_week ?? null];
+    const parts: unknown[] = [r.id, r.name, r.type ?? null, r.max_units ?? null, r.calendar_id ?? null, r.max_overtime_week ?? null, r.availability ?? null];
     for (const e of entries) {
       const t = e.task;
       parts.push(

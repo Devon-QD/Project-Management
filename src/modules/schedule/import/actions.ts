@@ -14,6 +14,7 @@ import type { WorkCalendar } from "@/lib/working-days";
 import { dayEndTime, dayStartTime, hasTimes, spanWorkMinutes, workClock } from "@/lib/schedule/part-day";
 import { elapsedHoursOf, projectCalendarOf } from "@/lib/schedule/elapsed";
 import { hasWorkingTimes } from "@/lib/schedule/working-time";
+import { parseAvailability, type AvailabilityPeriod } from "@/lib/schedule/availability";
 import { taskHoursPerDay } from "@/modules/schedule/part-day-server";
 import { deadlineDate } from "@/lib/schedule/deadline";
 import { contractDeadlineDates } from "@/modules/schedule/deadlines";
@@ -602,6 +603,19 @@ export async function exportScheduleXmlAction(projectId: string) {
         standardRate: x.standard_rate,
         overtimeRate: x.overtime_rate ?? null,
       })),
+      // Tables B–E, Max units and units over time (1.40).
+      otherRates: Object.fromEntries(
+        OTHER_RATE_TABLES.map((t) => [
+          t,
+          effectiveRateRows(r, t).map((x) => ({
+            effectiveFrom: x.effective_from,
+            standardRate: x.standard_rate,
+            overtimeRate: x.overtime_rate ?? null,
+          })),
+        ]).filter(([, rows]) => rows!.length)
+      ),
+      maxUnits: r.max_units ?? null,
+      availability: r.availability ?? null,
     };
   });
   const taskById = new Map(tasks.map((x) => [x.id, x]));
@@ -668,6 +682,7 @@ export async function exportScheduleXmlAction(projectId: string) {
           (days ? Math.round(days.reduce((s, d) => s + d.hours, 0) * 100) / 100 : null),
         ...(a.overtime_hours && a.overtime_hours > 0 ? { overtimeHours: a.overtime_hours } : {}),
         cost: costByAssignment.get(`${a.task_id}:${a.resource_id}`) ?? null,
+        rateTable: a.rate_table ?? null,
         contour: a.contour ?? null,
         days,
         splitDays: days ? null : splitDays(a),
@@ -1020,8 +1035,45 @@ export async function resourceRatesAction(resourceId: string) {
   return {
     ok: true as const,
     rates: effectiveRateRows(row).map(rateAuditRow),
+    /** Tables B–E that have rates (1.40). */
+    otherRates: Object.fromEntries(
+      OTHER_RATE_TABLES.map((t) => [t, effectiveRateRows(row, t).map(rateAuditRow)] as const).filter(([, rows]) => rows.length)
+    ) as Partial<Record<(typeof OTHER_RATE_TABLES)[number], ReturnType<typeof rateAuditRow>[]>>,
+    availability: row.availability ?? [],
     today: tzDateIso(),
   };
+}
+
+const OTHER_RATE_TABLES = ["B", "C", "D", "E"] as const;
+
+/**
+ * Save the tables B–E given (1.40); a cost resource has none. Returns the
+ * tables that changed, with their rows before and after, for the audit.
+ */
+function saveOtherRateTables(
+  row: ScheduleResource,
+  given: Partial<Record<(typeof OTHER_RATE_TABLES)[number], RateInput[]>> | undefined,
+  type: ScheduleResource["type"],
+  today: string
+) {
+  const before: Record<string, ReturnType<typeof rateAuditRow>[]> = {};
+  const after: Record<string, ReturnType<typeof rateAuditRow>[]> = {};
+  for (const t of OTHER_RATE_TABLES) {
+    const was = effectiveRateRows(row, t);
+    const next = type === "cost" ? [] : given?.[t] ? normalizeRateRows(given[t]!) : null;
+    if (next == null || sameRateRows(next, was)) continue;
+    setResourceRates(row, next, today, t);
+    before[t] = was.map(rateAuditRow);
+    after[t] = next.map(rateAuditRow);
+  }
+  return Object.keys(after).length ? { before, after } : null;
+}
+
+/** Units over time as saved (1.40): work resources only; none = Max units for all time. */
+function nextAvailability(given: unknown, type: ScheduleResource["type"]): AvailabilityPeriod[] | null {
+  if (type !== "work") return null;
+  const periods = parseAvailability(given ?? []);
+  return periods.length ? periods : null;
 }
 
 /** Add a person, crew, material or cost resource to a project's schedule. */
@@ -1036,7 +1088,7 @@ export async function createScheduleResourceAction(
       error: parsed.error.issues[0]?.message ?? "Invalid resource.",
     };
   }
-  const { projectId, rates: rateRows, ...fields } = parsed.data;
+  const { projectId, rates: rateRows, other_rates: otherRates, availability, ...fields } = parsed.data;
   const project = getProject(projectId);
   if (!project || project.org_id !== session.org_id) {
     return { ok: false as const, error: "Project not found." };
@@ -1075,8 +1127,10 @@ export async function createScheduleResourceAction(
     cost_per_use: patch.cost_per_use ?? null,
     cost_code_id: patch.cost_code_id ?? null,
     ...(patch.max_overtime_week != null ? { max_overtime_week: patch.max_overtime_week } : {}),
+    ...(nextAvailability(availability, fields.type) ? { availability: nextAvailability(availability, fields.type) } : {}),
   });
   const saved = rates.length ? setResourceRates(row, rates, today).after : [];
+  const others = saveOtherRateTables(row, otherRates, fields.type, today);
   await logAudit({
     session,
     org_id: session.org_id,
@@ -1085,10 +1139,12 @@ export async function createScheduleResourceAction(
     entity_id: row.id,
     entity_label: row.name,
     project_id: projectId,
-    after_data: { ...row, rates: saved.map(rateAuditRow) },
+    after_data: { ...row, rates: saved.map(rateAuditRow), ...(others ? { other_rates: others.after } : {}) },
     changed_fields: [
       ...RESOURCE_FIELDS.filter((k) => row[k] != null),
+      ...(row.availability ? ["availability"] : []),
       ...(saved.length ? ["rates"] : []),
+      ...Object.keys(others?.after ?? {}).map((t) => `rates_${t}`),
     ],
   });
   await flushPersistence(null);
@@ -1108,7 +1164,7 @@ export async function updateScheduleResourceAction(
       error: parsed.error.issues[0]?.message ?? "Invalid resource.",
     };
   }
-  const { resourceId, rates: rateRows, ...fields } = parsed.data;
+  const { resourceId, rates: rateRows, other_rates: otherRates, availability, ...fields } = parsed.data;
   const current = getResource(resourceId);
   if (!current || (current.org_id && current.org_id !== session.org_id)) {
     return { ok: false as const, error: "Resource not found." };
@@ -1144,6 +1200,22 @@ export async function updateScheduleResourceAction(
   const changed: string[] = RESOURCE_FIELDS.filter(
     (k) => patch[k] !== undefined && (patch[k] ?? null) !== (before[k] ?? null)
   );
+  // Units over time (1.40): given, or cleared when the resource stops being work.
+  if (availability !== undefined || (type !== "work" && current.availability?.length)) {
+    const next = nextAvailability(availability ?? current.availability ?? [], type);
+    if (JSON.stringify(next ?? []) !== JSON.stringify(current.availability ?? [])) {
+      patch.availability = next;
+      changed.push("availability");
+    }
+  }
+  const otherBefore = Object.fromEntries(
+    OTHER_RATE_TABLES.map((t) => [t, effectiveRateRows(current, t)] as const)
+  );
+  const othersChange = OTHER_RATE_TABLES.some((t) => {
+    const next = type === "cost" ? [] : otherRates?.[t] ? normalizeRateRows(otherRates[t]!) : null;
+    return next != null && !sameRateRows(next, otherBefore[t]!);
+  });
+  if (othersChange) changed.push("other_rates");
   const rateOnly =
     nextRates == null && changed.includes("standard_rate") && type !== "cost";
   if (ratesChange || rateOnly) changed.push("rates");
@@ -1155,6 +1227,7 @@ export async function updateScheduleResourceAction(
     : rateOnly
       ? setRateInForce({ ...before }, row.standard_rate ?? null, today)
       : null;
+  const others = othersChange ? saveOtherRateTables(row, otherRates, type, today) : null;
   await logAudit({
     session,
     org_id: session.org_id,
@@ -1163,8 +1236,16 @@ export async function updateScheduleResourceAction(
     entity_id: row.id,
     entity_label: row.name,
     project_id: row.project_id,
-    before_data: rates ? { ...before, rates: beforeRates.map(rateAuditRow) } : before,
-    after_data: rates ? { ...row, rates: rates.after.map(rateAuditRow) } : row,
+    before_data: {
+      ...before,
+      ...(rates ? { rates: beforeRates.map(rateAuditRow) } : {}),
+      ...(others ? { other_rates: others.before } : {}),
+    },
+    after_data: {
+      ...row,
+      ...(rates ? { rates: rates.after.map(rateAuditRow) } : {}),
+      ...(others ? { other_rates: others.after } : {}),
+    },
     changed_fields: changed,
   });
   await flushPersistence(null);
@@ -1186,7 +1267,13 @@ const EFFORT_FIELDS = [
  */
 export async function setTaskAssignmentsAction(input: {
   taskId: string;
-  rows: { resource_id: string; units: number; work_hours?: number | null; overtime_hours?: number | null }[];
+  rows: {
+    resource_id: string;
+    units: number;
+    work_hours?: number | null;
+    overtime_hours?: number | null;
+    rate_table?: "A" | "B" | "C" | "D" | "E" | null;
+  }[];
   effort?: TaskEffortFields;
   /** When given, refuse if the task changed since the editor loaded it. */
   version?: number;
@@ -1226,9 +1313,12 @@ export async function setTaskAssignmentsAction(input: {
       error: "That resource is not on this project.",
     };
   }
-  // Overtime shows in the audit only when there is some, so rows stay as they were without it.
-  const withOt = (a: { overtime_hours?: number | null }) =>
-    a.overtime_hours ? { overtime_hours: a.overtime_hours } : {};
+  // Overtime and a rate table other than A (1.40) show in the audit only when
+  // set, so rows stay as they were without them.
+  const withOt = (a: { overtime_hours?: number | null; rate_table?: string | null }) => ({
+    ...(a.overtime_hours ? { overtime_hours: a.overtime_hours } : {}),
+    ...(a.rate_table && a.rate_table !== "A" ? { rate_table: a.rate_table } : {}),
+  });
   const beforeRows = listAssignments(task.project_id, task.id).map((a) => ({
     resource_id: a.resource_id,
     units: a.units,

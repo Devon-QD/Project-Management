@@ -4,6 +4,7 @@ import {
   persistGlobal,
   persistentArray,
 } from "@/lib/persistence/state";
+import { rateTableOf, type AvailabilityPeriod, type RateTable } from "@/lib/schedule/availability";
 import type { Contour } from "@/lib/schedule/contours";
 import { rateInForce, type RateRow } from "@/lib/schedule/cost-loading";
 import type { OverallocCalendars } from "@/lib/schedule/overallocation";
@@ -67,6 +68,8 @@ export type ScheduleResource = {
   cost_code_id?: string | null;
   /** Most planned overtime hours a week (release D). Null = no cap. */
   max_overtime_week?: number | null;
+  /** Units over time (1.40); none = `max_units` for all time. */
+  availability?: AvailabilityPeriod[] | null;
 };
 
 /** Fields a person can set on a resource (create or edit). */
@@ -83,6 +86,7 @@ export type ScheduleResourcePatch = Partial<
     | "cost_per_use"
     | "cost_code_id"
     | "max_overtime_week"
+    | "availability"
   >
 >;
 
@@ -101,6 +105,8 @@ export type ScheduleResourceRate = {
   standard_rate: number;
   /** TT$ per planned overtime hour; null = 1.5 × the standard rate. */
   overtime_rate?: number | null;
+  /** Project's cost rate table, A to E (1.40); null = A. */
+  rate_table?: RateTable | null;
 };
 
 /** A rate row as people edit it (no ids). */
@@ -130,6 +136,8 @@ export type ScheduleAssignment = {
    * work − overtime; the duration comes from regular hours only. Null = none.
    */
   overtime_hours?: number | null;
+  /** The resource's rate table this is costed at, A to E (1.40); null = A. */
+  rate_table?: RateTable | null;
 };
 
 /** Hours a person typed for one day of an assignment (`schedule_assignment_days`). */
@@ -421,9 +429,22 @@ export function removeResources(ids: string[]) {
 const byDate = (a: { effective_from: string | null }, b: { effective_from: string | null }) =>
   (a.effective_from ?? "").localeCompare(b.effective_from ?? "");
 
-/** A resource's rate rows, oldest first ("from the start" leads). */
-export function listResourceRates(resourceId: string): ScheduleResourceRate[] {
-  return rates.filter((r) => r.resource_id === resourceId).sort(byDate);
+/**
+ * A resource's rate rows in one of Project's tables (A by default, 1.40),
+ * oldest first ("from the start" leads); "all" = every table.
+ */
+export function listResourceRates(resourceId: string, table: RateTable | "all" = "A"): ScheduleResourceRate[] {
+  return rates
+    .filter((r) => r.resource_id === resourceId && (table === "all" || rateTableOf(r.rate_table) === table))
+    .sort(byDate);
+}
+
+/** Tables B–E a resource has rates in (1.40). */
+export function resourceRateTables(resourceId: string): RateTable[] {
+  const out = new Set<RateTable>();
+  for (const r of rates) if (r.resource_id === resourceId) out.add(rateTableOf(r.rate_table));
+  out.delete("A");
+  return [...out].sort();
 }
 
 export function listProjectResourceRates(projectId: string): ScheduleResourceRate[] {
@@ -434,8 +455,15 @@ export function listProjectResourceRates(projectId: string): ScheduleResourceRat
  * The rows to show and edit for a resource: its saved rate table, or, when
  * it has none yet, its standard rate as one "from the start" row.
  */
-export function effectiveRateRows(resource: ScheduleResource): RateInput[] {
-  const saved = listResourceRates(resource.id);
+export function effectiveRateRows(resource: ScheduleResource, table: RateTable = "A"): RateInput[] {
+  const saved = listResourceRates(resource.id, table);
+  if (table !== "A") {
+    return saved.map((r) => ({
+      effective_from: r.effective_from,
+      standard_rate: r.standard_rate,
+      overtime_rate: r.overtime_rate ?? null,
+    }));
+  }
   if (saved.length) {
     return saved.map((r) => ({
       effective_from: r.effective_from,
@@ -478,17 +506,20 @@ export function currentStandardRate(rows: readonly RateInput[], today: string): 
 }
 
 /**
- * Replace a resource's rate table. Returns the rows before and after, and
- * the standard rate now in force (callers mirror it onto the resource).
+ * Replace one of a resource's rate tables (A unless given, 1.40). Returns
+ * the rows before and after, and the standard rate now in force (callers
+ * mirror table A's onto the resource).
  */
 export function setResourceRates(
   resource: Pick<ScheduleResource, "id" | "org_id" | "project_id">,
   rows: readonly RateInput[],
-  today: string
+  today: string,
+  table: RateTable = "A"
 ) {
-  const before = listResourceRates(resource.id);
+  const before = listResourceRates(resource.id, table);
   for (let i = rates.length - 1; i >= 0; i--) {
-    if (rates[i]!.resource_id === resource.id) rates.splice(i, 1);
+    const r = rates[i]!;
+    if (r.resource_id === resource.id && rateTableOf(r.rate_table) === table) rates.splice(i, 1);
   }
   const after: ScheduleResourceRate[] = normalizeRateRows(rows).map((r) => ({
     id: crypto.randomUUID(),
@@ -498,6 +529,7 @@ export function setResourceRates(
     effective_from: r.effective_from,
     standard_rate: r.standard_rate,
     overtime_rate: r.overtime_rate ?? null,
+    ...(table !== "A" ? { rate_table: table } : {}),
   }));
   rates.push(...after);
   kick();
@@ -545,11 +577,13 @@ export function addResourceRates(rows: ScheduleResourceRate[]) {
  */
 export function seedResourceRates(
   resource: Pick<ScheduleResource, "id" | "org_id" | "project_id" | "standard_rate">,
-  rows?: readonly RateInput[] | null
+  rows?: readonly RateInput[] | null,
+  /** Tables B–E (1.40); absent = A, which falls back to the standard rate. */
+  table: RateTable = "A"
 ) {
   const list: readonly RateInput[] = rows?.length
     ? rows
-    : resource.standard_rate != null && Number.isFinite(resource.standard_rate)
+    : table === "A" && resource.standard_rate != null && Number.isFinite(resource.standard_rate)
       ? [{ effective_from: null, standard_rate: resource.standard_rate, overtime_rate: null }]
       : [];
   const added = normalizeRateRows(list).map((r) => ({
@@ -560,9 +594,25 @@ export function seedResourceRates(
     effective_from: r.effective_from,
     standard_rate: r.standard_rate,
     overtime_rate: r.overtime_rate ?? null,
+    ...(table !== "A" ? { rate_table: table } : {}),
   }));
   addResourceRates(added);
   return added;
+}
+
+/** A file's rate tables B–E for a new resource (imports, 1.40). */
+export function seedOtherRateTables(
+  resource: Pick<ScheduleResource, "id" | "org_id" | "project_id" | "standard_rate">,
+  tables: Partial<Record<"B" | "C" | "D" | "E", readonly { effectiveFrom: string | null; standardRate: number; overtimeRate: number | null }[]>> | undefined
+) {
+  for (const [t, rows] of Object.entries(tables ?? {})) {
+    if (!rows?.length) continue;
+    seedResourceRates(
+      resource,
+      rows.map((x) => ({ effective_from: x.effectiveFrom, standard_rate: x.standardRate, overtime_rate: x.overtimeRate })),
+      rateTableOf(t)
+    );
+  }
 }
 
 const FIRST_RATE_FLAG = "backfill.schedule_resource_rates";
@@ -625,7 +675,13 @@ export function addAssignment(row: ScheduleAssignment) {
 export function setTaskAssignments(
   projectId: string,
   taskId: string,
-  rows: { resource_id: string; units: number; work_hours?: number | null; overtime_hours?: number | null }[]
+  rows: {
+    resource_id: string;
+    units: number;
+    work_hours?: number | null;
+    overtime_hours?: number | null;
+    rate_table?: RateTable | null;
+  }[]
 ) {
   const existing = new Map<string, ScheduleAssignment>();
   for (const a of assignments) {
@@ -640,6 +696,11 @@ export function setTaskAssignments(
       prev.work_hours = r.work_hours ?? null;
       // Overtime stays unless the row says otherwise (the drawer sends it).
       if (r.overtime_hours !== undefined) prev.overtime_hours = r.overtime_hours || null;
+      // Likewise the rate table (1.40): A is stored as none.
+      if (r.rate_table !== undefined) {
+        if (r.rate_table && r.rate_table !== "A") prev.rate_table = r.rate_table;
+        else delete prev.rate_table;
+      }
       kept.add(prev);
       created.push(prev);
       continue;
@@ -652,6 +713,7 @@ export function setTaskAssignments(
       units: r.units,
       work_hours: r.work_hours ?? null,
       ...(r.overtime_hours ? { overtime_hours: r.overtime_hours } : {}),
+      ...(r.rate_table && r.rate_table !== "A" ? { rate_table: r.rate_table } : {}),
     };
     created.push(row);
   }

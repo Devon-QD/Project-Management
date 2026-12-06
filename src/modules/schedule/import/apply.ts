@@ -1,3 +1,4 @@
+import { parseAvailability } from "@/lib/schedule/availability";
 import { snapshotForChange, summarizeImportChange } from "@/modules/schedule/import/change-summary";
 import { saveBuffer } from "@/lib/files/store";
 import { listLocalUsers } from "@/lib/auth/local-users";
@@ -26,6 +27,7 @@ import {
   addImportBatch,
   addResource,
   clearTaskAssignments,
+  seedOtherRateTables,
   seedResourceRates,
   lastImportBatch,
   listAssignments,
@@ -365,8 +367,10 @@ export function applyCanonical(input: {
       max_units: r.maxUnits,
       standard_rate: r.standardRate,
       cost_per_use: r.costPerUse ?? null,
+      ...(r.type === "work" && r.availability?.length ? { availability: parseAvailability(r.availability) } : {}),
     };
     addResource(row);
+    if (r.type !== "cost") seedOtherRateTables({ ...row, org_id }, r.otherRates);
     seedResourceRates(
       { ...row, org_id },
       r.rates?.map((x) => ({
@@ -595,6 +599,7 @@ export function applyCanonical(input: {
       work_hours: a.workHours ?? null,
       ...(a.overtimeHours && a.overtimeHours > 0 ? { overtime_hours: a.overtimeHours } : {}),
       ...(a.contour && a.contour !== "flat" ? { contour: a.contour } : {}),
+      ...(a.rateTable ? { rate_table: a.rateTable } : {}),
     });
     if (a.days?.length) setAssignmentDays({ ...row, org_id }, a.days, { fresh: true });
     assignmentIds.push(row.id);

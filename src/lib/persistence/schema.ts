@@ -1088,6 +1088,12 @@ export const ENTITY_SPECS: EntitySpec[] = [
        * release D). Null = no cap. Going over shows as over-allocation.
        */
       max_overtime_week: "float",
+      /**
+       * Units over time (1.40), as Project's Resource Availability:
+       * [{ from, to, units }] with dates YYYY-MM-DD (null = open). None =
+       * `max_units` for all time (lib/schedule/availability.ts).
+       */
+      availability: "json",
     },
     fks: [
       { column: "project_id", ref: "projects", onDelete: "cascade" },
@@ -1129,6 +1135,8 @@ export const ENTITY_SPECS: EntitySpec[] = [
        * the standard rate (the timesheet multiplier).
        */
       overtime_rate: "float",
+      /** Project's cost rate table, A to E (1.40). Null = A. */
+      rate_table: "text",
     },
     fks: [
       { column: "project_id", ref: "projects", onDelete: "cascade" },
@@ -1165,6 +1173,8 @@ export const ENTITY_SPECS: EntitySpec[] = [
        * duration comes from regular hours only. Null = none.
        */
       overtime_hours: "float",
+      /** The resource's cost rate table this assignment is costed at, A to E (1.40). Null = A. */
+      rate_table: "text",
     },
     fks: [
       { column: "project_id", ref: "projects", onDelete: "cascade" },

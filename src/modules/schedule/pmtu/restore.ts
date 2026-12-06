@@ -1,3 +1,4 @@
+import { parseAvailability, rateTableOf, type RateTable } from "@/lib/schedule/availability";
 import { snapshotForChange, summarizeImportChange } from "@/modules/schedule/import/change-summary";
 import { listLocalUsers } from "@/lib/auth/local-users";
 import { mentionsToPlain } from "@/lib/mentions/tokens";
@@ -353,10 +354,20 @@ export function restorePmtuPackage(input: {
           ? r.cost_code_id
           : null,
       ...(r.type === "work" && r.max_overtime_week != null ? { max_overtime_week: r.max_overtime_week } : {}),
+      ...(r.type === "work" && r.availability?.length ? { availability: parseAvailability(r.availability) } : {}),
     };
     addResource(row);
     // Packages from before 1.7.0 have no table: the standard rate is the first row.
-    seedResourceRates(row, r.rates);
+    // Tables B–E (1.40) go in by their letter.
+    const byTable = new Map<RateTable, NonNullable<typeof r.rates>>();
+    for (const x of r.rates ?? []) {
+      const t = rateTableOf(x.rate_table);
+      byTable.set(t, [...(byTable.get(t) ?? []), x]);
+    }
+    seedResourceRates(row, byTable.get("A"));
+    if (r.type !== "cost") {
+      for (const [t, rows] of byTable) if (t !== "A") seedResourceRates(row, rows, t);
+    }
     resources += 1;
   }
 
@@ -496,6 +507,7 @@ export function restorePmtuPackage(input: {
       work_hours: a.work_hours ?? null,
       ...(a.overtime_hours && a.overtime_hours > 0 ? { overtime_hours: a.overtime_hours } : {}),
       ...(isContour(a.contour) && a.contour !== "flat" ? { contour: a.contour } : {}),
+      ...(a.rate_table && a.rate_table !== "A" ? { rate_table: a.rate_table } : {}),
     });
     if (a.days?.length) setAssignmentDays(row, a.days);
     assignments += 1;

@@ -314,6 +314,13 @@ export type CanonicalResource = {
   costPerUse?: number | null;
   /** Rate table A, oldest first; the first row applies from the start. */
   rates?: CanonicalRate[];
+  /** Rate tables B–E (`<RateTable>` 1–4), when the file has rates in them (1.40). */
+  otherRates?: Partial<Record<"B" | "C" | "D" | "E", CanonicalRate[]>>;
+  /**
+   * `<AvailabilityPeriods>` (1.40): units over time, null dates = open.
+   * Absent when the file has none or one period for all time.
+   */
+  availability?: { from: string | null; to: string | null; units: number }[];
 };
 
 export type CanonicalAssignment = {
@@ -329,6 +336,8 @@ export type CanonicalAssignment = {
   overtimeHours?: number | null;
   /** `<WorkContour>`; null/absent = flat (or contoured by hand: see `days`). */
   contour?: Contour | null;
+  /** `<CostRateTable>` 1–4 as B–E (1.40); absent = A. */
+  rateTable?: "B" | "C" | "D" | "E";
   /**
    * Days whose hours in `<TimephasedData>` differ from the contour (only
    * those: lib/schedule/timephased.ts `typedDaysFromTimephased`). With

@@ -15,6 +15,16 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.40.0",
+    date: "2026-12-06",
+    title: "Resource availability over time, and rate tables A–E",
+    highlights: [
+      "A resource can now have availability periods, as in Microsoft Project's Resource Availability table: a crane on hire from 15 March, or a steel gang of 2 that grows to 6. Over-allocation, the load strip, resource usage, the project report and levelling all use the units for each day. A day outside every period counts as not available, so levelling waits for the crane to arrive.",
+      "Each resource has five cost rate tables, A to E, as in Project. Table A is the one you already had. Give B a night or weekend rate, then choose B on the assignments that need it, in the task's Resources tab. The task's cost and the project's cost use the table you choose. A table with no rates costs at table A.",
+      "Project XML export and import carry the availability periods, all five rate tables, each assignment's rate table and Max units, so Project shows them as entered. Backups (.pmtu) keep them too.",
+    ],
+  },
+  {
     version: "1.39.1",
     date: "2026-12-06",
     title: "Material priced by quantity, and faster usage views",

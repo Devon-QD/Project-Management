@@ -157,6 +157,12 @@ const MAPPED_RESOURCE = new Set([
   "RatesTo",
   "RateTable",
   "Initials",
+  // Units over time (1.40).
+  "AvailabilityPeriods",
+  "AvailabilityPeriod",
+  "AvailableFrom",
+  "AvailableTo",
+  "AvailableUnits",
   // Recalculated by cost loading.
   "Cost",
 ]);
@@ -169,6 +175,8 @@ const MAPPED_ASSIGNMENT = new Set([
   "Work",
   "OvertimeWork",
   "WorkContour",
+  // Rate table A–E (1.40).
+  "CostRateTable",
   "Start",
   "Finish",
   // Planned and actual work by day (Type 1 and 2); other types are skipped.
@@ -503,6 +511,41 @@ const MSP_RATES_START = "1984-01-01";
 const MSP_RATES_END = "2049-12-31T23:59:00";
 
 /** Resource tags without its rate table, availability or baselines. */
+const OTHER_TABLES = ["B", "C", "D", "E"] as const;
+
+/** Rate tables B–E that have rates (1.40). */
+function parseOtherRateTables(block: string): CanonicalResource["otherRates"] {
+  const out: NonNullable<CanonicalResource["otherRates"]> = {};
+  OTHER_TABLES.forEach((t, i) => {
+    const rows = parseRateTable(block, i + 1);
+    if (rows.length) out[t] = rows;
+  });
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * `<AvailabilityPeriods>` (1.40): units over time. Project's "NA" ends
+ * (1984 / 2049) read as open. One period for all time is the same as Max
+ * units, so it is left out.
+ */
+function parseAvailabilityPeriods(block: string): CanonicalResource["availability"] {
+  const list = blocks(block, "AvailabilityPeriod").flatMap((p) => {
+    const units = Number(tag(p, "AvailableUnits"));
+    if (!Number.isFinite(units) || units < 0) return [];
+    const from = toIsoDate(tag(p, "AvailableFrom"));
+    const to = toIsoDate(tag(p, "AvailableTo"));
+    return [
+      {
+        from: from && from > MSP_RATES_START ? from : null,
+        to: to && to < MSP_RATES_END.slice(0, 10) ? to : null,
+        units,
+      },
+    ];
+  });
+  if (!list.length || (list.length === 1 && list[0]!.from == null && list[0]!.to == null)) return undefined;
+  return list.sort((a, b) => (a.from ?? "").localeCompare(b.from ?? ""));
+}
+
 function resourceOwnTags(block: string) {
   return block.replace(
     /<(Rates|AvailabilityPeriods|Baseline|ExtendedAttribute|TimephasedData)(?:\s[^>]*)?>[\s\S]*?<\/\1>/g,
@@ -510,10 +553,10 @@ function resourceOwnTags(block: string) {
   );
 }
 
-/** Rate table A (RateTable 0), oldest first; the first row applies from the start. */
-function parseRateTable(block: string): CanonicalResource["rates"] {
+/** One rate table (RateTable 0–4 = A–E), oldest first; the first row applies from the start. */
+function parseRateTable(block: string, table = 0): NonNullable<CanonicalResource["rates"]> {
   const rows = blocks(block, "Rate")
-    .filter((r) => num(tag(r, "RateTable"), 0) === 0)
+    .filter((r) => num(tag(r, "RateTable"), 0) === table)
     .flatMap((r) => {
       const std = tag(r, "StandardRate");
       if (std == null || std === "" || !Number.isFinite(Number(std))) return [];
@@ -1058,6 +1101,8 @@ type SlimAssignment = {
   otRaw: number | null;
   unitsRaw: string | null;
   contourRaw: string | null;
+  /** `<CostRateTable>` 0–4. */
+  rateTableRaw: string | null;
   ranges: MspTimephasedRange[];
 };
 
@@ -1243,6 +1288,8 @@ export function createMspBuilder(opts?: { maxTasks?: number }) {
         uid
       );
       const rates = parseRateTable(b) ?? [];
+      const otherRates = parseOtherRateTables(b);
+      const availability = parseAvailabilityPeriods(b);
       const overtime = tag(own, "OvertimeRate");
       return [
         {
@@ -1261,6 +1308,8 @@ export function createMspBuilder(opts?: { maxTasks?: number }) {
           overtimeRate: overtime != null && overtime !== "" ? num(overtime) : null,
           costPerUse: mspMoney(tag(own, "CostPerUse")),
           ...(rates.length ? { rates } : {}),
+          ...(otherRates ? { otherRates } : {}),
+          ...(availability && typeNum === 1 ? { availability } : {}),
         },
       ];
     }));
@@ -1285,6 +1334,7 @@ export function createMspBuilder(opts?: { maxTasks?: number }) {
       otRaw: mspWorkHours(tag(own, "OvertimeWork"), hoursPerDay),
       unitsRaw: tag(b, "Units"),
       contourRaw: contour,
+      rateTableRaw: tag(own, "CostRateTable"),
       ranges: blocks(b, "TimephasedData").map((td) => ({
         type: num(tag(td, "Type"), 0),
         start: tag(td, "Start") ?? "",
@@ -1411,6 +1461,8 @@ export function createMspBuilder(opts?: { maxTasks?: number }) {
       const otRaw = b.otRaw;
       const overtime =
         otRaw != null && otRaw > 0 ? { overtimeHours: workHours != null ? Math.min(otRaw, workHours) : otRaw } : {};
+      const tableNum = num(b.rateTableRaw, 0);
+      const rateTable = tableNum >= 1 && tableNum <= 4 ? { rateTable: OTHER_TABLES[tableNum - 1]! } : {};
       // ResourceUID 0 is junk; −65535 is the unassigned sentinel (truthy — keep).
       if (!taskUid || resourceUid === 0) return [];
       if (isMspUnassignedResourceUid(resourceUid)) {
@@ -1444,6 +1496,7 @@ export function createMspBuilder(opts?: { maxTasks?: number }) {
           units: num(b.unitsRaw, 1) || 1,
           workHours,
           ...overtime,
+          ...rateTable,
           ...shapeOf(b, taskUid, resourceUid, workHours),
         },
       ];
@@ -1840,6 +1893,12 @@ export type ExportInput = {
     costPerUse?: number | null;
     /** Rate table A, oldest first; the first row applies from the start. */
     rates?: CanonicalRate[];
+    /** Rate tables B–E (1.40). */
+    otherRates?: Partial<Record<"B" | "C" | "D" | "E", CanonicalRate[]>>;
+    /** Work resources: Max units (1 = 100%); written when not 100% (1.40). */
+    maxUnits?: number | null;
+    /** Units over time (1.40); null dates = open. */
+    availability?: readonly { from: string | null; to: string | null; units: number }[] | null;
   }[];
   assignments: {
     taskUid: number;
@@ -1850,6 +1909,8 @@ export type ExportInput = {
     overtimeHours?: number | null;
     /** Cost-loaded cost of this assignment (currency units). */
     cost?: number | null;
+    /** Rate table A–E (1.40): `<CostRateTable>`; A writes nothing. */
+    rateTable?: string | null;
     /** Work contour; null/flat writes nothing unless `days` is given. */
     contour?: Contour | string | null;
     /**
@@ -2065,15 +2126,22 @@ ${preds}${taskExtendedAttributesXml(fieldSlots, input.customFields?.values[t.id]
       const format = r.type === "material" ? 8 : 2;
       const money = (n: number | null | undefined) => n != null && Number.isFinite(n);
       const perUse = money(r.costPerUse) ? mspMoneyTag(r.costPerUse!) : null;
-      const rates = r.type === "cost" ? [] : (r.rates ?? []);
-      const rateXml = rates
-        .map((x, i) => {
+      const tables: [number, readonly CanonicalRate[]][] =
+        r.type === "cost"
+          ? []
+          : [
+              [0, r.rates ?? []],
+              ...(["B", "C", "D", "E"] as const).map((t, i) => [i + 1, r.otherRates?.[t] ?? []] as [number, readonly CanonicalRate[]]),
+            ];
+      const rateXml = tables
+        .flatMap(([table, rates]) => rates.map((x, i) => ({ x, i, table, rates })))
+        .map(({ x, i, table, rates }) => {
           const next = rates[i + 1]?.effectiveFrom;
           const to = next ? `${addIsoDays(next, -1)}T23:59:00` : MSP_RATES_END;
           return `          <Rate>
             <RatesFrom>${i === 0 || !x.effectiveFrom ? `${MSP_RATES_START}T00:00:00` : `${x.effectiveFrom}T00:00:00`}</RatesFrom>
             <RatesTo>${to}</RatesTo>
-            <RateTable>0</RateTable>
+            <RateTable>${table}</RateTable>
             <StandardRate>${x.standardRate}</StandardRate>
             <StandardRateFormat>${format}</StandardRateFormat>${
               x.overtimeRate != null
@@ -2084,7 +2152,20 @@ ${preds}${taskExtendedAttributesXml(fieldSlots, input.customFields?.values[t.id]
           </Rate>`;
         })
         .join("\n");
+      const periods = r.type === "work" ? (r.availability ?? []) : [];
+      const availabilityXml = periods
+        .map(
+          (p) => `          <AvailabilityPeriod>
+            <AvailableFrom>${p.from ? `${p.from}T00:00:00` : `${MSP_RATES_START}T00:00:00`}</AvailableFrom>
+            <AvailableTo>${p.to ? `${p.to}T23:59:00` : MSP_RATES_END}</AvailableTo>
+            <AvailableUnits>${p.units}</AvailableUnits>
+          </AvailabilityPeriod>`
+        )
+        .join("\n");
       const fields = [
+        r.type === "work" && r.maxUnits != null && Number.isFinite(r.maxUnits) && r.maxUnits > 0 && r.maxUnits !== 1
+          ? `        <MaxUnits>${r.maxUnits}</MaxUnits>`
+          : "",
         r.type !== "cost" && money(r.standardRate)
           ? `        <StandardRate>${r.standardRate}</StandardRate>\n        <StandardRateFormat>${format}</StandardRateFormat>`
           : "",
@@ -2092,6 +2173,7 @@ ${preds}${taskExtendedAttributesXml(fieldSlots, input.customFields?.values[t.id]
           ? `        <OvertimeRate>${r.overtimeRate}</OvertimeRate>\n        <OvertimeRateFormat>2</OvertimeRateFormat>`
           : "",
         perUse != null ? `        <CostPerUse>${perUse}</CostPerUse>` : "",
+        availabilityXml ? `        <AvailabilityPeriods>\n${availabilityXml}\n        </AvailabilityPeriods>` : "",
         rateXml ? `        <Rates>\n${rateXml}\n        </Rates>` : "",
       ].filter(Boolean);
       return `      <Resource>
@@ -2116,9 +2198,13 @@ ${preds}${taskExtendedAttributesXml(fieldSlots, input.customFields?.values[t.id]
         <UID>${i + 1}</UID>
         <TaskUID>${a.taskUid}</TaskUID>
         <ResourceUID>${a.resourceUid}</ResourceUID>${
-          // Schema order: Cost, OvertimeWork, Units, Work, WorkContour.
+          // Schema order: Cost, CostRateTable, OvertimeWork, Units, Work, WorkContour.
           a.cost != null && Number.isFinite(a.cost)
             ? `\n        <Cost>${mspMoneyTag(a.cost)}</Cost>`
+            : ""
+        }${
+          "BCDE".includes(a.rateTable ?? "-") && a.rateTable!.length === 1
+            ? `\n        <CostRateTable>${"ABCDE".indexOf(a.rateTable!)}</CostRateTable>`
             : ""
         }${
           a.overtimeHours != null && Number.isFinite(a.overtimeHours) && a.overtimeHours > 0

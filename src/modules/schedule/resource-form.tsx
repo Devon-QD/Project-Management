@@ -7,6 +7,14 @@ import { useMentionDirectory } from "@/components/mentions/mention-directory";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatIsoDate } from "@/lib/format";
+import {
+  MAX_AVAILABILITY_PERIODS,
+  overlappingPeriods,
+  parseAvailability,
+  RATE_TABLES,
+  type AvailabilityPeriod,
+  type RateTable as RateTableKey,
+} from "@/lib/schedule/availability";
 import { rateInForce } from "@/lib/schedule/cost-loading";
 import {
   createScheduleResourceAction,
@@ -225,6 +233,143 @@ function RateTable({
   );
 }
 
+/** One availability period as typed (1.40); "" dates = open. */
+type PeriodDraft = { key: string; from: string; to: string; pct: string };
+
+function toPeriodDrafts(rows: readonly AvailabilityPeriod[] | null | undefined): PeriodDraft[] {
+  return (rows ?? []).map((p) => ({
+    key: newKey(),
+    from: p.from ?? "",
+    to: p.to ?? "",
+    pct: String(Math.round(p.units * 10000) / 100),
+  }));
+}
+
+type ParsedPeriods = { ok: true; rows: AvailabilityPeriod[] } | { ok: false; error: string };
+
+function parsePeriods(drafts: PeriodDraft[]): ParsedPeriods {
+  const rows: AvailabilityPeriod[] = [];
+  for (const d of drafts) {
+    const pct = numberOrNull(d.pct);
+    if (pct == null || !Number.isFinite(pct) || pct < 0) return { ok: false, error: "Give each availability period a percentage of zero or more." };
+    if (d.from && d.to && d.to < d.from) return { ok: false, error: "An availability period ends before it starts." };
+    rows.push({ from: d.from || null, to: d.to || null, units: pct / 100 });
+  }
+  const clash = overlappingPeriods(parseAvailability(rows));
+  if (clash) return { ok: false, error: "Two availability periods overlap." };
+  return { ok: true, rows: parseAvailability(rows) };
+}
+
+/**
+ * Availability over time (1.40), as Project's Resource Availability: a
+ * crane on hire from March, a gang that grows from 2 to 6. Empty = the
+ * Available % for all time; with periods, days outside them have none.
+ */
+function AvailabilityTable({
+  drafts,
+  onChange,
+  disabled,
+}: {
+  drafts: PeriodDraft[];
+  onChange: (next: PeriodDraft[]) => void;
+  disabled: boolean;
+}) {
+  const set = (key: string, patch: Partial<PeriodDraft>) =>
+    onChange(drafts.map((d) => (d.key === key ? { ...d, ...patch } : d)));
+  return (
+    <div className="grid gap-1.5 text-xs sm:col-span-2" data-testid="resource-availability">
+      <span className="text-muted-foreground font-medium">Availability over time</span>
+      {drafts.length ? (
+        <table className="w-full table-fixed text-left">
+          <thead className="text-muted-foreground">
+            <tr>
+              <th className="pb-1 font-normal">From</th>
+              <th className="pb-1 font-normal">To</th>
+              <th className="w-[4.5rem] pb-1 font-normal">Units (%)</th>
+              <th className="w-6" />
+            </tr>
+          </thead>
+          <tbody>
+            {drafts.map((d, i) => (
+              <tr key={d.key} data-availability-row={i}>
+                <td className="py-0.5 pr-2">
+                  <Input
+                    type="date"
+                    value={d.from}
+                    onChange={(e) => set(d.key, { from: e.target.value })}
+                    aria-label={`Period ${i + 1} from`}
+                    title="Empty = from the start"
+                    className="h-8 rounded-md px-1.5 text-xs"
+                    disabled={disabled}
+                  />
+                </td>
+                <td className="py-0.5 pr-2">
+                  <Input
+                    type="date"
+                    value={d.to}
+                    onChange={(e) => set(d.key, { to: e.target.value })}
+                    aria-label={`Period ${i + 1} to`}
+                    title="Empty = with no end"
+                    className="h-8 rounded-md px-1.5 text-xs"
+                    disabled={disabled}
+                  />
+                </td>
+                <td className="py-0.5 pr-2">
+                  <Input
+                    type="number"
+                    min={0}
+                    step="any"
+                    inputMode="decimal"
+                    value={d.pct}
+                    onChange={(e) => set(d.key, { pct: e.target.value })}
+                    aria-label={`Period ${i + 1} units percent`}
+                    className="h-8 rounded-md text-xs"
+                    disabled={disabled}
+                  />
+                </td>
+                <td className="py-0.5 text-right">
+                  <button
+                    type="button"
+                    className="text-muted-foreground hover:text-foreground p-0.5"
+                    aria-label={`Remove period ${i + 1}`}
+                    onClick={() => onChange(drafts.filter((x) => x.key !== d.key))}
+                    disabled={disabled}
+                  >
+                    <X className="size-3.5" aria-hidden />
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+      <div>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-7 rounded-md text-xs"
+          data-testid="availability-add"
+          disabled={disabled || drafts.length >= MAX_AVAILABILITY_PERIODS}
+          onClick={() => {
+            const last = drafts[drafts.length - 1];
+            onChange([...drafts, { key: newKey(), from: "", to: "", pct: last?.pct ?? "100" }]);
+          }}
+        >
+          Add a period
+        </Button>
+      </div>
+      <span className="text-muted-foreground text-[11px]">
+        {drafts.length
+          ? "Days outside every period have none of this resource. Levelling and over-allocation use the units of each day."
+          : "None: Available (%) applies for all time. Add periods for plant on hire from a date, or a gang that grows."}
+      </span>
+    </div>
+  );
+}
+
+const OTHER_TABLES = RATE_TABLES.filter((t) => t !== "A") as Exclude<RateTableKey, "A">[];
+
 /**
  * Add or edit one schedule resource: a person or crew (work), a material or
  * a cost. Work-only fields (linked person, availability, calendar) and the
@@ -257,6 +402,10 @@ export function ResourceForm({
   const [rates, setRates] = useState<RateDraft[] | null>(
     resource ? null : toDraft([])
   );
+  /** Tables B–E as typed (1.40); a table not shown yet stays as saved. */
+  const [otherRates, setOtherRates] = useState<Partial<Record<Exclude<RateTableKey, "A">, RateDraft[]>>>({});
+  const [table, setTable] = useState<RateTableKey>("A");
+  const [periods, setPeriods] = useState<PeriodDraft[]>(() => toPeriodDrafts(resource?.availability));
   const [today, setToday] = useState<string | null>(null);
   const [calendarId, setCalendarId] = useState(resource?.calendar_id ?? "");
   const [otCap, setOtCap] = useState(resource?.max_overtime_week != null ? String(resource.max_overtime_week) : "");
@@ -286,6 +435,11 @@ export function ResourceForm({
         if (!live) return;
         if (res.ok) {
           setRates(toDraft(res.rates));
+          setOtherRates(
+            Object.fromEntries(
+              Object.entries(res.otherRates ?? {}).map(([t, rows]) => [t, toDraft(rows ?? [])])
+            )
+          );
           setToday(res.today);
         } else setRates(fallback());
       })
@@ -313,6 +467,25 @@ export function ResourceForm({
       setError(parsedRates.error);
       return;
     }
+    const others: Partial<Record<Exclude<RateTableKey, "A">, { effective_from: string | null; standard_rate: number; overtime_rate: number | null }[]>> = {};
+    if (type !== "cost") {
+      for (const t of OTHER_TABLES) {
+        const drafts = otherRates[t];
+        if (!drafts) continue;
+        const parsed = parseRates(drafts);
+        if (!parsed.ok) {
+          setTable(t);
+          setError(`Rate table ${t}: ${parsed.error}`);
+          return;
+        }
+        others[t] = parsed.rows.map((r) => ({ ...r, overtime_rate: isWork ? r.overtime_rate : null }));
+      }
+    }
+    const parsedPeriods: ParsedPeriods = isWork ? parsePeriods(periods) : { ok: true, rows: [] };
+    if (!parsedPeriods.ok) {
+      setError(parsedPeriods.error);
+      return;
+    }
     const fields = {
       name: name.trim(),
       type,
@@ -325,6 +498,8 @@ export function ResourceForm({
         ...r,
         overtime_rate: isWork ? r.overtime_rate : null,
       })),
+      other_rates: others,
+      availability: isWork ? parsedPeriods.rows : null,
       unit_label: type === "material" ? unit.trim() || null : null,
       cost_per_use: perUseN,
       cost_code_id: costCodeId || null,
@@ -455,16 +630,59 @@ export function ResourceForm({
           />
         </Field>
       ) : null}
+      {isWork ? <AvailabilityTable drafts={periods} onChange={setPeriods} disabled={pending} /> : null}
       {type !== "cost" ? (
         rates ? (
-          <RateTable
-            drafts={rates}
-            onChange={setRates}
-            perLabel={isWork ? "per hour" : `per ${unit.trim() || "unit"}`}
-            showOvertime={isWork}
-            today={today}
-            disabled={pending}
-          />
+          <div className="grid gap-1.5 sm:col-span-2">
+            <div role="tablist" aria-label="Cost rate table" className="flex gap-1 text-xs" data-testid="rate-table-tabs">
+              {RATE_TABLES.map((t) => {
+                const has = t === "A" || (otherRates[t as Exclude<RateTableKey, "A">] ?? []).some((d) => d.standard.trim() !== "");
+                return (
+                  <button
+                    key={t}
+                    type="button"
+                    role="tab"
+                    aria-selected={table === t}
+                    data-testid={`rate-table-tab-${t}`}
+                    title={t === "A" ? "Table A: the default for every assignment" : `Table ${t}: for assignments set to it`}
+                    className={
+                      table === t
+                        ? "bg-primary text-primary-foreground h-6 min-w-7 rounded-md px-2 font-semibold"
+                        : `hover:bg-muted h-6 min-w-7 rounded-md border px-2 ${has ? "font-semibold" : "text-muted-foreground"}`
+                    }
+                    onClick={() => setTable(t)}
+                  >
+                    {t}
+                  </button>
+                );
+              })}
+            </div>
+            {table === "A" ? (
+              <RateTable
+                drafts={rates}
+                onChange={setRates}
+                perLabel={isWork ? "per hour" : `per ${unit.trim() || "unit"}`}
+                showOvertime={isWork}
+                today={today}
+                disabled={pending}
+              />
+            ) : (
+              <RateTable
+                key={table}
+                drafts={otherRates[table] ?? toDraft([])}
+                onChange={(next) => setOtherRates((o) => ({ ...o, [table]: next }))}
+                perLabel={`${isWork ? "per hour" : `per ${unit.trim() || "unit"}`}, table ${table}`}
+                showOvertime={isWork}
+                today={today}
+                disabled={pending}
+              />
+            )}
+            {table !== "A" ? (
+              <span className="text-muted-foreground text-[11px]">
+                Assignments set to table {table} on the task cost these rates. With no rates here they cost table A.
+              </span>
+            ) : null}
+          </div>
         ) : (
           <p className="text-muted-foreground text-xs sm:col-span-2">Loading rates…</p>
         )

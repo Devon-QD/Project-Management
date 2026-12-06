@@ -116,8 +116,8 @@ export type PmtuCalendarRow = Omit<ScheduleCalendar, "org_id">;
 export type PmtuResourceRow = Omit<ScheduleResource, "org_id" | "user_id"> & {
   /** Always null in packages — never export user linkage. */
   user_id: null;
-  /** The resource's rate table, oldest first (from 1.7.0). */
-  rates: RateInput[];
+  /** The resource's rate table, oldest first (from 1.7.0); tables B–E carry their letter (1.40). */
+  rates: (RateInput & { rate_table?: string | null })[];
 };
 export type PmtuAssignmentRow = Omit<ScheduleAssignment, "org_id">;
 export type PmtuBaselineRow = {
@@ -486,11 +486,16 @@ export function collectScheduleSnapshot(project: Project): PmtuScheduleSnapshot 
       cost_per_use: r.cost_per_use ?? null,
       cost_code_id: r.cost_code_id ?? null,
       ...(r.max_overtime_week != null ? { max_overtime_week: r.max_overtime_week } : {}),
-      rates: listResourceRates(r.id).map((x) => ({
-        effective_from: x.effective_from,
-        standard_rate: x.standard_rate,
-        overtime_rate: x.overtime_rate ?? null,
-      })),
+      ...(r.availability?.length ? { availability: r.availability } : {}),
+      // Every table, A first (1.40: B–E carry their letter).
+      rates: listResourceRates(r.id, "all")
+        .sort((a, b) => (a.rate_table ?? "A").localeCompare(b.rate_table ?? "A"))
+        .map((x) => ({
+          effective_from: x.effective_from,
+          standard_rate: x.standard_rate,
+          overtime_rate: x.overtime_rate ?? null,
+          ...(x.rate_table && x.rate_table !== "A" ? { rate_table: x.rate_table } : {}),
+        })),
     })),
     assignments: (() => {
       const typed = assignmentDaysByAssignment([projectId]);
@@ -503,6 +508,7 @@ export function collectScheduleSnapshot(project: Project): PmtuScheduleSnapshot 
         work_hours: a.work_hours ?? null,
         ...(a.overtime_hours && a.overtime_hours > 0 ? { overtime_hours: a.overtime_hours } : {}),
         ...(a.contour && a.contour !== "flat" ? { contour: a.contour } : {}),
+        ...(a.rate_table && a.rate_table !== "A" ? { rate_table: a.rate_table } : {}),
         ...(typed.get(a.id)?.length
           ? {
               days: typed.get(a.id)!.map((d) => ({

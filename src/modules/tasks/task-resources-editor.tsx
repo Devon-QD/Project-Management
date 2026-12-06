@@ -27,6 +27,7 @@ import {
 } from "@/lib/schedule/effort";
 import { cn } from "@/lib/utils";
 import { toTimedWorkCalendar } from "@/lib/schedule/working-time";
+import { RATE_TABLES, rateTableOf, type RateTable } from "@/lib/schedule/availability";
 import { setTaskAssignmentsAction } from "@/modules/schedule/import/actions";
 import type {
   ScheduleAssignment,
@@ -122,6 +123,45 @@ type Props = {
  * change moves the finish through the audited date change, which then offers
  * to shift successors.
  */
+/**
+ * Which of the resource's cost rate tables (A–E, 1.40) the assignment costs
+ * at, as Project's Cost Rate Table: day and night rates, or hire rates.
+ */
+function RateTablePick({
+  resourceId,
+  name,
+  value,
+  disabled,
+  onChange,
+}: {
+  resourceId: string;
+  name: string;
+  value: RateTable;
+  disabled: boolean;
+  onChange: (t: RateTable) => void;
+}) {
+  return (
+    <label className="text-muted-foreground mt-0.5 flex items-center gap-1 text-[11px]">
+      Rates
+      <select
+        aria-label={`Rate table for ${name}`}
+        data-testid={`assignment-rate-table-${resourceId}`}
+        className="border-input bg-background h-6 rounded-md border px-1 text-[11px]"
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(rateTableOf(e.target.value))}
+        title="The resource's cost rate table this assignment is costed at. A table with no rates costs table A."
+      >
+        {RATE_TABLES.map((t) => (
+          <option key={t} value={t}>
+            {t}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 export function TaskResourcesEditor({
   task,
   resources,
@@ -143,6 +183,8 @@ export function TaskResourcesEditor({
   /** Material / cost rows: resource id → quantity. Null = unchanged. */
   const [otherDraft, setOtherDraft] = useState<{ resource_id: string; units: number }[] | null>(null);
   const [rate, setRate] = useState<number | null | undefined>(undefined);
+  /** Rate table A–E by resource (1.40). Null = unchanged. */
+  const [tableDraft, setTableDraft] = useState<Record<string, RateTable> | null>(null);
   const [reason, setReason] = useState("");
   const [adding, setAdding] = useState("");
 
@@ -183,11 +225,20 @@ export function TaskResourcesEditor({
         })),
     [assignments, resById]
   );
+  const savedTables = useMemo(
+    () => Object.fromEntries(assignments.map((a) => [a.resource_id, rateTableOf(a.rate_table)])) as Record<string, RateTable>,
+    [assignments]
+  );
+  const tables = tableDraft ?? savedTables;
+  const tableOf = (resourceId: string): RateTable => tables[resourceId] ?? "A";
+  const tablesChanged = Object.keys({ ...tables, ...savedTables }).some(
+    (id) => (tables[id] ?? "A") !== (savedTables[id] ?? "A")
+  );
   const state = draft ?? seed;
   const others = otherDraft ?? savedOthers;
   const rateChanged = (currentRate ?? null) !== savedRate;
   const othersChanged = JSON.stringify(others) !== JSON.stringify(savedOthers);
-  const dirty = effortChanged(seed, state) || rateChanged || othersChanged;
+  const dirty = effortChanged(seed, state) || rateChanged || othersChanged || tablesChanged;
 
   const durationMoved = state.durationDays !== seed.durationDays;
   const newFinish =
@@ -226,6 +277,7 @@ export function TaskResourcesEditor({
   function reset() {
     setDraft(null);
     setOtherDraft(null);
+    setTableDraft(null);
     setRate(undefined);
     setReason("");
     setError(null);
@@ -272,8 +324,14 @@ export function TaskResourcesEditor({
             units: a.units,
             work_hours: a.work_hours,
             overtime_hours: a.overtime_hours && a.overtime_hours > 0 ? a.overtime_hours : null,
+            rate_table: tableOf(a.resource_id),
           })),
-          ...others.map((o) => ({ resource_id: o.resource_id, units: o.units, work_hours: null })),
+          ...others.map((o) => ({
+            resource_id: o.resource_id,
+            units: o.units,
+            work_hours: null,
+            rate_table: tableOf(o.resource_id),
+          })),
         ],
         effort: {
           effort_type: state.type,
@@ -362,6 +420,13 @@ export function TaskResourcesEditor({
                       Above {fmtPct(r!.max_units!)}% available
                     </span>
                   ) : null}
+                  <RateTablePick
+                    resourceId={a.resource_id}
+                    name={r?.name ?? "resource"}
+                    value={tableOf(a.resource_id)}
+                    disabled={disabled}
+                    onChange={(t) => setTableDraft({ ...tables, [a.resource_id]: t })}
+                  />
                 </td>
                 <td className="py-1 pr-2 text-right">
                   <NumberCell
@@ -415,6 +480,15 @@ export function TaskResourcesEditor({
                   <span className="text-muted-foreground block">
                     {r?.type === "material" ? "Material" : "Cost"}
                   </span>
+                  {r?.type === "material" ? (
+                    <RateTablePick
+                      resourceId={o.resource_id}
+                      name={r.name}
+                      value={tableOf(o.resource_id)}
+                      disabled={disabled}
+                      onChange={(t) => setTableDraft({ ...tables, [o.resource_id]: t })}
+                    />
+                  ) : null}
                 </td>
                 <td className="py-1 pr-2 text-right" colSpan={3}>
                   {r?.type === "material" ? (

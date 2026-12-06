@@ -120,6 +120,8 @@ export type RecoverAssignment = {
   contour?: Contour | string | null;
   days?: readonly DayHours[] | null;
   overtime_hours?: number | null;
+  /** The resource's rate table, A to E (1.40); null = A. */
+  rate_table?: string | null;
 };
 
 export type RecoverOptions = {
@@ -381,6 +383,7 @@ export function planRecovery(input: {
         contour: x.a.contour,
         days: x.a.days,
         overtime_hours: ots(x),
+        rate_table: x.a.rate_table ?? null,
       })),
       rates: n.assigns.flatMap((x) => x.rates),
       calendarFor: () => ({ calendar: n.t.calendar ?? null, hoursPerDay: n.hpd, own: Boolean(n.t.ownCalendar) }),

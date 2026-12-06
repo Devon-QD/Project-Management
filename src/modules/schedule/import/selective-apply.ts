@@ -1,3 +1,4 @@
+import { parseAvailability } from "@/lib/schedule/availability";
 import { snapshotForChange, summarizeImportChange } from "@/modules/schedule/import/change-summary";
 /**
  * Selective match-mode apply: accept all / reject all / accept selected change IDs.
@@ -32,6 +33,7 @@ import {
   addCalendar,
   addImportBatch,
   addResource,
+  seedOtherRateTables,
   seedResourceRates,
   listCalendars,
   listResources,
@@ -252,8 +254,10 @@ function upsertCalendarsAndResources(input: {
       max_units: r.maxUnits,
       standard_rate: r.standardRate,
       cost_per_use: r.costPerUse ?? null,
+      ...(r.type === "work" && r.availability?.length ? { availability: parseAvailability(r.availability) } : {}),
     };
     addResource(row);
+    if (r.type !== "cost") seedOtherRateTables({ ...row, org_id }, r.otherRates);
     seedResourceRates(
       { ...row, org_id },
       r.rates?.map((x) => ({
@@ -586,6 +590,7 @@ export function applyScheduleDiffSelection(input: {
       work_hours: a.workHours ?? null,
       ...(a.overtimeHours && a.overtimeHours > 0 ? { overtime_hours: a.overtimeHours } : {}),
       ...(a.contour && a.contour !== "flat" ? { contour: a.contour } : {}),
+      ...(a.rateTable ? { rate_table: a.rateTable } : {}),
     });
     if (a.days?.length) setAssignmentDays({ ...row, org_id: input.org_id }, a.days);
     assignmentIds.push(row.id);

@@ -433,6 +433,11 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.40.0",
+    blocks: ["schedule", "cost"],
+    shows: "Over-allocation in the schedule block compares each day's load with the units the resource has that day (its availability periods), not one Max units for all time. Costs use the rate table chosen on each assignment (A to E).",
+  },
+  {
     version: "1.39.1",
     notReported: "Material costs are corrected where the report already shows cost; the usage views only got faster. Nothing new to report.",
   },
