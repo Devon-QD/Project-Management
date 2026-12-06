@@ -146,6 +146,8 @@ const FLIGHT_KEY = Symbol.for("pm-tu.calc-cache.flights");
 
 /** Most snapshots a worker keeps in memory. */
 const MEMORY_ENTRIES = 24;
+/** Most bytes of snapshots a worker keeps in memory (as reported by `sizeOf`). */
+const MEMORY_BYTES = 96 * 1024 * 1024;
 
 function memory(): Map<string, MemoryEntry> {
   const g = globalThis as CacheGlobal;
@@ -162,12 +164,21 @@ function flights(): Map<string, Promise<CalcOutcome<unknown>>> {
 
 const keyOf = (projectId: string, kind: string) => `${projectId}\u0000${kind}`;
 
-function remember(entry: Snapshot) {
+function remember(entry: Snapshot, bytes = 0) {
   const mem = memory();
   const key = keyOf(entry.projectId, entry.kind);
   mem.delete(key);
-  mem.set(key, { ...entry, bytes: 0 });
-  while (mem.size > MEMORY_ENTRIES) mem.delete(mem.keys().next().value!);
+  // A single snapshot over the whole budget is not kept in memory (the
+  // store still has it).
+  if (bytes > MEMORY_BYTES) return;
+  mem.set(key, { ...entry, bytes });
+  let total = 0;
+  for (const e of mem.values()) total += e.bytes;
+  while (mem.size > MEMORY_ENTRIES || total > MEMORY_BYTES) {
+    const [oldest, e] = mem.entries().next().value!;
+    mem.delete(oldest);
+    total -= e.bytes;
+  }
 }
 
 function recall(projectId: string, kind: string): MemoryEntry | null {
@@ -189,7 +200,9 @@ export function forgetProjectCalcs(projectId?: string) {
 
 /** What this worker holds (health page, tests). */
 export function calcCacheStats() {
-  return { entries: memory().size, inFlight: flights().size, limit: MEMORY_ENTRIES };
+  let bytes = 0;
+  for (const e of memory().values()) bytes += e.bytes;
+  return { entries: memory().size, bytes, inFlight: flights().size, limit: MEMORY_ENTRIES, byteLimit: MEMORY_BYTES };
 }
 
 // ------------------------------------------------------------------ cachedCalc
@@ -202,6 +215,8 @@ export type CachedCalcOptions = {
   allowStale?: boolean;
   /** How long to wait for another worker's calculation before doing it here (ms). */
   waitMs?: number;
+  /** A result's approximate size in bytes, for the per-worker memory budget. */
+  sizeOf?: (value: unknown) => number;
 };
 
 const fresh = (s: Snapshot | null | undefined, digest: string): s is Snapshot =>
@@ -219,6 +234,13 @@ export async function cachedCalc<T>(
   compute: () => T | Promise<T>,
   opts: CachedCalcOptions = {}
 ): Promise<CalcOutcome<T>> {
+  const size = (v: unknown) => {
+    try {
+      return Math.max(0, opts.sizeOf?.(v) ?? 0);
+    } catch {
+      return 0;
+    }
+  };
   const hit = recall(projectId, kind);
   if (fresh(hit, digest)) {
     return { value: hit.value as T, source: "memory", stale: false, snapshot: hit as Snapshot<T> };
@@ -233,7 +255,7 @@ export async function cachedCalc<T>(
     if (store) {
       stored = await store.read(projectId, kind).catch(() => null);
       if (fresh(stored, digest)) {
-        remember(stored);
+        remember(stored, size(stored.value));
         return { value: stored.value as T, source: "database", stale: false, snapshot: stored as Snapshot<T> };
       }
     }
@@ -249,7 +271,7 @@ export async function cachedCalc<T>(
         ms: Math.round((performance.now() - t0) * 10) / 10,
         value,
       };
-      remember(snap);
+      remember(snap, size(value));
       if (store && snap.ms >= (opts.storeAfterMs ?? 0)) await store.write(snap).catch(() => {});
       return snap;
     };
@@ -267,7 +289,7 @@ export async function cachedCalc<T>(
         })
         .catch(() => ({ ran: false as const }));
       if (res.ran) {
-        if (res.value.source === "database") remember(res.value.snap);
+        if (res.value.source === "database") remember(res.value.snap, size(res.value.snap.value));
         return { value: res.value.snap.value, source: res.value.source, stale: false, snapshot: res.value.snap };
       }
       // Someone else is calculating this key: wait a little for their row.
@@ -276,7 +298,7 @@ export async function cachedCalc<T>(
         await new Promise((r) => setTimeout(r, 60));
         const theirs = await store.read(projectId, kind).catch(() => null);
         if (fresh(theirs, digest)) {
-          remember(theirs);
+          remember(theirs, size(theirs.value));
           return { value: theirs.value as T, source: "database", stale: false, snapshot: theirs as Snapshot<T> };
         }
       }

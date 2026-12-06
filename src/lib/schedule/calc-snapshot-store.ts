@@ -8,8 +8,10 @@
  * read as current without that check.
  *
  * The table is created on first use (no boot migration needed) and carries
- * `org_id`, so the boot-time org row-level security covers it like every
- * other tenant table. Snapshots are derived data: dropping the table loses
+ * `org_id` under the same `org_isolation` row-level security policy boot
+ * gives every tenant table (`applyOrgRls`). Boot may have run before the
+ * table existed, so the store applies that policy to this table itself
+ * when it creates it. Snapshots are derived data: dropping the table loses
  * nothing but time.
  *
  * Postgres was enough here (Phase 7 asked whether more infrastructure is
@@ -17,7 +19,7 @@
  * lookup, against 120–500 ms of calculation, and the advisory lock already
  * gives cross-worker single-flight. No cache server is added.
  */
-import type { Db } from "@/lib/persistence/db";
+import type { Db, Queryable } from "@/lib/persistence/db";
 import type { Snapshot, SnapshotStore } from "@/lib/schedule/calc-cache";
 
 export const CALC_SNAPSHOTS_DDL = `
@@ -51,13 +53,47 @@ function ensureTable(db: Db): Promise<void> {
   const map = (g[READY] ??= new WeakMap());
   let ready = map.get(db);
   if (!ready) {
-    ready = db.runExclusive((cx) => cx.exec(CALC_SNAPSHOTS_DDL)).catch((err) => {
-      map.delete(db);
-      throw err;
-    });
+    ready = db
+      .runExclusive(async (cx) => {
+        await cx.exec(CALC_SNAPSHOTS_DDL);
+        await protectTable(cx, db.kind === "pg");
+      })
+      .catch((err) => {
+        map.delete(db);
+        throw err;
+      });
     map.set(db, ready);
   }
   return ready;
+}
+
+/**
+ * The boot-time org policy (`applyOrgRls`: enable, force on Postgres, and
+ * `org_isolation`) on this table only, when it is missing. Touches nothing
+ * else, and does nothing once the table is protected. Without
+ * `current_org_id()` (a database boot never prepared) there is no tenancy
+ * to apply.
+ */
+async function protectTable(cx: Queryable, force: boolean) {
+  const res = await cx.query<{ rls: boolean; forced: boolean; policy: boolean; fn: boolean }>(
+    `SELECT c.relrowsecurity AS rls, c.relforcerowsecurity AS forced,
+            EXISTS (SELECT 1 FROM pg_policies p
+                     WHERE p.tablename = 'schedule_calc_snapshots' AND p.policyname = 'org_isolation') AS policy,
+            to_regprocedure('current_org_id()') IS NOT NULL AS fn
+       FROM pg_class c
+      WHERE c.relname = 'schedule_calc_snapshots' AND c.relkind = 'r'
+        AND c.relnamespace = 'public'::regnamespace`
+  );
+  const s = res.rows[0];
+  if (!s || !s.fn) return;
+  if (!s.rls) await cx.query("ALTER TABLE schedule_calc_snapshots ENABLE ROW LEVEL SECURITY");
+  if (force && !s.forced) await cx.query("ALTER TABLE schedule_calc_snapshots FORCE ROW LEVEL SECURITY");
+  if (!s.policy) {
+    await cx.query(`
+      CREATE POLICY org_isolation ON schedule_calc_snapshots
+      USING (current_org_id() IS NULL OR org_id IS NULL OR org_id = current_org_id())
+      WITH CHECK (current_org_id() IS NULL OR org_id IS NULL OR org_id = current_org_id())`);
+  }
 }
 
 /** A store on this database; `orgOf` names a project's org for the row. */

@@ -2,6 +2,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { Db, Exclusive, Queryable } from "@/lib/persistence/db";
+import { applyOrgRls } from "@/lib/persistence/rls";
 import {
   CALC_ENGINE_VERSION,
   cachedCalc,
@@ -132,9 +133,27 @@ describe("cachedCalc", () => {
     for (let i = 0; i < 60; i++) await cachedCalc(`p${i}`, "cpm", "d", () => i);
     expect(calcCacheStats().entries).toBeLessThanOrEqual(calcCacheStats().limit);
   });
+
+  it("keeps snapshots within a byte budget, dropping the least recently used", async () => {
+    const { byteLimit } = calcCacheStats();
+    const sizeOf = (v: unknown) => (v as { bytes: number }).bytes;
+    const big = Math.floor(byteLimit / 3);
+    for (const p of ["a", "b", "c", "d"]) await cachedCalc(p, "load", "d", () => ({ bytes: big }), { sizeOf });
+    const stats = calcCacheStats();
+    expect(stats.bytes).toBeLessThanOrEqual(byteLimit);
+    expect(stats.entries).toBe(3);
+    // "a" was dropped; "d" is served from memory.
+    expect((await cachedCalc("d", "load", "d", () => ({ bytes: big }), { sizeOf })).source).toBe("memory");
+    expect((await cachedCalc("a", "load", "d", () => ({ bytes: big }), { sizeOf })).source).toBe("computed");
+    // One result over the whole budget is never held in memory.
+    forgetProjectCalcs();
+    await cachedCalc("huge", "load", "d", () => ({ bytes: byteLimit + 1 }), { sizeOf });
+    expect(calcCacheStats()).toMatchObject({ entries: 0, bytes: 0 });
+  });
 });
 
-describe("pgSnapshotStore on PGlite", () => {
+// PGlite starts in each suite's first test, which can take seconds on a busy host.
+describe("pgSnapshotStore on PGlite", { timeout: 30_000 }, () => {
   const pg = new PGlite();
   const q: Queryable = {
     query: async <T,>(sql: string, params?: unknown[]) => ({ rows: (await pg.query<T>(sql, params)).rows }),
@@ -180,5 +199,57 @@ describe("pgSnapshotStore on PGlite", () => {
     forgetProjectCalcs();
     const again = await cachedCalc("p2", "load", "d", () => ({ n: ++runs }), { store });
     expect(again).toMatchObject({ source: "database", value: { n: 1 } });
+  });
+});
+
+describe("pgSnapshotStore row-level security", { timeout: 30_000 }, () => {
+  const pg = new PGlite();
+  const q: Queryable = {
+    query: async <T,>(sql: string, params?: unknown[]) => ({ rows: (await pg.query<T>(sql, params)).rows }),
+  };
+  const db: Db = {
+    kind: "pglite",
+    describe: "PGlite (memory)",
+    ...q,
+    exec: async (sql) => {
+      await pg.exec(sql);
+    },
+    transaction: (fn) => pg.transaction(async (tx) => fn({ query: async <T,>(s: string, p?: unknown[]) => ({ rows: (await tx.query<T>(s, p)).rows }) })),
+    runExclusive: (fn) => fn({ ...q, exec: async (sql: string) => void (await pg.exec(sql)) } as Exclusive),
+    close: () => pg.close(),
+  };
+  afterAll(() => pg.close());
+
+  it("puts a table created after boot under the org policy", async () => {
+    // Boot ran first (current_org_id() exists) and the table did not exist yet.
+    await applyOrgRls(q, false);
+    const orgs: Record<string, string> = { p1: "org-1", p2: "org-2" };
+    const store = pgSnapshotStore(db, (p) => orgs[p] ?? null);
+    const snap = (projectId: string): Snapshot => ({
+      projectId,
+      kind: "load",
+      digest: "d",
+      engine: CALC_ENGINE_VERSION,
+      computedAt: "2026-12-06T00:00:00.000Z",
+      ms: 80,
+      value: { projectId },
+    });
+    await store.write(snap("p1"));
+    await store.write(snap("p2"));
+    const policy = await pg.query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM pg_policies WHERE tablename = 'schedule_calc_snapshots' AND policyname = 'org_isolation'"
+    );
+    expect(policy.rows[0]!.n).toBe(1);
+    const rls = await pg.query<{ on: boolean }>("SELECT relrowsecurity AS on FROM pg_class WHERE relname = 'schedule_calc_snapshots'");
+    expect(rls.rows[0]!.on).toBe(true);
+
+    // A request for org-2 (an ordinary role, GUC set) sees only org-2's snapshot.
+    await pg.exec("CREATE ROLE app_user NOLOGIN; GRANT SELECT ON schedule_calc_snapshots TO app_user;");
+    const seen = await pg.transaction(async (tx) => {
+      await tx.query("SET LOCAL ROLE app_user");
+      await tx.query("SELECT set_config('app.current_org_id', 'org-2', true)");
+      return (await tx.query<{ project_id: string }>("SELECT project_id FROM schedule_calc_snapshots ORDER BY 1")).rows;
+    });
+    expect(seen).toEqual([{ project_id: "p2" }]);
   });
 });
