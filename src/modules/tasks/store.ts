@@ -332,21 +332,29 @@ export function listTaskChecklist(taskId: string) {
   }));
 }
 
+/**
+ * A stored link row for `taskId`. Every writer (one task or the bulk import
+ * paths) goes through here, so hour lags (1.25) keep their unit and hours.
+ */
+function dependencyRow(taskId: string, d: TaskDependency): TaskDependencyRow {
+  return {
+    id: crypto.randomUUID(),
+    task_id: taskId,
+    depends_on_task_id: d.depends_on_task_id,
+    type: d.type,
+    lag_days: d.lag_days,
+    lag_unit: d.lag_unit === "h" ? "h" : null,
+    lag_hours: d.lag_unit === "h" && Number.isFinite(d.lag_hours) ? d.lag_hours! : null,
+  };
+}
+
 export function setTaskDependencies(taskId: string, deps: TaskDependency[]) {
   const mem = tasksMemory();
   replaceForParent(
     mem.dependencies,
     "task_id",
     taskId,
-    deps.map((d) => ({
-      id: crypto.randomUUID(),
-      task_id: taskId,
-      depends_on_task_id: d.depends_on_task_id,
-      type: d.type,
-      lag_days: d.lag_days,
-      lag_unit: d.lag_unit === "h" ? "h" : null,
-      lag_hours: d.lag_unit === "h" && Number.isFinite(d.lag_hours) ? d.lag_hours! : null,
-    }))
+    deps.map((d) => dependencyRow(taskId, d))
   );
   const task = mem.tasks.find((t) => t.id === taskId);
   if (task) task.dependencies = listTaskDependencies(taskId);
@@ -577,13 +585,7 @@ export function createTasksBulk(inputs: readonly (CreateTaskInput & { id?: strin
     const row = buildTaskRow(input, input.wbs_code || null, input.id);
     if (projectOf.has(row.id)) throw new Error("duplicate_task_id");
     projectOf.set(row.id, row.project_id);
-    const deps = (input.dependencies ?? []).map((d) => ({
-      id: crypto.randomUUID(),
-      task_id: row.id,
-      depends_on_task_id: d.depends_on_task_id,
-      type: d.type,
-      lag_days: d.lag_days,
-    }));
+    const deps = (input.dependencies ?? []).map((d) => dependencyRow(row.id, d));
     depRows.push(...deps);
     row.dependencies = deps.map(depView);
     events.push({
@@ -693,13 +695,7 @@ export function updateTasksBulk(
     const keep = mem.dependencies.filter((d) => !newLinks.has(d.task_id));
     const added: TaskDependencyRow[] = [];
     for (const [taskId, list] of newLinks) {
-      const rows = list.map((d) => ({
-        id: crypto.randomUUID(),
-        task_id: taskId,
-        depends_on_task_id: d.depends_on_task_id,
-        type: d.type,
-        lag_days: d.lag_days,
-      }));
+      const rows = list.map((d) => dependencyRow(taskId, d));
       added.push(...rows);
       const task = byId.get(taskId);
       if (task) task.dependencies = rows.map(depView);
