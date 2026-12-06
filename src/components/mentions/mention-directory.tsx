@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 
 import type { MentionCandidate } from "@/lib/mentions/editor-model";
+import { sameData } from "@/lib/same-data";
 import { mentionDirectoryAction } from "@/modules/mentions/actions";
 
 export type DirectoryUser = MentionCandidate & { active: boolean };
@@ -35,7 +36,12 @@ export function MentionDirectoryProvider({
     if (!viewerId) return;
     const refresh = () => {
       mentionDirectoryAction()
-        .then(setUsers)
+        // Keep the same list when nobody changed (1.39.0). This provider wraps
+        // every page, and React treats a new context value as an update to
+        // every part of the page still waiting to be shown: right after a
+        // reload it drew the Gantt a second time on the client while the
+        // server's copy stayed hidden, waiting to be revealed.
+        .then((next) => setUsers((prev) => (sameData(prev, next) ? prev : next)))
         .catch(() => {});
     };
     refresh();

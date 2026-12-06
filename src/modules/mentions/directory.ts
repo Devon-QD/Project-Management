@@ -16,5 +16,7 @@ export function mentionDirectory(orgId: string): MentionDirectoryUser[] {
       role: u.role_name,
       active: u.status === "active",
     }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+    // Same order every time, even for two people with one name, so the
+    // browser keeps its list when a refresh brings the same one (1.39.0).
+    .sort((a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
