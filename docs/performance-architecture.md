@@ -283,8 +283,9 @@ For reference, the old engines at 10,000 / 25,000 tasks: `computeCpm`
 ## 9. CPU and memory
 
 The engines are synchronous and single-threaded, so their CPU time is the
-wall time in §6. Server CPU per 5,000-task Gantt open falls from about
-7.1 s to 0.3 s (70 ms with snapshots in memory). While an engine runs it
+wall time in §6 and §13. Server CPU per 5,000-task Gantt open falls from
+about 7.1 s to about 0.5 s as wired today (§13), and to about 0.3 s once the
+interval engine serves the resource load (70 ms with snapshots in memory). While an engine runs it
 holds its worker's event loop, so every other request on that worker waits:
 seconds per open before, a few hundred milliseconds after.
 
