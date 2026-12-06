@@ -11,6 +11,7 @@ import {
   listTaskSegments,
   segmentsByTask,
 } from "@/modules/schedule/segments-store";
+import { normalizeTime } from "@/lib/schedule/part-day";
 import { getTask } from "@/modules/tasks/store";
 
 export type ScheduleScenario = {
@@ -31,6 +32,14 @@ export type ScheduleScenarioDate = {
   task_id: string;
   start_date: string;
   end_date: string | null;
+  /**
+   * Levelling by the hour (1.42): the draft sets the task's times too
+   * (`times_set`), null being the start or end of the working day. Without
+   * it the task keeps its times.
+   */
+  times_set?: boolean | null;
+  start_time?: string | null;
+  end_time?: string | null;
 };
 
 /** Overtime a draft proposes for one assignment ("Recover the finish"). */
@@ -52,6 +61,10 @@ export type ScenarioOverlay = {
   finish: string | null;
   storedStart: string | null;
   storedFinish: string | null;
+  /** The draft sets times (1.42): these replace the task's on Apply. */
+  timesSet?: boolean;
+  startTime?: string | null;
+  finishTime?: string | null;
   wouldMove: boolean;
   /**
    * The task's pieces at the draft dates: the draft's own (levelling split
@@ -154,18 +167,26 @@ export function setScenarioDate(input: {
   task_id: string;
   start_date: string;
   end_date: string | null;
+  /** Times to set with the dates (1.42); absent = the task keeps its own. */
+  start_time?: string | null;
+  end_time?: string | null;
 }) {
   const scenario = scenarios.find((s) => s.id === input.scenario_id);
   if (!scenario) return null;
   const start = toIsoDate(input.start_date);
   const end = toIsoDate(input.end_date);
   if (!start) return null;
+  const timed = input.start_time !== undefined || input.end_time !== undefined;
+  const times = timed
+    ? { times_set: true, start_time: normalizeTime(input.start_time), end_time: normalizeTime(input.end_time) }
+    : { times_set: null, start_time: null, end_time: null };
   const existing = dates.find(
     (d) => d.scenario_id === input.scenario_id && d.task_id === input.task_id
   );
   if (existing) {
     existing.start_date = start;
     existing.end_date = end;
+    Object.assign(existing, times);
     existing.org_id = existing.org_id ?? scenario.org_id;
   } else {
     dates.push({
@@ -175,6 +196,7 @@ export function setScenarioDate(input: {
       task_id: input.task_id,
       start_date: start,
       end_date: end,
+      ...times,
     });
   }
   scenario.updated_at = nowIso();
@@ -247,6 +269,14 @@ export function overlayForScenario(scenarioId: string): ScenarioOverlay[] {
       storedFinish,
       wouldMove: storedStart !== start || storedFinish !== finish,
     };
+    if (d.times_set) {
+      row.timesSet = true;
+      row.startTime = normalizeTime(d.start_time);
+      row.finishTime = normalizeTime(d.end_time);
+      if (row.startTime !== normalizeTime(task?.start_time) || row.finishTime !== normalizeTime(task?.end_time)) {
+        row.wouldMove = true;
+      }
+    }
     const draft = drafts.get(d.task_id);
     const stored = task ? listTaskSegments(task.id) : [];
     if (draft) {

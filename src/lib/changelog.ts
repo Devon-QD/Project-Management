@@ -15,6 +15,16 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.42.0",
+    date: "2026-12-06",
+    title: "Level resources hour by hour",
+    highlights: [
+      "Level resources can look for over-allocations hour by hour, as Microsoft Project's Hour by Hour basis. Two 4-hour jobs at 08:00 on a one-person crew used to fit because the day's total did. Now the second one moves to 13:00 the same day, keeps its 4 working hours, and says why: \"Delayed 4 hours (to 13:00): Crane crew busy on 'Lift A' until 12:00\". The dialog starts on Hour by hour when the project has tasks with times; Day by day works as before.",
+      "Tasks that follow a moved job move by the hour too, and a lag given in hours is kept exactly. Whole-day tasks still move by whole days.",
+      "Apply keeps the new times. An automatic task is held at its new time by a levelling delay of part of a day.",
+    ],
+  },
+  {
     version: "1.41.0",
     date: "2026-12-06",
     title: "Levelling priorities 0–1000, and Clear levelling",

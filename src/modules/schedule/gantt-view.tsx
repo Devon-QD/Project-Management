@@ -51,7 +51,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { cpmTaskDuration, type CpmResult } from "@/lib/schedule/cpm";
-import { barFractions, formatDuration, hasTimes } from "@/lib/schedule/part-day";
+import { barFractions, formatDuration, hasTimes, withTime } from "@/lib/schedule/part-day";
 import { elapsedHoursOf, formatElapsedDuration } from "@/lib/schedule/elapsed";
 import {
   deadlineOf,
@@ -4374,7 +4374,10 @@ function GanttViewInner({
             data-testid={
               i === 0 ? `gantt-whatif-overlay-${t.id}` : `gantt-whatif-piece-${t.id}-${i}`
             }
-            title={`What-if ${whatIf!.start} → ${whatIf!.finish}${
+            title={`What-if ${withTime(whatIf!.start, whatIf!.timesSet ? whatIf!.startTime : null)} → ${withTime(
+              whatIf!.finish,
+              whatIf!.timesSet ? whatIf!.finishTime : null
+            )}${
               whatIfPieces.length > 1 ? `, in ${whatIfPieces.length} pieces` : ""
             } (stored dates unchanged)`}
             className="bg-health-at-risk pointer-events-none absolute top-[7px] h-[4px]"

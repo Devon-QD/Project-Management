@@ -1363,6 +1363,9 @@ export const ENTITY_SPECS: EntitySpec[] = [
       task_id: "text",
       start_date: "date",
       end_date: "date",
+      times_set: "bool",
+      start_time: "text",
+      end_time: "text",
     },
     fks: [
       {

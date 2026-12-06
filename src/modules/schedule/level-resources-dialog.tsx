@@ -18,13 +18,18 @@ import { Input } from "@/components/ui/input";
 import { formatDateRange, formatDayMonth } from "@/lib/format";
 import {
   finishChangeLabel,
+  LEVEL_BASES,
+  LEVEL_BASIS_HINT,
+  LEVEL_BASIS_LABEL,
   LEVEL_MODE_HINT,
   LEVEL_MODE_LABEL,
   LEVEL_MODES,
   LEVEL_SPLIT_MAX_SPLITS,
   LEVEL_SPLIT_MIN_PIECE_DAYS,
+  type LevelBasis,
   type LevelMode,
   type LevelResult,
+  type LevelSpan,
 } from "@/lib/schedule/leveling";
 import {
   LEVEL_ORDER_HINT,
@@ -34,7 +39,7 @@ import {
 } from "@/lib/schedule/level-priority";
 import { loadPercent, type ResourcePeak } from "@/lib/schedule/overallocation";
 import { cn } from "@/lib/utils";
-import { clearLevellingAction, levelProjectAction } from "@/modules/schedule/actions";
+import { clearLevellingAction, levelDefaultsAction, levelProjectAction } from "@/modules/schedule/actions";
 import type { ScheduleResource } from "@/modules/schedule/import/store";
 import {
   RESOURCES_CHANGED_EVENT,
@@ -106,6 +111,9 @@ export function LevelResourcesDialog({
   const [pending, start] = useTransition();
   const [mode, setMode] = useState<LevelMode>("within_float");
   const [order, setOrder] = useState<LevelOrder>("standard");
+  // Day by day, or hour by hour (1.42): hour on a project with part-day tasks.
+  const [basis, setBasis] = useState<LevelBasis>("day");
+  const [basisTouched, setBasisTouched] = useState(false);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [scope, setScope] = useState<"all" | "some">("all");
@@ -128,6 +136,19 @@ export function LevelResourcesDialog({
         ),
     [resources, peaks]
   );
+
+  useEffect(() => {
+    if (!open || basisTouched) return;
+    let cancelled = false;
+    void levelDefaultsAction({ projectId })
+      .then((d) => {
+        if (!cancelled) setBasis(d.basis);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open, projectId, basisTouched]);
 
   // An earlier what-if overlay is replaced by the preview: say so up front.
   useEffect(() => {
@@ -161,6 +182,7 @@ export function LevelResourcesDialog({
         minPieceDays: split ? wholeIn(minPiece, 1, 60, LEVEL_SPLIT_MIN_PIECE_DAYS) : null,
         maxSplits: split ? wholeIn(maxSplits, 1, 10, LEVEL_SPLIT_MAX_SPLITS) : null,
         order,
+        basis,
       });
       if (!res.ok) {
         setError(res.error);
@@ -293,6 +315,28 @@ export function LevelResourcesDialog({
                     </span>
                   </label>
                 ))}
+              </fieldset>
+
+              <fieldset className="grid gap-2" data-testid="level-basis">
+                <legend className="mb-1 font-medium">Look for over-allocations</legend>
+                <div className="flex flex-wrap gap-3">
+                  {LEVEL_BASES.map((b) => (
+                    <label key={b} className="flex items-center gap-2" title={LEVEL_BASIS_HINT[b]}>
+                      <input
+                        type="radio"
+                        name="level-basis"
+                        value={b}
+                        checked={basis === b}
+                        onChange={() => {
+                          setBasis(b);
+                          setBasisTouched(true);
+                        }}
+                      />
+                      {LEVEL_BASIS_LABEL[b]}
+                    </label>
+                  ))}
+                </div>
+                <p className="text-muted-foreground text-xs">{LEVEL_BASIS_HINT[basis]}</p>
               </fieldset>
 
               <fieldset className="grid gap-2" data-testid="level-order">
@@ -584,6 +628,11 @@ export function LevelResourcesDialog({
   );
 }
 
+/** A move's dates, with its times when levelling worked by the hour (1.42). */
+function spanText(span: LevelSpan) {
+  return span.label ?? formatDateRange(span.start, span.finish);
+}
+
 function PreviewBody({ preview }: { preview: Preview }) {
   const { result } = preview;
   const finish = result.finish;
@@ -603,7 +652,9 @@ function PreviewBody({ preview }: { preview: Preview }) {
                   : result.conflicts.length
                     ? "Nothing can move without breaking a rule"
                     : "Nothing needs to move: no one is over-booked"
-              } · ${LEVEL_MODE_LABEL[result.mode].toLowerCase()}`}
+              } · ${LEVEL_MODE_LABEL[result.mode].toLowerCase()}${
+                result.basis === "hour" ? ", hour by hour" : ""
+              }`}
         </p>
         <p
           data-testid="level-finish"
@@ -646,10 +697,8 @@ function PreviewBody({ preview }: { preview: Preview }) {
               {result.moves.map((m) => (
                 <tr key={m.taskId} className="border-t align-top" data-level-move={m.taskId}>
                   <td className="p-2 font-medium">{m.title}</td>
-                  <td className="text-muted-foreground p-2 whitespace-nowrap">
-                    {formatDateRange(m.from.start, m.from.finish)}
-                  </td>
-                  <td className="p-2 whitespace-nowrap">{formatDateRange(m.to.start, m.to.finish)}</td>
+                  <td className="text-muted-foreground p-2 whitespace-nowrap">{spanText(m.from)}</td>
+                  <td className="p-2 whitespace-nowrap">{spanText(m.to)}</td>
                   <td className="p-2">
                     {m.pauses?.length ? (
                       <span className="grid gap-0.5" data-testid="level-move-pauses">

@@ -6,10 +6,13 @@ import { z } from "zod";
 import { logAudit } from "@/lib/audit/log";
 import { addDaysIso, cpmDayLinks, durationDays } from "@/lib/schedule/cpm";
 import { deadlineDate } from "@/lib/schedule/deadline";
+import { hasTimes, isHourLag } from "@/lib/schedule/part-day";
 import { tzDateIso } from "@/lib/schedule/progress";
 import {
+  LEVEL_BASES,
   LEVEL_MODES,
   levelResources,
+  type LevelBasis,
   type LevelBooking,
   type LevelProtected,
   type LevelResult,
@@ -245,6 +248,7 @@ const levelSchema = z
     minPieceDays: z.number().int().min(1).max(60).nullish(),
     maxSplits: z.number().int().min(1).max(10).nullish(),
     order: z.enum(LEVEL_ORDERS).nullish(),
+    basis: z.enum(LEVEL_BASES).nullish(),
   })
   .refine((d) => !d.from || !d.to || d.from <= d.to, {
     message: "The end of the levelling dates is before the start.",
@@ -259,6 +263,16 @@ function dayOf(value: string | Date | null | undefined): string | null {
   }
   const s = String(value);
   return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : null;
+}
+
+/** A task's links for levelling: whole-day lags, and an hour lag's hours (1.42). */
+function levelLinks(deps: Task["dependencies"]): LevelTask["links"] {
+  const list = Array.isArray(deps) ? deps : [];
+  const day = cpmDayLinks(list);
+  return day.map((l, i) => {
+    const d = list[i]!;
+    return isHourLag(d) && typeof d.lag_hours === "number" ? { ...l, hours: d.lag_hours } : l;
+  });
 }
 
 function levelTask(
@@ -276,8 +290,9 @@ function levelTask(
     calendar: calFor(t.calendar_id),
     ownCalendar: Boolean(t.calendar_id && getCalendar(t.calendar_id)),
     hoursPerDay: taskCalendarRow(t.project_id, t.calendar_id)?.hours_per_day ?? null,
-    // Levelling moves whole working days: an hour lag counts as its whole days.
-    links: cpmDayLinks(t.dependencies),
+    // Day by day moves whole working days: an hour lag counts as its whole
+    // days. Hour by hour (1.42) uses `hours` exactly.
+    links: levelLinks(t.dependencies),
     constraint_type: t.constraint_type ?? null,
     constraint_date: dayOf(t.constraint_date),
     priority: t.priority,
@@ -386,6 +401,18 @@ export type LevelProjectResponse =
   | { ok: false; error: string };
 
 /**
+ * Where the levelling dialog starts (1.42): hour by hour when the project
+ * has part-day tasks (a start or finish time), else day by day.
+ */
+export async function levelDefaultsAction(input: { projectId: string }): Promise<{ basis: LevelBasis }> {
+  const session = await requireSession();
+  const project = getProject(input.projectId);
+  if (!project || project.org_id !== session.org_id) return { basis: "day" };
+  await requirePermission(session, "schedule.view", { projectId: input.projectId });
+  return { basis: listTasks(input.projectId).some((t) => hasTimes(t)) ? "hour" : "day" };
+}
+
+/**
  * Level this project's resources and put the result in the what-if draft
  * (stored dates unchanged). Apply = `promoteWhatIfAction` (audited date
  * change per task); Discard = `discardWhatIfAction`.
@@ -402,6 +429,8 @@ export async function levelProjectAction(input: {
   maxSplits?: number | null;
   /** Levelling order (1.41): "standard" (default) or "priority". */
   order?: LevelOrder | null;
+  /** Look for over-allocations day by day (default) or hour by hour (1.42). */
+  basis?: LevelBasis | null;
 }): Promise<LevelProjectResponse> {
   const session = await requireSession();
   const parsed = levelSchema.safeParse(input);
@@ -486,6 +515,7 @@ export async function levelProjectAction(input: {
       minPieceDays: parsed.data.minPieceDays ?? null,
       maxSplits: parsed.data.maxSplits ?? null,
       order: parsed.data.order ?? "standard",
+      basis: parsed.data.basis ?? "day",
       // Work up to today is in the past: never paused.
       statusDate: tzDateIso(),
     },
@@ -514,6 +544,8 @@ export async function levelProjectAction(input: {
         task_id: m.taskId,
         start_date: m.to.start,
         end_date: m.to.finish,
+        // Hour by hour (1.42): the new times go with the dates.
+        ...(m.to.startTime !== undefined ? { start_time: m.to.startTime ?? null, end_time: m.to.finishTime ?? null } : {}),
       });
       // Levelling paused it: the draft holds its pieces (Apply sets them).
       const task = m.segments ? getTask(m.taskId) : null;

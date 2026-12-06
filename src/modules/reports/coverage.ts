@@ -433,6 +433,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.42.0",
+    notReported: "About how levelling looks for over-allocations (hour by hour on part-day projects). The times it saves are ordinary task times with a reason, which the report already shows; nothing new to report.",
+  },
+  {
     version: "1.41.0",
     notReported: "About how levelling chooses and undoes its moves (priorities 0–1000, levelling order, Clear levelling). The dates it saves are ordinary task dates with a reason, which the report already shows; nothing new to report.",
   },

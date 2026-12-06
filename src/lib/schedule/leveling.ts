@@ -83,12 +83,55 @@
  *   loads only its share of its first and last days (a 4 h job at 100 % is
  *   0.5 of an 8 h day), so two 4 h jobs on one day fit a resource at 100 %.
  * - Moves stay whole working days and a moved task keeps its times.
- * - Limit: a clash inside a single day (two 4 h jobs both 08:00–12:00 on a
- *   one-person crew) is not seen, because the day's total fits. Levelling
- *   does not resolve clashes within a day; place those by hand.
+ * - Day by day (the default), a clash inside a single day (two 4 h jobs
+ *   both 08:00–12:00 on a one-person crew) is not seen, because the day's
+ *   total fits.
+ *
+ * ## Hour by hour (1.42)
+ *
+ * `options.basis` "hour", as Project's "Look for overallocations on an
+ * Hour by Hour basis". After the day pass, a second pass books every task
+ * by the minute (its calendar's working times; a task with times only
+ * between them) and slides tasks with times later by clock time until each
+ * resource has room at every minute:
+ *
+ * - Only part-day tasks (with a start or finish time) slide, by the minute,
+ *   and keep their working minutes. Whole-day tasks stay where the day pass
+ *   put them, unless a link pushes them: then they start at the next whole
+ *   working day.
+ * - Links are re-checked in working time on the successor's calendar, hour
+ *   lags exactly (`links[].hours`). A link the stored dates already break
+ *   is not made worse, as in the day pass.
+ * - The same tasks never move (protected, split, outside the levelling
+ *   dates), and "Only within float" keeps each start no later than the day
+ *   pass allows.
+ * - Over-booked days are then counted by the minute: a day is over-booked
+ *   when any minute of it is.
+ * - A move says the times: "Delayed 4 hours (to 13:00): Crane crew busy on
+ *   'Lift A' until 12:00".
  */
 import { unitsByDay, type AvailabilityPeriod } from "@/lib/schedule/availability";
 import { DO_NOT_LEVEL, levelPriorityOf, type LevelOrder } from "@/lib/schedule/level-priority";
+import {
+  clockMinutesBetween,
+  dayEndTime,
+  dayStartTime,
+  finishAfter,
+  finishOffset,
+  fromWorkOffset,
+  hasTimes,
+  hoursWords,
+  momentLabel,
+  momentOf,
+  spanOffsets,
+  spanWorkMinutes,
+  startBefore,
+  toWorkOffset,
+  workClock,
+  type WorkClock,
+  type WorkMoment,
+} from "@/lib/schedule/part-day";
+import { dayRanges, formatHm, parseHm } from "@/lib/schedule/working-time";
 import type { Contour } from "@/lib/schedule/contours";
 import {
   foldOrgResources,
@@ -108,6 +151,20 @@ export type LevelMode = (typeof LEVEL_MODES)[number];
 export const LEVEL_MODE_LABEL: Record<LevelMode, string> = {
   within_float: "Only within float",
   allow_finish: "Allow the finish to move",
+};
+
+/** Project's "Look for overallocations on a … basis" (1.42). */
+export const LEVEL_BASES = ["day", "hour"] as const;
+export type LevelBasis = (typeof LEVEL_BASES)[number];
+
+export const LEVEL_BASIS_LABEL: Record<LevelBasis, string> = {
+  day: "Day by day",
+  hour: "Hour by hour",
+};
+
+export const LEVEL_BASIS_HINT: Record<LevelBasis, string> = {
+  day: "Each day's total must fit. Two short jobs at the same time on the same day are left as they are.",
+  hour: "Every minute must fit: tasks with times slide later by the hour, so two jobs at 08:00 on one crew become 08:00 and 13:00.",
 };
 
 export const LEVEL_MODE_HINT: Record<LevelMode, string> = {
@@ -132,8 +189,8 @@ export type LevelTask = {
   ownCalendar?: boolean;
   /** Hours per day on the task's calendar (8 when unset): contoured hours ÷ this = load. */
   hoursPerDay?: number | null;
-  /** Predecessors. Lag in working days. */
-  links?: { id: string; type?: string | null; lag?: number | null }[];
+  /** Predecessors. Lag in working days; `hours`: a lag given in hours (hour by hour uses it exactly). */
+  links?: { id: string; type?: string | null; lag?: number | null; hours?: number | null }[];
   constraint_type?: string | null;
   constraint_date?: string | null;
   priority?: string | null;
@@ -213,6 +270,8 @@ export type LevelOptions = {
   mode: LevelMode;
   /** Levelling order (1.41): "standard" (default) or "priority" first. */
   order?: LevelOrder | null;
+  /** Look for over-allocations day by day (default) or hour by hour (1.42). */
+  basis?: LevelBasis | null;
   /** Only tasks starting on or after this date are delayed for resources. */
   from?: string | null;
   /** Only tasks starting on or before this date are delayed for resources. */
@@ -243,13 +302,29 @@ export type LevelInput = {
   options: LevelOptions;
 };
 
+/**
+ * A task's dates. Times (1.42) are set only on a move levelling made by the
+ * hour: then they are the task's new times (null = the start or end of the
+ * working day), and `label` says the span in words ("Mon 1 Mar 13:00–17:00").
+ * Without them the task keeps its times.
+ */
+export type LevelSpan = {
+  start: string;
+  finish: string;
+  startTime?: string | null;
+  finishTime?: string | null;
+  label?: string;
+};
+
 export type LevelMove = {
   taskId: string;
   title: string;
-  from: { start: string; finish: string };
-  to: { start: string; finish: string };
+  from: LevelSpan;
+  to: LevelSpan;
   /** Working days later, on the task's calendar. */
   days: number;
+  /** Hour by hour: working minutes the start moved, on the task's calendar. */
+  minutes?: number;
   cause: "resource" | "logic" | "both";
   /** The resource that was busy (cause resource/both). */
   resourceId: string | null;
@@ -301,6 +376,8 @@ export type LevelResourceSummary = {
 
 export type LevelResult = {
   mode: LevelMode;
+  /** How over-allocations were looked for (1.42). */
+  basis?: LevelBasis;
   moves: LevelMove[];
   conflicts: LevelConflict[];
   /** Tasks with in-scope resources that levelling may not move. */
@@ -469,6 +546,8 @@ type Use = {
   profile: number[] | null;
   /** Does this resource work on `day` for this task? */
   works: (day: number) => boolean;
+  /** Units while it works (the assignment's), for hour by hour. */
+  rate: number;
 };
 
 /** Calendar-day ranges a task works in (one for an unsplit task), inclusive. */
@@ -493,6 +572,10 @@ type Ref = {
   lag: number;
   /** Shortfall the stored dates already have on this link. */
   tol: number;
+  /** A lag in hours (hour by hour), else null. */
+  hours: number | null;
+  /** Hour by hour: the shortfall in working days on the successor's clock. */
+  tolH: number;
   /** Predecessor (or summary) id and title, for reasons. */
   id: string;
   title: string;
@@ -753,12 +836,13 @@ export function levelResources(input: LevelInput): LevelResult {
       if (!l?.id || !byId.has(l.id)) continue;
       const type = linkTypeOf(l.type);
       const lag = lagOf(l.lag);
-      const key = `${l.id}|${type}|${lag}`;
+      const key = `${l.id}|${type}|${lag}|${l.hours ?? ""}`;
       if (seen.has(key)) continue;
       seen.add(key);
       const preds = leavesOf(l.id).filter((p) => p !== n);
       if (!preds.length) continue;
-      n.refs.push({ preds, type, lag, tol: 0, id: l.id, title: byId.get(l.id)!.title || "Untitled task" });
+      const hours = typeof l.hours === "number" && Number.isFinite(l.hours) ? l.hours : null;
+      n.refs.push({ preds, type, lag, tol: 0, hours, tolH: 0, id: l.id, title: byId.get(l.id)!.title || "Untitled task" });
     }
     for (const r of n.refs) for (const p of r.preds) if (!p.succs.includes(n)) p.succs.push(n);
   }
@@ -774,6 +858,7 @@ export function levelResources(input: LevelInput): LevelResult {
     if (!n || !r || n.d === 0) continue;
     let units = Number.isFinite(a.units) ? a.units : 1;
     if (units <= 0) continue;
+    const rate = units;
     const pool = pools.get(remap.get(r.id) ?? r.id)!;
     const resCal = r.calendar ?? null;
     const taskCal = n.t.calendar ?? null;
@@ -820,7 +905,7 @@ export function levelResources(input: LevelInput): LevelResult {
       units = Math.max(0, ...profile);
       if (!(units > 0)) continue;
     }
-    n.uses.push({ pool, resource: r, units, profile, works });
+    n.uses.push({ pool, resource: r, units, profile, works, rate });
   }
 
   // --- what may not move -----------------------------------------------------
@@ -1320,6 +1405,348 @@ export function levelResources(input: LevelInput): LevelResult {
   // Defensive: anything left (should not happen after loop detection).
   for (const n of order) if (!n.placed) place(n, n.sIdx);
 
+  // --- 3. Hour by hour (1.42) ------------------------------------------------
+  // Every task booked by the minute; part-day tasks slide later by clock time
+  // until each resource has room at every minute. See the module notes.
+  const hourly = options.basis === "hour";
+  type HourEntry = { pool: string; day: number; from: number; to: number; units: number; holder: Holder };
+  type HourBlock = { use: Use; at: number; until: number | null; holder: Holder | null; cap: number };
+  type HourState = {
+    clock: WorkClock;
+    timed: boolean;
+    /** Working minutes of its stored span (part-day tasks keep them). */
+    minutes: number;
+    /** Stored start and exclusive finish, as offsets on its clock. */
+    s0: number;
+    f0: number;
+    /** Where it is now (after the day pass, then this one). */
+    s: number;
+    f: number;
+    /** Where the day pass put its start. */
+    sDayPass: number;
+    /** May slide by the minute for room on a resource. */
+    movable: boolean;
+    entries: HourEntry[];
+    block: HourBlock | null;
+    pushedBy: Ref | null;
+    failed: boolean;
+  };
+  const H = new Map<Node, HourState>();
+  const MIN_DAY = 24 * 60;
+  type Occ = Map<string, Map<number, HourEntry[]>>;
+  let occAfter: Occ | null = null;
+  let occBefore: Occ | null = null;
+
+  const clocks = new Map<WorkCalendar | null, Map<number, WorkClock>>();
+  const clockFor = (t: LevelTask): WorkClock => {
+    const cal = t.calendar ?? null;
+    const hpd = t.hoursPerDay != null && t.hoursPerDay > 0 ? t.hoursPerDay : 0;
+    let byH = clocks.get(cal);
+    if (!byH) clocks.set(cal, (byH = new Map()));
+    let c = byH.get(hpd);
+    if (!c) byH.set(hpd, (c = workClock(isoOf(base), cal, hpd || null)));
+    return c;
+  };
+  /** Absolute minute (days since 1970 × 1440 + minute of the day). */
+  const absOf = (m: WorkMoment, clock: WorkClock, side: "start" | "finish"): number => {
+    const day = dayNum(m.date);
+    const t =
+      m.time ??
+      (side === "start"
+        ? dayStartTime(clock.calendar, m.date, clock.hoursPerDay)
+        : dayEndTime(clock.calendar, m.date, clock.hoursPerDay));
+    const min = t ? parseHm(t) ?? 0 : side === "start" ? 0 : MIN_DAY;
+    return day * MIN_DAY + min;
+  };
+  /** An absolute minute as an offset on `clock` (a day off: the next working day's start). */
+  const offsetAt = (abs: number, clock: WorkClock): number => {
+    const day = Math.floor(abs / MIN_DAY);
+    const min = abs - day * MIN_DAY;
+    const date = isoOf(day);
+    return min <= 0 ? clock.axis.index(date) : toWorkOffset(date, formatHm(min), clock);
+  };
+  /** Working minutes later (or earlier, when negative) on the clock. */
+  const shiftBy = (clock: WorkClock, x: number, minutes: number) =>
+    minutes >= 0 ? finishAfter(clock, x, minutes) : startBefore(clock, x, -minutes);
+  /** Minute ranges worked on calendar days a–b (whole days), on the task's calendar. */
+  const dayIntervals = (clock: WorkClock, a: number, b: number, works: (day: number) => boolean, clip?: { from: number; to: number }) => {
+    const out: [number, number][] = [];
+    for (let day = a; day <= b; day++) {
+      if (!works(day)) continue;
+      for (const r of dayRanges(clock.calendar, isoOf(day), clock.hoursPerDay)) {
+        let lo = day * MIN_DAY + (parseHm(r.from) ?? 0);
+        let hi = day * MIN_DAY + (parseHm(r.to) ?? MIN_DAY);
+        if (clip) {
+          lo = Math.max(lo, clip.from);
+          hi = Math.min(hi, clip.to);
+        }
+        if (hi > lo) out.push([lo, hi]);
+      }
+    }
+    return out;
+  };
+  /** Minute ranges a task works when it runs from offset s to f on its clock. */
+  const spanIntervals = (st: HourState, s: number, f: number, works: (day: number) => boolean) => {
+    if (!(f > s + EPS)) return [];
+    const a = fromWorkOffset(s, st.clock, "start");
+    const b = fromWorkOffset(f, st.clock, "finish");
+    return dayIntervals(st.clock, dayNum(a.date), dayNum(b.date), works, {
+      from: absOf(a, st.clock, "start"),
+      to: absOf(b, st.clock, "finish"),
+    });
+  };
+  const finishFor = (st: HourState, s: number) =>
+    st.timed ? finishAfter(st.clock, s, st.minutes) : s + (st.f0 - st.s0);
+
+  /** Book a task where it is now (a split task in its pieces, whole days). */
+  const bookHour = (occ: Occ, n: Node, st: HourState | null, at: "stored" | "now") => {
+    for (const u of n.uses) {
+      if (!u.pool.inScope) continue;
+      const pieces: Pieces = at === "stored" ? n.storedPieces ?? [[n.sDay, n.fDay]] : n.pPieces;
+      const split = at === "stored" ? Boolean(n.storedPieces) : Boolean(n.pRanges || n.shape);
+      // Contoured or typed days keep their shape: that day's load, all its working minutes.
+      const daily = !st?.timed && u.profile ? new Map(loadsOn(u, pieces)) : null;
+      const ivs =
+        split || !st
+          ? pieces.flatMap(([a, b]) => dayIntervals(clockFor(n.t), a, b, u.works))
+          : at === "stored"
+            ? spanIntervals(st, st.s0, st.f0, u.works)
+            : spanIntervals(st, st.s, st.f, u.works);
+      let days = occ.get(u.pool.key);
+      if (!days) occ.set(u.pool.key, (days = new Map()));
+      for (const [from, to] of ivs) {
+        const day = Math.floor(from / MIN_DAY);
+        const units = daily ? daily.get(day) ?? u.units : u.rate;
+        const e: HourEntry = { pool: u.pool.key, day, from, to, units, holder: { node: n, title: n.title, project: null, units } };
+        const list = days.get(day);
+        if (list) list.push(e);
+        else days.set(day, [e]);
+        if (at === "now" && st) st.entries.push(e);
+      }
+    }
+  };
+  const unbookHour = (occ: Occ, st: HourState) => {
+    for (const e of st.entries) {
+      const list = occ.get(e.pool)?.get(e.day);
+      if (!list) continue;
+      const i = list.indexOf(e);
+      if (i >= 0) list.splice(i, 1);
+    }
+    st.entries = [];
+  };
+  const seedOcc = (): Occ => {
+    const occ: Occ = new Map();
+    for (const b of bookings) {
+      const key = `user:${b.user_id}`;
+      if (!pools.get(key)?.inScope) continue;
+      const day = dayNum(b.date);
+      let days = occ.get(key);
+      if (!days) occ.set(key, (days = new Map()));
+      const e: HourEntry = {
+        pool: key,
+        day,
+        from: day * MIN_DAY,
+        to: (day + 1) * MIN_DAY,
+        units: b.units,
+        holder: { node: null, title: b.title, project: b.project, units: b.units },
+      };
+      const list = days.get(day);
+      if (list) list.push(e);
+      else days.set(day, [e]);
+    }
+    return occ;
+  };
+  /** The first minute an in-scope resource has no room for `n` working s–f, or null. */
+  const hourBlock = (occ: Occ, n: Node, st: HourState, s: number, f: number): HourBlock | null => {
+    for (const u of n.uses) {
+      if (!u.pool.inScope) continue;
+      const days = occ.get(u.pool.key);
+      for (const [x, y] of spanIntervals(st, s, f, u.works)) {
+        const day = Math.floor(x / MIN_DAY);
+        const cap = u.pool.capAt(day);
+        const near = (days?.get(day) ?? []).filter((e) => e.from < y && e.to > x);
+        const points = [x, ...near.map((e) => e.from).filter((p) => p > x && p < y)].sort((p, q) => p - q);
+        for (const p of points) {
+          const active = near.filter((e) => e.from <= p && e.to > p);
+          const load = active.reduce((sum, e) => sum + e.units, 0);
+          if (!fits(load, u.rate, cap)) {
+            return {
+              use: u,
+              at: p,
+              until: active.length ? Math.min(...active.map((e) => e.to)) : null,
+              holder: mainHolder({ units: load, holders: active.map((e) => e.holder) }),
+              cap,
+            };
+          }
+        }
+      }
+    }
+    return null;
+  };
+  /** Earliest start offset this link allows, on n's clock. */
+  const hourReq = (st: HourState, r: Ref, now: boolean): number => {
+    let ps = Infinity;
+    let pf = -Infinity;
+    for (const p of r.preds) {
+      const q = H.get(p)!;
+      const a = fromWorkOffset(now ? q.s : q.s0, q.clock, "start");
+      const b = fromWorkOffset(now ? q.f : q.f0, q.clock, "finish");
+      ps = Math.min(ps, toWorkOffset(a.date, a.time, st.clock));
+      pf = Math.max(pf, finishOffset(b.date, b.time, st.clock));
+    }
+    const lagged = (x: number) => (r.hours != null ? shiftBy(st.clock, x, r.hours * 60) : x + r.lag);
+    const back = (x: number) => (st.timed ? startBefore(st.clock, x, st.minutes) : x - (st.f0 - st.s0));
+    switch (r.type) {
+      case "SS":
+        return lagged(ps);
+      case "FF":
+        return back(lagged(pf));
+      case "SF":
+        return back(lagged(ps));
+      default:
+        return lagged(pf);
+    }
+  };
+
+  if (hourly) {
+    for (const n of list) {
+      const clock = clockFor(n.t);
+      const timed = hasTimes(n.t) && !n.shape && !n.pRanges;
+      const stored = { start: isoOf(n.sDay), finish: isoOf(n.fDay), start_time: n.t.start_time, end_time: n.t.end_time };
+      const o0 = timed ? spanOffsets(stored, clock)! : { start: clock.axis.index(isoOf(n.sDay)), finish: clock.axis.index(isoOf(n.fDay + 1)) };
+      const now = timed
+        ? spanOffsets({ ...stored, start: isoOf(n.pS), finish: isoOf(n.pF) }, clock)!
+        : { start: clock.axis.index(isoOf(n.pS)), finish: clock.axis.index(isoOf(n.pF + 1)) };
+      H.set(n, {
+        clock,
+        timed,
+        minutes: timed ? spanWorkMinutes(stored, clock) : 0,
+        s0: o0.start,
+        f0: n.t.milestone ? o0.start : Math.max(o0.start, o0.finish),
+        s: now.start,
+        f: n.t.milestone ? now.start : Math.max(now.start, now.finish),
+        sDayPass: now.start,
+        movable: timed && n.levelable && !n.t.milestone,
+        entries: [],
+        block: null,
+        pushedBy: null,
+        failed: false,
+      });
+    }
+    for (const n of list) {
+      const st = H.get(n)!;
+      for (const r of n.refs) r.tolH = Math.max(0, hourReq(st, r, false) - st.s0);
+    }
+    const occ = seedOcc();
+    // Everything that will not slide is booked where the day pass put it.
+    for (const n of list) {
+      const st = H.get(n)!;
+      if (!st.movable) bookHour(occ, n, st, "now");
+    }
+    // Then in link order, earliest first (priority first for "Priority, Standard").
+    const waitingH = new Map<Node, number>();
+    for (const n of list) waitingH.set(n, new Set(n.refs.flatMap((r) => r.preds)).size);
+    const keyOf = (n: Node) => absOf(fromWorkOffset(H.get(n)!.s, H.get(n)!.clock, "start"), H.get(n)!.clock, "start");
+    const readyH: { n: Node; key: number }[] = list.filter((n) => waitingH.get(n) === 0).map((n) => ({ n, key: keyOf(n) }));
+    const doneH = new Set<Node>();
+    const firstH = (a: { n: Node; key: number }, b: { n: Node; key: number }) =>
+      (byPriority ? a.n.rank - b.n.rank : 0) || a.key - b.key || a.n.rank - b.n.rank || a.n.id.localeCompare(b.n.id);
+    const placeH = (n: Node) => {
+      const st = H.get(n)!;
+      let e = st.s;
+      let from: Ref | null = null;
+      if (!n.fixed && !n.shape && !n.pRanges) {
+        for (const r of n.refs) {
+          const need = hourReq(st, r, true) - r.tolH;
+          if (need > e + 1e-7) {
+            e = need;
+            from = r;
+          }
+        }
+      }
+      if (!st.timed && e > st.s + 1e-7) e = Math.ceil(e - 1e-7);
+      st.pushedBy = from;
+      if (st.movable) {
+        let s = e;
+        let found: number | null = null;
+        for (let guard = 0; guard < 5000; guard++) {
+          const b = hourBlock(occ, n, st, s, finishFor(st, s));
+          if (!b) {
+            found = s;
+            break;
+          }
+          if (!st.block) st.block = b;
+          const nextAbs = b.until ?? (Math.floor(b.at / MIN_DAY) + 1) * MIN_DAY;
+          let next = offsetAt(nextAbs, st.clock);
+          if (next <= s + 1e-7) next = finishAfter(st.clock, s, 1);
+          s = next;
+          const day = dayNum(fromWorkOffset(s, st.clock, "start").date);
+          if ((Number.isFinite(n.ub) && n.cal.idx(day) > n.ub) || s > e + LEVEL_HORIZON_DAYS) break;
+        }
+        if (found == null) {
+          st.failed = true;
+          n.failed ??= Number.isFinite(n.ub) && n.ub < n.sIdx + LEVEL_HORIZON_DAYS ? n.ubWhy : "horizon";
+          found = e;
+        }
+        st.s = found;
+        st.f = finishFor(st, found);
+        bookHour(occ, n, st, "now");
+      } else if (e > st.s + 1e-7) {
+        unbookHour(occ, st);
+        st.s = e;
+        st.f = n.t.milestone ? e : finishFor(st, e);
+        bookHour(occ, n, st, "now");
+      }
+      doneH.add(n);
+    };
+    while (readyH.length) {
+      let best = 0;
+      for (let i = 1; i < readyH.length; i++) if (firstH(readyH[i]!, readyH[best]!) < 0) best = i;
+      const { n } = readyH.splice(best, 1)[0]!;
+      placeH(n);
+      for (const x of n.succs) {
+        if (doneH.has(x) || !waitingH.has(x)) continue;
+        const left = waitingH.get(x)! - 1;
+        waitingH.set(x, left);
+        if (left === 0) readyH.push({ n: x, key: keyOf(x) });
+      }
+    }
+    // Loops: placed where they are.
+    for (const n of list) if (!doneH.has(n)) placeH(n);
+    occAfter = occ;
+    occBefore = seedOcc();
+    for (const n of list) bookHour(occBefore, n, H.get(n)!, "stored");
+    // Day-level dates for the finish and the moves.
+    for (const n of list) {
+      const st = H.get(n)!;
+      if (n.shape || n.pRanges) continue;
+      const a = fromWorkOffset(st.s, st.clock, "start");
+      const b = fromWorkOffset(st.f, st.clock, "finish");
+      n.pS = dayNum(a.date);
+      n.pF = Math.max(n.pS, dayNum(b.date));
+      n.pIdx = n.cal.idx(n.pS);
+    }
+  }
+  /** Over-booked by the minute: each day's busiest minute, and who holds it. */
+  const peakLedger = (occ: Occ): Ledger => {
+    const out: Ledger = new Map();
+    for (const [pool, days] of occ) {
+      const m = new Map<number, Cell>();
+      for (const [day, entries] of days) {
+        if (!entries.length) continue;
+        let best: Cell | null = null;
+        for (const p of new Set(entries.map((e) => e.from))) {
+          const active = entries.filter((e) => e.from <= p && e.to > p);
+          const units = active.reduce((sum, e) => sum + e.units, 0);
+          if (!best || units > best.units + EPS) best = { units, holders: active.map((e) => e.holder) };
+        }
+        if (best) m.set(day, best);
+      }
+      out.set(pool, m);
+    }
+    return out;
+  };
+
   // --- moves ---------------------------------------------------------------
   const moves: LevelMove[] = [];
   /** "Crane crew on 'Pour slab L2'" (and the other project when it is elsewhere). */
@@ -1327,7 +1754,92 @@ export function levelResources(input: LevelInput): LevelResult {
     b
       ? `${b.use.resource.name} on ${quote(b.holder?.title ?? "another task")}${b.holder?.project ? ` (${b.holder.project})` : ""}`
       : null;
+  const spanLabel = (c: WorkClock, a: WorkMoment, b: WorkMoment) => {
+    const at = a.time ?? dayStartTime(c.calendar, a.date, c.hoursPerDay) ?? "";
+    const to = b.time ?? dayEndTime(c.calendar, b.date, c.hoursPerDay) ?? "";
+    return a.date === b.date ? `${momentLabel(a.date)} ${at}–${to}` : `${momentLabel(a.date, at)} – ${momentLabel(b.date, to)}`;
+  };
+  /** A move made (or finished) by the hour: its times, and why in hours. */
+  const hourMove = (n: Node, st: HourState): LevelMove => {
+    const c = st.clock;
+    const fs = fromWorkOffset(st.s0, c, "start");
+    const ff = st.f0 > st.s0 + EPS ? fromWorkOffset(st.f0, c, "finish") : fs;
+    const ts = fromWorkOffset(st.s, c, "start");
+    const tf = st.f > st.s + EPS ? fromWorkOffset(st.f, c, "finish") : ts;
+    const days = Math.max(0, n.cal.idx(dayNum(ts.date)) - n.sIdx);
+    const finishDays = n.cal.idx(dayNum(tf.date) + 1) - n.cal.idx(dayNum(ff.date) + 1);
+    const minutes = Math.max(0, Math.round(clockMinutesBetween(c, momentOf(fs.date, fs.time), momentOf(ts.date, ts.time))));
+    const hb = st.block;
+    const db = !hb && n.blockAtEs && !n.failed ? n.blockAtEs : null;
+    const use = hb?.use ?? db?.use ?? null;
+    const holder = hb ? hb.holder : db ? db.holder : null;
+    const res = use?.resource.name ?? "";
+    let busy: string | null = null;
+    if (hb) {
+      const date = isoOf(Math.floor(hb.at / (24 * 60)));
+      busy = holder
+        ? `${res} busy on ${quote(holder.title)}${holder.project ? ` (${holder.project})` : ""}${
+            hb.until != null && Math.floor(hb.until / (24 * 60)) === Math.floor(hb.at / (24 * 60))
+              ? ` until ${formatHm(hb.until % (24 * 60))}`
+              : ""
+          }`
+        : hb.cap <= EPS
+          ? `${res} not available on ${dayLabel(date)}`
+          : `${res} has ${Math.round(hb.cap * 100)}% on ${dayLabel(date)}`;
+    } else if (db) {
+      const short = db.holder ? null : db.use.pool.capAt(db.day);
+      busy =
+        short != null
+          ? short <= EPS
+            ? `${res} not available on ${dayLabel(isoOf(db.day))}`
+            : `${res} has ${Math.round(short * 100)}% on ${dayLabel(isoOf(db.day))}`
+          : `${res} busy on ${quote(holder?.title ?? "another task")}${holder?.project ? ` (${holder.project})` : ""}`;
+    }
+    const moved = (p: Node) => {
+      const q = H.get(p);
+      return q ? q.s > q.s0 + 1e-7 || q.f > q.f0 + 1e-7 : p.pIdx > p.sIdx;
+    };
+    const ref = st.pushedBy && st.pushedBy.preds.some(moved) ? st.pushedBy : n.esFrom && n.esFrom.preds.some(moved) ? n.esFrom : null;
+    const waits = ref ? `waits for ${quote(ref.title)}, which moved` : null;
+    const why = [waits, busy].filter(Boolean).join(", and ");
+    const startAt = ts.time ?? dayStartTime(c.calendar, ts.date, c.hoursPerDay) ?? "";
+    const head =
+      days === 0 && minutes > 0
+        ? `Delayed ${hoursWords(minutes / 60)} (to ${startAt})`
+        : `Delayed to ${momentLabel(ts.date, startAt)}`;
+    const pastDeadline =
+      validIso(n.t.deadline) && dayNum(tf.date) > dayNum(n.t.deadline) && dayNum(ff.date) <= dayNum(n.t.deadline)
+        ? `. Now finishes after its deadline (${dayLabel(n.t.deadline)})`
+        : "";
+    const fromResource = Boolean(busy);
+    return {
+      taskId: n.id,
+      title: n.title,
+      from: { start: fs.date, finish: ff.date, startTime: fs.time, finishTime: ff.time, label: spanLabel(c, fs, ff) },
+      to: { start: ts.date, finish: tf.date, startTime: ts.time, finishTime: tf.time, label: spanLabel(c, ts, tf) },
+      days,
+      minutes,
+      cause: ref && fromResource ? "both" : fromResource ? "resource" : "logic",
+      resourceId: use && fromResource ? use.resource.id : null,
+      resourceName: use && fromResource ? use.resource.name : null,
+      blockedById: holder?.node?.id ?? null,
+      blockedByTitle: holder?.title ?? null,
+      waitsForId: ref ? ref.id : null,
+      waitsForTitle: ref ? ref.title : null,
+      reason: `${head}${why ? `: ${why}` : ""}${pastDeadline}`,
+      ...(finishDays !== days ? { finishDays } : {}),
+    };
+  };
   for (const n of order) {
+    const st = hourly ? H.get(n) : undefined;
+    if (st && !n.shape && !n.pRanges) {
+      const changed = Math.abs(st.s - st.s0) > 1e-7 || Math.abs(st.f - st.f0) > 1e-7;
+      // Part-day tasks, and whole-day ones a link moved in the hour pass.
+      if (changed && (st.timed || Math.abs(st.s - st.sDayPass) > 1e-7)) {
+        moves.push(hourMove(n, st));
+        continue;
+      }
+    }
     if (n.pIdx <= n.sIdx && !n.pRanges) continue;
     const days = Math.max(0, n.pIdx - n.sIdx);
     const finishDays = n.cal.idx(n.pF + 1) - n.cal.idx(n.fDay + 1);
@@ -1469,9 +1981,12 @@ export function levelResources(input: LevelInput): LevelResult {
 
   const conflicts: LevelConflict[] = [];
   const summaries: LevelResourceSummary[] = [];
+  // Hour by hour: a day is over-booked when any minute of it is.
+  const reportBefore = hourly && occBefore ? peakLedger(occBefore) : before;
+  const reportAfter = hourly && occAfter ? peakLedger(occAfter) : ledger;
   for (const pool of scopedPools) {
-    const beforeDays = overDays(before, pool);
-    const afterDays = overDays(ledger, pool);
+    const beforeDays = overDays(reportBefore, pool);
+    const afterDays = overDays(reportAfter, pool);
     if (beforeDays.length || afterDays.length) {
       summaries.push({
         resourceId: pool.resourceIds[0]!,
@@ -1559,6 +2074,7 @@ export function levelResources(input: LevelInput): LevelResult {
 
   return {
     mode,
+    basis: hourly ? "hour" : "day",
     moves,
     conflicts,
     protected: protectedList,

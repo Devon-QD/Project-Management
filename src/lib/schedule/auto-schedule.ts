@@ -45,7 +45,8 @@
  *   moves as late as its successors' scheduled dates (or the project finish,
  *   or its deadline) allow, never earlier than its early dates.
  * - A levelling delay (`leveling_delay`, working days) is added after links
- *   and constraints.
+ *   and constraints. A part-day task's may hold part of a day (levelling by
+ *   the hour, 1.42); a whole-day task's counts in whole days.
  * - A milestone takes no days. It sits at the start of its date when a start
  *   (or the project start) places it, and at the end of it when a finish
  *   places it (an FS link from a task finishing that day). A milestone that
@@ -178,7 +179,8 @@ export type AutoScheduleInput = {
    * Hold automatic tasks at these starts (what-if Apply, levelling Apply).
    * The result says what keeps each there: a Start No Earlier Than date
    * (`as: "snet"`, which replaces the constraint and clears any levelling
-   * delay) or a levelling delay (`as: "delay"`).
+   * delay) or a levelling delay (`as: "delay"`). A start may carry a time
+   * ("2027-03-01T13:00"): a part-day task's delay is then exact (1.42).
    */
   holds?: { starts: Readonly<Record<string, string>>; as: "snet" | "delay" } | null;
 };
@@ -461,6 +463,9 @@ function stored(n: Node): Pos {
 }
 
 const isWhole = (x: number) => Math.abs(x - Math.round(x)) < 1e-9;
+
+/** A levelling delay kept to a millionth of a working day (well under a minute). */
+const roundDelay = (x: number) => Math.round(x * 1e6) / 1e6;
 
 /** A moment (a date, or a date and time) as an offset on n's clock. */
 function at(n: Node, moment: string): number {
@@ -1052,9 +1057,10 @@ function run(raw: AutoScheduleInput): Run {
 
     let delay = 0;
     if (hold) {
-      const target = n.axis.index(iso(hold));
+      // A part-day task held at a time (levelling by the hour, 1.42).
+      const target = n.timed && hold.length > 10 ? at(n, hold) : n.axis.index(iso(hold));
       if (holdAs === "delay") {
-        delay = Math.max(0, target - s);
+        delay = n.timed ? roundDelay(Math.max(0, target - s)) : Math.max(0, target - s);
         holds[t.id] = { leveling_delay: delay };
       } else {
         holds[t.id] = { constraint_date: n.axis.at(target) };
@@ -1065,7 +1071,8 @@ function run(raw: AutoScheduleInput): Run {
         }
       }
     } else if (ctype !== "MSO" && ctype !== "MFO") {
-      delay = Math.max(0, Math.round(t.leveling_delay ?? 0));
+      // Whole working days; a part-day task keeps a part of a day (1.42).
+      delay = n.timed ? roundDelay(Math.max(0, t.leveling_delay ?? 0)) : Math.max(0, Math.round(t.leveling_delay ?? 0));
     }
     if (delay > 0) {
       s += delay;

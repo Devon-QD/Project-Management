@@ -19,6 +19,7 @@ import {
 } from "@/modules/schedule/scenario-store";
 import { segmentsByTask, setTaskSegments } from "@/modules/schedule/segments-store";
 import { autoSchedule } from "@/lib/schedule/auto-schedule";
+import { momentOf } from "@/lib/schedule/part-day";
 import { taskEditScopeNeeded } from "@/lib/permissions/scope";
 import {
   autoInputFor,
@@ -232,6 +233,8 @@ async function saveDraftDates(
     actor: { id: session.sub, name: session.full_name },
     expectedVersion: task.version,
     ...(row.draftSegments ? { segments: row.segments ?? [] } : {}),
+    // Levelled by the hour (1.42): the draft's times replace the task's.
+    ...(row.timesSet ? { start_time: row.startTime ?? null, end_time: row.finishTime ?? null } : {}),
   });
   if (!res.ok) {
     if (res.error === "unchanged") {
@@ -496,7 +499,8 @@ export async function promoteWhatIfAction(input: {
     promoted += 1;
     if (levelling && task.schedule_mode === "auto") {
       const starts = levelled.get(task.project_id) ?? {};
-      starts[task.id] = row.start;
+      // With the time it starts at (1.42), so a part-day task keeps it.
+      starts[task.id] = momentOf(row.start, row.timesSet ? row.startTime : task.start_time);
       levelled.set(task.project_id, starts);
     }
   }
