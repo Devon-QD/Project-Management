@@ -433,6 +433,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.45.1",
+    notReported: "Speed and stability only: links no longer have the server prepare whole pages in advance, staying signed in no longer sends the page again, and the bar menu stays open while the page finishes loading. Every date, link and figure a report shows is the same as before.",
+  },
+  {
     version: "1.45.0",
     notReported: "Inactive tasks leave the numbers the report already shows (critical path, cost, load, % complete); the task itself still appears with its status. Nothing new to report.",
   },

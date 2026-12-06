@@ -73,7 +73,6 @@ export function ProjectViewSwitcher({ projectId, availability }: Props) {
               <Link
                 key={view.id}
                 href={href}
-                prefetch
                 data-testid={`project-view-${view.id}`}
                 data-available="true"
                 data-active={isActive ? "true" : undefined}

@@ -102,7 +102,6 @@ function NavItem({
         render={
           <span className="flex min-w-0">
             <Link
-              prefetch
               href={linkHref ?? href}
               title={collapsed ? undefined : hint ? named : label}
               data-active={active ? "true" : undefined}

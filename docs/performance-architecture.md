@@ -605,3 +605,112 @@ cap passed on their own. tsc shows only the 20 known test-file errors.
 Twenty e2e specs ran on the deploy image: 19 pass, and `gantt-studio` was
 flaky (5 of 5 in this session). `import-display` passes all 10 files without
 screenshots; its screenshots date from 1.2.0 and fail the same way on 1.30.1.
+
+## 16. Opening a large schedule, and the Gantt shown twice (1.45.1)
+
+Lamarr session (`claude/amazing-lamarr-b801a9`). Measured on 1.32.1
+(3d1dc88), then rebased onto 1.39.1 (2f8ccb2) as 1.45.1, a provisional
+number: the release takes the next free patch number when it lands. This
+corrects §15 items 3 and 4: neither came from the live stream. During an
+open there was no `router.refresh()` and no live resync.
+
+**Method.** Production images on the staging copy (`pmtu_lamarr` on
+`pm-tu-studio-pg`), `PM_TU_WORKERS=1`, 3 GB container. Headless Chromium at
+1600×900 opens the synthetic 25,000-task schedule once and records every
+document, RSC request and server action with its size. Once the board is
+ready it waits 25 s, moves the mouse once (the first activity of a minute)
+and records 40 s more. `task-split` runs 4 times (`--repeat-each=4
+--retries=0 --workers=2`) against the image on a fresh copy of the staging
+data, the load under which it failed.
+
+**Cause 1: full prefetches.** The sidebar (8 links), the project tabs (14),
+the tasks view switcher (7) and the settings tiles used `<Link prefetch>`.
+That is a *full* prefetch: the request has no `Next-Router-Prefetch`
+header, so the server renders the whole page. With `staleTimes` `dynamic: 0`
+and `static: 0` (next.config.ts) a prefetched page expires the moment it
+lands, the router prunes it at the next prefetch, and a click fetches the
+page again. So every full prefetch was thrown away, and nothing de-duplicated
+them: the 25,000-task schedule and task pages were each prefetched twice.
+They start while the 5 MB document is still streaming and queue on the same
+worker. Fix: the default prefetch, which stops at the page's loading
+skeleton (a few hundred bytes). `src/lib/no-full-prefetch.test.ts` fails on
+any `<Link prefetch>` that is not `{false}`.
+
+**Cause 2: the keep-alive action.** `IdleTimeout` slid the session cookie
+with a server action on the first activity of each minute. When a server
+action sets a cookie, Next.js marks the path revalidated and the reply
+carries a fresh render of the whole current page. On the 25,000-task
+schedule that was 5.15 MB and 7.5 s of the worker, once a minute while
+someone works. It is now `POST /api/auth/touch`, a route with the same
+expiry rule (`slidSessionExpiry`: `now + min(2 × idle, remaining + idle)`),
+401 for a revoked or expired session and 403 for a cross-site request. The
+client reads the reply body, or Chrome never finishes the request. The Orion
+audit found the same cost on its own (1.46 MB and about 2 s of CPU at 5,000
+tasks; its fb8538c is folded in here). `e2e/session-touch.spec.ts` covers
+sliding, the once-a-minute throttle, the idle warning, sign-out, the revoked
+cookie and the cross-site refusal. Its idle test fakes the clock and jumps 29
+minutes; it first waits until no code chunk is loading, because a jump while
+one loads fires webpack's two-minute load timeout (a `ChunkLoadError` and
+"Something broke" on the production build, 1.39.1 included).
+
+**Cause 3: the Gantt shown twice after a reload.** React streams the page
+into a hidden `<div hidden id="S:n">` and an inline script (`$RC`) reveals
+it. React 19.2 throttles reveals: a boundary that completes within 300 ms of
+the previous reveal waits for it (`$RT + 300`, by `setTimeout`). On a reload
+the small boundaries reveal at the first frame, and the page boundary lands
+25–40 ms later, so it waits. Meanwhile `MentionDirectoryProvider` (in the
+`(app)` layout, around every page) runs `mentionDirectoryAction()` on mount
+and set its state to the new array even when nobody changed. A new context
+value is an update to every boundary still waiting, and React then renders
+that boundary on the client instead of hydrating it: the client copy is
+shown while the server copy stays in the hidden segment until `$RV` runs.
+With the worker busy (prefetches, a slow stream), that window lasts seconds,
+and `task-split` finds two of every bar (Playwright strict mode). Fix: keep
+the previous array when the new one holds the same data (`sameData`, from
+1.32.1), and sort the directory by name then id so the order never changes.
+That piece shipped first, in 1.39.0 (0fcfbcd), after `schedule-print` failed
+on it every run; 1.45.1 adds nothing more there.
+
+**Cause 4: the bar menu closed by itself** (the rest of `task-split`'s
+flakiness, older than these fixes: seen on 1.32.0 too). The bar's right-click
+menu closed on any `scroll` anywhere. The test right-clicks about a second
+after the page loads; then the saved-views and what-if replies arrive, the
+timeline gets narrower, and the browser moves the chart pane by itself
+(1,190 → 781 px, no script involved). That scroll event closed the menu
+before the click on "Split here". Fix: the menu closes on the wheel, a
+touch-drag, the page itself scrolling, a resize or Escape, not on the
+Gantt's own panes moving; it keeps the task and day it was opened on.
+`task-split` now scrolls the chart pane from code with the menu open and
+expects it to stay.
+
+**Results** (25,000-task synthetic schedule, one open on a freshly started
+server; the 1.32.0 row is from the same probe earlier in the day).
+
+| Opening the schedule | 1.32.0 | 1.32.1 | 1.32.1 + fixes |
+|---|---|---|---|
+| Ready (s) | 76.1 | 55.4 | 26.6 (14.2 with warm caches) |
+| HTML document | 5.25 MB | 5.25 MB | 5.24 MB |
+| Full page prefetches | 26, 23.4 MB | 29, 30.7 MB | **0** |
+| of which the schedule page | 2 × 5.14 MB | 2 × 5.14 MB | 0 |
+| Default prefetches (to the skeleton) | 4, under 1 KB | 4, under 1 KB | 33, 21 KB |
+| First mouse move (keep-alive) | not measured | server action: 5.15 MB, 7.5 s | `POST /api/auth/touch`, a few bytes |
+
+| `task-split`, 4 runs, `--workers=2` | Passed | Failures |
+|---|---|---|
+| 1.32.0, first set | 2 of 4 | 2 doubled bars |
+| 1.32.0, second set | 0 of 4 | 3 doubled bars, 1 menu closed |
+| 1.32.1 | 1 of 4 | 2 doubled bars, 1 import wizard stuck for 5 min |
+| 1.32.1 + fixes, without the menu fix | 3 of 4 | 1 menu closed (none doubled in 20 runs, incl. 16 with the probe) |
+| 1.45.1 (on 1.39.1), two sets | 4 of 4, then 4 of 4 | none |
+
+On the same image `session-touch` passes 12 of 12 (its three tests, 4 times each).
+
+**Also seen, not changed.**
+1. Signing in gives 12 hours (30 days with "remember me"), but the first
+   keep-alive, a minute into activity, shortens it to 60 minutes after the
+   last activity. The old action did the same; 1.45.1 keeps that rule.
+2. On 1.32.1 one `task-split` run hung for 5 minutes on the import wizard's
+   Mapping step with "Next" disabled, although the server finished the
+   preview in 5 ms. The button waits on a React transition, and React 19
+   ties overlapping async transitions together, so any slow server action
+   on the page (such as the old keep-alive render) holds it.

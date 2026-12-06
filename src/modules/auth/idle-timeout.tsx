@@ -15,11 +15,26 @@ import {
   DEFAULT_AUTH_POLICY,
   IDLE_WARNING_SECONDS,
 } from "@/lib/auth/constants";
-import { logoutAction, touchSessionAction } from "@/modules/auth/actions";
+import { logoutAction } from "@/modules/auth/actions";
 
 /** Module-scoped so React Strict Mode double-mount can't dual-fire. */
 const TOUCH_EVERY_MS = 60_000;
 let lastTouchAt = 0;
+
+/**
+ * Slide the session cookie. A plain request, not a server action: a server
+ * action that sets a cookie re-renders the whole page it was called from
+ * (1.45.1). The body is read so the request completes and frees its
+ * connection.
+ */
+function touchSession(): Promise<void> {
+  return fetch("/api/auth/touch", { method: "POST", cache: "no-store" })
+    .then((res) => res.text())
+    .then(
+      () => undefined,
+      () => undefined
+    );
+}
 
 export function IdleTimeout() {
   const [open, setOpen] = useState(false);
@@ -30,14 +45,14 @@ export function IdleTimeout() {
 
   useEffect(() => {
     // Track activity locally; only slide the session cookie on a throttle.
-    // Calling touchSessionAction on every mousemove floods POSTs and stalls nav.
+    // Touching on every mousemove floods POSTs and stalls nav.
     const bump = () => {
       lastActive.current = Date.now();
       if (warned.current) return;
       const now = Date.now();
       if (now - lastTouchAt < TOUCH_EVERY_MS) return;
       lastTouchAt = now;
-      void touchSessionAction();
+      void touchSession();
     };
     const events = ["mousemove", "keydown", "click", "scroll", "touchstart"] as const;
     events.forEach((e) => window.addEventListener(e, bump, { passive: true }));
@@ -94,7 +109,7 @@ export function IdleTimeout() {
               lastTouchAt = Date.now();
               setOpen(false);
               startTransition(async () => {
-                await touchSessionAction();
+                await touchSession();
               });
             }}
           >

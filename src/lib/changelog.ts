@@ -15,6 +15,16 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.45.1",
+    date: "2026-12-06",
+    title: "Large schedules open faster",
+    highlights: [
+      "Opening a project page no longer makes the server prepare the project's other pages (Tasks, Schedule, Board and the rest) and the sidebar's pages in advance. The app fetches every page fresh when you open it, so that work was always thrown away. On a 25,000-task programme it came to 23 to 31 MB of pages each time the Schedule opened, all prepared while the server was still drawing the page you were waiting for. In our test that Schedule is now ready in 27 seconds instead of 55.",
+      "Staying signed in while you work no longer makes the server send the whole page again. Once a minute, while you are active, the app tells the server you are still there; that used to come back with a fresh copy of the page you were on: about 5 MB and several seconds of server time on a 25,000-task schedule, 1.5 MB on the 5,000-task Orion programme.",
+      "The menu you get by right-clicking a Gantt bar no longer closes by itself when the schedule finishes loading just after you open it. It still closes when you scroll, press Escape or click elsewhere.",
+    ],
+  },
+  {
     version: "1.45.0",
     date: "2026-12-06",
     title: "Inactive tasks",

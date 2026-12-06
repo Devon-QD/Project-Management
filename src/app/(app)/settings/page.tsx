@@ -141,7 +141,7 @@ function TileGrid({ tiles }: { tiles: HubTile[] }) {
         const Icon = tile.icon;
         return (
           <li key={tile.href}>
-            <Link href={tile.href} prefetch className={tileClass}>
+            <Link href={tile.href} className={tileClass}>
               <span className="bg-muted text-foreground/80 inline-flex size-10 items-center justify-center rounded-md">
                 <Icon className="size-5" aria-hidden />
               </span>

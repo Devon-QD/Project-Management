@@ -3626,13 +3626,26 @@ function GanttViewInner({
       if (e.key === "Escape") setBarMenu(null);
     };
     const away = () => setBarMenu(null);
+    // Close when the person scrolls (wheel, touch) or the page itself moves,
+    // not when the Gantt's own panes move. Just after a load, a late layout
+    // change (saved views, the what-if state) can narrow the timeline, and
+    // the browser then moves the chart by itself: that closed a menu opened a
+    // moment before (1.45.1). The menu keeps the task and day it opened on.
+    const pageScroll = (e: Event) => {
+      const t = e.target;
+      if (t === document || t === document.documentElement || t === document.body) away();
+    };
     window.addEventListener("keydown", close);
     window.addEventListener("resize", away);
-    window.addEventListener("scroll", away, true);
+    window.addEventListener("wheel", away, { capture: true, passive: true });
+    window.addEventListener("touchmove", away, { capture: true, passive: true });
+    window.addEventListener("scroll", pageScroll, true);
     return () => {
       window.removeEventListener("keydown", close);
       window.removeEventListener("resize", away);
-      window.removeEventListener("scroll", away, true);
+      window.removeEventListener("wheel", away, true);
+      window.removeEventListener("touchmove", away, true);
+      window.removeEventListener("scroll", pageScroll, true);
     };
   }, [barMenu]);
 

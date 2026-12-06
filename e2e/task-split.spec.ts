@@ -146,6 +146,16 @@ test("split a bar, see no hours in the pause, then let levelling split a task", 
     await expect(menu).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
   await expect(menu.getByTestId("gantt-menu-split")).toBeEnabled();
+  // The chart moving by itself (a late layout change just after a load)
+  // leaves the menu open; it keeps the day it was opened on (1.45.1).
+  await page
+    .getByTestId("gantt-chart-pane")
+    .first()
+    .evaluate((el) => {
+      el.scrollLeft = el.scrollLeft > 40 ? el.scrollLeft - 40 : el.scrollLeft + 40;
+    });
+  await page.waitForTimeout(250);
+  await expect(menu).toBeVisible();
   await page.screenshot({ path: "test-results/task-split-1-menu.png" });
   const splitSaved = serverAction(page);
   await menu.getByTestId("gantt-menu-split").click();

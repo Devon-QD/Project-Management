@@ -33,7 +33,6 @@ export function ProjectSubNav({ items, overviewHref }: ProjectSubNavProps) {
           <Link
             key={t.href}
             href={t.href}
-            prefetch
             data-testid={`project-tab-${t.label.toLowerCase().replace(/\s+/g, "-")}`}
             data-active={active ? "true" : undefined}
             aria-current={active ? "page" : undefined}

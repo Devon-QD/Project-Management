@@ -417,17 +417,3 @@ export async function changePasswordAction(
 
   return { status: "success", message: "Your password has been updated." };
 }
-
-export async function touchSessionAction(): Promise<{ ok: boolean }> {
-  const session = await getSession();
-  if (!session) return { ok: false };
-  const now = Math.floor(Date.now() / 1000);
-  const remaining = session.exp - now;
-  if (remaining <= 0) return { ok: false };
-  const idle = DEFAULT_AUTH_POLICY.idle_timeout_minutes * 60;
-  await setSessionCookie({
-    ...session,
-    exp: now + Math.min(idle * 2, remaining + idle),
-  });
-  return { ok: true };
-}

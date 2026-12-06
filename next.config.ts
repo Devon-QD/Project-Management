@@ -111,6 +111,14 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["@electric-sql/pglite", "pg", "playwright", "playwright-core"],
   // Document / photo / import uploads go through server actions (25 MB cap in lib/files).
   experimental: {
+    // Every move shows fresh data: the client router keeps no page
+    // (`dynamic: 0`) and no prefetched page (`static: 0`: a prefetch expires
+    // the moment it lands). So a <Link prefetch> (a full prefetch) only makes
+    // the server render that whole page for nothing, since a click fetches it
+    // again. On a 25,000-task schedule the tabs and sidebar asked for 23 MB of
+    // pages on every open (1.45.1). Links keep the default prefetch,
+    // which stops at the page's loading skeleton;
+    // src/lib/no-full-prefetch.test.ts keeps it that way.
     staleTimes: {
       dynamic: 0,
       static: 0,
