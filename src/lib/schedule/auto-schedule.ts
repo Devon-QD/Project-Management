@@ -84,6 +84,8 @@ import {
 } from "@/lib/schedule/part-day";
 import {
   countWorkingDays,
+  shiftIsoDay,
+  startsWithRealDay,
   workingDayAxis,
   workingDaysBetween,
   type WorkCalendar,
@@ -257,12 +259,14 @@ export type AutoScheduleResult = {
 
 // ------------------------------------------------------------------ helpers
 
-const DAY_MS = 86_400_000;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 function validIso(v: string | null | undefined): v is string {
-  return typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v) && Number.isFinite(Date.parse(`${v.slice(0, 10)}T00:00:00Z`));
+  if (typeof v !== "string") return false;
+  // A real day needs no Date to tell (1.48.0); anything else as before.
+  if (startsWithRealDay(v)) return true;
+  return /^\d{4}-\d{2}-\d{2}/.test(v) && Number.isFinite(Date.parse(`${v.slice(0, 10)}T00:00:00Z`));
 }
 
 function iso(v: string): string {
@@ -270,8 +274,7 @@ function iso(v: string): string {
 }
 
 function nextDay(d: string, step = 1): string {
-  const t = Date.parse(`${d.slice(0, 10)}T00:00:00Z`) + step * DAY_MS;
-  return new Date(t).toISOString().slice(0, 10);
+  return shiftIsoDay(d, step);
 }
 
 /**

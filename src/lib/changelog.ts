@@ -28,6 +28,19 @@ export const CHANGELOG: ChangelogEntry[] = [
     ],
   },
   {
+    version: "1.48.0",
+    date: "2026-12-07",
+    title: "Big schedules open faster, and the server needs less memory",
+    highlights: [
+      "The Schedule page opens faster on projects with resources. The resource load under the Gantt now arrives as each resource's worst day in each week, which is what the strip shows, instead of every resource's every working day. On a 5,000-task programme with 350 resources, the server's part drops from about half a second to a tenth, and the page carries 0.4 MB of load instead of 3.1 MB. Master schedules get the same lighter load. Peaks, weekly colours and showing a resource's tasks are exactly as before.",
+      "Checking links (the warnings on manual tasks, and Respect links) and automatic scheduling are faster. On the 5,000-task Orion programme the link check takes 0.04 seconds instead of 0.1, and automatic scheduling about a third less time. The results are the same.",
+      "Workload and Network now keep themselves up to date the way the task list does: when someone saves a task, they fetch only the tasks that changed instead of reloading the whole page. They reload once only when a saved task names a person or a calendar the page didn't have yet.",
+      "Each server worker holds much less in memory. Deleted projects' schedules now stay in the database instead of in every worker, and the rest is held more compactly. On the live data, a worker's copy went from about 615 MB to 17 MB, and on the larger staging data from 523 MB to 169 MB. Workers also start faster: 1.5 seconds instead of 5 on the live data.",
+      "When someone saves a change, the other workers now reload only the projects that changed, instead of every project's tasks. After a save to a 712-task project, that took 0.07 seconds instead of 1.6 on data with 41,000 tasks.",
+      "The first start after this update renumbers the stored order of tasks once, which takes a few seconds. Nothing changes on screen.",
+    ],
+  },
+  {
     version: "1.47.0",
     date: "2026-12-07",
     title: "Task lists stay quick on big projects",

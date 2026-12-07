@@ -120,6 +120,25 @@ export type OverallocResult = {
   resourceTasks?: Record<string, string[]>;
   /** Weeks with planned overtime on capped resources (absent when none). */
   overtimeWeeks?: OvertimeWeek[];
+  /**
+   * The load without its day cells (1.48.0): set on what the Gantt receives.
+   * `cells` and `over` are then empty (the days stayed on the server);
+   * `resourcePeaks`, `weeklyLoad`, `loadCellCount` and `loadResourceName`
+   * answer from here exactly as they would from the cells.
+   */
+  overview?: LoadOverview;
+};
+
+/** See `OverallocResult.overview`. */
+export type LoadOverview = {
+  /** Resource-days with load (`cells.length`). */
+  cellCount: number;
+  /** As `resourcePeaks`, worst first. */
+  peaks: ResourcePeak[];
+  /** As `weeklyLoad`: resource id → its weeks in date order. */
+  weeks: Record<string, WeekLoad[]>;
+  /** Resource id → name, for resources with load. */
+  names: Record<string, string>;
 };
 
 /**
@@ -414,6 +433,7 @@ export type ResourcePeak = {
 
 /** One row per resource, worst first. */
 export function resourcePeaks(result: OverallocResult): ResourcePeak[] {
+  if (result.overview) return result.overview.peaks.map((p) => ({ ...p }));
   const byRes = new Map<string, ResourcePeak>();
   for (const c of result.cells) {
     const load = c.maxUnits > 0 ? c.units / c.maxUnits : c.units;
@@ -470,6 +490,12 @@ export type WeekLoad = {
 /** resourceId → (Monday day number → that week's worst day). */
 export function weeklyLoad(result: OverallocResult): Map<string, Map<number, WeekLoad>> {
   const out = new Map<string, Map<number, WeekLoad>>();
+  if (result.overview) {
+    for (const [id, list] of Object.entries(result.overview.weeks)) {
+      out.set(id, new Map(list.map((w) => [w.week, { ...w }])));
+    }
+    return out;
+  }
   for (const c of result.cells) {
     const day = Math.floor(Date.parse(`${c.date.slice(0, 10)}T00:00:00Z`) / 86_400_000);
     const week = mondayOf(day);
@@ -498,6 +524,37 @@ export function weeklyLoad(result: OverallocResult): Map<string, Map<number, Wee
     }
   }
   return out;
+}
+
+/** Resource-days with load, with or without the day cells. */
+export function loadCellCount(result: OverallocResult): number {
+  return result.overview ? result.overview.cellCount : result.cells.length;
+}
+
+/** A loaded resource's name, with or without the day cells. */
+export function loadResourceName(result: OverallocResult, resourceId: string): string | undefined {
+  if (result.overview) return result.overview.names[resourceId];
+  return result.cells.find((c) => c.resourceId === resourceId)?.resourceName;
+}
+
+/**
+ * A day-cell result as the Gantt receives it (1.48.0): the overview, the
+ * task lists and overtime weeks, without the cells. For loads the interval
+ * engine does not build (the master Gantt's org-wide load).
+ */
+export function withoutDayCells(result: OverallocResult): OverallocResult {
+  if (result.overview) return result;
+  const weeks: Record<string, WeekLoad[]> = {};
+  for (const [id, m] of weeklyLoad(result)) weeks[id] = [...m.values()];
+  const names: Record<string, string> = {};
+  for (const c of result.cells) if (!Object.hasOwn(names, c.resourceId)) names[c.resourceId] = c.resourceName;
+  return {
+    cells: [],
+    over: [],
+    ...(result.resourceTasks ? { resourceTasks: result.resourceTasks } : {}),
+    ...(result.overtimeWeeks ? { overtimeWeeks: result.overtimeWeeks } : {}),
+    overview: { cellCount: result.cells.length, peaks: resourcePeaks(result), weeks, names },
+  };
 }
 
 /** "300%" — never capped, so a small overload and a severe one look different. */

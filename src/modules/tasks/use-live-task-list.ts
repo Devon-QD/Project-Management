@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import {
   useEffect,
   useMemo,
@@ -171,4 +172,33 @@ export function useLiveTaskList(
   }, [projectId]);
 
   return [tasks, setTasks];
+}
+
+/**
+ * A page that keeps its task rows up to date itself (`ownsRefresh`) may also
+ * hold a few lookups the server built from the tasks: Workload's capacity per
+ * assignee, Network's working calendars (1.48.0). When a synced task names a
+ * value the page was not given (someone from outside the team, a calendar no
+ * task used before), refresh the page once for that set, instead of on every
+ * save. Values already missing when the page loaded do not count.
+ */
+export function useRefreshForUnknown(
+  values: readonly (string | null | undefined)[],
+  known: ReadonlySet<string>
+) {
+  const router = useRouter();
+  const missing = useMemo(() => {
+    const out = new Set<string>();
+    for (const v of values) if (v && !known.has(v)) out.add(v);
+    return [...out].sort().join("\u0001");
+  }, [values, known]);
+  const seen = useRef<string | null>(null);
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = missing;
+    // First run, nothing missing, or the same set as before (a refresh that
+    // could not resolve it, such as a deleted calendar): no refresh.
+    if (before === null || !missing || before === missing) return;
+    router.refresh();
+  }, [missing, router]);
 }

@@ -55,8 +55,10 @@ describe("gantt sync", () => {
     expect(parseGanttSync(sel, "p2")).toBeNull();
     expect(parseGanttSync(helloMessage("p1", "o2"), "p1")?.type).toBe("hello");
     expect(
-      parseGanttSync({ v: 1, origin: "o", projectId: "p1" }, "p1")
+      parseGanttSync({ v: 2, origin: "o", projectId: "p1" }, "p1")
     ).toBeNull();
+    // A window from a build before 1.48.0 (day cells only).
+    expect(parseGanttSync({ ...selectMessage("p1", "o1", "t1"), v: 1 }, "p1")).toBeNull();
     expect(parseGanttSync(selectMessage("p1", "o1", null), "p1")?.type).toBe(
       "select"
     );
@@ -153,7 +155,7 @@ describe("gantt sync", () => {
     expect(unnamed && "cid" in unnamed).toBe(false);
     expect(parseGanttSync({ ...snapshotMessage("p1", "o1", 5, data), cid: 7 }, "p1")).not.toHaveProperty("cid");
     expect(parseGanttSync(freshMessage("p1", "o1", 99, "o1:5"), "p1")).toEqual({
-      v: 1,
+      v: 2,
       origin: "o1",
       projectId: "p1",
       type: "fresh",

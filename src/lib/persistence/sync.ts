@@ -480,7 +480,17 @@ async function migrate(db: Db) {
 
 async function migrateExclusive(cx: Exclusive) {
   await cx.exec(AUDIT_DDL);
-  // Boot DDL / backfills may rewrite rows: every worker reloads once.
+  // Boot DDL / backfills may rewrite rows: every worker reloads once. The
+  // `key@` counter (rows of no project) makes that a full reload where
+  // collections reload per project (1.48.0): fix-ups can touch any project.
+  const unattributed = ENTITY_SPECS.filter(projectScoped).map(
+    (spec) => `('${projectGenerationKey(spec.key, null)}', 0)`
+  );
+  if (unattributed.length) {
+    await cx.exec(
+      `INSERT INTO collection_generations (key, gen) VALUES ${unattributed.join(", ")} ON CONFLICT (key) DO NOTHING`
+    );
+  }
   await cx.exec(`UPDATE collection_generations SET gen = gen + 1`);
   await cx.exec(LIVE_EVENTS_DDL);
   await cx.exec(IMPORT_JOBS_DDL);
@@ -594,29 +604,77 @@ function extraOf(row: Row, known: Set<string>) {
   return any ? JSON.stringify(extra) : null;
 }
 
+// ------------------------------------------------------ compact RAM rows
+//
+// Every worker holds these rows for as long as it runs (1.48.0):
+// - A row built by adding 70-odd fields one at a time becomes a hash table
+//   in V8 (each task about 4.2 KB). A row copied from a template that already
+//   has every field keeps V8's compact layout: 121 MiB less for 52,000 tasks.
+// - Postgres hands back a new string for every value, so each row carried its
+//   own copy of the project id, dates, status and so on. Rows loaded together
+//   now share one copy of each short string: 37 MiB less for 52,000 tasks.
+
+const ROW_TEMPLATES = new Map<string, Row>();
+
+/** A new row with every column and child field present (null). */
+export function blankRow(spec: EntitySpec): Row {
+  let template = ROW_TEMPLATES.get(spec.key);
+  if (!template) {
+    const keys = [
+      ...Object.keys(spec.columns),
+      ...(spec.children ?? []).map((c) => c.field),
+    ];
+    // JSON.parse builds objects in V8's compact layout whatever their size.
+    template = JSON.parse(
+      JSON.stringify(Object.fromEntries(keys.map((k) => [k, null])))
+    ) as Row;
+    ROW_TEMPLATES.set(spec.key, template);
+  }
+  return { ...template };
+}
+
+type Intern = (v: unknown) => unknown;
+
+const INTERN_MAX_LENGTH = 64;
+
+/** One shared copy of each short string, for the rows of one load. */
+function stringPool(): Intern {
+  const pool = new Map<string, string>();
+  return (v) => {
+    if (typeof v !== "string" || v.length > INTERN_MAX_LENGTH) return v;
+    const hit = pool.get(v);
+    if (hit !== undefined) return hit;
+    pool.set(v, v);
+    return v;
+  };
+}
+
+const keepAsIs: Intern = (v) => v;
+
 function assembleRow(
   spec: EntitySpec,
   row: Row,
-  children: Map<string, Map<string, Row[]>>
+  children: Map<string, Map<string, Row[]>>,
+  intern: Intern = keepAsIs
 ): Row {
-  const out: Row = {};
-  for (const col of Object.keys(spec.columns)) out[col] = row[col] ?? null;
+  const out = blankRow(spec);
+  for (const col of Object.keys(spec.columns)) out[col] = intern(row[col] ?? null);
   const id = String(row[spec.pk]);
   for (const child of spec.children ?? []) {
     const list = children.get(child.table)?.get(id) ?? [];
     if (child.kind === "scalar") {
-      out[child.field] = list.map((c) => c[child.valueColumn]);
+      out[child.field] = list.map((c) => intern(c[child.valueColumn]));
     } else if (child.kind === "kv") {
       out[child.field] = Object.fromEntries(
         list.map((c) => [
           String(c[child.keyColumn]),
-          c[child.valueColumn] ?? "",
+          intern(c[child.valueColumn] ?? ""),
         ])
       );
     } else {
       out[child.field] = list.map((c) => {
         const o: Row = {};
-        for (const col of Object.keys(child.columns)) o[col] = c[col] ?? null;
+        for (const col of Object.keys(child.columns)) o[col] = intern(c[col] ?? null);
         if (!child.collectionKey && c.extra && typeof c.extra === "object") {
           Object.assign(o, c.extra);
         }
@@ -643,6 +701,52 @@ function specInKeys(spec: EntitySpec, keys: Set<string>) {
     spec.children?.some((c) => c.collectionKey && keys.has(c.collectionKey))
   );
 }
+
+// ------------------------------------------- deleted projects stay in SQL
+//
+// A deleted project cannot be opened again, yet its whole schedule stayed in
+// every worker's RAM: on the live data 52,018 of 57,389 task rows, 79,000 of
+// 88,000 links and 84,000 of 94,000 assignments (1.48.0). These collections
+// now load without them; the rows stay in Postgres, untouched.
+
+/** Loaded without the rows of deleted projects (their own project_id). */
+export const DELETED_PROJECT_ROWS_OUT = new Set([
+  "tasks",
+  "task_recurrences",
+  "task_segments",
+  "schedule_baselines",
+  "schedule_calendars",
+  "schedule_resources",
+  "schedule_resource_rates",
+  "schedule_assignments",
+  "schedule_assignment_days",
+  "schedule_import_batches",
+]);
+
+/**
+ * SQL that is true for a row of `spec` (table alias `alias`) that stays out
+ * of RAM, or null when every row loads. Task children (status events,
+ * comments, links…) follow their task, exactly as pruneOrphanTaskChildren
+ * would drop them; their child tables follow the parent row.
+ */
+export function rowOutOfRamSql(spec: EntitySpec, alias: string): string | null {
+  if (TASK_CHILD_KEYS.has(spec.key) && "task_id" in spec.columns) {
+    return `EXISTS (SELECT 1 FROM tasks gone_t JOIN projects gone_p ON gone_p.id = gone_t.project_id WHERE gone_t.id = ${alias}.task_id AND gone_p.deleted_at IS NOT NULL)`;
+  }
+  if (DELETED_PROJECT_ROWS_OUT.has(spec.key) && "project_id" in spec.columns) {
+    return `EXISTS (SELECT 1 FROM projects gone_p WHERE gone_p.id = ${alias}.project_id AND gone_p.deleted_at IS NOT NULL)`;
+  }
+  return null;
+}
+
+/**
+ * Stored sort_order of each loaded row, for collections loaded with rows
+ * left out. RAM positions close the gaps; recording the stored order as the
+ * synced position makes the next save of the collection renumber it in SQL
+ * (one batched UPDATE), so a later save of one row cannot jump it ahead of
+ * rows that still carry their old numbers.
+ */
+const SNAPSHOT_POSITIONS = new WeakMap<Map<string, Row[]>, Map<string, number[]>>();
 
 /** Parallel SELECT * for SQL SoT reloads without saturating the pool. */
 const SNAPSHOT_QUERY_CONCURRENCY = 8;
@@ -697,17 +801,20 @@ async function readGenerations(db: Queryable, specKeys: string[]) {
   return out;
 }
 
-async function bumpGenerations(tx: Queryable, specKeys: string[]) {
+async function bumpGenerations(tx: Queryable, keys: string[]) {
   const out = new Map<string, number>();
-  for (const key of [...new Set(specKeys)].sort()) {
-    const res = await tx.query<{ gen: string | number }>(
-      `INSERT INTO collection_generations (key, gen) VALUES ($1, 1)
-       ON CONFLICT (key) DO UPDATE SET gen = collection_generations.gen + 1
-       RETURNING gen`,
-      [key]
-    );
-    out.set(key, Number(res.rows[0]?.gen ?? 0));
-  }
+  const sorted = [...new Set(keys)].sort();
+  if (!sorted.length) return out;
+  // One statement; keys in a fixed order so two commits never wait on each
+  // other in opposite orders.
+  const res = await tx.query<{ key: string; gen: string | number }>(
+    `INSERT INTO collection_generations (key, gen)
+     SELECT k, 1 FROM unnest($1::text[]) AS k ORDER BY k
+     ON CONFLICT (key) DO UPDATE SET gen = collection_generations.gen + 1
+     RETURNING key, gen`,
+    [sorted]
+  );
+  for (const r of res.rows) out.set(r.key, Number(r.gen));
   return out;
 }
 
@@ -719,6 +826,18 @@ async function bumpGenerations(tx: Queryable, specKeys: string[]) {
 function noteOwnWrite(bumped: Map<string, number>) {
   const st = syncState();
   for (const [key, gen] of bumped) {
+    const at = key.indexOf("@");
+    if (at >= 0) {
+      const held = st.loadedProjectGen.get(key.slice(0, at));
+      if (!held) continue;
+      const project = key.slice(at + 1);
+      // Someone else wrote this project too: forget it, so the next check
+      // reloads it.
+      if (held.get(project) === gen - 1 || (gen === 1 && !held.has(project))) {
+        held.set(project, gen);
+      } else held.delete(project);
+      continue;
+    }
     if (st.loadedGen.get(key) === gen - 1) st.loadedGen.set(key, gen);
     else st.loadedGen.delete(key);
   }
@@ -729,9 +848,185 @@ function specHydrated(spec: EntitySpec) {
   return specCollectionKeys(spec).every((k) => !g.sotEvicted.has(k));
 }
 
+// ------------------------------------------------ per-project generations
+//
+// Every save bumped one counter per collection, so after a task save in any
+// project every other worker reloaded the whole tasks collection: every
+// project's rows (1.48.0). These collections now also bump `key@projectId`
+// in the same transaction; a worker that holds the collection reloads only
+// the projects whose counters moved, and keeps the rest of its rows.
+
+/** Collections that keep a generation per project as well. */
+export const PROJECT_GENERATION_KEYS = new Set([
+  ...DELETED_PROJECT_ROWS_OUT,
+  "task_date_changes",
+  "task_status_events",
+  "task_status_updates",
+  "task_risk_episodes",
+]);
+
+/** Past this many changed projects a worker reloads the whole collection. */
+const PARTIAL_RELOAD_MAX_PROJECTS = 12;
+
+export function projectScoped(spec: EntitySpec) {
+  return (
+    PROJECT_GENERATION_KEYS.has(spec.key) &&
+    spec.container === "array" &&
+    "project_id" in spec.columns
+  );
+}
+
+/** `tasks@<project id>`; `tasks@` for rows without a project. */
+export function projectGenerationKey(specKey: string, projectId: unknown) {
+  return `${specKey}@${projectId == null ? "" : String(projectId)}`;
+}
+
+/** The generation keys a set of writes bumps: collections and their projects. */
+function generationKeys(ops: readonly Op[]): string[] {
+  const keys = new Set<string>();
+  for (const op of ops) {
+    keys.add(op.spec.key);
+    if (!projectScoped(op.spec)) continue;
+    // A row that moved to another project changes both.
+    const rows =
+      op.kind === "delete" ? [op.before] : op.kind === "move" ? [op.row] : [op.row, op.before];
+    for (const row of rows) {
+      if (row) keys.add(projectGenerationKey(op.spec.key, row.project_id));
+    }
+  }
+  return [...keys];
+}
+
+type ProjectGenerations = { gen: number; projects: Map<string, number> };
+
+/**
+ * Collection and per-project generations of these collections, read in one
+ * statement so the two agree.
+ */
+async function readProjectGenerations(db: Queryable, specKeys: string[]) {
+  const out = new Map<string, ProjectGenerations>();
+  for (const key of specKeys) out.set(key, { gen: 0, projects: new Map() });
+  if (!specKeys.length) return out;
+  const res = await db.query<{ key: string; gen: string | number }>(
+    `SELECT key, gen FROM collection_generations
+     WHERE key = ANY($1::text[])
+        OR (strpos(key, '@') > 0 AND split_part(key, '@', 1) = ANY($1::text[]))`,
+    [specKeys]
+  );
+  for (const r of res.rows) {
+    const at = r.key.indexOf("@");
+    if (at < 0) {
+      const entry = out.get(r.key);
+      if (entry) entry.gen = Number(r.gen);
+    } else {
+      out.get(r.key.slice(0, at))?.projects.set(r.key.slice(at + 1), Number(r.gen));
+    }
+  }
+  return out;
+}
+
+/**
+ * Projects of a held collection whose rows changed since this worker loaded
+ * them, or null when only a full reload will do: nothing per project to go
+ * on, rows without a project changed, or too many projects changed.
+ */
+function changedProjects(spec: EntitySpec, pg: ProjectGenerations | undefined) {
+  const held = syncState().loadedProjectGen.get(spec.key);
+  if (!held || !pg || !specHydrated(spec)) return null;
+  if (persistGlobal().containers.get(spec.key)?.kind !== "array") return null;
+  const changed: string[] = [];
+  for (const [project, gen] of pg.projects) {
+    if (held.get(project) === gen) continue;
+    if (project === "") return null;
+    changed.push(project);
+  }
+  if (!changed.length || changed.length > PARTIAL_RELOAD_MAX_PROJECTS) return null;
+  return changed;
+}
+
+/**
+ * Replace one collection's rows of these projects with Postgres's, in place.
+ * Other projects' rows stay the same objects. The reloaded rows take their
+ * place in SQL order (sort_order, id), merged with the kept rows by their
+ * saved positions, as a full reload would order them.
+ */
+async function reloadProjects(
+  db: Db,
+  spec: EntitySpec,
+  projectIds: string[]
+): Promise<boolean> {
+  const st = syncState();
+  const g = persistGlobal();
+  if (g.containers.get(spec.key)?.kind !== "array") return false;
+  const out = rowOutOfRamSql(spec, "r");
+  const where = `r.project_id = ANY($1::text[])${out ? ` AND NOT ${out}` : ""}`;
+  const [parents, ...kids] = await Promise.all([
+    db.query<Row>(
+      `SELECT r.* FROM ${q(spec.table)} AS r WHERE ${where} ORDER BY r.sort_order, r.${q(spec.pk)}`,
+      [projectIds]
+    ),
+    ...(spec.children ?? []).map((child) =>
+      db.query<Row>(
+        `SELECT c.* FROM ${q(child.table)} AS c WHERE c.${q(child.parentColumn)} IN (SELECT r.${q(spec.pk)} FROM ${q(spec.table)} AS r WHERE ${where}) ORDER BY c.${q(child.parentColumn)}, c.position`,
+        [projectIds]
+      )
+    ),
+  ]);
+  // An edit made while the rows loaded wins: leave the collection stale.
+  const container = g.containers.get(spec.key);
+  if (container?.kind !== "array") return false;
+  if (specCollectionKeys(spec).some((k) => g.touched.has(k))) return false;
+  const childRows = new Map(
+    (spec.children ?? []).map((child, i) => [child.table, kids[i]!.rows])
+  );
+  const built = buildSpecRows(spec, parents.rows, (t) => childRows.get(t) ?? [], stringPool());
+  const positions = built.positions ?? built.rows.map((_, i) => i);
+  const projects = new Set(projectIds);
+  const incoming = new Set(built.rows.map((r) => String(r[spec.pk])));
+  const synced = st.synced.get(spec.key) ?? new Map<string, Synced>();
+  const replaced = new Set<string>();
+  const merged: { row: Row; pos: number; id: string }[] = [];
+  container.value.forEach((row, i) => {
+    const id = String(row[spec.pk]);
+    if (incoming.has(id) || projects.has(String(row.project_id ?? ""))) {
+      replaced.add(id);
+      return;
+    }
+    merged.push({ row, pos: synced.get(id)?.pos ?? i, id });
+  });
+  built.rows.forEach((row, i) => {
+    merged.push({ row, pos: positions[i]!, id: String(row[spec.pk]) });
+  });
+  merged.sort((a, b) => a.pos - b.pos || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  container.value.length = 0;
+  for (const m of merged) container.value.push(m.row);
+  for (const id of replaced) if (!incoming.has(id)) synced.delete(id);
+  built.rows.forEach((row, i) => {
+    synced.set(String(row[spec.pk]), {
+      json: keepJson(JSON.stringify(row)),
+      pos: positions[i]!,
+    });
+  });
+  st.synced.set(spec.key, synced);
+  // Promoted children (links, checklist items) of the replaced rows.
+  const parentIds = new Set([...replaced, ...incoming]);
+  for (const [key, rows] of built.promoted) {
+    const child = spec.children!.find((c) => c.collectionKey === key)!;
+    const c = g.containers.get(key);
+    const list = c?.kind === "array" ? c.value : g.snapshot?.get(key);
+    if (!list) continue;
+    const kept = list.filter((r) => !parentIds.has(String(r[child.parentColumn])));
+    list.length = 0;
+    for (const r of kept) list.push(r);
+    for (const r of rows) list.push(r);
+  }
+  return true;
+}
+
 /**
  * Reload only the requested collections whose generation changed (or that
- * this worker evicted). Returns the number of specs reloaded.
+ * this worker evicted), and of a collection with per-project generations only
+ * the projects that changed. Returns the number of specs reloaded.
  */
 async function reloadChanged(db: Db, keys: Set<string>): Promise<number> {
   const st = syncState();
@@ -755,10 +1050,38 @@ async function reloadChanged(db: Db, keys: Set<string>): Promise<number> {
           st.loadedGen.get(spec.key) !== (gens.get(spec.key) ?? 0)
   );
   if (!stale.length) return 0;
-  const reloadKeys = new Set(stale.flatMap((spec) => specCollectionKeys(spec)));
-  const snapshot = await loadSnapshot(db, reloadKeys);
-  applyLoadedSnapshot(snapshot, reloadKeys);
-  for (const spec of stale) st.loadedGen.set(spec.key, gens.get(spec.key) ?? 0);
+  const scoped = stale.filter(projectScoped);
+  const projectGens = scoped.length
+    ? await readProjectGenerations(db, scoped.map((spec) => spec.key))
+    : new Map<string, ProjectGenerations>();
+  const partial = new Map<EntitySpec, string[]>();
+  for (const spec of scoped) {
+    const changed = changedProjects(spec, projectGens.get(spec.key));
+    if (changed) partial.set(spec, changed);
+  }
+  const full = stale.filter((spec) => !partial.has(spec));
+  if (full.length) {
+    const reloadKeys = new Set(full.flatMap((spec) => specCollectionKeys(spec)));
+    const snapshot = await loadSnapshot(db, reloadKeys);
+    applyLoadedSnapshot(snapshot, reloadKeys);
+  }
+  const skipped = new Set<EntitySpec>();
+  for (const [spec, projects] of partial) {
+    if (!(await reloadProjects(db, spec, projects))) skipped.add(spec);
+  }
+  for (const spec of stale) {
+    if (skipped.has(spec)) continue;
+    const pg = projectGens.get(spec.key);
+    st.loadedGen.set(spec.key, pg ? pg.gen : (gens.get(spec.key) ?? 0));
+    if (!pg) continue;
+    const changed = partial.get(spec);
+    if (!changed) {
+      st.loadedProjectGen.set(spec.key, new Map(pg.projects));
+      continue;
+    }
+    const held = st.loadedProjectGen.get(spec.key);
+    for (const project of changed) held?.set(project, pg.projects.get(project) ?? 0);
+  }
   return stale.length;
 }
 
@@ -803,20 +1126,86 @@ export async function refreshStaleCollections(): Promise<number> {
   }
 }
 
+/**
+ * RAM rows of one spec from its SQL rows: parent rows with their children
+ * attached, the promoted child collections' rows, and (for collections that
+ * leave rows out) each parent row's stored sort_order.
+ */
+function buildSpecRows(
+  spec: EntitySpec,
+  parents: Row[],
+  childRows: (table: string) => Row[],
+  intern: Intern
+): { rows: Row[]; promoted: [string, Row[]][]; positions: number[] | null } {
+  const positions = rowOutOfRamSql(spec, "r")
+    ? parents.map((p, i) => {
+        const n = Number(p.sort_order);
+        return Number.isFinite(n) ? n : i;
+      })
+    : null;
+  const children = new Map<string, Map<string, Row[]>>();
+  for (const child of spec.children ?? []) {
+    const byParent = new Map<string, Row[]>();
+    for (const r of childRows(child.table)) {
+      const key = String(r[child.parentColumn]);
+      const list = byParent.get(key) ?? [];
+      list.push(r);
+      byParent.set(key, list);
+    }
+    children.set(child.table, byParent);
+  }
+  const rows = parents.map((p) => assembleRow(spec, p, children, intern));
+  const promoted: [string, Row[]][] = [];
+  for (const child of spec.children ?? []) {
+    if (!child.collectionKey) continue;
+    const byParent = children.get(child.table) ?? new Map<string, Row[]>();
+    const list: Row[] = [];
+    for (const [parentId, kids] of byParent) {
+      for (const c of kids) {
+        if (child.kind === "scalar") {
+          list.push({
+            [child.parentColumn]: intern(parentId),
+            [child.valueColumn]: intern(c[child.valueColumn]),
+          });
+        } else if (child.kind === "kv") {
+          list.push({
+            [child.parentColumn]: intern(parentId),
+            [child.keyColumn]: intern(c[child.keyColumn]),
+            [child.valueColumn]: intern(c[child.valueColumn] ?? ""),
+          });
+        } else {
+          const o: Row = { [child.parentColumn]: intern(parentId) };
+          for (const col of Object.keys(child.columns)) o[col] = intern(c[col] ?? null);
+          if (c.extra && typeof c.extra === "object") Object.assign(o, c.extra);
+          list.push(o);
+        }
+      }
+    }
+    promoted.push([child.collectionKey, list]);
+  }
+  return { rows, promoted, positions };
+}
+
 async function loadSnapshot(db: Db, only?: Set<string>) {
   const snapshot = new Map<string, Row[]>();
   const specs = ENTITY_SPECS.filter((spec) => !only || specInKeys(spec, only));
   type Job = { key: string; sql: string };
   const jobs: Job[] = [];
+  const positions = new Map<string, number[]>();
   for (const spec of specs) {
+    const out = rowOutOfRamSql(spec, "r");
     jobs.push({
       key: `p:${spec.table}`,
-      sql: `SELECT * FROM ${q(spec.table)} ORDER BY sort_order, ${q(spec.pk)}`,
+      sql: out
+        ? `SELECT * FROM ${q(spec.table)} AS r WHERE NOT ${out} ORDER BY sort_order, ${q(spec.pk)}`
+        : `SELECT * FROM ${q(spec.table)} ORDER BY sort_order, ${q(spec.pk)}`,
     });
     for (const child of spec.children ?? []) {
       jobs.push({
         key: `c:${child.table}`,
-        sql: `SELECT * FROM ${q(child.table)} ORDER BY ${q(child.parentColumn)}, position`,
+        sql: out
+          ? `SELECT c.* FROM ${q(child.table)} AS c WHERE NOT EXISTS (SELECT 1 FROM ${q(spec.table)} AS r WHERE r.${q(spec.pk)} = c.${q(child.parentColumn)} AND ${out}) ORDER BY c.${q(child.parentColumn)}, c.position`
+          : `SELECT * FROM ${q(child.table)} ORDER BY ${q(child.parentColumn)}, position`,
       });
     }
   }
@@ -826,52 +1215,19 @@ async function loadSnapshot(db: Db, only?: Set<string>) {
     rowsByKey.set(job.key, res.rows);
     return undefined;
   });
+  const intern = stringPool();
   for (const spec of specs) {
-    const parents = rowsByKey.get(`p:${spec.table}`) ?? [];
-    const children = new Map<string, Map<string, Row[]>>();
-    for (const child of spec.children ?? []) {
-      const rows = rowsByKey.get(`c:${child.table}`) ?? [];
-      const byParent = new Map<string, Row[]>();
-      for (const r of rows) {
-        const key = String(r[child.parentColumn]);
-        const list = byParent.get(key) ?? [];
-        list.push(r);
-        byParent.set(key, list);
-      }
-      children.set(child.table, byParent);
-    }
-    snapshot.set(
-      spec.key,
-      parents.map((p) => assembleRow(spec, p, children))
+    const built = buildSpecRows(
+      spec,
+      rowsByKey.get(`p:${spec.table}`) ?? [],
+      (table) => rowsByKey.get(`c:${table}`) ?? [],
+      intern
     );
-    for (const child of spec.children ?? []) {
-      if (!child.collectionKey) continue;
-      const byParent = children.get(child.table) ?? new Map<string, Row[]>();
-      const rows: Row[] = [];
-      for (const [parentId, list] of byParent) {
-        for (const c of list) {
-          if (child.kind === "scalar") {
-            rows.push({
-              [child.parentColumn]: parentId,
-              [child.valueColumn]: c[child.valueColumn],
-            });
-          } else if (child.kind === "kv") {
-            rows.push({
-              [child.parentColumn]: parentId,
-              [child.keyColumn]: c[child.keyColumn],
-              [child.valueColumn]: c[child.valueColumn] ?? "",
-            });
-          } else {
-            const o: Row = { [child.parentColumn]: parentId };
-            for (const col of Object.keys(child.columns)) o[col] = c[col] ?? null;
-            if (c.extra && typeof c.extra === "object") Object.assign(o, c.extra);
-            rows.push(o);
-          }
-        }
-      }
-      snapshot.set(child.collectionKey, rows);
-    }
+    snapshot.set(spec.key, built.rows);
+    for (const [key, rows] of built.promoted) snapshot.set(key, rows);
+    if (built.positions) positions.set(spec.key, built.positions);
   }
+  if (positions.size) SNAPSHOT_POSITIONS.set(snapshot, positions);
   return snapshot;
 }
 
@@ -896,7 +1252,38 @@ function siblingField(child: ChildSpec, parentId: string): unknown {
 
 // ---------------------------------------------------------------- diff state
 
-type Synced = { json: string; pos: number };
+/**
+ * A row's last saved JSON: the text, or its UTF-8 bytes when it has a
+ * character past U+00FF (1.48.0). V8 stores such a string at two bytes per
+ * character, and one en dash in a task's name is enough. Once rows were
+ * compact these copies were most of a worker's heap (179 MiB for 41,000
+ * tasks); as bytes they take about half, outside the JS heap.
+ */
+type SavedJson = string | Buffer;
+
+type Synced = { json: SavedJson; pos: number };
+
+const WIDE_CHAR = /[^\u0000-\u00ff]/;
+
+function keepJson(json: string): SavedJson {
+  if (!WIDE_CHAR.test(json)) return json;
+  // Unpooled, so a kept copy never holds a shared 8 KB pool slab alive.
+  const bytes = Buffer.allocUnsafeSlow(Buffer.byteLength(json, "utf8"));
+  bytes.write(json, "utf8");
+  return bytes;
+}
+
+function sameJson(saved: SavedJson, json: string): boolean {
+  if (typeof saved === "string") return saved === json;
+  return (
+    saved.length === Buffer.byteLength(json, "utf8") &&
+    saved.equals(Buffer.from(json, "utf8"))
+  );
+}
+
+function jsonText(saved: SavedJson): string {
+  return typeof saved === "string" ? saved : saved.toString("utf8");
+}
 
 export type FlushPersistenceOpts = {
   /**
@@ -932,6 +1319,12 @@ type SyncState = {
    * matches. A reload is skipped when Postgres still has the same value.
    */
   loadedGen: Map<string, number>;
+  /**
+   * Per-project generations this worker's RAM matches, for collections in
+   * PROJECT_GENERATION_KEYS: spec key → project id ("" = rows with none) →
+   * generation. Missing for a collection: its next reload is a full one.
+   */
+  loadedProjectGen: Map<string, Map<string, number>>;
 };
 
 const SYNC_KEY = Symbol.for("pm-tu.persistence.sync");
@@ -955,9 +1348,11 @@ function syncState(): SyncState {
       publishLive: false,
       diffAll: false,
       loadedGen: new Map(),
+      loadedProjectGen: new Map(),
     };
   }
   if (!g[SYNC_KEY]!.loadedGen) g[SYNC_KEY]!.loadedGen = new Map();
+  if (!g[SYNC_KEY]!.loadedProjectGen) g[SYNC_KEY]!.loadedProjectGen = new Map();
   return g[SYNC_KEY]!;
 }
 
@@ -1000,7 +1395,7 @@ export function liveOpsShouldNotify(
 }
 
 function syncedBefore(old: Synced): Row {
-  return JSON.parse(old.json) as Row;
+  return JSON.parse(jsonText(old.json)) as Row;
 }
 
 function entriesOf(
@@ -1741,7 +2136,7 @@ function computeOps() {
           fields: null,
           before: null,
         });
-      } else if (old.json !== json) {
+      } else if (!sameJson(old.json, json)) {
         const parsed = JSON.parse(json) as Row;
         const before = syncedBefore(old);
         const fields = changedFields(before, parsed);
@@ -1759,7 +2154,7 @@ function computeOps() {
         } else if (old.pos !== pos) {
           ops.push({ kind: "move", spec, id, pos, json, row });
         } else {
-          prev.set(id, { json, pos });
+          prev.set(id, { json: keepJson(json), pos });
         }
       } else if (old.pos !== pos) {
         ops.push({ kind: "move", spec, id, pos, json, row });
@@ -1778,7 +2173,7 @@ function markSynced(op: Op) {
   const st = syncState();
   const map = st.synced.get(op.spec.key) ?? new Map<string, Synced>();
   if (op.kind === "delete") map.delete(op.id);
-  else map.set(op.id, { json: op.json, pos: op.pos });
+  else map.set(op.id, { json: keepJson(op.json), pos: op.pos });
   st.synced.set(op.spec.key, map);
 }
 
@@ -1901,7 +2296,7 @@ async function runSyncInner(
     let bumped = new Map<string, number>();
     await db.transaction(async (tx) => {
       await applyOpsBatched(tx, ops);
-      bumped = await bumpGenerations(tx, ops.map((o) => o.spec.key));
+      bumped = await bumpGenerations(tx, generationKeys(ops));
       const claimed = await markInitialized(tx, seeded);
       // Last: holds the audit chain lock until COMMIT.
       await appendAuditRows(tx, withSeedAuditRows(audit, claimed));
@@ -1947,7 +2342,7 @@ async function runSyncInner(
           await db.transaction(
             async (tx) => {
               await applyOp(tx, op);
-              bumped = await bumpGenerations(tx, [op.spec.key]);
+              bumped = await bumpGenerations(tx, generationKeys([op]));
             },
             { orgId: actor?.org_id }
           );
@@ -2241,7 +2636,7 @@ export async function commitRamChange<T>(
               opts.onProgress?.(Math.min(done, total), total);
               throwIfAborted(opts.signal);
             });
-            bumped = await bumpGenerations(tx, ops.map((o) => o.spec.key));
+            bumped = await bumpGenerations(tx, generationKeys(ops));
             const claimed = await markInitialized(tx, computed.seeded);
             await appendAuditRows(tx, withSeedAuditRows(audit, claimed));
             // Last chance to cancel before COMMIT.
@@ -2490,6 +2885,7 @@ export function evictIdleSqlSot(opts?: { force?: boolean }) {
   }
   for (const spec of specsForKeys(new Set(evictableSqlSotKeys()))) {
     st.loadedGen.delete(spec.key);
+    st.loadedProjectGen.delete(spec.key);
   }
   st.sotFreshUntil = 0;
   return true;
@@ -2504,10 +2900,15 @@ function applyLoadedSnapshot(snapshot: Map<string, Row[]>, keys?: Set<string>) {
   // Re-attaches children for the reloaded parents only.
   rehydrateContainersFromSnapshot(keys);
   clearEvictionOfUnopened(keys ?? snapshot.keys());
-  rebuildSynced(keys);
+  rebuildSynced(keys, SNAPSHOT_POSITIONS.get(snapshot));
 }
 
-function rebuildSynced(keys?: Set<string>) {
+/** Synced position of row `i`: its stored sort_order when rows were left out. */
+function syncedPos(stored: number[] | undefined, rows: readonly Row[], i: number) {
+  return stored && stored.length === rows.length ? stored[i]! : i;
+}
+
+function rebuildSynced(keys?: Set<string>, positions?: Map<string, number[]>) {
   const st = syncState();
   const snapshot = persistGlobal().snapshot;
   if (!snapshot) return;
@@ -2520,6 +2921,7 @@ function rebuildSynced(keys?: Set<string>) {
       continue;
     }
     const rows = snapshot.get(spec.key) ?? [];
+    const stored = positions?.get(spec.key);
     const map = new Map<string, Synced>();
     rows.forEach((row, i) => {
       let shaped = row;
@@ -2528,10 +2930,10 @@ function rebuildSynced(keys?: Set<string>) {
         void _pk;
         shaped = { ...rest, [spec.pk]: String(row[spec.pk]) };
       }
-      const json = JSON.stringify(shaped);
+      const json = keepJson(JSON.stringify(shaped));
       map.set(String(row[spec.pk]), {
         json,
-        pos: spec.container === "record" ? 0 : i,
+        pos: spec.container === "record" ? 0 : syncedPos(stored, rows, i),
       });
     });
     st.synced.set(spec.key, map);
@@ -2639,9 +3041,16 @@ export async function bootPersistence(opts?: {
       db,
       ENTITY_SPECS.map((spec) => spec.key)
     );
+    const bootProjectGens = await readProjectGenerations(
+      db,
+      ENTITY_SPECS.filter(projectScoped).map((spec) => spec.key)
+    );
     const snapshot = await loadSnapshot(db);
     for (const spec of ENTITY_SPECS) {
       st.loadedGen.set(spec.key, bootGens.get(spec.key) ?? 0);
+    }
+    for (const [key, pg] of bootProjectGens) {
+      st.loadedProjectGen.set(key, new Map(pg.projects));
     }
     g.snapshot = snapshot;
     for (const key of PROMOTED_COLLECTION_KEYS) {
@@ -2653,14 +3062,16 @@ export async function bootPersistence(opts?: {
     rehydrateContainersFromSnapshot();
     g.hydrationPending = false;
     console.log(`[persistence] demo seed: ${seedMode}`);
+    const bootPositions = SNAPSHOT_POSITIONS.get(snapshot);
     for (const spec of ENTITY_SPECS) {
       const rows = snapshot.get(spec.key) ?? [];
+      const stored = bootPositions?.get(spec.key);
       st.synced.set(
         spec.key,
         new Map(
           rows.map((row, i) => {
-            const json = JSON.stringify(row);
-            return [String(row[spec.pk]), { json, pos: i }];
+            const json = keepJson(JSON.stringify(row));
+            return [String(row[spec.pk]), { json, pos: syncedPos(stored, rows, i) }];
           })
         )
       );
@@ -2669,11 +3080,11 @@ export async function bootPersistence(opts?: {
     for (const spec of ENTITY_SPECS.filter((s) => s.container === "record")) {
       const map = st.synced.get(spec.key)!;
       for (const [id, entry] of map) {
-        const parsed = JSON.parse(entry.json) as Row;
+        const parsed = JSON.parse(jsonText(entry.json)) as Row;
         const { [spec.pk]: _pk, ...rest } = parsed;
         void _pk;
         const shaped = { ...rest, [spec.pk]: id };
-        map.set(id, { json: JSON.stringify(shaped), pos: 0 });
+        map.set(id, { json: keepJson(JSON.stringify(shaped)), pos: 0 });
       }
     }
     st.db = db;

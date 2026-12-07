@@ -58,7 +58,7 @@ import {
   deadlineStatus,
   type ResolvedDeadline,
 } from "@/lib/schedule/deadline";
-import type { OverallocResult } from "@/lib/schedule/overallocation";
+import { loadCellCount, loadResourceName, type OverallocResult } from "@/lib/schedule/overallocation";
 import { unpackOverallocation, type OverallocWire } from "@/lib/schedule/overallocation-pack";
 import { liveEventConcernsGantt } from "@/lib/live/relevance";
 import type { LiveEvent } from "@/lib/live/types";
@@ -1836,7 +1836,7 @@ function GanttViewInner({
     setFieldGroup(next.group);
     const resId = next.filter?.startsWith("res:") ? next.filter.slice(4) : null;
     const resName = resId
-      ? overallocation.cells.find((c) => c.resourceId === resId)?.resourceName
+      ? loadResourceName(overallocation, resId)
       : undefined;
     setQuickFilter(next.filter, resName);
   }
@@ -6319,7 +6319,7 @@ function GanttViewInner({
                       CPM overlay
                     </DropdownMenuCheckboxItem>
                   ) : null}
-                  {overallocation.cells.length ? (
+                  {loadCellCount(overallocation) ? (
                     <DropdownMenuCheckboxItem
                       className="rounded-sm"
                       checked={loadStripOpen}

@@ -40,6 +40,7 @@ import {
   type OverallocCalendars,
   type OverallocCell,
   type OverallocResource,
+  type OverallocResult,
   type OverallocTask,
   type OvertimeWeek,
   type ResourcePeak,
@@ -88,6 +89,20 @@ export type LoadResult = {
   /** Day cells inside the requested range, as `resourceOverallocation(...).cells` filtered to it. */
   cells: OverallocCell[] | null;
 };
+
+/**
+ * The summary as the Gantt receives it (1.48.0): an `OverallocResult` with
+ * its overview and no day cells (pack with `packOverallocation`).
+ */
+export function overviewResult(summary: LoadSummary): OverallocResult {
+  return {
+    cells: [],
+    over: [],
+    resourceTasks: summary.resourceTasks,
+    ...(summary.overtimeWeeks ? { overtimeWeeks: summary.overtimeWeeks } : {}),
+    overview: { cellCount: summary.cellCount, peaks: summary.peaks, weeks: summary.weeks, names: summary.names },
+  };
+}
 
 /** Longest span the day engine spreads (`spanDays` stops after 3,660 days). */
 const SPAN_DAYS = 3660;

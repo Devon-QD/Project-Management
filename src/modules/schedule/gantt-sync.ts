@@ -7,7 +7,12 @@ import type { Baseline } from "@/modules/schedule/baselines";
 import type { CpmOverlay, InterfaceLinkView } from "@/modules/schedule/interface-links";
 import type { Task } from "@/modules/tasks/store";
 
-export const GANTT_SYNC_VERSION = 1 as const;
+/**
+ * 2 (1.48.0): the load may come as an overview without day cells
+ * (`packed: 2`), which a window from an older build cannot read, so the two
+ * ignore each other until reloaded.
+ */
+export const GANTT_SYNC_VERSION = 2 as const;
 
 /**
  * The schedule as one window holds it (1.25.0): what getGanttAction /
@@ -339,10 +344,10 @@ export function parseGanttSync(
   if (msg.projectId !== projectId) return null;
   if (typeof msg.origin !== "string" || !msg.origin) return null;
   if (msg.type === "hello") {
-    return { v: 1, origin: msg.origin, projectId, type: "hello" };
+    return { v: GANTT_SYNC_VERSION, origin: msg.origin, projectId, type: "hello" };
   }
   if (msg.type === "bye") {
-    return { v: 1, origin: msg.origin, projectId, type: "bye" };
+    return { v: GANTT_SYNC_VERSION, origin: msg.origin, projectId, type: "bye" };
   }
   if (msg.type === "collapse") {
     if (
@@ -352,7 +357,7 @@ export function parseGanttSync(
       return null;
     }
     return {
-      v: 1,
+      v: GANTT_SYNC_VERSION,
       origin: msg.origin,
       projectId,
       type: "collapse",
@@ -360,27 +365,27 @@ export function parseGanttSync(
     };
   }
   if (msg.type === "want") {
-    return { v: 1, origin: msg.origin, projectId, type: "want" };
+    return { v: GANTT_SYNC_VERSION, origin: msg.origin, projectId, type: "want" };
   }
   if (msg.type === "snapshot") {
     if (typeof msg.rev !== "number" || !Number.isFinite(msg.rev)) return null;
     if (!isGanttSnapshot(msg.data)) return null;
     const cid = typeof msg.cid === "string" && msg.cid ? { cid: msg.cid } : {};
-    return { v: 1, origin: msg.origin, projectId, type: "snapshot", rev: msg.rev, data: msg.data, ...cid };
+    return { v: GANTT_SYNC_VERSION, origin: msg.origin, projectId, type: "snapshot", rev: msg.rev, data: msg.data, ...cid };
   }
   if (msg.type === "fetching") {
     if (typeof msg.until !== "number" || !Number.isFinite(msg.until)) return null;
-    return { v: 1, origin: msg.origin, projectId, type: "fetching", until: msg.until };
+    return { v: GANTT_SYNC_VERSION, origin: msg.origin, projectId, type: "fetching", until: msg.until };
   }
   if (msg.type === "fresh") {
     if (typeof msg.rev !== "number" || !Number.isFinite(msg.rev)) return null;
     if (typeof msg.cid !== "string" || !msg.cid) return null;
-    return { v: 1, origin: msg.origin, projectId, type: "fresh", rev: msg.rev, cid: msg.cid };
+    return { v: GANTT_SYNC_VERSION, origin: msg.origin, projectId, type: "fresh", rev: msg.rev, cid: msg.cid };
   }
   if (msg.type === "presence") {
     if (msg.role !== "main" && msg.role !== "popout") return null;
     return {
-      v: 1,
+      v: GANTT_SYNC_VERSION,
       origin: msg.origin,
       projectId,
       type: "presence",
@@ -396,7 +401,7 @@ export function parseGanttSync(
           ? msg.taskId
           : null;
     if (msg.taskId != null && msg.taskId !== "" && taskId == null) return null;
-    return { v: 1, origin: msg.origin, projectId, type: "select", taskId };
+    return { v: GANTT_SYNC_VERSION, origin: msg.origin, projectId, type: "select", taskId };
   }
   return null;
 }

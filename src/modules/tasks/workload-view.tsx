@@ -29,7 +29,7 @@ import {
 } from "@/modules/tasks/task-undo";
 import type { Task } from "@/modules/tasks/store";
 import type { PackedTasks } from "@/modules/tasks/task-sync";
-import { useLiveTaskList } from "@/modules/tasks/use-live-task-list";
+import { useLiveTaskList, useRefreshForUnknown } from "@/modules/tasks/use-live-task-list";
 import {
   UNASSIGNED_PERSON_ID,
   aggregateWorkload,
@@ -85,7 +85,14 @@ function fmtHours(n: number) {
 }
 
 export function WorkloadView(props: Props) {
-  const [tasks, setTasks] = useLiveTaskList(props.projectId, props.initialTasks);
+  // Keeps its rows up to date itself: a save to a task skips the page refresh (1.48.0).
+  const [tasks, setTasks] = useLiveTaskList(props.projectId, props.initialTasks, {
+    ownsRefresh: true,
+  });
+  // Someone from outside the team takes a task: the page fetches their capacity.
+  const assignees = useMemo(() => tasks.map((t) => t.assignee_id), [tasks]);
+  const seeded = useMemo(() => new Set(props.people.map((p) => p.user_id)), [props.people]);
+  useRefreshForUnknown(assignees, seeded);
   return (
     <TaskUndoProvider
       tasks={tasks}

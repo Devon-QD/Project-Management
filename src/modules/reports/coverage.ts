@@ -443,6 +443,10 @@ export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
     notReported: "Schedule import only: Match pairs tasks by task ID, asks who keeps progress, keeps tasks made in the app, and numbers each update with its data date in Import history. The report shows the schedule the same way; an update's data date can move the project's status date, which the report already uses.",
   },
   {
+    version: "1.48.0",
+    notReported: "Speed and memory only: the Gantt's resource load arrives as weekly peaks, link checks and automatic scheduling run faster, Workload and Network update without reloading the page, and server workers hold less in memory. Every figure a report shows is the same as before.",
+  },
+  {
     version: "1.47.0",
     notReported: "Speed only: task lists, boards and task pickers draw, load and update faster, and the list and board gain a Find box. Nothing new for the report to show.",
   },

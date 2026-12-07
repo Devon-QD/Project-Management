@@ -164,7 +164,31 @@ function dayWorks(index: CalendarIndex, k: number, iso: string): boolean {
   return !FIXED_HOLIDAYS.has(iso.slice(5));
 }
 
+/** First and last day numbers `civilIso` formats (0000-01-01, 9999-12-31). */
+const CIVIL_MIN = -719_528;
+const CIVIL_MAX = 2_932_896;
+
+/**
+ * YYYY-MM-DD for a day number without a Date (1.48.0): the same string as
+ * `toISOString().slice(0, 10)` for every day of years 0000–9999 (checked
+ * day by day), several times faster in loops over every calendar day.
+ */
+function civilIso(k: number): string {
+  const z = k + 719_468;
+  const era = Math.floor(z / 146_097);
+  const doe = z - era * 146_097;
+  const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36_524) - Math.floor(doe / 146_096)) / 365);
+  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+  const mp = Math.floor((5 * doy + 2) / 153);
+  const d = doy - Math.floor((153 * mp + 2) / 5) + 1;
+  const m = mp < 10 ? mp + 3 : mp - 9;
+  const y = yoe + era * 400 + (m <= 2 ? 1 : 0);
+  const yy = y < 10 ? `000${y}` : y < 100 ? `00${y}` : y < 1000 ? `0${y}` : `${y}`;
+  return `${yy}-${m < 10 ? "0" : ""}${m}-${d < 10 ? "0" : ""}${d}`;
+}
+
 function isoOfEpochDay(k: number): string {
+  if (k >= CIVIL_MIN && k <= CIVIL_MAX) return civilIso(k);
   return new Date(k * 86_400_000).toISOString().slice(0, 10);
 }
 
@@ -203,6 +227,27 @@ function workingOn(index: CalendarIndex, k: number): boolean {
 /** Days since 1970-01-01 for a real YYYY-MM-DD date, else null (for interval maths). */
 export function isoDayNumber(iso: string): number | null {
   return epochDay(iso);
+}
+
+/**
+ * `iso`'s first ten characters moved by `days`, exactly as
+ * `new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10)`
+ * answers (throwing as it does for a date Date cannot read), without a Date
+ * for real days in years 0000–9999 (1.48.0).
+ */
+export function shiftIsoDay(iso: string, days: number): string {
+  const day = iso.slice(0, 10);
+  const k = epochDay(day);
+  if (k != null && Number.isInteger(days)) {
+    const t = k + days;
+    if (t >= CIVIL_MIN && t <= CIVIL_MAX) return civilIso(t);
+  }
+  return new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** A real YYYY-MM-DD day starts `v` (no Date needed to say so). */
+export function startsWithRealDay(v: string): boolean {
+  return epochDay(v.slice(0, 10)) != null;
 }
 
 /** YYYY-MM-DD for a day number from `isoDayNumber`. */
@@ -397,19 +442,39 @@ export function workingDayAxis(
     if (ex != null) return ex;
     return Boolean(calendar!.weekdays[new Date(`${iso}T12:00:00Z`).getUTCDay()]);
   };
+  // `working` for `iso` = day number `k` (1.48.0): the same answer without
+  // making a Date per day (the walk was most of a link-warning pass).
+  const workingK = (k: number, iso: string): boolean => {
+    if (!valid) return dayWorks(BUILTIN_INDEX, k, iso);
+    const ex = exceptions.get(iso);
+    if (ex != null) return ex;
+    return Boolean(calendar!.weekdays[weekdayOf(k)]);
+  };
 
   // forward[k] = k-th working day on/after origin; back[k] = (k+1)-th before it.
   const forward: string[] = [];
   const back: string[] = [];
   let fCursor = origin;
   let bCursor = origin;
+  // The cursors' day numbers while they are real days in years 0000–9999;
+  // null from there on (an odd origin, or the walk left that range), when
+  // the steps go through Date as before.
+  let fK = epochDay(origin);
+  let bK = fK;
   let steps = 0;
 
   const growForward = () => {
     while (steps++ < AXIS_MAX_STEPS) {
       const day = fCursor;
-      fCursor = nextIso(fCursor, 1);
-      if (working(day)) {
+      const works = fK != null ? workingK(fK, day) : working(day);
+      if (fK != null && fK < CIVIL_MAX) {
+        fK += 1;
+        fCursor = civilIso(fK);
+      } else {
+        fK = null;
+        fCursor = nextIso(fCursor, 1);
+      }
+      if (works) {
         forward.push(day);
         return true;
       }
@@ -418,8 +483,14 @@ export function workingDayAxis(
   };
   const growBack = () => {
     while (steps++ < AXIS_MAX_STEPS) {
-      bCursor = nextIso(bCursor, -1);
-      if (working(bCursor)) {
+      if (bK != null && bK > CIVIL_MIN) {
+        bK -= 1;
+        bCursor = civilIso(bK);
+      } else {
+        bK = null;
+        bCursor = nextIso(bCursor, -1);
+      }
+      if (bK != null ? workingK(bK, bCursor) : working(bCursor)) {
         back.push(bCursor);
         return true;
       }

@@ -44,7 +44,7 @@ import { collapseNetwork, defaultCollapseLevel, linksBetweenBoxes } from "@/modu
 import { initials, STATUS_LABEL } from "@/modules/schedule/gantt-model";
 import { TaskDrawer } from "@/modules/tasks/task-drawer-lazy";
 import type { PackedTasks } from "@/modules/tasks/task-sync";
-import { useLiveTaskList } from "@/modules/tasks/use-live-task-list";
+import { useLiveTaskList, useRefreshForUnknown } from "@/modules/tasks/use-live-task-list";
 import type { DependencyType, Task } from "@/modules/tasks/store";
 
 const STATUS_FILL: Record<Task["status"], string> = {
@@ -124,7 +124,11 @@ export function DependencyGraphView({
   today,
   cpmContext,
 }: Props) {
-  const [tasks, setTasks] = useLiveTaskList(projectId, initialTasks);
+  // Keeps its rows up to date itself: a save to a task skips the page refresh (1.48.0).
+  const [tasks, setTasks] = useLiveTaskList(projectId, initialTasks, { ownsRefresh: true });
+  const calendarIds = useMemo(() => tasks.map((t) => t.calendar_id), [tasks]);
+  const knownCalendars = useMemo(() => new Set(Object.keys(cpmContext.calendars)), [cpmContext]);
+  useRefreshForUnknown(calendarIds, knownCalendars);
   const { canWrite } = useProjectAcl();
   const router = useRouter();
   const pathname = usePathname();

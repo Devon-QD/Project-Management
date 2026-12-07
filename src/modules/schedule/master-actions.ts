@@ -26,7 +26,8 @@ import { listProjectPackagesAction } from "@/modules/procurement/packages/action
 import { PROCUREMENT_PHASES } from "@/modules/procurement/packages/phases";
 import { procurementEnabled } from "@/modules/projects/procurement-module";
 import { procurementOnSchedule } from "@/modules/projects/store";
-import { orgResourceOverallocation } from "@/lib/schedule/overallocation";
+import { orgResourceOverallocation, withoutDayCells } from "@/lib/schedule/overallocation";
+import { packOverallocation } from "@/lib/schedule/overallocation-pack";
 import { getGanttAction } from "@/modules/schedule/actions";
 import {
   listAssignmentsForProjects,
@@ -240,6 +241,8 @@ export async function getMasterGanttAction(id: string) {
   const overlay = computeInterfaceOverlay(allTasks, links);
   const kpis = projectKpis(allTasks);
   const projectIds = groups.map((g) => g.projectId);
+  // Sent as peaks and weekly worst days (1.48.0): the master Gantt sent every
+  // org-wide resource-day cell, unpacked.
   const overallocation = orgResourceOverallocation({
     tasks: allTasks,
     resources: listResourcesForProjects(projectIds),
@@ -256,7 +259,7 @@ export async function getMasterGanttAction(id: string) {
     contractMilestones: allMilestones,
     interfaceLinks: links,
     overlay,
-    overallocation,
+    overallocation: packOverallocation(withoutDayCells(overallocation)),
     segments: allSegments,
     picker: interfacePickerTasks(id).filter((p) =>
       canViewProject(session, p.projectId)

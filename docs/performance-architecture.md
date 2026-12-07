@@ -386,7 +386,8 @@ over ~250 ms (`storeAfterMs`), never over-allocated cells.
 - **Resource load is still built day by day on the server.** The Gantt
   keeps receiving every resource-day cell, packed (the Orion session's
   format, §13), so the interval engine's server saving (376 → 101 ms at
-  5,000 tasks, 1,875 → 396 ms at 25,000) is not taken yet.
+  5,000 tasks, 1,875 → 396 ms at 25,000) is not taken yet. (Taken in
+  1.48.0, §18.4.)
 - **Link warnings are not incremental.** They run a whole automatic-
   scheduling pass: 166 ms at 5,000 tasks, 352 ms at 25,000. The kept answer
   covers repeated opens and the task panel, not the first open after an
@@ -742,7 +743,8 @@ call on Orion (230 ms at 25,000), 3 ms in the browser after the first
 time (51 ms on Orion, 250 ms at 25,000, spread over idle time).
 The list and board set `data-live-task-rows`, so saves to tasks
 (`entityType: "task"`) skip their `router.refresh`; workload and network
-keep it (their pages build people and the critical path on the server).
+keep it (their pages build people and the critical path on the server;
+1.48.0 drops it there too, §18.3).
 
 **Packed rows.** `packTasks` drops null fields and names them once;
 `unpackTasks` puts them back (31–37 ms on Orion in the browser, about what
@@ -759,3 +761,131 @@ search, 50 shown) in New task (parent), timesheets (new and edited rows),
 procurement packages, purchase orders (create and edit) and document task
 links (one select per document before). Interface links already cap their
 list at 80 matches.
+
+## 18. Worker memory, per-project reloads, live Workload and Network, lighter Gantt load (1.48.0)
+
+Four changes, each measured before and after with the same scripts: jiti
+on the host's Node 22 against scratch copies of the live and staging
+databases (on `pm-tu-studio-pg`) and the engine fixtures, the "before"
+side running `git archive` of the previous commit. Every output compared
+was identical (`util.isDeepStrictEqual`, so NaN, −0 and key sets count).
+
+### 18.1 What a worker holds
+
+| Measure | Live copy, before | Live copy, after | Staging copy (41,083 live tasks), before | after |
+|---|---|---|---|---|
+| Rows held in RAM (heap after GC) | 615 MiB | 17 MiB | 523 MiB | 169 MiB (86 heap + 83 byte copies outside it) |
+| Probe process RSS | 1,370 MiB | 137 MiB | 1,095 MiB | 606 MiB |
+| First request loading SQL rows | 2,242 ms | 78 ms | 2,060 ms | 1,578 ms |
+| Boot | 4,974 ms | 1,522 ms | 4,059 ms | 5.0–5.8 s (this first boot also renumbers stored order once) |
+
+- **Deleted projects stay in SQL.** `rowOutOfRamSql` leaves a deleted
+  project's tasks, schedule rows and their children out of the load
+  (`DELETED_PROJECT_ROWS_OUT`). Their SQL rows are never touched (md5 of
+  every row checked before and after); there is no project restore, and the
+  older boot fix-up already marks such tasks deleted. Kept rows keep their
+  stored `sort_order` as `synced.pos`, so nothing is rewritten until the
+  first boot renumbers them once (one batched UPDATE per collection).
+- **Compact rows.** Rows are built from one template per spec (same keys in
+  the same order, cloned from a `JSON.parse` object so V8 keeps the fast
+  layout instead of dictionary mode), and short repeated strings (status,
+  ids, calendar names, up to 64 characters) are interned per load.
+- **Byte copies of wide JSON.** The last-saved JSON per row (`synced`) was
+  a string; any character above U+00FF (an en dash in a name) made V8 keep
+  it two bytes per character. Those are now kept as unpooled UTF-8 buffers
+  and compared by bytes; ASCII/Latin-1 stays a string. A test touches and
+  flushes rows with wide titles and checks that no audit entry appears
+  (`ram-scope.test.ts`).
+
+### 18.2 Per-project generations
+
+Saves bump `key@projectId` counters next to the per-collection one
+(`collection_generations`, one `INSERT … ON CONFLICT` for all keys of a
+flush). Another worker reads the project counters of the stale collections
+in one query and reloads only the projects that changed (up to 12; more, a
+row with no project, or anything it cannot prove falls back to a full
+reload). Boot bumps a `key@` counter so every worker reloads in full after a
+restart, which may rewrite rows anywhere.
+
+Two worker processes on the staging copy (one saving, one reading):
+
+| After another worker saves | Before (full reload) | After |
+|---|---|---|
+| One task in a 712-task project | 1,554 ms | 70 ms |
+| One task in the 25,000-task project | 1,554 ms | 984 ms |
+
+Checked each time: other projects keep the same row objects, RAM order
+equals SQL order, the saved JSON matches, links are present, and the next
+flush writes nothing.
+
+### 18.3 Workload and Network
+
+Both pages now use `useLiveTaskList(…, { ownsRefresh: true })` (1.47.0's
+bucket sync), so a save to a task updates the rows without a
+`router.refresh` of the page (9.8 MB for Orion before). They still refresh
+once when a synced task names something the server-built lookups lack:
+an assignee outside the team (Workload's capacity rows) or a calendar no
+task used (Network's critical path calendars), via `useRefreshForUnknown`.
+Not measured in a browser: e2e image runs were on hold.
+
+### 18.4 Gantt resource load and link warnings
+
+`getGanttAction` builds the load with the interval engine
+(`intervalOverallocation`, §5) and sends its overview: per resource the
+peak, per week the worst day, names, task lists and overtime weeks, packed
+as `packed: 2` (`overallocation-pack.ts`). The load strip, resources
+drawer and import page read it through `resourcePeaks`, `weeklyLoad`,
+`loadCellCount` and `loadResourceName`, which answer from the overview
+exactly as from day cells. Nothing in the browser read the day cells or the
+over-allocated day list. The master Gantt (org-wide load, folded resources)
+still builds day cells on the server but sends only the overview
+(`withoutDayCells`). `GANTT_SYNC_VERSION` is 2, so a pop-out from an older
+build ignores the new windows until reloaded.
+
+Engine fixtures (median; browser = `JSON.parse` + unpack + peaks + weeks):
+
+| Fixture | Server before | after | Payload before | after | Browser before | after |
+|---|---|---|---|---|---|---|
+| 500 tasks | 67 ms | 20 ms | 399 KB | 53 KB | 18 ms | 0.9 ms |
+| 5,000 tasks | 526 ms | 110 ms | 3,149 KB | 369 KB | 103 ms | 7.7 ms |
+| 10,000 tasks | 997 ms | 205 ms | 5,078 KB | 601 KB | 141 ms | 11.7 ms |
+| 25,000 tasks | 2,257 ms | 479 ms | 8,373 KB | 1,176 KB | 227 ms | 26.5 ms |
+| 5 assignments/task, 40% contoured | 1,175 ms | 466 ms | 6,760 KB | 836 KB | 150 ms | 11.8 ms |
+
+All 22 matrix rows up to 25,000 tasks read identically, as do 300 random
+projects with contours, typed days and overtime over weekly caps
+(`load-overview.test.ts`). Staging Orion: 253 → 73 ms, 1,078 → 536 KB.
+
+**Link warnings and automatic scheduling.** Most of a link-warning pass
+was the working-day axis stepping through every calendar day with a
+`Date` and `toISOString`, plus the engine's own next-day and date checks.
+The axis now steps by day number with an exact formatter (checked against
+`Date` for every day of years 0000–9999), keeping its own exception rule
+(the last entry for a day wins); odd stored dates and years outside
+0000–9999 take the old steps. `nextDay` and `validIso` in
+`auto-schedule.ts` use the same shortcut for real days.
+
+| Data | Link warnings before | after | Automatic scheduling before | after |
+|---|---|---|---|---|
+| Fixture, 500 tasks | 65 ms | 13 ms | 5 ms | 4 ms |
+| Fixture, 5,000 tasks | 114 ms | 47 ms | 42 ms | 30 ms |
+| Fixture, 25,000 tasks | 304 ms | 226 ms | 247 ms | 174 ms |
+| Staging Orion, 5,000 tasks | 101 ms | 44 ms | 39 ms | 26 ms |
+| Staging, 10,000 tasks | 131 ms | 64 ms | 83 ms | 60 ms |
+| Staging, 25,000 tasks | 240 ms | 160 ms | 219 ms | 158 ms |
+
+Identical results on every staging and live project and every fixture,
+with and without a project start and status date that make the axis walk
+back; `calendar-index-engines.test.ts` (engines on the 1.24.1 calendar
+code) and `working-days-steps.test.ts` pass.
+
+### 18.5 Left as they were
+
+- The kept link-warning answer is still keyed by hashing its input (24 ms
+  at 5,000 tasks, 111 ms at 25,000). A per-project version would need every
+  input's generation (tasks, calendars, contracts, project settings) and
+  the clock (part-day status moments), so the hash stays.
+- The first open after an edit still runs a whole link-warning pass; it is
+  not incremental.
+- A full reload (after a boot, or more than 12 projects changed) costs what
+  it did.
