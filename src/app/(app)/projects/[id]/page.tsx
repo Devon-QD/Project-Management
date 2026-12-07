@@ -77,7 +77,7 @@ export default async function ProjectOverviewPage({ params }: Props) {
         <h2 className="text-lg font-semibold">Snapshot</h2>
         <OverdueTile
           counts={dueCounts(tasks, today)}
-          href={`/projects/${id}/tasks?due=overdue`}
+          href={`/projects/${id}/tasks?due=behind_plan`}
         />
         <ul className="text-sm">
           <li>

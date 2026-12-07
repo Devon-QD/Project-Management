@@ -15,6 +15,16 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.51.0",
+    date: "2026-12-07",
+    title: "Editing a task no longer reschedules the whole project",
+    highlights: [
+      "Changing a task's progress, dates or links no longer moves the work left on every task under way to the status date. Before, completing one task could move hundreds of other tasks' finishes past today, so the overdue count dropped although nothing had caught up. Now an edit only moves the tasks its links and constraints push, as in Microsoft Project and Primavera P6.",
+      "Moving unfinished work after the status date is a step you take: Update project → Reschedule unfinished work. Its preview now lists every task that will move, including the ones that only follow their links, and the project finish before and after. One Undo puts them all back. Setting the status date on its own moves nothing.",
+      "Overdue now means behind plan: not finished and the planned finish (the baseline finish, or the task's finish when there is no baseline) has passed. Rescheduling can't hide late work any more. The overdue tile also says how many tasks are past their current finish date and need a status update, and task lists gain a Behind plan filter next to Past finish date.",
+    ],
+  },
+  {
     version: "1.50.0",
     date: "2026-12-07",
     title: "Schedule checks on every update",

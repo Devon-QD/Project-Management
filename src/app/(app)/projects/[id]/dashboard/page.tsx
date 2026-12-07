@@ -69,7 +69,7 @@ export default async function ProjectDashboardPage({ params }: Props) {
         <KpiTile label="Blocked" value={String(kpis.blockedCount)} />
         <OverdueTile
           counts={dueCounts(tasks, tzDateIso())}
-          href={`/projects/${id}/tasks?due=overdue`}
+          href={`/projects/${id}/tasks?due=behind_plan`}
         />
         <ContractHealthTile projectId={id} health={cHealth} />
       </div>

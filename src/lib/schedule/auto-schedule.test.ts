@@ -240,10 +240,10 @@ describe("auto-schedule: fixed points", () => {
       // Started on Tue 8 by its actual start.
       task("V", "2026-12-07", "2026-12-08", { actual_start: "2026-12-08", progress: 50 }),
     ];
-    const onTime = datesOf(tasks, { statusDate: "2026-12-09" });
+    const onTime = datesOf(tasks, { statusDate: "2026-12-09", resumeRemaining: true });
     // Thu 10 is where it resumes anyway (3 of 5 days done by Wed) → no move.
     expect(onTime.dates.U).toEqual({ start: "2026-12-07", finish: "2026-12-11" });
-    const late = datesOf(tasks, { statusDate: "2026-12-10" });
+    const late = datesOf(tasks, { statusDate: "2026-12-10", resumeRemaining: true });
     // 3 days left from Thu 10: Thu, Fri, Mon 14. The start never moves.
     expect(late.dates.U).toEqual({ start: "2026-12-07", finish: "2026-12-14" });
     expect(late.moves.find((m) => m.taskId === "U")!.reason).toBe(
@@ -251,6 +251,23 @@ describe("auto-schedule: fixed points", () => {
     );
     // The actual start sets the start; the duration is kept.
     expect(late.dates.V).toEqual({ start: "2026-12-08", finish: "2026-12-10" });
+  });
+
+  it("an ordinary pass never moves work left to the status date (1.51)", () => {
+    // Way behind: due Fri 11 Dec, 40 % done, status date in January.
+    const tasks = [
+      task("U", "2026-12-07", "2026-12-11", { status: "in_progress", progress: 40 }),
+      task("S", "2026-12-14", "2026-12-15", { links: [fs("U")] }),
+    ];
+    const ordinary = datesOf(tasks, { statusDate: "2027-01-11" });
+    expect(ordinary.dates.U).toEqual({ start: "2026-12-07", finish: "2026-12-11" });
+    expect(ordinary.dates.S).toEqual({ start: "2026-12-14", finish: "2026-12-15" });
+    expect(ordinary.moves).toEqual([]);
+    // Update Project's reschedule moves the work left and its successor follows.
+    const update = datesOf(tasks, { statusDate: "2027-01-11", resumeRemaining: true });
+    expect(update.dates.U!.finish > "2027-01-11").toBe(true);
+    expect(update.dates.S!.start > update.dates.U!.finish).toBe(true);
+    expect(update.moves.find((m) => m.taskId === "U")!.driver.kind).toBe("remaining");
   });
 
   it("tasks with no start are left where they are and reported", () => {

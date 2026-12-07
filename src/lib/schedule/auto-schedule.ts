@@ -17,9 +17,12 @@
  *   - cancelled and N/A tasks, which also stop driving their successors
  *     (as `waitingOn` treats them);
  *   - tasks in a loop of links (reported, never looped).
- * - A task under way keeps its start (its actual start when one is set).
- *   Only its remaining work is scheduled: from the status date when it is
- *   behind, so its finish can move later, never earlier than planned.
+ * - A task under way keeps its start (its actual start when one is set)
+ *   and its working days. Its remaining work moves to the status date only
+ *   when asked (`resumeRemaining`: Update Project's "reschedule unfinished
+ *   work"), as in Microsoft Project and P6, where that is a step the
+ *   scheduler takes, not something every edit does (1.51). Then a task
+ *   that is behind finishes later, never earlier than planned.
  * - Summary tasks are not moved: their bars roll up on the Gantt. Links on a
  *   summary bind its leaf tasks, as in levelling and Microsoft Project; a
  *   summary as predecessor counts from its first leaf start (SS / SF) or its
@@ -165,6 +168,12 @@ export type AutoScheduleInput = {
    * carry a time ("2027-03-01T13:00", part-day scheduling).
    */
   statusDate?: string | null;
+  /**
+   * Move the remaining work of tasks under way to the status date (1.51).
+   * Only Update Project's "reschedule unfinished work" asks for this;
+   * every other pass leaves work left where it is, as Project and P6 do.
+   */
+  resumeRemaining?: boolean | null;
   /** Schedule these tasks as automatic (the Switch to automatic preview). */
   asAuto?: ReadonlySet<string> | null;
   /**
@@ -844,6 +853,9 @@ function run(raw: AutoScheduleInput): Run {
   const statusDate = validIso(input.statusDate) ? iso(input.statusDate!) : null;
   const statusTime = validIso(input.statusDate) ? splitMoment(input.statusDate!).time : null;
   const statusMoment = statusDate ? momentOf(statusDate, statusTime) : null;
+  // Where work left resumes: only when Update Project asks (1.51).
+  const resumeMoment = input.resumeRemaining ? statusMoment : null;
+  const resumeDate = input.resumeRemaining ? statusDate : null;
   const holds: Record<string, AutoHold> = {};
 
   /**
@@ -864,13 +876,13 @@ function run(raw: AutoScheduleInput): Run {
         ? { kind: "actual_start", date: startMoment }
         : { kind: "duration", days: round6(n.d) };
     const done = Math.min(99, Math.max(0, t.progress ?? 0)) / 100;
-    if (statusMoment) {
+    if (resumeMoment) {
       const leftMin = Math.max(1, Math.round(n.minutes * (1 - done)));
-      const resume = Math.max(at(n, statusMoment), startBefore(n.clock, fx, leftMin));
+      const resume = Math.max(at(n, resumeMoment), startBefore(n.clock, fx, leftMin));
       const end = finishAfter(n.clock, resume, leftMin);
       if (end > fx + 1e-9) {
         fx = end;
-        driver = { kind: "remaining", date: statusMoment, days: round6(n.d * (1 - done)) };
+        driver = { kind: "remaining", date: resumeMoment, days: round6(n.d * (1 - done)) };
       }
     }
     // Finish-side links still bind what is left.
@@ -984,11 +996,11 @@ function run(raw: AutoScheduleInput): Run {
       let driver: AutoDriver =
         startDay !== iso(t.start!) ? { kind: "actual_start", date: startDay } : { kind: "duration", days: Math.max(1, n.d) };
       const left = Math.max(1, Math.ceil(Math.max(1, n.d) * (1 - Math.min(99, Math.max(0, t.progress ?? 0)) / 100) - 1e-9));
-      if (statusDate) {
-        const resume = Math.max(n.axis.index(statusDate), sIdx + Math.max(1, n.d) - left);
+      if (resumeDate) {
+        const resume = Math.max(n.axis.index(resumeDate), sIdx + Math.max(1, n.d) - left);
         if (resume + left > fx) {
           fx = resume + left;
-          driver = { kind: "remaining", date: n.axis.at(n.axis.index(statusDate)), days: left };
+          driver = { kind: "remaining", date: n.axis.at(n.axis.index(resumeDate)), days: left };
         }
       }
       // Finish-side links still bind what is left.

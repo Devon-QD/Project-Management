@@ -6,6 +6,9 @@
  *
  * Called by every action that changes an input: dates and durations, links,
  * constraint, calendar, mode, actuals and progress, delete and restore.
+ * These ordinary passes follow links and constraints but never move work
+ * left on tasks under way to the status date: only Update Project does
+ * that, as a step the scheduler takes and can undo (1.51).
  * A project with no automatic task returns at once, so manual projects are
  * never touched.
  *
@@ -183,6 +186,12 @@ export async function rescheduleProject(
     durations?: Readonly<Record<string, number>>;
     /** Working minutes to keep for part-day tasks whose calendar just changed (1.25). */
     workMinutes?: Readonly<Record<string, number>>;
+    /**
+     * Move work left on tasks under way to the status date (1.51). Only
+     * Update Project's "reschedule unfinished work" passes this; ordinary
+     * edits never move work left, as in Project and P6.
+     */
+    resumeRemaining?: boolean;
   }
 ): Promise<RescheduleOutcome> {
   let tasks = listTasks(projectId);
@@ -190,7 +199,11 @@ export async function rescheduleProject(
   await reloadSqlCollections(new Set(["schedule_calendars", "task_segments"]));
   tasks = listTasks(projectId);
   const result = autoSchedule(
-    autoInputFor(projectId, tasks, { durations: opts.durations ?? null, workMinutes: opts.workMinutes ?? null })
+    autoInputFor(projectId, tasks, {
+      durations: opts.durations ?? null,
+      workMinutes: opts.workMinutes ?? null,
+      resumeRemaining: opts.resumeRemaining ?? false,
+    })
   );
   if (!result.moves.length) return { ...EMPTY, loops: result.loops };
   const { session } = opts;

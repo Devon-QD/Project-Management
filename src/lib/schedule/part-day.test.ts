@@ -238,8 +238,18 @@ describe("automatic scheduling with part days", () => {
       tasks: [task({ id: "a", end_time: "12:00", status: "in_progress", progress: 50 })],
       projectStart: MON,
       statusDate: `${MON}T15:00`,
+      resumeRemaining: true,
     });
     // 2 h left from 15:00: 17:00.
     expect(res.dates.a).toEqual({ start: MON, finish: MON });
+  });
+
+  it("leaves a part-day task's work left alone unless asked (1.51)", () => {
+    const res = autoSchedule({
+      tasks: [task({ id: "a", end_time: "12:00", status: "in_progress", progress: 50 })],
+      projectStart: MON,
+      statusDate: `${MON}T15:00`,
+    });
+    expect(res.moves).toEqual([]);
   });
 });

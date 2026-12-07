@@ -26,6 +26,7 @@ import {
   DUE_STATE_RANK,
   dueCounts,
   dueInfo,
+  isBehindPlan,
   matchesDueFilter,
   parseDueFilter,
   varianceDays,
@@ -65,7 +66,8 @@ const FILTERS: { key: DueFilter | null; label: string }[] = [
   { key: null, label: "All" },
   { key: "attention", label: "Needs attention" },
   { key: "due_soon", label: "Due soon" },
-  { key: "overdue", label: "Overdue" },
+  { key: "behind_plan", label: "Behind plan" },
+  { key: "overdue", label: "Past finish date" },
   { key: "seriously_overdue", label: "Seriously overdue" },
 ];
 
@@ -137,11 +139,12 @@ function TaskTableInner({
       ...r,
       wbsIndex: i,
       due: dueInfo(r.task, today),
+      behindPlan: isBehindPlan(r.task, today),
       variance: varianceDays(r.task),
     }));
     const words = findKey ? findKey.split(" ") : [];
     const filtered = tree.filter(
-      (r) => matchesDueFilter(r.due.state, filter) && taskHasWords(r.task, words)
+      (r) => matchesDueFilter(r.due.state, filter, r.behindPlan) && taskHasWords(r.task, words)
     );
     if (sort === "wbs") return filtered;
     const flat = filtered.map((r) => ({ ...r, depth: 0 }));
@@ -231,7 +234,9 @@ function TaskTableInner({
                 ? counts.late + counts.due_soon
                 : f.key === "overdue"
                   ? counts.late
-                  : counts[f.key];
+                  : f.key === "behind_plan"
+                    ? counts.behind_plan
+                    : counts[f.key];
           const active = filter === f.key;
           return (
             <button

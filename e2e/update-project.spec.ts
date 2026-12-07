@@ -58,11 +58,13 @@ test("status date, Update Project, progress line and one undo", async ({ page })
   let dialog = await openDialog(page);
   await page.getByTestId("update-project-date").fill("2026-03-20");
   await page.getByTestId("update-project-preview").click();
-  await expect(page.getByTestId("update-project-summary")).toHaveText("3 tasks change.", { timeout: 20_000 });
+  await expect(page.getByTestId("update-project-summary")).toHaveText("3 tasks updated.", { timeout: 20_000 });
   const list = page.getByTestId("update-project-preview-list");
   await expect(list.locator("li").filter({ hasText: "Excavate foundations" })).toContainText("Complete (100%)");
   await expect(list.locator("li").filter({ hasText: "Pour blinding" })).toContainText("Complete (100%)");
   await expect(list.locator("li").filter({ hasText: "Fix reinforcement" })).toContainText("0% → 40% complete");
+  // The project finish before and after (1.51.0).
+  await expect(page.getByTestId("update-project-finish")).toHaveText(/^Project finish (stays|moves from) /);
   await page.getByTestId("update-project-apply").click();
   await expect(dialog).toBeHidden({ timeout: 30_000 });
   await expect(page.getByRole("status").filter({ hasText: "Update Project as at 2026-03-20" })).toContainText(
@@ -90,7 +92,7 @@ test("status date, Update Project, progress line and one undo", async ({ page })
   dialog = await openDialog(page);
   await expect(page.getByTestId("update-project-date")).toHaveValue("2026-03-20");
   await page.getByTestId("update-project-preview").click();
-  await expect(page.getByTestId("update-project-summary")).toHaveText("3 tasks change.", { timeout: 20_000 });
+  await expect(page.getByTestId("update-project-summary")).toHaveText("3 tasks updated.", { timeout: 20_000 });
 
   // 5. Reschedule unfinished work after the status date: Excavate (60% of 8
   //    days) splits and resumes Mon 23 Mar; the tasks not started move there.

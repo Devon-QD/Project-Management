@@ -11,12 +11,20 @@
  *
  * Update Project previews its changes, then saves them as one batch of
  * Gantt table edits (grid-actions.ts), so one Undo takes them all back.
+ *
+ * Since 1.51 this is the only place where work left on tasks under way
+ * moves to the status date, as in Project and P6: setting the status date
+ * or editing a task never does. The preview runs automatic scheduling on
+ * the planned result, so it lists every task that will move (not only the
+ * ones edited) and the project finish before and after; the undo covers
+ * the work-left moves too.
  */
 import { revalidatePath } from "next/cache";
 
 import { logAudit } from "@/lib/audit/log";
 import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
 import { requirePermission } from "@/lib/permissions/check";
+import { autoSchedule, type AutoMove } from "@/lib/schedule/auto-schedule";
 import {
   planUpdateProject,
   type UpdateChange,
@@ -27,7 +35,7 @@ import {
 } from "@/lib/schedule/update-project";
 import { requireSession } from "@/modules/auth/actions";
 import { getProject, setProjectStatusDate } from "@/modules/projects/store";
-import { rescheduleProject } from "@/modules/schedule/auto-reschedule";
+import { autoInputFor, rescheduleProject } from "@/modules/schedule/auto-reschedule";
 import { applyGridEditsAction, type GridEditResult, type GridRawOp } from "@/modules/schedule/grid-actions";
 import { listTaskSegments } from "@/modules/schedule/segments-store";
 import { taskDayTest } from "@/modules/tasks/date-change-server";
@@ -70,12 +78,11 @@ export async function setStatusDateAction(input: { projectId: string; date: stri
     after_data: { status_date: date },
     changed_fields: ["status_date"],
   });
-  // Work left on automatic tasks under way resumes after the status date.
-  await reloadSqlCollections(new Set(["tasks", "task_dependencies", "task_segments"]), { force: true });
-  const auto = await rescheduleProject(project.id, "the status date", { session });
+  // Setting the status date moves nothing (1.51), as in Project and P6:
+  // work left moves only through Update Project's "reschedule".
   await flushPersistence(null);
   revalidatePath(`/projects/${project.id}/schedule`);
-  return { ok: true as const, statusDate: date, rescheduled: auto.moved.length };
+  return { ok: true as const, statusDate: date, rescheduled: 0 };
 }
 
 export type UpdateProjectPreview = {
@@ -83,6 +90,8 @@ export type UpdateProjectPreview = {
   statusDate: string;
   changes: UpdateChange[];
   skipped: UpdateSkip[];
+  /** Project finish (latest task finish) now and after the update. */
+  finish: { before: string | null; after: string | null };
 };
 
 export type UpdateProjectResult =
@@ -172,23 +181,170 @@ export async function updateProjectAction(input: {
   await reloadSqlCollections(new Set(["tasks", "task_dependencies", "task_segments"]), { force: true });
   const { inputs, byId } = inputsOf(projectId);
   const plan = planUpdateProject(inputs, (t) => taskDayTest(byId.get(t.id)!), { statusDate, mode, complete });
-  if (!input.apply) return { ok: true, statusDate, changes: plan.changes, skipped: plan.skipped };
+  const resumeRemaining = mode === "reschedule";
+  if (!input.apply) {
+    const sim = simulate(projectId, [...byId.values()], plan.changes, statusDate, resumeRemaining);
+    return { ok: true, statusDate, changes: [...plan.changes, ...sim.follows], skipped: plan.skipped, finish: sim.finish };
+  }
 
-  // The status date first: rescheduling after the edits resumes work from it.
+  // The status date first: the work-left pass below resumes work from it.
   const set = await setStatusDateAction({ projectId, date: statusDate });
   if (!set.ok) return { ok: false, error: set.error };
+  const { session } = gate;
   const label = `Update Project as at ${statusDate}`;
   const ops = opsFor(plan.changes, byId);
-  if (!ops.length) {
-    return {
-      ok: true,
-      applied: true,
-      statusDate,
-      label,
-      result: { ok: true, applied: 0, created: {}, undo: [], tasks: [], rescheduled: set.rescheduled, message: "Nothing to update." },
-    };
+  let result: GridEditResult = ops.length
+    ? await applyGridEditsAction({ projectId, ops, reason: label })
+    : { ok: true, applied: 0, created: {}, undo: [], tasks: [], rescheduled: 0, message: "Nothing to update." };
+
+  if (resumeRemaining && (result.ok || (result.applied ?? 0) > 0)) {
+    // Work left on automatic tasks under way resumes after the status date.
+    await reloadSqlCollections(new Set(["tasks", "task_dependencies", "task_segments"]), { force: true });
+    const before = new Map(listTasks(projectId).map((t) => [t.id, t]));
+    const segs = new Map<string, ReturnType<typeof listTaskSegments>>();
+    for (const t of before.values()) {
+      if (t.schedule_mode === "auto" && !t.deleted_at) segs.set(t.id, listTaskSegments(t.id));
+    }
+    const auto = await rescheduleProject(projectId, label, { session, resumeRemaining: true });
+    await flushPersistence(null);
+    const undoMoves = undoForMoves(auto.moves, before, segs);
+    if (result.ok) {
+      const moved = result.rescheduled + auto.moved.length;
+      result = {
+        ...result,
+        // The work-left moves came last, so they are undone first.
+        undo: [...undoMoves, ...result.undo],
+        rescheduled: moved,
+        message:
+          result.applied || auto.moved.length
+            ? `Saved ${result.applied} change${result.applied === 1 ? "" : "s"}${
+                moved ? ` · ${moved} automatic task${moved === 1 ? "" : "s"} moved` : ""
+              }`
+            : "Nothing to update.",
+      };
+    } else {
+      result = { ...result, undo: [...undoMoves, ...(result.undo ?? [])] };
+    }
   }
-  const result = await applyGridEditsAction({ projectId, ops, reason: label });
   revalidatePath(`/projects/${projectId}/schedule`);
   return { ok: true, applied: true, statusDate, label, result };
+}
+
+/**
+ * Undo for the work-left pass: put back the finish of each task under way it
+ * moved (its start stays). Tasks that only followed their links go back on
+ * their own when the undo's scheduling pass runs.
+ */
+function undoForMoves(
+  moves: readonly AutoMove[],
+  before: ReadonlyMap<string, Task>,
+  segs: ReadonlyMap<string, ReturnType<typeof listTaskSegments>>
+): GridRawOp[] {
+  const ops: GridRawOp[] = [];
+  for (const m of moves) {
+    const t = before.get(m.taskId);
+    if (!t || m.driver.kind !== "remaining") continue;
+    ops.push({
+      op: "set-dates",
+      taskId: t.id,
+      start: t.start_date ?? null,
+      finish: t.end_date ?? null,
+      startTime: t.start_time ?? null,
+      endTime: t.end_time ?? null,
+      milestone: Boolean(t.milestone),
+      segments: segs.get(t.id) ?? [],
+    });
+  }
+  return ops;
+}
+
+const fmtDay = (iso: string) =>
+  new Date(`${iso.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+
+/** Latest finish of the tasks that are not summaries. */
+function latestFinish(tasks: readonly Task[]): string | null {
+  const parents = new Set(tasks.map((t) => t.parent_id).filter(Boolean));
+  let out: string | null = null;
+  for (const t of tasks) {
+    if (parents.has(t.id) || !t.end_date) continue;
+    const d = t.end_date.slice(0, 10);
+    if (!out || d > out) out = d;
+  }
+  return out;
+}
+
+/**
+ * What automatic scheduling does after the plan's edits: the tasks it moves
+ * that the plan does not edit, and the project finish before and after.
+ * Pure over an in-memory copy; nothing is saved.
+ */
+function simulate(
+  projectId: string,
+  tasks: readonly Task[],
+  changes: readonly UpdateChange[],
+  statusDate: string,
+  resumeRemaining: boolean
+): { follows: UpdateChange[]; finish: UpdateProjectPreview["finish"] } {
+  const byChange = new Map(changes.map((c) => [c.taskId, c]));
+  const sim = tasks.map((t): Task => {
+    const c = byChange.get(t.id);
+    if (!c) return t;
+    const next: Task = { ...t };
+    if (c.progress) {
+      next.progress = c.progress.to;
+      if (c.status) next.status = c.status;
+      if (c.actualStart) next.actual_start = c.actualStart;
+      if (c.actualFinish) next.actual_finish = c.actualFinish;
+    }
+    if (c.dates) {
+      next.start_date = c.dates.start;
+      next.end_date = c.dates.finish;
+    }
+    if (c.constraint) {
+      next.constraint_type = c.constraint.type;
+      next.constraint_date = c.constraint.date;
+      next.leveling_delay = null;
+    }
+    return next;
+  });
+  const before = latestFinish(tasks);
+  if (!sim.some((t) => t.schedule_mode === "auto")) {
+    return { follows: [], finish: { before, after: latestFinish(sim) } };
+  }
+  const input = autoInputFor(projectId, sim, { resumeRemaining });
+  if (resumeRemaining) input.statusDate = statusDate;
+  const res = autoSchedule(input);
+  const moved = new Map(res.moves.map((m) => [m.taskId, m]));
+  const after = latestFinish(
+    sim.map((t) => {
+      const m = moved.get(t.id);
+      return m ? { ...t, start_date: m.to.start, end_date: m.to.finish } : t;
+    })
+  );
+  const follows: UpdateChange[] = [];
+  for (const m of res.moves) {
+    if (!m.to.start || !m.to.finish) continue;
+    const planned = byChange.get(m.taskId);
+    const where = `${fmtDay(m.to.start)} – ${fmtDay(m.to.finish)}`;
+    if (planned) {
+      // Edited by the plan and placed by scheduling: say where it lands.
+      planned.what = `${planned.what}; lands ${where}`;
+      continue;
+    }
+    follows.push({
+      taskId: m.taskId,
+      title: m.title,
+      what:
+        m.driver.kind === "remaining"
+          ? `Work left resumes after the status date; finishes ${fmtDay(m.to.finish)}`
+          : `Follows its links: ${where}`,
+      follows: { start: m.to.start, finish: m.to.finish },
+    });
+  }
+  return { follows, finish: { before, after } };
 }

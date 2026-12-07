@@ -26,7 +26,7 @@ export const DUE_STATE_RANK: Record<DueState, number> = {
 };
 
 /** `?due=` filter values on task lists. */
-export const DUE_FILTERS = ["attention", "overdue", "due_soon", "seriously_overdue"] as const;
+export const DUE_FILTERS = ["attention", "behind_plan", "overdue", "due_soon", "seriously_overdue"] as const;
 export type DueFilter = (typeof DUE_FILTERS)[number];
 
 const DAY_MS = 86_400_000;
@@ -97,8 +97,31 @@ export function dueInfo(
   };
 }
 
-export function matchesDueFilter(state: DueState, filter: DueFilter | null) {
+/**
+ * The finish the task was planned to have (1.51): its baseline finish, which
+ * is the imported or saved baseline, else the date it was first given.
+ * Rescheduling never moves it, so lateness measured against it stays put
+ * when work left moves to the status date (DCMA "missed tasks", P6 and
+ * Project's finish variance).
+ */
+export function planFinish(task: Pick<Task, "end_date" | "baseline_due">): string | null {
+  return task.baseline_due || task.end_date || null;
+}
+
+/** Not finished, and its planned finish is before today: behind plan. */
+export function isBehindPlan(
+  task: Pick<Task, "status" | "progress" | "end_date" | "baseline_due">,
+  todayIso: string
+): boolean {
+  if (isComplete(task)) return false;
+  const plan = dayNum(planFinish(task) ?? "");
+  const today = dayNum(todayIso);
+  return Number.isFinite(plan) && Number.isFinite(today) && plan < today;
+}
+
+export function matchesDueFilter(state: DueState, filter: DueFilter | null, behindPlan = false) {
   if (!filter) return true;
+  if (filter === "behind_plan") return behindPlan;
   if (filter === "attention") return state !== "none";
   if (filter === "overdue") return state === "overdue" || state === "seriously_overdue";
   return state === filter;
@@ -141,17 +164,24 @@ export function ballInCourt(
 }
 
 export type DueCounts = Record<Exclude<DueState, "none">, number> & {
-  /** overdue + seriously overdue */
+  /**
+   * overdue + seriously overdue: the current finish has passed. After a
+   * schedule update these move past the status date, so this counts tasks
+   * whose dates need updating.
+   */
   late: number;
+  /** Planned (baseline) finish has passed and not done: the overdue figure (1.51). */
+  behind_plan: number;
   /** Status blocked, or start reached but waiting on predecessors. */
   blocked: number;
 };
 
 export function dueCounts(tasks: Task[], todayIso: string): DueCounts {
-  const out = { due_soon: 0, overdue: 0, seriously_overdue: 0, late: 0, blocked: 0 };
+  const out = { due_soon: 0, overdue: 0, seriously_overdue: 0, late: 0, behind_plan: 0, blocked: 0 };
   const byId = new Map(tasks.map((t) => [t.id, t]));
   for (const t of tasks) {
     if (isBlocked(t, byId, todayIso)) out.blocked += 1;
+    if (isBehindPlan(t, todayIso)) out.behind_plan += 1;
     const s = dueInfo(t, todayIso).state;
     if (s === "none") continue;
     out[s] += 1;

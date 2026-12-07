@@ -355,6 +355,8 @@ function engines(p: Project) {
     projectStart: origin,
     projectCalendar: p.projectCal,
     statusDate: p.status,
+    // 1.24.1 always moved work left to the status date; Update Project asks for that since 1.51.
+    resumeRemaining: true,
     asAuto: new Set(autoTasks.map((t) => t.id)),
   });
   const warnings = linkWarnings({ tasks: autoTasks, projectStart: origin, statusDate: p.status });

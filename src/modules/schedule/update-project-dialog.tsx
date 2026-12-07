@@ -21,6 +21,15 @@ import { setStatusDateAction, updateProjectAction } from "@/modules/schedule/upd
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const SHOWN = 200;
 
+const dayLabel = (iso: string) =>
+  new Date(`${iso.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-GB", {
+    weekday: "short",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+
 export type UpdateProjectApplied = {
   statusDate: string | null;
   /** The saved batch (absent when only the status date changed). */
@@ -55,7 +64,12 @@ export function UpdateProjectDialog({
   const [date, setDate] = useState(statusDate ?? today);
   const [mode, setMode] = useState<UpdateMode>("complete");
   const [complete, setComplete] = useState<UpdateCompleteRule>("proportional");
-  const [preview, setPreview] = useState<{ changes: UpdateChange[]; skipped: UpdateSkip[]; key: string } | null>(null);
+  const [preview, setPreview] = useState<{
+    changes: UpdateChange[];
+    skipped: UpdateSkip[];
+    finish: { before: string | null; after: string | null };
+    key: string;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -76,7 +90,7 @@ export function UpdateProjectDialog({
         setError(res.error);
         return;
       }
-      if ("changes" in res) setPreview({ changes: res.changes, skipped: res.skipped, key });
+      if ("changes" in res) setPreview({ changes: res.changes, skipped: res.skipped, finish: res.finish, key });
     });
   };
 
@@ -121,8 +135,9 @@ export function UpdateProjectDialog({
         <DialogHeader>
           <DialogTitle>Update project</DialogTitle>
           <DialogDescription>
-            Bring progress up to a status date, or move unfinished work after it. You see every change before
-            anything is saved, and one Undo takes them all back.
+            Bring progress up to a status date, or move unfinished work after it. Editing tasks never does this on
+            its own: work left moves only here. You see every task that will move before anything is saved, and
+            one Undo takes them all back.
           </DialogDescription>
         </DialogHeader>
         <DialogBody>
@@ -194,12 +209,13 @@ export function UpdateProjectDialog({
                   Reschedule unfinished work to start after the status date
                   <span className="text-muted-foreground block text-xs">
                     A task behind splits where its work stopped; one that should have started moves. An automatic
-                    task that hasn&apos;t started gets &ldquo;Start no earlier than&rdquo; the next working day.
+                    task under way finishes its work left after the status date; one that hasn&apos;t started gets
+                    &ldquo;Start no earlier than&rdquo; the next working day. Tasks linked after them follow.
                   </span>
                 </span>
               </label>
             </fieldset>
-            {fresh ? <UpdatePreview changes={fresh.changes} skipped={fresh.skipped} /> : null}
+            {fresh ? <UpdatePreview changes={fresh.changes} skipped={fresh.skipped} finish={fresh.finish} /> : null}
           </div>
           {error ? (
             <p className="text-destructive text-sm" role="alert" data-testid="update-project-error">
@@ -261,17 +277,45 @@ export function UpdateProjectDialog({
   );
 }
 
-function UpdatePreview({ changes, skipped }: { changes: UpdateChange[]; skipped: UpdateSkip[] }) {
+function UpdatePreview({
+  changes,
+  skipped,
+  finish,
+}: {
+  changes: UpdateChange[];
+  skipped: UpdateSkip[];
+  finish: { before: string | null; after: string | null };
+}) {
+  const follow = changes.filter((c) => c.follows).length;
+  const edited = changes.length - follow;
+  const finishMoves = finish.before && finish.after && finish.before !== finish.after;
   return (
     <div className="grid gap-2" data-testid="update-project-preview-list">
       <p className="text-sm" data-testid="update-project-summary">
-        {changes.length ? `${plural(changes.length, "task")} change.` : "Nothing to update for this date."}
+        {changes.length
+          ? `${plural(edited, "task")} updated${follow ? `, ${plural(follow, "more task")} moved by scheduling` : ""}.`
+          : "Nothing to update for this date."}
         {skipped.length ? ` ${plural(skipped.length, "task")} left for you to decide.` : ""}
       </p>
+      {finish.before || finish.after ? (
+        <p
+          className={finishMoves ? "text-health-delayed text-sm font-semibold" : "text-muted-foreground text-xs"}
+          data-testid="update-project-finish"
+        >
+          {finishMoves
+            ? `Project finish moves from ${dayLabel(finish.before!)} to ${dayLabel(finish.after!)}.`
+            : `Project finish stays ${dayLabel((finish.after ?? finish.before)!)}.`}
+        </p>
+      ) : null}
       {changes.length ? (
         <ul className="max-h-64 overflow-auto border text-xs">
           {changes.slice(0, SHOWN).map((c) => (
-            <li key={c.taskId} className="flex gap-3 border-b px-2 py-1 last:border-b-0" data-update-change={c.taskId}>
+            <li
+              key={c.taskId}
+              className="flex gap-3 border-b px-2 py-1 last:border-b-0"
+              data-update-change={c.taskId}
+              data-update-follows={c.follows ? "" : undefined}
+            >
               <span className="min-w-0 flex-1 truncate">{c.title}</span>
               <span className="text-muted-foreground shrink-0">{c.what}</span>
             </li>

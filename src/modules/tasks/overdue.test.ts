@@ -4,6 +4,7 @@ import {
   ballInCourt,
   dueCounts,
   dueInfo,
+  isBehindPlan,
   matchesDueFilter,
   parseDueFilter,
   varianceDays,
@@ -111,6 +112,24 @@ describe("filters, variance, ball in court", () => {
       ],
       today
     );
-    expect(c).toEqual({ due_soon: 1, overdue: 1, seriously_overdue: 1, blocked: 0, late: 2 });
+    expect(c).toEqual({ due_soon: 1, overdue: 1, seriously_overdue: 1, blocked: 0, late: 2, behind_plan: 2 });
+  });
+
+  it("measures behind plan against the baseline finish, so rescheduling does not hide it (1.51)", () => {
+    // Work left moved past today by a schedule update: no longer past its finish, still behind plan.
+    const moved = task({ end_date: "2026-12-18", baseline_due: "2026-11-01", status: "in_progress", progress: 40 });
+    expect(isBehindPlan(moved, today)).toBe(true);
+    expect(dueInfo(moved, today).state).not.toBe("overdue");
+    // No baseline: the current finish is the plan.
+    expect(isBehindPlan(task({ end_date: "2026-11-01", baseline_due: null }), today)).toBe(true);
+    // Done is never behind.
+    expect(isBehindPlan(task({ end_date: "2026-11-01", baseline_due: "2026-11-01", status: "done" }), today)).toBe(false);
+    // Ahead of a later baseline but past the current finish: needs a status update, not behind plan.
+    const early = task({ end_date: "2026-11-01", baseline_due: "2027-01-01" });
+    expect(isBehindPlan(early, today)).toBe(false);
+    const c = dueCounts([moved, early], today);
+    expect(c.behind_plan).toBe(1);
+    expect(c.late).toBe(1);
+    expect(matchesDueFilter(dueInfo(moved, today).state, "behind_plan", true)).toBe(true);
   });
 });

@@ -358,16 +358,20 @@ export function scheduleVariance(
   };
 }
 
+/**
+ * Leaf tasks behind plan: not finished and their planned finish (baseline,
+ * else the first date given) has passed (1.51). Measured against the plan,
+ * not the current finish, so a schedule update that moves work left past
+ * the status date does not make late work look on time (DCMA "missed
+ * tasks"; Project and P6 show it as finish variance).
+ */
 export function overdueTasks(tasks: Task[], asOfIso: string): Task[] {
   const asOf = isoDay(asOfIso);
-  return scheduleLeaves(tasks).filter(
-    (t) =>
-      t.status !== "done" &&
-      t.status !== "na" &&
-      t.progress < 100 &&
-      t.end_date != null &&
-      isoDay(t.end_date) < asOf
-  );
+  return scheduleLeaves(tasks).filter((t) => {
+    if (t.status === "done" || t.status === "na" || t.status === "cancelled" || t.progress >= 100) return false;
+    const plan = t.baseline_due || t.end_date;
+    return plan != null && isoDay(plan) < asOf;
+  });
 }
 
 export type HealthKeyRag = "green" | "amber" | "red" | "na";

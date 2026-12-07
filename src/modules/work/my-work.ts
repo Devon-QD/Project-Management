@@ -36,6 +36,7 @@ import {
   DUE_STATE_RANK,
   ballInCourt,
   dueInfo,
+  isBehindPlan,
   isComplete,
   matchesDueFilter,
   type DueFilter,
@@ -82,7 +83,7 @@ export function selectMyWorkTasks(
     }))
     .filter(({ task, due }) => {
       if (!isMyWorkTask(task, userId)) return false;
-      if (dueFilter) return matchesDueFilter(due.state, dueFilter);
+      if (dueFilter) return matchesDueFilter(due.state, dueFilter, isBehindPlan(task, todayIso));
       return !isComplete(task);
     })
     .sort(

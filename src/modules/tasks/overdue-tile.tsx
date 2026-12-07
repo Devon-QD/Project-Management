@@ -6,7 +6,12 @@ import { KpiTile } from "@/components/kpi-tile";
 import { cn } from "@/lib/utils";
 import type { DueCounts } from "@/modules/tasks/overdue";
 
-/** Overdue KPI tile; links to a task list, or filters the parent list. */
+/**
+ * Overdue KPI tile; links to a task list, or filters the parent list.
+ * The figure is tasks behind plan (planned finish passed, not done), so it
+ * holds steady when a schedule update moves work left (1.51). Tasks whose
+ * current finish has passed are shown as needing a status update.
+ */
 export function OverdueTile({
   counts,
   href,
@@ -22,7 +27,8 @@ export function OverdueTile({
   testId?: string;
   className?: string;
 }) {
-  const late = counts.late;
+  const late = counts.behind_plan;
+  const stale = counts.late;
   const asFilter = Boolean(onClick);
   const tile = (
     <KpiTile
@@ -36,9 +42,10 @@ export function OverdueTile({
       }
       comparison={
         <span>
-          {counts.seriously_overdue > 0 ? (
-            <span className="text-health-delayed font-bold">
-              {counts.seriously_overdue} seriously ·{" "}
+          {late > 0 ? <span>behind plan · </span> : null}
+          {stale > 0 ? (
+            <span className="text-health-at-risk font-bold" data-testid="overdue-needs-update">
+              {stale} need a status update ·{" "}
             </span>
           ) : null}
           {counts.blocked > 0 ? (
@@ -55,7 +62,7 @@ export function OverdueTile({
       testId={testId}
       ariaLabel={
         asFilter
-          ? `${late} overdue tasks. ${pressed ? "Clear filter" : "Filter projects with overdue tasks"}`
+          ? `${late} tasks behind plan. ${pressed ? "Clear filter" : "Filter projects with overdue tasks"}`
           : undefined
       }
     />
@@ -65,7 +72,7 @@ export function OverdueTile({
     return (
       <Link
         href={href}
-        aria-label={`${late} overdue tasks — open filtered task list`}
+        aria-label={`${late} tasks behind plan — open filtered task list`}
         className={cn(
           "focus-visible:ring-ring block min-w-0 focus-visible:ring-2 focus-visible:outline-none",
           className

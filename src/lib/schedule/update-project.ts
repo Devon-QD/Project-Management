@@ -65,6 +65,13 @@ export type UpdateChange = {
   /** New span (and pieces: two or more = split; empty = one piece). */
   dates?: { start: string; finish: string; segments: TaskSegment[] };
   constraint?: { type: "SNET"; date: string };
+  /**
+   * Not an edit of its own: automatic scheduling moves this task as a
+   * result of the others (work left resuming after the status date, or
+   * following its links). Shown in the preview; saved by the scheduling
+   * pass, and undone with the rest (1.51).
+   */
+  follows?: { start: string; finish: string };
 };
 
 export type UpdateSkip = { taskId: string; title: string; why: string };

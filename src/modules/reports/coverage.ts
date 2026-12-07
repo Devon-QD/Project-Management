@@ -439,6 +439,11 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.51.0",
+    blocks: ["assessment", "schedule"],
+    shows: "Overdue tasks in the assessment's counts and health and in the Schedule block's Overdue tasks list are counted against the planned finish (the baseline finish, else the task's finish), so a schedule update that moves work left no longer takes late tasks off them.",
+  },
+  {
     version: "1.50.0",
     notReported: "Schedule checks are on the Gantt (Check schedule) and in Import history (each update's review). The project report doesn't show them yet; every figure it shows is the same as before.",
   },
