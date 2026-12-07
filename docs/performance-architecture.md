@@ -718,7 +718,10 @@ On the same image `session-touch` passes 12 of 12 (its three tests, 4 times each
 ## 17. Task list, board and pickers on large projects (1.47.0)
 
 Measured with jiti on real staging rows (Orion, 5,000 tasks; a 25,000-task
-copy), Node on the host. Browser timings were not taken: builds were on hold.
+copy), Node on the host. In a browser (e2e `task-lists-large` on the 1.47.0
+image, one worker, a copy of staging): Orion's list ready in 2.2 s and its
+board in 1.9 s; a title saved in another tab reached the open list as one
+63 KB action reply, with no page refresh of the list.
 
 | Step | Before, 5,000 | Before, 25,000 | After, 5,000 | After, 25,000 |
 |---|---|---|---|---|
