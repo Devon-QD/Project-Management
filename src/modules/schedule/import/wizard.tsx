@@ -83,6 +83,7 @@ import type {
 } from "@/modules/schedule/import/store";
 import type { ProjectCheck } from "@/modules/schedule/import/project-check";
 import { ProjectCheckNote } from "@/modules/schedule/import/project-check-note";
+import type { ImportCheckLine } from "@/modules/schedule/quality/import-review";
 
 type DiffStatus = "idle" | "loading" | "ready" | "error" | "pending";
 
@@ -144,6 +145,17 @@ const MODE_LABEL: Record<ImportMode, string> = {
   replace: "Replace schedule (typed confirm + backup)",
 };
 
+
+/** After an import (1.50.0): the 14 checks on the updated schedule, in one line. */
+function importChecksNotice(c: ImportCheckLine | null | undefined): string | null {
+  if (!c) return null;
+  const bits = [`Imported. Schedule check: ${c.passed} of ${c.applicable} checks pass`];
+  if (c.passedBefore != null) bits[0] += ` (was ${c.passedBefore} of ${c.applicableBefore})`;
+  if (c.broke.length) bits.push(`${c.broke.join(", ")} now fail${c.broke.length === 1 ? "s" : ""}`);
+  if (c.actualsChanged) bits.push(`${c.actualsChanged} actual date${c.actualsChanged === 1 ? "" : "s"} changed`);
+  if (c.finishShiftDays) bits.push(`finish ${Math.abs(c.finishShiftDays)} day${Math.abs(c.finishShiftDays) === 1 ? "" : "s"} ${c.finishShiftDays > 0 ? "later" : "earlier"}`);
+  return `${bits.join(" · ")}. History has the full review.`;
+}
 export function NewProjectImport({
   canImport = true,
 }: {
@@ -1730,6 +1742,7 @@ export function ScheduleImportBar({
                     setOpen(false);
                     resetWizard();
                     refreshState();
+                    setNotice(importChecksNotice(res.result.checks as ImportCheckLine | null | undefined));
                   });
                 }}
               >

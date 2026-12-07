@@ -1522,6 +1522,8 @@ export const ENTITY_SPECS: EntitySpec[] = [
       undone_at: "ts",
       unsupported_stash: "text",
       change_summary: "text",
+      /** JSON UpdateReview: the 14 checks and what the update changed (1.50.0). */
+      update_review: "text",
       mode: "text",
       backup_file_id: "text",
       replaced_task_ids: "json",

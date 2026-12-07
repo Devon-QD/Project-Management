@@ -5,7 +5,10 @@ import { useEffect, useState } from "react";
 
 import { usePendingAction } from "@/hooks/use-pending-action";
 import type { ImportChangeSummary } from "@/modules/schedule/import/change-summary";
-import { importHistoryAction } from "@/modules/schedule/import/actions";
+import { importHistoryAction, importReviewAction } from "@/modules/schedule/import/actions";
+import type { ImportCheckLine } from "@/modules/schedule/quality/import-review";
+import type { UpdateReview } from "@/modules/schedule/quality/types";
+import { UpdateReviewPanel } from "@/modules/schedule/quality/update-review-panel";
 
 type Row = Awaited<ReturnType<typeof importHistoryAction>>[number];
 
@@ -49,6 +52,31 @@ function SummaryLine({ s }: { s: ImportChangeSummary }) {
           · finish {shift(s.projectFinishShiftDays)}
         </span>
       ) : null}
+    </span>
+  );
+}
+
+/** "Checks 11 of 12 pass (was 12 of 12) · Missing logic now fails · 2 actual dates changed". */
+export function ChecksLine({ c }: { c: ImportCheckLine }) {
+  const worse = c.passedBefore != null && c.applicableBefore != null && c.passed < c.passedBefore;
+  const flags = [
+    c.broke.length ? `${c.broke.join(", ")} now fail${c.broke.length === 1 ? "s" : ""}` : null,
+    c.actualsChanged ? `${c.actualsChanged} actual date${c.actualsChanged === 1 ? "" : "s"} changed` : null,
+  ].filter(Boolean);
+  const notes = [
+    c.becameCritical ? `${c.becameCritical} joined the critical path` : null,
+    c.floatEroded ? `${c.floatEroded} lost float` : null,
+  ].filter(Boolean);
+  return (
+    <span data-import-history-checks>
+      <span className={c.failed ? (worse ? "text-destructive" : undefined) : "text-emerald-700 dark:text-emerald-400"}>
+        Checks {c.passed} of {c.applicable} pass
+      </span>
+      {c.passedBefore != null ? (
+        <span className="text-muted-foreground"> (was {c.passedBefore} of {c.applicableBefore})</span>
+      ) : null}
+      {flags.length ? <span className="text-destructive"> · {flags.join(" · ")}</span> : null}
+      {notes.length ? <span className="text-muted-foreground"> · {notes.join(" · ")}</span> : null}
     </span>
   );
 }
@@ -109,7 +137,19 @@ export function ImportHistory({
   const [open, setOpen] = useState(defaultOpen);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [reviews, setReviews] = useState<Record<string, UpdateReview | null>>({});
   const [pending, start] = usePendingAction();
+  const [, startReview] = usePendingAction();
+  const openRow = (id: string, hasChecks: boolean) => {
+    const next = expanded === id ? null : id;
+    setExpanded(next);
+    if (next && hasChecks && !(next in reviews)) {
+      startReview(async () => {
+        const r = await importReviewAction(projectId, next);
+        setReviews((m) => ({ ...m, [next]: r }));
+      });
+    }
+  };
   useEffect(() => {
     if (defaultOpen) start(async () => setRows(await importHistoryAction(projectId)));
   }, [defaultOpen, projectId, start]);
@@ -140,7 +180,7 @@ export function ImportHistory({
                   type="button"
                   className="w-full text-left"
                   aria-expanded={expanded === r.id}
-                  onClick={() => setExpanded(expanded === r.id ? null : r.id)}
+                  onClick={() => openRow(r.id, Boolean(r.checks))}
                 >
                   {r.update_no != null || r.data_date ? (
                     <p className="text-xs font-semibold" data-import-history-update>
@@ -159,8 +199,25 @@ export function ImportHistory({
                   <p className="text-xs">
                     {r.summary ? <SummaryLine s={r.summary} /> : <span className="text-muted-foreground">{r.created_count} task(s) created (no change detail for older imports)</span>}
                   </p>
+                  {r.checks ? (
+                    <p className="text-xs">
+                      <ChecksLine c={r.checks} />
+                    </p>
+                  ) : null}
                 </button>
                 {expanded === r.id && r.summary ? <div className="mt-2"><Detail s={r.summary} /></div> : null}
+                {expanded === r.id && r.checks ? (
+                  <div className="mt-3 border-t pt-2" data-import-history-review>
+                    <p className="mb-1.5 text-xs font-semibold">Review of this update</p>
+                    {reviews[r.id] ? (
+                      <UpdateReviewPanel review={reviews[r.id]!} />
+                    ) : r.id in reviews ? (
+                      <p className="text-muted-foreground text-xs">No review is stored for this import.</p>
+                    ) : (
+                      <p className="text-muted-foreground text-xs">Loading the review…</p>
+                    )}
+                  </div>
+                ) : null}
               </li>
             ))}
           </ul>

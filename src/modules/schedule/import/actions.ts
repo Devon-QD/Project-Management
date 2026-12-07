@@ -1,6 +1,8 @@
 "use server";
 
 import { parseChangeSummary } from "@/modules/schedule/import/change-summary";
+import { importCheckLine } from "@/modules/schedule/quality/import-review";
+import { parseUpdateReview } from "@/modules/schedule/quality/types";
 import { canViewProject } from "@/lib/permissions/project-acl";
 import { preparePgRequest } from "@/lib/persistence/sync";
 import { revalidatePath } from "next/cache";
@@ -1491,5 +1493,16 @@ export async function importHistoryAction(projectId: string) {
       data_date: b.data_date ?? null,
       update_no: b.update_no ?? null,
       progress_from: b.progress_from ?? null,
+      checks: importCheckLine(parseUpdateReview(b.update_review)),
     }));
+}
+
+/** One import's full review (1.50.0): loaded when its row in Import history is opened. */
+export async function importReviewAction(projectId: string, batchId: string) {
+  const session = await requireSession();
+  await requirePermission(session, "schedule.view");
+  if (!canViewProject(session, projectId)) return null;
+  await preparePgRequest(null);
+  const b = listImportBatches(projectId).find((x) => x.id === batchId);
+  return b ? parseUpdateReview(b.update_review) : null;
 }

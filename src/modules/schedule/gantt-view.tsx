@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { CalendarSync, ChevronDown, FlaskConical, Monitor, Pin, Repeat, Rewind, TableProperties, TriangleAlert } from "lucide-react";
+import { CalendarSync, ChevronDown, ClipboardCheck, FlaskConical, Monitor, Pin, Repeat, Rewind, TableProperties, TriangleAlert } from "lucide-react";
 import {
   Fragment,
   memo,
@@ -356,6 +356,12 @@ const NewRecurringTaskDialog = dynamic(
 /** Loaded when first opened: Switch to automatic (preview on the what-if overlay). */
 const SwitchAutoDialog = dynamic(
   () => import("@/modules/schedule/switch-auto-dialog").then((m) => m.SwitchAutoDialog),
+  { ssr: false, loading: () => null }
+);
+
+/** Loaded when first opened: Check schedule (the 14-point check, 1.50.0). */
+const ScheduleCheckDialog = dynamic(
+  () => import("@/modules/schedule/quality/schedule-check-dialog").then((m) => m.ScheduleCheckDialog),
   { ssr: false, loading: () => null }
 );
 
@@ -978,6 +984,8 @@ function GanttViewInner({
   const [notice, setNotice] = useState<string | null>(null);
   const [newRecurringOpen, setNewRecurringOpen] = useState(false);
   const [recoverOpen, setRecoverOpen] = useState(false);
+  const [checkOpen, setCheckOpen] = useState(false);
+  const [checkLoaded, setCheckLoaded] = useState(false);
   // Kept mounted once opened, so its plan survives "Look at the Gantt".
   const [recoverLoaded, setRecoverLoaded] = useState(false);
   const [switchOpen, setSwitchOpen] = useState(false);
@@ -6443,6 +6451,24 @@ function GanttViewInner({
                   <span className="lg:hidden">Recover</span>
                 </Button>
               ) : null}
+              {!isMaster && !dockedToPopout ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="rounded-sm"
+                  data-testid="gantt-check-schedule"
+                  title="The 14-point check owners run on every schedule update: logic, float, constraints, dates and the critical path"
+                  onClick={() => {
+                    setCheckLoaded(true);
+                    setCheckOpen(true);
+                  }}
+                >
+                  <ClipboardCheck className="size-3.5" aria-hidden />
+                  <span className="hidden lg:inline">Check schedule</span>
+                  <span className="lg:hidden">Check</span>
+                </Button>
+              ) : null}
               {canEdit && !isMaster && !dockedToPopout ? (
                 <Button
                   type="button"
@@ -7389,6 +7415,9 @@ function GanttViewInner({
       ) : null}
       {recoverLoaded ? (
         <RecoverFinishDialog projectId={projectId} open={recoverOpen} onOpenChange={setRecoverOpen} />
+      ) : null}
+      {checkLoaded ? (
+        <ScheduleCheckDialog projectId={projectId} open={checkOpen} onOpenChange={setCheckOpen} onReveal={revealTask} />
       ) : null}
       {canUpdateProject ? (
         <UpdateProjectDialog

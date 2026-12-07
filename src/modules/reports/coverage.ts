@@ -439,6 +439,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.50.0",
+    notReported: "Schedule checks are on the Gantt (Check schedule) and in Import history (each update's review). The project report doesn't show them yet; every figure it shows is the same as before.",
+  },
+  {
     version: "1.49.0",
     notReported: "Schedule import only: Match pairs tasks by task ID, asks who keeps progress, keeps tasks made in the app, and numbers each update with its data date in Import history. The report shows the schedule the same way; an update's data date can move the project's status date, which the report already uses.",
   },

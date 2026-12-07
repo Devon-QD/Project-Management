@@ -1,5 +1,11 @@
 import { parseAvailability } from "@/lib/schedule/availability";
 import { snapshotForChange, summarizeImportChange } from "@/modules/schedule/import/change-summary";
+import {
+  importCheckLine,
+  reviewImport,
+  scheduleBeforeImport,
+  type ImportCheckLine,
+} from "@/modules/schedule/quality/import-review";
 import { saveBuffer } from "@/lib/files/store";
 import { listLocalUsers } from "@/lib/auth/local-users";
 import { persistGlobal } from "@/lib/persistence/state";
@@ -167,6 +173,8 @@ export type ApplyResult = {
   backup: boolean;
   batchId: string;
   warnings: string[];
+  /** The 14 checks on the updated schedule (1.50.0); null if they couldn't run. */
+  checks?: ImportCheckLine | null;
 };
 
 function matchUser(orgId: string, name: string) {
@@ -406,6 +414,7 @@ export function applyCanonical(input: {
   const warnings = [...parsed.warnings, ...fieldsAddedNote(adopted.created)];
   const batchId = crypto.randomUUID();
   const tasksBefore = snapshotForChange(listTasks(project_id));
+  const scheduleBefore = scheduleBeforeImport(project_id);
 
   if (mode === "replace") {
     if (input.replaceConfirm !== REPLACE_CONFIRM_TEXT) {
@@ -845,6 +854,7 @@ export function applyCanonical(input: {
     update: input.update,
     progressFrom,
   });
+  const review = reviewImport(project_id, scheduleBefore, stamp.data_date);
   addImportBatch({
     id: batchId,
     org_id,
@@ -867,6 +877,7 @@ export function applyCanonical(input: {
     updated_snapshots: updatedSnapshots,
     unsupported_stash: stashUnsupportedJson(parsed.unsupported),
     change_summary: JSON.stringify(summarizeImportChange(tasksBefore, listTasks(project_id))),
+    update_review: review ? JSON.stringify(review) : null,
     file_sha256: input.fileSha256 ?? null,
     ...stamp,
   });
@@ -897,6 +908,7 @@ export function applyCanonical(input: {
     backup,
     batchId,
     warnings,
+    checks: importCheckLine(review),
   };
 }
 

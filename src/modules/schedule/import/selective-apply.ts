@@ -1,5 +1,6 @@
 import { parseAvailability } from "@/lib/schedule/availability";
 import { snapshotForChange, summarizeImportChange } from "@/modules/schedule/import/change-summary";
+import { importCheckLine, reviewImport, scheduleBeforeImport } from "@/modules/schedule/quality/import-review";
 /**
  * Selective match-mode apply: accept all / reject all / accept selected change IDs.
  * Write path: zod validate → (permission in actions) → write → audit event → flushPersistence in actions.
@@ -328,6 +329,7 @@ export function applyScheduleDiffSelection(input: {
   if (sel === "none") {
     return emptyResult({ rejected: true, batchId: "" });
   }
+  const scheduleBefore = scheduleBeforeImport(input.project_id);
 
   // Custom task fields in the file (1.22): add or match them, re-key values.
   const adopted = adoptImportedFields(input.parsed);
@@ -702,6 +704,7 @@ export function applyScheduleDiffSelection(input: {
     update: input.update,
     progressFrom,
   });
+  const review = reviewImport(input.project_id, scheduleBefore, stamp.data_date);
   addImportBatch({
     id: batchId,
     org_id: input.org_id,
@@ -726,6 +729,7 @@ export function applyScheduleDiffSelection(input: {
     change_summary: JSON.stringify(
       summarizeImportChange(tasksBefore, listTasks(input.project_id))
     ),
+    update_review: review ? JSON.stringify(review) : null,
     file_sha256: input.fileSha256 ?? null,
     ...stamp,
   });
@@ -764,5 +768,6 @@ export function applyScheduleDiffSelection(input: {
     rejected: false,
     appliedChangeIds,
     skippedChangeIds,
+    checks: importCheckLine(review),
   };
 }

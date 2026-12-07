@@ -15,6 +15,17 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.50.0",
+    date: "2026-12-07",
+    title: "Schedule checks on every update",
+    highlights: [
+      "Check schedule on the Gantt runs the 14-point check that owners and planners use on every schedule submission (the DCMA 14-point assessment): missing logic, leads, lags, link types, hard constraints, high and negative float, long tasks, invalid dates, resources, missed tasks, the critical path test, and the two indexes that compare progress with the baseline (CPLI and BEI). Each check shows its figure, the target and whether it passes. Open a check to see why it matters and which tasks to look at; click a task to find it on the Gantt.",
+      "Checks that need a baseline (missed tasks, CPLI and BEI) say so until one is saved, and the resources check applies only once the schedule has resources. Summaries are left out of the counts, and a summary's links count for the tasks under it, as in Project.",
+      "Every schedule import is now reviewed the way a reviewer reads an update before accepting it. Import history shows each update's checks (for example 11 of 12 pass, was 12 of 12) and flags checks the update broke and actual dates it changed. Open an update to see the forecast finish before and after, tasks that joined or left the critical path, tasks that lost float, actual dates that were rewritten, progress that went backwards, and changed durations, links and constraints, with every check before and after.",
+      "When an import finishes, the wizard says how the updated schedule scored and points to History for the full review.",
+    ],
+  },
+  {
     version: "1.49.0",
     date: "2026-12-07",
     title: "Updated schedules, handled the way the industry does",

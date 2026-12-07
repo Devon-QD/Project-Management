@@ -801,6 +801,7 @@ async function execute(
         calendars: result.calendars,
         resources: result.resources,
         backup: result.backup,
+        checks: result.checks ? { passed: result.checks.passed, failed: result.checks.failed } : null,
         file_sha256: sha,
         bytes: meta.size,
         unsupported: parsed.unsupported.map((u) => u.field),
@@ -849,6 +850,7 @@ async function execute(
         rejected: result.rejected,
         appliedChangeIds: result.appliedChangeIds,
         skippedChangeIds: result.skippedChangeIds,
+        checks: result.checks ? { passed: result.checks.passed, failed: result.checks.failed } : null,
         file_sha256: sha,
       },
     });

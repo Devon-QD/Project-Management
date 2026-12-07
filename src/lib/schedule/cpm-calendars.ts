@@ -269,3 +269,12 @@ export function cpmCalendarGroups(
 export function cpmDayOf(origin: string, calendar: Cal, i: number): string {
   return dayNumberIso(new DayAxis(isoDayNumber(origin.slice(0, 10))!, calendar).at(i));
 }
+
+/**
+ * `cpmDayOf` for many offsets on one calendar: one axis, walked once
+ * (each `cpmDayOf` call walks from the origin again).
+ */
+export function cpmDayAxis(origin: string, calendar: Cal): (i: number) => string {
+  const axis = new DayAxis(isoDayNumber(origin.slice(0, 10))!, calendar);
+  return (i) => dayNumberIso(axis.at(i));
+}

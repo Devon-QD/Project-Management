@@ -179,6 +179,8 @@ export type ScheduleImportBatch = {
   unsupported_stash?: string | null;
   /** JSON ImportChangeSummary: what this import added/moved/removed. */
   change_summary?: string | null;
+  /** JSON UpdateReview: the 14 checks and the comparison with the schedule before (1.50.0). */
+  update_review?: string | null;
   /** SHA-256 of the uploaded file (1.27.0): warns before importing it twice. */
   file_sha256?: string | null;
   /** The file's data date (status date) for this update (1.49.0). */
