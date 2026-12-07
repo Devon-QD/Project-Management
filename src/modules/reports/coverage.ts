@@ -48,7 +48,8 @@ export type ReportCsvTable =
   | "deadlines"
   | "pauses"
   | "hours"
-  | "recurring";
+  | "recurring"
+  | "episodes";
 
 export type CoverageRow = {
   block: ReportBlockId;
@@ -157,7 +158,10 @@ export const REPORT_COVERAGE: CoverageRow[] = [
     block: "assessment",
     section: "assessment",
     title: "Assessment and notes",
-    tables: [],
+    // At risk / Blocked episodes in the period (1.46.0), with their notes.
+    tables: ["task_risk_episodes"],
+    csv: "episodes",
+    csvLabel: "At risk and blocked this period",
     always: true,
     relevant: () => true,
   },
@@ -391,6 +395,8 @@ export function csvTablesFor(d: ProjectReportData): { key: ReportCsvTable; label
     if (!row.csv || !row.csvLabel) continue;
     if (!row.relevant(d) && row.block !== "cost" && row.block !== "schedule") continue;
     if (!row.relevant(d)) continue;
+    // The section is always there; its CSV only when it lists episodes.
+    if (row.csv === "episodes" && !(d.episodes?.length ?? 0)) continue;
     if (seen.has(row.csv)) continue;
     seen.add(row.csv);
     out.push({ key: row.csv, label: row.csvLabel });
@@ -432,6 +438,11 @@ export type ReleaseReporting =
   | { version: string; notReported: string };
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
+  {
+    version: "1.46.0",
+    blocks: ["assessment"],
+    shows: "Assessment and notes lists every task at risk or blocked during the period (since, back-on-track date and moves, how it stood at the period's end, the notes written in the period), with a narrative summary and an episodes CSV.",
+  },
   {
     version: "1.45.2",
     notReported: "Buttons only: they no longer stay disabled while unrelated work on the page runs, and they count as unavailable until the page is ready to respond. Every date, link and figure a report shows is the same as before.",

@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type Ref,
-} from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   CalendarClock,
   CircleDot,
@@ -27,15 +21,10 @@ import { InputRequestRow } from "@/modules/input-requests/request-ui";
 import type { InputRequest } from "@/modules/input-requests/model";
 import { STATUS_LABEL } from "@/modules/schedule/gantt-model";
 import { addCommentAction } from "@/modules/tasks/actions";
-import {
-  postStatusPulseAction,
-  setCommentPinnedAction,
-} from "@/modules/tasks/activity-actions";
+import { setCommentPinnedAction } from "@/modules/tasks/activity-actions";
 import {
   DATE_SOURCE_LABEL,
   PULSE_LABEL,
-  PULSE_SUMMARY_MAX,
-  TASK_PULSES,
   TIMELINE_FILTERS,
   buildTimeline,
   filterTimeline,
@@ -44,15 +33,10 @@ import {
   type CommentThread,
   type PulseView,
   type TaskActivity,
-  type TaskPulse,
   type TimelineFilter,
   type TimelineItem,
 } from "@/modules/tasks/activity";
-import type {
-  Task,
-  TaskComment,
-  TaskStatusUpdate,
-} from "@/modules/tasks/store";
+import type { Task, TaskComment } from "@/modules/tasks/store";
 
 type SaveFailure = { error?: string; message?: string; task?: Task };
 
@@ -108,7 +92,7 @@ export function PulsePill({
   const label = PULSE_LABEL[view.pulse];
   const title =
     view.source === "flag"
-      ? "At risk: the task was flagged after its latest status pulse (for example a late delivery)."
+      ? "At risk: the task was flagged after its latest health note (for example a late delivery)."
       : view.update
         ? `${label} · ${view.update.author_name}: ${view.update.summary}`
         : label;
@@ -129,7 +113,7 @@ export function PulsePill({
       data-testid="task-pulse-pill"
       data-pulse={view.pulse}
       title={title}
-      aria-label={`Status pulse: ${label}. Post an update`}
+      aria-label={`Health: ${label}. Open health`}
       onClick={onClick}
       className={cn(cls, "hover:brightness-95 focus-visible:outline-2")}
     >
@@ -139,124 +123,6 @@ export function PulsePill({
     <span data-pulse={view.pulse} title={title} className={cls}>
       {body}
     </span>
-  );
-}
-
-/** Compact "how is it going": a pulse choice and a short summary. */
-export function PulseComposer({
-  task,
-  initial,
-  onPosted,
-  onFailed,
-  textareaRef,
-}: {
-  task: Task;
-  initial: TaskPulse;
-  onPosted: (update: TaskStatusUpdate, task: Task) => void;
-  onFailed: (res: SaveFailure) => void;
-  textareaRef?: Ref<HTMLTextAreaElement>;
-}) {
-  const [pulse, setPulse] = useState<TaskPulse>(initial);
-  const [summary, setSummary] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [pending, run] = usePendingAction();
-  const left = PULSE_SUMMARY_MAX - summary.length;
-
-  function onKey(e: KeyboardEvent<HTMLButtonElement>) {
-    const i = TASK_PULSES.indexOf(pulse);
-    const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
-    if (!step) return;
-    e.preventDefault();
-    const next = TASK_PULSES[(i + step + TASK_PULSES.length) % TASK_PULSES.length]!;
-    setPulse(next);
-    const group = e.currentTarget.parentElement;
-    group?.querySelector<HTMLButtonElement>(`[data-pulse="${next}"]`)?.focus();
-  }
-
-  return (
-    <form
-      data-testid="task-pulse-form"
-      className="grid gap-2"
-      onSubmit={(e) => {
-        e.preventDefault();
-        run(async () => {
-          const res = await postStatusPulseAction({
-            taskId: task.id,
-            version: task.version,
-            pulse,
-            summary,
-          });
-          if (!res.ok) {
-            setError(res.message);
-            onFailed(res);
-            return;
-          }
-          setError(null);
-          setSummary("");
-          onPosted(res.update, res.task);
-        });
-      }}
-    >
-      <div role="radiogroup" aria-label="Status pulse" className="flex flex-wrap gap-1.5">
-        {TASK_PULSES.map((p) => (
-          <button
-            key={p}
-            type="button"
-            role="radio"
-            aria-checked={pulse === p}
-            tabIndex={pulse === p ? 0 : -1}
-            data-pulse={p}
-            onClick={() => setPulse(p)}
-            onKeyDown={onKey}
-            className="pm-pulse-choice border-input bg-background text-foreground inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium"
-          >
-            <span aria-hidden className="pm-pulse-dot size-2 rounded-full" />
-            {PULSE_LABEL[p]}
-          </button>
-        ))}
-      </div>
-      <textarea
-        ref={textareaRef}
-        aria-label="Pulse summary"
-        rows={2}
-        maxLength={PULSE_SUMMARY_MAX}
-        value={summary}
-        onChange={(e) => setSummary(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault();
-            e.currentTarget.form?.requestSubmit();
-          }
-        }}
-        placeholder={
-          pulse === "on_track"
-            ? "e.g. Formwork done, pour booked for Friday"
-            : pulse === "at_risk"
-              ? "e.g. Steel delivery slipped two days"
-              : "e.g. Waiting on the structural engineer's RFI answer"
-        }
-        className="border-input bg-background w-full resize-y rounded-md border px-2 py-1.5 text-sm"
-      />
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span
-          className={cn("text-xs tabular-nums", left < 20 ? "text-health-at-risk font-semibold" : "text-muted-foreground")}
-          aria-live="polite"
-        >
-          {left} characters left
-        </span>
-        <Button type="submit" size="sm" className="rounded-md" disabled={pending || !summary.trim()}>
-          {pending ? "Posting…" : "Post pulse"}
-        </Button>
-      </div>
-      {error ? (
-        <p role="alert" className="text-destructive text-xs">
-          {error}
-        </p>
-      ) : null}
-      <p className="text-muted-foreground text-xs">
-        At risk and Blocked turn the task&apos;s at-risk flag on; On track turns it off. Status stays as it is.
-      </p>
-    </form>
   );
 }
 

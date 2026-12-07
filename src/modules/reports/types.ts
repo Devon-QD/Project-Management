@@ -4,6 +4,9 @@ import type {
   LedgerLine,
 } from "@/modules/budget/ledger";
 import type { HealthKeyRag, SCurvePoint } from "@/lib/schedule/progress";
+import type { EpisodeSnap } from "@/modules/tasks/episodes";
+
+export type { EpisodeSnap };
 
 /**
  * Snapshot of everything a project report shows. Stored as JSON on the
@@ -143,6 +146,12 @@ export type ProjectReportData = {
   asOf: string;
   generatedAt: string;
   generatedBy: string;
+  /**
+   * At risk / Blocked episodes that overlap the period (1.46.0), as they
+   * stood at its end, with the notes dated inside it. Shown under
+   * Assessment and notes. Absent on older runs.
+   */
+  episodes?: EpisodeSnap[];
   summary: {
     taskCount: number;
     pctComplete: number;

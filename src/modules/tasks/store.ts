@@ -13,6 +13,15 @@ import {
   touch,
 } from "@/lib/persistence/state";
 import type { TaskPulse } from "@/modules/tasks/activity";
+import {
+  astDay,
+  CLOSE_REASON_LABEL,
+  type EpisodeCloseReason,
+  type EpisodeEntryKind,
+  type EpisodeLevel,
+  type EpisodeSource,
+  type TaskRiskEpisode,
+} from "@/modules/tasks/episodes";
 import { applyQtyProgress } from "@/modules/tasks/qty-progress";
 import {
   nextSiblingCode,
@@ -240,6 +249,12 @@ export type TaskStatusUpdate = {
   author_id: string;
   author_name: string;
   created_at: string;
+  /** The At risk / Blocked episode this entry belongs to (1.46.0). */
+  episode_id?: string | null;
+  /** The episode's back-on-track date as of this entry. */
+  target_date?: string | null;
+  /** What the entry did to its episode. */
+  entry_kind?: EpisodeEntryKind | null;
 };
 
 export type TaskDateChangeSource =
@@ -302,6 +317,7 @@ function tasksMemory() {
     dateChanges: persistentArray<TaskDateChange>("task_date_changes", () => []),
     statusEvents: persistentArray<TaskStatusEvent>("task_status_events", () => []),
     statusUpdates: persistentArray<TaskStatusUpdate>("task_status_updates", () => []),
+    riskEpisodes: persistentArray<TaskRiskEpisode>("task_risk_episodes", () => []),
     dependencies: persistentArray<TaskDependencyRow>("task_dependencies", () => []),
     checklist: persistentArray<TaskChecklistItem>("task_checklist_items", () => []),
   };
@@ -1111,6 +1127,7 @@ export function updateTask(
       actor: meta?.actor ?? null,
       changed_at: task.updated_at,
     });
+    syncEpisodeOnStatusChange(task, fromStatus, toStatus, meta?.actor ?? null);
   }
   touch("tasks");
   return { ok: true, task };
@@ -1395,9 +1412,13 @@ export function addStatusUpdate(input: {
   summary: string;
   author: { id: string; name: string };
   created_at?: string;
+  /** An entry on an At risk / Blocked episode (1.46.0). */
+  episode?: { id: string; target: string | null; kind: EpisodeEntryKind } | null;
+  /** A fixed id (boot backfills that every worker may run). */
+  id?: string;
 }): TaskStatusUpdate {
   const row: TaskStatusUpdate = {
-    id: crypto.randomUUID(),
+    id: input.id ?? crypto.randomUUID(),
     org_id: input.task.org_id,
     project_id: input.task.project_id,
     task_id: input.task.id,
@@ -1406,6 +1427,13 @@ export function addStatusUpdate(input: {
     author_id: input.author.id,
     author_name: input.author.name,
     created_at: input.created_at ?? new Date().toISOString(),
+    ...(input.episode
+      ? {
+          episode_id: input.episode.id,
+          target_date: input.episode.target,
+          entry_kind: input.episode.kind,
+        }
+      : {}),
   };
   tasksMemory().statusUpdates.push(row);
   touch("task_status_updates");
@@ -1426,6 +1454,244 @@ export function listProjectStatusUpdates(projectId: string): TaskStatusUpdate[] 
   return tasksMemory()
     .statusUpdates.filter((u) => u.project_id === projectId)
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
+}
+
+// ---------------------------------------------------------- risk episodes
+
+/** The open At risk / Blocked episode on a task, if any (1.46.0). */
+export function getOpenEpisode(taskId: string): TaskRiskEpisode | null {
+  return (
+    tasksMemory().riskEpisodes.find((e) => e.task_id === taskId && e.closed_on == null) ??
+    null
+  );
+}
+
+export function getEpisode(id: string): TaskRiskEpisode | null {
+  return tasksMemory().riskEpisodes.find((e) => e.id === id) ?? null;
+}
+
+/** A task's episodes, newest first. */
+export function listTaskEpisodes(taskId: string): TaskRiskEpisode[] {
+  return tasksMemory()
+    .riskEpisodes.filter((e) => e.task_id === taskId)
+    .sort((a, b) => b.opened_at.localeCompare(a.opened_at));
+}
+
+/** A project's episodes, oldest first. */
+export function listProjectEpisodes(projectId: string): TaskRiskEpisode[] {
+  return tasksMemory()
+    .riskEpisodes.filter((e) => e.project_id === projectId)
+    .sort((a, b) => a.since.localeCompare(b.since) || a.opened_at.localeCompare(b.opened_at));
+}
+
+/** Every open episode (the reminder job). */
+export function listOpenEpisodes(): TaskRiskEpisode[] {
+  return tasksMemory().riskEpisodes.filter((e) => e.closed_on == null);
+}
+
+export function openEpisode(input: {
+  task: Pick<Task, "id" | "org_id" | "project_id" | "status">;
+  level: EpisodeLevel;
+  since: string;
+  target: string | null;
+  source: EpisodeSource;
+  actor: TaskStatusActor | null;
+  /** Status before Blocked replaced it (defaults to the task's status). */
+  prior_status?: TaskStatus | null;
+  opened_at?: string;
+  /** A fixed id (boot backfills that every worker may run). */
+  id?: string;
+}): TaskRiskEpisode {
+  const row: TaskRiskEpisode = {
+    id: input.id ?? crypto.randomUUID(),
+    org_id: input.task.org_id,
+    project_id: input.task.project_id,
+    task_id: input.task.id,
+    level: input.level,
+    since: input.since,
+    target: input.target,
+    target_moves: 0,
+    source: input.source,
+    prior_status:
+      input.prior_status !== undefined
+        ? input.prior_status
+        : input.task.status === "blocked"
+          ? null
+          : input.task.status,
+    opened_by: input.actor?.id ?? null,
+    opened_by_name: input.actor?.name ?? null,
+    opened_at: input.opened_at ?? new Date().toISOString(),
+    closed_on: null,
+    closed_at: null,
+    closed_by: null,
+    closed_by_name: null,
+    close_reason: null,
+    heads_up_on: null,
+    reminded_on: null,
+    reminder_count: 0,
+  };
+  tasksMemory().riskEpisodes.push(row);
+  touch("task_risk_episodes");
+  return row;
+}
+
+export function patchEpisode(
+  id: string,
+  patch: Partial<Omit<TaskRiskEpisode, "id" | "org_id" | "project_id" | "task_id">>
+): TaskRiskEpisode | null {
+  const row = getEpisode(id);
+  if (!row) return null;
+  Object.assign(row, patch);
+  touch("task_risk_episodes");
+  return row;
+}
+
+export function closeEpisode(
+  id: string,
+  input: { reason: EpisodeCloseReason; actor: TaskStatusActor | null; at?: string }
+): TaskRiskEpisode | null {
+  const at = input.at ?? new Date().toISOString();
+  return patchEpisode(id, {
+    closed_on: astDay(at),
+    closed_at: at,
+    closed_by: input.actor?.id ?? null,
+    closed_by_name: input.actor?.name ?? null,
+    close_reason: input.reason,
+  });
+}
+
+/**
+ * Something other than a person flagged the task (a late delivery): open an
+ * At risk episode with no target, so the task panel asks for one and the
+ * report lists it. An open episode just gets the note.
+ */
+export function flagAtRiskEpisode(
+  task: Task,
+  input: { source: EpisodeSource; note: string; actor?: TaskStatusActor | null }
+): TaskRiskEpisode | null {
+  if (task.deleted_at || task.status === "done" || task.status === "cancelled" || task.status === "na") {
+    return null;
+  }
+  const author = input.actor ?? { id: "system", name: "EdgeProjects" };
+  const open = getOpenEpisode(task.id);
+  if (open) {
+    addStatusUpdate({
+      task,
+      pulse: open.level,
+      summary: input.note,
+      author,
+      episode: { id: open.id, target: open.target, kind: "note" },
+    });
+    return open;
+  }
+  const ep = openEpisode({
+    task,
+    level: "at_risk",
+    since: astDay(new Date()),
+    target: null,
+    source: input.source,
+    actor: input.actor ?? null,
+  });
+  addStatusUpdate({
+    task,
+    pulse: "at_risk",
+    summary: input.note,
+    author,
+    episode: { id: ep.id, target: null, kind: "open" },
+  });
+  return ep;
+}
+
+let episodeSyncSuppressed = 0;
+
+/**
+ * Run `fn` (an episode's own status change) without the status hook
+ * opening or closing episodes behind it.
+ */
+export function withoutEpisodeSync<T>(fn: () => T): T {
+  episodeSyncSuppressed += 1;
+  try {
+    return fn();
+  } finally {
+    episodeSyncSuppressed -= 1;
+  }
+}
+
+/**
+ * "Blocked" is one thing (1.46.0): a status change made anywhere (board,
+ * table, Gantt, import) keeps the task's episode in step.
+ * - Done / Cancelled / N/A end any open episode.
+ * - Blocked opens a Blocked episode (no note or target yet: the task panel
+ *   asks), or raises an open At risk one to Blocked.
+ * - Leaving Blocked for To do / In progress ends a Blocked episode.
+ * Each move adds an entry, so the episode's history and the report say
+ * what happened. The task panel's own Health changes run without this.
+ */
+export function syncEpisodeOnStatusChange(
+  task: Task,
+  from: TaskStatus,
+  to: TaskStatus,
+  actor: TaskStatusActor | null
+) {
+  if (episodeSyncSuppressed > 0 || from === to || task.deleted_at) return;
+  const open = getOpenEpisode(task.id);
+  const author = actor ?? { id: "system", name: "EdgeProjects" };
+  const finished = to === "done" || to === "cancelled" || to === "na";
+  if (open && finished) {
+    closeEpisode(open.id, { reason: to as EpisodeCloseReason, actor });
+    addStatusUpdate({
+      task,
+      pulse: "on_track",
+      summary: `Ended: ${CLOSE_REASON_LABEL[to as EpisodeCloseReason]}.`,
+      author,
+      episode: { id: open.id, target: open.target, kind: "close" },
+    });
+    task.at_risk = false;
+    return;
+  }
+  if (to === "blocked") {
+    if (open) {
+      if (open.level === "blocked") return;
+      patchEpisode(open.id, { level: "blocked", prior_status: from });
+      addStatusUpdate({
+        task,
+        pulse: "blocked",
+        summary: "Status set to Blocked.",
+        author,
+        episode: { id: open.id, target: open.target, kind: "level" },
+      });
+    } else {
+      const ep = openEpisode({
+        task,
+        level: "blocked",
+        since: astDay(new Date()),
+        target: null,
+        source: "status",
+        actor,
+        prior_status: from,
+      });
+      addStatusUpdate({
+        task,
+        pulse: "blocked",
+        summary: "Status set to Blocked.",
+        author,
+        episode: { id: ep.id, target: null, kind: "open" },
+      });
+    }
+    task.at_risk = true;
+    return;
+  }
+  if (from === "blocked" && open && open.level === "blocked") {
+    closeEpisode(open.id, { reason: "status", actor });
+    addStatusUpdate({
+      task,
+      pulse: "on_track",
+      summary: `Ended: status changed to ${to === "todo" ? "To do" : "In progress"}.`,
+      author,
+      episode: { id: open.id, target: open.target, kind: "close" },
+    });
+    task.at_risk = false;
+  }
 }
 
 /** Every comment on a set of tasks, oldest first (.pmtu backups). */
@@ -1476,10 +1742,24 @@ export function renameUserDisplayNamesInTasks(
       updatesTouched += 1;
     }
   }
+  let episodesTouched = 0;
+  for (const e of mem.riskEpisodes) {
+    let changed = false;
+    if (e.opened_by === userId && e.opened_by_name !== full_name) {
+      e.opened_by_name = full_name;
+      changed = true;
+    }
+    if (e.closed_by === userId && e.closed_by_name !== full_name) {
+      e.closed_by_name = full_name;
+      changed = true;
+    }
+    if (changed) episodesTouched += 1;
+  }
   if (tasksTouched) touch("tasks");
   if (commentsTouched) touch("task_comments");
   if (updatesTouched) touch("task_status_updates");
-  return tasksTouched + commentsTouched + updatesTouched;
+  if (episodesTouched) touch("task_risk_episodes");
+  return tasksTouched + commentsTouched + updatesTouched + episodesTouched;
 }
 
 export function _seedTasks(rows: Task[]) {

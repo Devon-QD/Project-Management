@@ -25,6 +25,18 @@ const RULE_SEED: NotificationRule[] = [
     channels: ["in_app", "email"],
     priority: "high",
   },
+  // At risk / Blocked episodes (1.46.0): the team when the back-on-track
+  // date has passed, the assignee the day before it.
+  {
+    event_key: "task.at_risk_overdue",
+    channels: ["in_app", "toast", "email"],
+    priority: "high",
+  },
+  {
+    event_key: "task.at_risk_due_soon",
+    channels: ["in_app", "email"],
+    priority: "normal",
+  },
   {
     event_key: "mention.created",
     channels: ["in_app", "toast", "email"],

@@ -87,6 +87,7 @@ import {
   deadlineSnaps,
   hoursInPeriod,
   pauseSnaps,
+  episodeSnaps,
   latestPulses,
   noteActionItems,
   recurringSnaps,
@@ -908,6 +909,10 @@ export function buildProjectReport(input: {
     asOf,
     generatedAt: now.toISOString(),
     generatedBy: user?.full_name ?? input.generatedBy,
+    ...(() => {
+      const episodes = episodeSnaps(pid, tasks, { from, to }, asOf);
+      return episodes.length ? { episodes } : {};
+    })(),
     summary: {
       taskCount: leaves.length,
       pctComplete: weightedPctComplete(tasks),

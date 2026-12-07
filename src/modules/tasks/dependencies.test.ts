@@ -6,6 +6,7 @@ import {
   formatLink,
   isBlocked,
   planSuccessorShifts,
+  predecessorLoopIds,
   waitingOn,
   wouldCreateCycle,
 } from "@/modules/tasks/dependencies";
@@ -211,5 +212,47 @@ describe("manual overdue flag", () => {
     expect(dueInfo(undated, today).state).toBe("overdue");
     expect(dueInfo({ ...flagged, status: "done", progress: 100 }, today).state).toBe("none");
     expect(dueCounts([flagged], today).late).toBe(1);
+  });
+});
+
+describe("predecessorLoopIds (1.46.0 one-pass loop check)", () => {
+  it("agrees with wouldCreateCycle for every candidate on random graphs", () => {
+    let seed = 7;
+    const rand = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    for (let round = 0; round < 40; round += 1) {
+      const n = 4 + Math.floor(rand() * 20);
+      const ids = Array.from({ length: n }, (_, i) => `t${i}`);
+      const tasks = ids.map((id, i) =>
+        task(id, {
+          // Links only to earlier tasks keep the graph acyclic, like a real plan.
+          dependencies: ids
+            .slice(0, i)
+            .filter(() => rand() < 0.25)
+            .map((d) => ({ depends_on_task_id: d, type: "FS" as DependencyType, lag_days: 0 })),
+        })
+      );
+      for (const target of ids) {
+        const loops = predecessorLoopIds(tasks, target);
+        for (const candidate of ids) {
+          expect(loops.has(candidate), `${target} ← ${candidate}`).toBe(
+            wouldCreateCycle(tasks, target, candidate)
+          );
+        }
+      }
+    }
+  });
+
+  it("is the task and everything downstream of it", () => {
+    const tasks = [
+      task("a"),
+      task("b", { dependencies: [{ depends_on_task_id: "a", type: "FS", lag_days: 0 }] }),
+      task("c", { dependencies: [{ depends_on_task_id: "b", type: "SS", lag_days: 0 }] }),
+      task("d"),
+    ];
+    expect([...predecessorLoopIds(tasks, "a")].sort()).toEqual(["a", "b", "c"]);
+    expect([...predecessorLoopIds(tasks, "d")]).toEqual(["d"]);
   });
 });

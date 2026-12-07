@@ -24,6 +24,7 @@ import {
 } from "@/modules/input-requests/model";
 import { formatLag } from "@/lib/schedule/part-day";
 import { STATUS_LABEL } from "@/modules/schedule/gantt-model";
+import { EPISODE_NOTE_MAX, type TaskRiskEpisode } from "@/modules/tasks/episodes";
 import type {
   DependencyType,
   Task,
@@ -43,7 +44,8 @@ export const PULSE_LABEL: Record<TaskPulse, string> = {
   blocked: "Blocked",
 };
 
-export const PULSE_SUMMARY_MAX = 280;
+/** A pulse's note: the same limit as an episode entry's (1.46.0; was 280). */
+export const PULSE_SUMMARY_MAX = EPISODE_NOTE_MAX;
 
 export function isTaskPulse(v: unknown): v is TaskPulse {
   return typeof v === "string" && (TASK_PULSES as readonly string[]).includes(v);
@@ -213,6 +215,8 @@ export type TaskActivity = {
   /** Flag blocker / Request input (1.12.0); absent before then. */
   inputRequests?: InputRequest[];
   changes: TimelineChange[];
+  /** At risk / Blocked episodes, newest first (1.46.0). */
+  episodes?: TaskRiskEpisode[];
 };
 
 const KIND_ORDER: Record<TimelineItem["kind"], number> = {

@@ -15,10 +15,11 @@ import {
   DEPENDENCY_LABEL,
   DEPENDENCY_TYPES,
   formatLink,
+  predecessorLoopIds,
   waitingOn,
-  wouldCreateCycle,
 } from "@/modules/tasks/dependencies";
 import type { DependencyType, Task, TaskDependency } from "@/modules/tasks/store";
+import { TaskPicker } from "@/modules/tasks/task-picker";
 
 const fieldClass = "border-input bg-background h-8 rounded-md border px-2 text-sm";
 
@@ -289,9 +290,12 @@ export function DependenciesEditor({
       ),
     [tasks, task.id, rows]
   );
-  const options = tasks.filter(
-    (t) => t.id !== task.id && !rows.some((r) => r.depends_on_task_id === t.id)
-  );
+  // One pass for the whole list (was one whole-project walk per option).
+  const loops = useMemo(() => predecessorLoopIds(graph, task.id), [graph, task.id]);
+  const options = useMemo(() => {
+    const linked = new Set(rows.map((r) => r.depends_on_task_id));
+    return tasks.filter((t) => t.id !== task.id && !linked.has(t.id));
+  }, [tasks, task.id, rows]);
 
   if (!canEdit) {
     return (
@@ -364,23 +368,15 @@ export function DependenciesEditor({
         <p className="text-muted-foreground text-xs">No predecessors.</p>
       )}
       <div className="flex gap-1.5">
-        <select
-          aria-label="Add predecessor"
+        <TaskPicker
+          label="Add predecessor"
+          placeholder="Add predecessor…"
+          tasks={options}
           value={adding}
-          onChange={(e) => setAdding(e.target.value)}
-          className={cn(fieldClass, "min-w-0 flex-1 text-xs")}
-        >
-          <option value="">Add predecessor…</option>
-          {options.map((t) => {
-            const loops = wouldCreateCycle(graph, task.id, t.id);
-            return (
-              <option key={t.id} value={t.id} disabled={loops}>
-                {t.title}
-                {loops ? " (would create a loop)" : ""}
-              </option>
-            );
-          })}
-        </select>
+          onChange={setAdding}
+          unavailable={(t) => (loops.has(t.id) ? "would create a loop" : null)}
+          className="flex-1"
+        />
         <Button
           type="button"
           size="sm"

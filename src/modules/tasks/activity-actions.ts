@@ -17,7 +17,7 @@ import {
 } from "@/modules/tasks/activity";
 import {
   ACTIVITY_COLLECTIONS,
-  applyStatusPulse,
+  applyHealthChange,
   loadTaskActivity,
   taskEditRefusal,
 } from "@/modules/tasks/activity-server";
@@ -124,6 +124,13 @@ export async function setCommentPinnedAction(input: {
   return { ok: true as const, comment: res.comment };
 }
 
+/** A day, or "" / null for none (an emptied date box). */
+const optionalDay = z
+  .string()
+  .regex(/^(\d{4}-\d{2}-\d{2})?$/, "Use YYYY-MM-DD")
+  .nullable()
+  .optional();
+
 const pulseSchema = z.object({
   taskId: z.string().uuid(),
   version: z.number().int().nonnegative(),
@@ -131,23 +138,30 @@ const pulseSchema = z.object({
   summary: z
     .string()
     .trim()
-    .min(1, "Write a short summary.")
-    .max(
-      PULSE_SUMMARY_MAX,
-      `Keep the summary to ${PULSE_SUMMARY_MAX} characters.`
-    ),
+    .min(1, "Write a short note.")
+    .max(PULSE_SUMMARY_MAX, `Keep the note to ${PULSE_SUMMARY_MAX} characters.`),
+  /** Opening an episode: the day it started (default today). */
+  since: optionalDay,
+  /** Opening: back on track by (required); later: a new date. */
+  target: optionalDay,
+  /** On track picked from the Status list: To do or In progress. */
+  status: z.enum(["todo", "in_progress"]).nullable().optional(),
 });
 
 /**
- * Post a status pulse. At risk / Blocked turn `tasks.at_risk` on and On track
- * turns it off (one meaning, see activity.ts); the flag change uses the task
- * version, so a stale drawer gets the usual conflict instead of overwriting.
+ * Health (1.46.0, was "Post a status pulse"): At risk / Blocked open or
+ * update the task's episode (note, since, back-on-track date); On track
+ * ends it. The at-risk flag and the Blocked status follow, version
+ * checked, so a stale panel gets the usual conflict instead of overwriting.
  */
 export async function postStatusPulseAction(input: {
   taskId: string;
   version: number;
   pulse: string;
   summary: string;
+  since?: string | null;
+  target?: string | null;
+  status?: string | null;
 }) {
   const session = await requireSession();
   const parsed = pulseSchema.safeParse(input);
@@ -158,10 +172,11 @@ export async function postStatusPulseAction(input: {
       message: parsed.error.issues[0]?.message ?? "Invalid status pulse.",
     };
   }
-  const { taskId, version, pulse, summary } = parsed.data;
-  await reloadSqlCollections(new Set(["tasks", "task_status_updates"]), {
-    force: true,
-  });
+  const { taskId, version, pulse, summary, since, target, status } = parsed.data;
+  await reloadSqlCollections(
+    new Set(["tasks", "task_status_updates", "task_risk_episodes", "task_status_events"]),
+    { force: true }
+  );
   const before = getTask(taskId);
   if (!before) {
     return {
@@ -173,8 +188,19 @@ export async function postStatusPulseAction(input: {
   const refusal = await taskEditRefusal(session, before);
   if (refusal) return refusal;
 
-  const res = await applyStatusPulse(session, before, version, pulse, summary);
+  const res = await applyHealthChange(session, before, version, {
+    pulse,
+    summary,
+    since: since ?? null,
+    ...(target !== undefined ? { target } : {}),
+    status: status ?? null,
+  });
   if (!res.ok) return res;
   await flushPersistence(null);
-  return { ok: true as const, update: res.update, task: res.task };
+  return {
+    ok: true as const,
+    update: res.update,
+    task: res.task,
+    episode: res.episode,
+  };
 }

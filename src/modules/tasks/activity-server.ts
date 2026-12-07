@@ -27,11 +27,26 @@ import {
   listComments,
   listDateChanges,
   listStatusUpdates,
+  closeEpisode,
+  getOpenEpisode,
+  listTaskEpisodes,
   listTaskStatusEvents,
+  openEpisode,
+  patchEpisode,
   updateTask,
+  withoutEpisodeSync,
   type Task,
+  type TaskStatus,
   type TaskStatusUpdate,
 } from "@/modules/tasks/store";
+import {
+  astDay,
+  episodeDatesProblem,
+  statusAfterBlocked,
+  type EpisodeEntryKind,
+  type EpisodeSource,
+  type TaskRiskEpisode,
+} from "@/modules/tasks/episodes";
 
 /** Collections the activity timeline reads (SQL is the source of truth). */
 export const ACTIVITY_COLLECTIONS = [
@@ -40,6 +55,7 @@ export const ACTIVITY_COLLECTIONS = [
   "task_date_changes",
   "task_status_events",
   "task_status_updates",
+  "task_risk_episodes",
   "input_requests",
 ] as const;
 
@@ -81,47 +97,140 @@ export async function loadTaskActivity(
     statusUpdates: listStatusUpdates(task.id),
     inputRequests: listTaskInputRequests(task.id),
     changes: await taskAuditChanges(orgId, task.id),
+    episodes: listTaskEpisodes(task.id),
   };
 }
 
+/** What a Health change asks for (1.46.0). */
+export type HealthChange = {
+  pulse: TaskPulse;
+  summary: string;
+  /** Opening: the day it started (default today, not in the future). */
+  since?: string | null;
+  /** Opening: back on track by (required unless `requireTarget` is false);
+   *  later: a new date, which moves the target. */
+  target?: string | null;
+  /** On track from the Status list: the status to set (To do / In progress). */
+  status?: TaskStatus | null;
+  /** Opening a new episode needs a target (the task panel); a blocking
+   *  input request may open one without (its deadline when it has one). */
+  requireTarget?: boolean;
+  source?: EpisodeSource;
+  inputRequestId?: string;
+  /** "Today" (Trinidad and Tobago), for tests. */
+  today?: string;
+};
+
+type HealthFailure = {
+  ok: false;
+  error: "conflict" | "not_found" | "invalid";
+  message: string;
+  task?: Task;
+};
+
+const FINISHED: ReadonlySet<TaskStatus> = new Set(["done", "cancelled", "na"]);
+
 /**
- * Post a status pulse on `before` (the live task row, edit rights already
- * checked): At risk / Blocked turn `tasks.at_risk` on and On track turns it
- * off (see activity.ts), version checked; audited and announced. Shared by
- * the pulse composer and blocking input requests (1.12.0). The caller
- * flushes.
+ * Post a Health change on `before` (the live task row, edit rights already
+ * checked), as one entry on the task's At risk / Blocked episode (1.46.0):
+ * - At risk / Blocked with no open episode opens one (since, target, note);
+ * - on an open episode it adds a note, changes the level, or moves the
+ *   target (the note is the reason);
+ * - On track ends the open episode (the note says how it was fixed).
+ * The task's at-risk flag follows (on while an episode is open), and so does
+ * its status: Blocked while the level is Blocked, back to what it was after.
+ * Version checked when the task row changes; audited and announced. Shared
+ * by the task panel and blocking input requests. The caller flushes.
  */
-export async function applyStatusPulse(
+export async function applyHealthChange(
   session: SessionPayload,
   before: Task,
   version: number,
-  pulse: TaskPulse,
-  summary: string,
-  opts: { inputRequestId?: string } = {}
+  change: HealthChange
 ): Promise<
-  | { ok: true; update: TaskStatusUpdate; task: Task }
   | {
-      ok: false;
-      error: "conflict" | "not_found";
-      message: string;
-      task?: Task;
+      ok: true;
+      update: TaskStatusUpdate;
+      task: Task;
+      episode: TaskRiskEpisode | null;
     }
+  | HealthFailure
 > {
+  const { pulse } = change;
+  const summary = change.summary.trim();
+  const today = change.today ?? astDay(new Date());
+  const actor = { id: session.sub, name: session.full_name };
+  const open = getOpenEpisode(before.id);
+  const raising = pulse !== "on_track";
+  const invalid = (message: string): HealthFailure => ({
+    ok: false,
+    error: "invalid",
+    message,
+    task: before,
+  });
+  if (raising && FINISHED.has(before.status)) {
+    return invalid("This task is finished. Change its status first.");
+  }
+  if (change.status && (change.status === "blocked" || FINISHED.has(change.status))) {
+    return invalid("Pick To do or In progress.");
+  }
+
+  // ---- What the episode becomes.
+  let kind: EpisodeEntryKind;
+  let target: string | null = open?.target ?? null;
+  let since = open?.since ?? today;
+  let moved = false;
+  if (raising) {
+    const wanted = change.target === undefined ? undefined : change.target || null;
+    if (!open) {
+      since = change.since || today;
+      target = wanted ?? null;
+      const problem = episodeDatesProblem({
+        since,
+        target,
+        today,
+        requireTarget: change.requireTarget !== false,
+      });
+      if (problem) return invalid(problem);
+      kind = "open";
+    } else {
+      if (wanted !== undefined && wanted !== open.target) {
+        if (!wanted) return invalid("Pick a back-on-track date.");
+        const problem = episodeDatesProblem({ target: wanted, since: null, today });
+        if (problem) return invalid(problem);
+        if (wanted < open.since) return invalid("The back-on-track date can't be before the start.");
+        moved = open.target != null;
+        target = wanted;
+      }
+      kind =
+        pulse !== open.level ? "level" : wanted !== undefined && wanted !== open.target ? "target" : "note";
+    }
+  } else {
+    kind = open ? "close" : "note";
+  }
+
+  // ---- The task row: flag and status, in one versioned update.
+  const patch: Partial<Task> = {};
   const wantFlag = pulseSetsAtRisk(pulse);
-  // `before` is the live row: read what the audit needs before updateTask.
   const prevFlag = before.at_risk ?? null;
-  const hadFlag = prevFlag === true;
+  if ((prevFlag === true) !== wantFlag) patch.at_risk = wantFlag;
+  if (pulse === "blocked" && before.status !== "blocked") {
+    patch.status = "blocked";
+  } else if (pulse !== "blocked" && before.status === "blocked") {
+    patch.status = change.status ?? statusAfterBlocked(open?.prior_status);
+  } else if (pulse === "on_track" && change.status && change.status !== before.status) {
+    patch.status = change.status;
+  }
   let task = before;
-  if (hadFlag !== wantFlag) {
-    const result = updateTask(before.id, { at_risk: wantFlag }, version, {
-      actor: { id: session.sub, name: session.full_name },
-    });
+  if (Object.keys(patch).length) {
+    const result = withoutEpisodeSync(() =>
+      updateTask(before.id, patch, version, { actor })
+    );
     if (!result.ok) {
       return {
         ok: false as const,
         error: result.error === "conflict" ? ("conflict" as const) : ("not_found" as const),
-        message:
-          result.error === "conflict" ? CONFLICT_MESSAGE : "Task not found.",
+        message: result.error === "conflict" ? CONFLICT_MESSAGE : "Task not found.",
         task: result.task,
       };
     }
@@ -134,17 +243,48 @@ export async function applyStatusPulse(
       entity_id: task.id,
       entity_label: task.title,
       project_id: task.project_id,
-      before_data: { at_risk: prevFlag },
-      after_data: { at_risk: wantFlag, pulse },
-      changed_fields: ["at_risk"],
+      before_data: {
+        at_risk: prevFlag,
+        ...(patch.status ? { status: before.status } : {}),
+      },
+      after_data: { at_risk: task.at_risk ?? null, pulse, ...(patch.status ? { status: task.status } : {}) },
+      changed_fields: Object.keys(patch),
     });
+  }
+
+  // ---- The episode.
+  let episode: TaskRiskEpisode | null = open;
+  if (raising && !open) {
+    episode = openEpisode({
+      task: before,
+      level: pulse,
+      since,
+      target,
+      source: change.source ?? "health",
+      actor,
+      prior_status: before.status === "blocked" ? null : before.status,
+    });
+  } else if (raising && open) {
+    episode = patchEpisode(open.id, {
+      level: pulse,
+      target,
+      ...(target !== open.target
+        ? { target_moves: open.target_moves + (moved ? 1 : 0), heads_up_on: null, reminded_on: null }
+        : {}),
+      ...(pulse === "blocked" && open.level !== "blocked" && before.status !== "blocked"
+        ? { prior_status: before.status }
+        : {}),
+    });
+  } else if (open) {
+    episode = closeEpisode(open.id, { reason: "on_track", actor });
   }
 
   const update = addStatusUpdate({
     task,
     pulse,
     summary,
-    author: { id: session.sub, name: session.full_name },
+    author: actor,
+    episode: episode ? { id: episode.id, target: episode.target, kind } : null,
   });
   await logAudit({
     session,
@@ -158,7 +298,15 @@ export async function applyStatusPulse(
       task_id: task.id,
       pulse,
       summary,
-      ...(opts.inputRequestId ? { input_request_id: opts.inputRequestId } : {}),
+      ...(episode
+        ? {
+            episode_id: episode.id,
+            entry_kind: kind,
+            since: episode.since,
+            target: episode.target,
+          }
+        : {}),
+      ...(change.inputRequestId ? { input_request_id: change.inputRequestId } : {}),
     },
   });
   await emitEvent({
@@ -172,8 +320,9 @@ export async function applyStatusPulse(
       update_id: update.id,
       pulse,
       at_risk: wantFlag,
-      at_risk_changed: hadFlag !== wantFlag,
-      ...(opts.inputRequestId ? { input_request_id: opts.inputRequestId } : {}),
+      at_risk_changed: (prevFlag === true) !== wantFlag,
+      ...(episode ? { episode_id: episode.id, entry_kind: kind } : {}),
+      ...(change.inputRequestId ? { input_request_id: change.inputRequestId } : {}),
     },
   });
   // Anyone with the task open sees the pulse when it is saved (1.20.0).
@@ -187,7 +336,35 @@ export async function applyStatusPulse(
     actorId: session.sub,
     userIds: [],
   });
-  return { ok: true as const, update, task };
+  return { ok: true as const, update, task, episode };
+}
+
+/**
+ * A status pulse without episode dates (blocking input requests, 1.12.0):
+ * Blocked opens an episode whose target is the request's deadline, if any.
+ */
+export async function applyStatusPulse(
+  session: SessionPayload,
+  before: Task,
+  version: number,
+  pulse: TaskPulse,
+  summary: string,
+  opts: { inputRequestId?: string; target?: string | null } = {}
+) {
+  return applyHealthChange(session, before, version, {
+    pulse,
+    summary,
+    requireTarget: false,
+    source: opts.inputRequestId ? "input_request" : "health",
+    inputRequestId: opts.inputRequestId,
+    // Only an opening entry takes the deadline (if not already past); an
+    // open episode keeps its date.
+    target: getOpenEpisode(before.id)
+      ? undefined
+      : opts.target && opts.target >= astDay(new Date())
+        ? opts.target
+        : null,
+  });
 }
 
 export function isPermissionDenied(err: unknown): boolean {

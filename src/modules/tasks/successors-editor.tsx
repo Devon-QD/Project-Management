@@ -21,6 +21,7 @@ import {
 } from "@/modules/tasks/successors";
 import { formatLag } from "@/lib/schedule/part-day";
 import { linkLabel } from "@/modules/tasks/activity";
+import { TaskPicker } from "@/modules/tasks/task-picker";
 
 const fieldClass = "border-input bg-background h-7 rounded-md border px-2 text-xs";
 
@@ -53,6 +54,11 @@ export function SuccessorsEditor({
 }) {
   const links = useMemo(() => successorLinks(tasks, task.id), [tasks, task.id]);
   const options = useMemo(() => successorOptions(tasks, task.id), [tasks, task.id]);
+  const optionTasks = useMemo(() => options.map((o) => o.task), [options]);
+  const loopIds = useMemo(
+    () => new Set(options.filter((o) => o.loops).map((o) => o.task.id)),
+    [options]
+  );
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [adding, setAdding] = useState("");
   const [addType, setAddType] = useState<DependencyType>("FS");
@@ -189,25 +195,18 @@ export function SuccessorsEditor({
       )}
       {anyEditable ? (
         <div className="flex flex-wrap gap-1.5">
-          <select
-            aria-label="Add successor"
+          <TaskPicker
+            label="Add successor"
+            placeholder="Add successor…"
+            tasks={optionTasks}
             value={adding}
             disabled={pending}
-            onChange={(e) => setAdding(e.target.value)}
-            className={cn(fieldClass, "h-8 min-w-0 flex-1 basis-40 text-xs")}
-          >
-            <option value="">Add successor…</option>
-            {options.map(({ task: t, loops }) => {
-              const blocked = loops || !canEditTask(t);
-              return (
-                <option key={t.id} value={t.id} disabled={blocked}>
-                  {t.wbs_code ? `${t.wbs_code} · ` : ""}
-                  {t.title}
-                  {loops ? " (would create a loop)" : !canEditTask(t) ? " (you can't edit it)" : ""}
-                </option>
-              );
-            })}
-          </select>
+            onChange={setAdding}
+            unavailable={(t) =>
+              loopIds.has(t.id) ? "would create a loop" : !canEditTask(t) ? "you can't edit it" : null
+            }
+            className="flex-1 basis-40"
+          />
           <select
             aria-label="New successor link type"
             value={addType}

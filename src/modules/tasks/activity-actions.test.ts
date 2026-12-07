@@ -60,9 +60,12 @@ import {
 import {
   createTask,
   getComment,
+  getOpenEpisode,
   getTask,
   listComments,
   listStatusUpdates,
+  listTaskEpisodes,
+  patchEpisode,
   updateTask,
 } from "@/modules/tasks/store";
 
@@ -213,8 +216,11 @@ describe("pin as key decision", () => {
   });
 });
 
-describe("status pulse", () => {
-  it("At risk stores the pulse and turns the at-risk flag on (version checked, audited)", async () => {
+/** Far enough ahead to stay valid whenever the suite runs. */
+const LATER = "2099-03-31";
+
+describe("health (status pulse, 1.46.0 episodes)", () => {
+  it("At risk opens an episode, stores the note and turns the at-risk flag on (version checked, audited)", async () => {
     const { task } = setup();
     const v = task.version;
     const res = await postStatusPulseAction({
@@ -222,6 +228,7 @@ describe("status pulse", () => {
       version: v,
       pulse: "at_risk",
       summary: "  Steel slipped two days  ",
+      target: LATER,
     });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
@@ -232,8 +239,22 @@ describe("status pulse", () => {
       summary: "Steel slipped two days",
       author_id: "user-1",
       author_name: "Pat Manager",
+      entry_kind: "open",
+      target_date: LATER,
     });
+    expect(res.episode).toMatchObject({
+      task_id: task.id,
+      level: "at_risk",
+      target: LATER,
+      target_moves: 0,
+      closed_on: null,
+      source: "health",
+      prior_status: "todo",
+    });
+    expect(res.update.episode_id).toBe(res.episode!.id);
+    expect(getOpenEpisode(task.id)?.id).toBe(res.episode!.id);
     expect(res.task.at_risk).toBe(true);
+    expect(res.task.status).toBe("todo");
     expect(res.task.version).toBe(v + 1);
     expect(listStatusUpdates(task.id).map((u) => u.id)).toEqual([res.update.id]);
     expect(audit.map((a) => [a.entity_type, a.action])).toEqual([
@@ -243,13 +264,47 @@ describe("status pulse", () => {
     expect(audit[0]).toMatchObject({ before_data: { at_risk: false }, after_data: { at_risk: true } });
     expect(events.at(-1)).toMatchObject({
       event_key: "task.status_pulse",
-      payload: { pulse: "at_risk", at_risk: true, at_risk_changed: true },
+      payload: { pulse: "at_risk", at_risk: true, at_risk_changed: true, entry_kind: "open" },
     });
   });
 
-  it("Blocked keeps the flag on without another task write; On track clears it", async () => {
+  it("opening needs a back-on-track date that is not in the past", async () => {
     const { task } = setup();
-    const first = await postStatusPulseAction({ taskId: task.id, version: task.version, pulse: "at_risk", summary: "Late steel" });
+    const none = await postStatusPulseAction({ taskId: task.id, version: task.version, pulse: "blocked", summary: "No pump" });
+    expect(none).toMatchObject({ ok: false, error: "invalid", message: "Pick a back-on-track date." });
+    const past = await postStatusPulseAction({
+      taskId: task.id,
+      version: task.version,
+      pulse: "at_risk",
+      summary: "Rain",
+      target: "2020-01-01",
+    });
+    expect(past).toMatchObject({ ok: false, error: "invalid" });
+    const future = await postStatusPulseAction({
+      taskId: task.id,
+      version: task.version,
+      pulse: "at_risk",
+      summary: "Rain",
+      since: "2099-01-01",
+      target: LATER,
+    });
+    expect(future).toMatchObject({ ok: false, error: "invalid", message: "The start can't be in the future." });
+    expect(listStatusUpdates(task.id)).toEqual([]);
+    expect(getOpenEpisode(task.id)).toBeNull();
+    expect(getTask(task.id)?.at_risk).toBe(false);
+  });
+
+  it("Blocked on the same episode raises the level and sets the status; On track ends it and restores the status", async () => {
+    const { task } = setup();
+    const started = updateTask(task.id, { status: "in_progress" });
+    if (!started.ok) throw new Error("setup");
+    const first = await postStatusPulseAction({
+      taskId: task.id,
+      version: started.task.version,
+      pulse: "at_risk",
+      summary: "Late steel",
+      target: LATER,
+    });
     if (!first.ok) throw new Error("setup");
     const blocked = await postStatusPulseAction({
       taskId: task.id,
@@ -258,19 +313,127 @@ describe("status pulse", () => {
       summary: "Waiting on RFI 12",
     });
     if (!blocked.ok) throw new Error("blocked");
-    expect(blocked.task.version).toBe(first.task.version);
+    expect(blocked.task.status).toBe("blocked");
     expect(blocked.task.at_risk).toBe(true);
-    expect(blocked.task.status).toBe("todo");
+    expect(blocked.episode).toMatchObject({ id: first.episode!.id, level: "blocked", target: LATER });
+    expect(blocked.update.entry_kind).toBe("level");
+
+    const note = await postStatusPulseAction({
+      taskId: task.id,
+      version: blocked.task.version,
+      pulse: "blocked",
+      summary: "Chased the engineer",
+    });
+    if (!note.ok) throw new Error("note");
+    expect(note.update.entry_kind).toBe("note");
+    expect(note.task.version).toBe(blocked.task.version);
 
     const back = await postStatusPulseAction({
       taskId: task.id,
-      version: blocked.task.version,
+      version: note.task.version,
       pulse: "on_track",
       summary: "RFI answered",
     });
     if (!back.ok) throw new Error("on_track");
     expect(back.task.at_risk).toBe(false);
-    expect(listStatusUpdates(task.id).map((u) => u.pulse)).toEqual(["on_track", "blocked", "at_risk"]);
+    expect(back.task.status).toBe("in_progress");
+    expect(back.update.entry_kind).toBe("close");
+    expect(back.episode).toMatchObject({ id: first.episode!.id, close_reason: "on_track" });
+    expect(back.episode!.closed_on).not.toBeNull();
+    expect(getOpenEpisode(task.id)).toBeNull();
+    expect(listStatusUpdates(task.id).map((u) => u.pulse)).toEqual(["on_track", "blocked", "blocked", "at_risk"]);
+    expect(new Set(listStatusUpdates(task.id).map((u) => u.episode_id))).toEqual(new Set([first.episode!.id]));
+  });
+
+  it("moving the date counts a move, clears the reminder days, and needs a date not before the start", async () => {
+    const { task } = setup();
+    const first = await postStatusPulseAction({
+      taskId: task.id,
+      version: task.version,
+      pulse: "at_risk",
+      summary: "Late steel",
+      target: "2099-01-10",
+    });
+    if (!first.ok) throw new Error("setup");
+    patchEpisode(first.episode!.id, { heads_up_on: "2099-01-09", reminded_on: "2099-01-11", reminder_count: 1 });
+    const moved = await postStatusPulseAction({
+      taskId: task.id,
+      version: first.task.version,
+      pulse: "at_risk",
+      summary: "Supplier now says the 20th",
+      target: "2099-01-20",
+    });
+    if (!moved.ok) throw new Error("move");
+    expect(moved.update).toMatchObject({ entry_kind: "target", target_date: "2099-01-20" });
+    expect(moved.episode).toMatchObject({
+      target: "2099-01-20",
+      target_moves: 1,
+      heads_up_on: null,
+      reminded_on: null,
+    });
+    const cleared = await postStatusPulseAction({
+      taskId: task.id,
+      version: moved.task.version,
+      pulse: "at_risk",
+      summary: "No date",
+      target: "",
+    });
+    expect(cleared).toMatchObject({ ok: false, error: "invalid", message: "Pick a back-on-track date." });
+  });
+
+  it("Blocked from the Status list opens an episode; leaving Blocked there ends it", async () => {
+    const { task } = setup();
+    const res = updateTask(task.id, { status: "blocked" }, task.version, {
+      actor: { id: "user-1", name: "Pat Manager" },
+    });
+    if (!res.ok) throw new Error("blocked");
+    const ep = getOpenEpisode(task.id);
+    expect(ep).toMatchObject({ level: "blocked", source: "status", target: null, prior_status: "todo" });
+    expect(getTask(task.id)?.at_risk).toBe(true);
+    expect(listStatusUpdates(task.id)[0]).toMatchObject({ pulse: "blocked", episode_id: ep!.id, entry_kind: "open" });
+
+    const done = updateTask(task.id, { status: "done", progress: 100 }, res.task.version, {
+      actor: { id: "user-1", name: "Pat Manager" },
+    });
+    if (!done.ok) throw new Error("done");
+    expect(getOpenEpisode(task.id)).toBeNull();
+    expect(getTask(task.id)?.at_risk).toBe(false);
+    expect(listTaskEpisodes(task.id)[0]).toMatchObject({ id: ep!.id, close_reason: "done" });
+  });
+
+  it("the Status pick goes with On track when leaving Blocked from the Status list", async () => {
+    const { task } = setup();
+    const blocked = await postStatusPulseAction({
+      taskId: task.id,
+      version: task.version,
+      pulse: "blocked",
+      summary: "No pump",
+      target: LATER,
+    });
+    if (!blocked.ok) throw new Error("setup");
+    expect(blocked.task.status).toBe("blocked");
+    const back = await postStatusPulseAction({
+      taskId: task.id,
+      version: blocked.task.version,
+      pulse: "on_track",
+      summary: "Pump arrived",
+      status: "in_progress",
+    });
+    expect(back.ok && back.task.status).toBe("in_progress");
+  });
+
+  it("refuses At risk on a finished task", async () => {
+    const { task } = setup();
+    const done = updateTask(task.id, { status: "done", progress: 100 });
+    if (!done.ok) throw new Error("setup");
+    const res = await postStatusPulseAction({
+      taskId: task.id,
+      version: done.task.version,
+      pulse: "at_risk",
+      summary: "Snag",
+      target: LATER,
+    });
+    expect(res).toMatchObject({ ok: false, error: "invalid" });
   });
 
   it("On track clears a flag a late delivery set", async () => {
@@ -286,17 +449,24 @@ describe("status pulse", () => {
     expect(res.ok && res.task.at_risk).toBe(false);
   });
 
-  it("returns a conflict when the flag must change and the drawer is stale", async () => {
+  it("returns a conflict when the flag must change and the panel is stale", async () => {
     const { task } = setup();
     const stale = task.version;
     updateTask(task.id, { title: "Pour slab (east)" });
-    const res = await postStatusPulseAction({ taskId: task.id, version: stale, pulse: "blocked", summary: "No pump" });
+    const res = await postStatusPulseAction({
+      taskId: task.id,
+      version: stale,
+      pulse: "blocked",
+      summary: "No pump",
+      target: LATER,
+    });
     expect(res).toMatchObject({ ok: false, error: "conflict" });
     expect(listStatusUpdates(task.id)).toEqual([]);
+    expect(getOpenEpisode(task.id)).toBeNull();
     expect(getTask(task.id)?.at_risk).toBe(false);
   });
 
-  it("accepts a stale version when the flag stays the same (pulses only append)", async () => {
+  it("accepts a stale version when the task row doesn't change (notes only append)", async () => {
     const { task } = setup();
     const stale = task.version;
     updateTask(task.id, { title: "Pour slab (east)" });
@@ -304,24 +474,31 @@ describe("status pulse", () => {
     expect(res.ok).toBe(true);
   });
 
-  it("checks the summary and the pulse", async () => {
+  it("checks the note and the pulse (notes up to 1,000 characters)", async () => {
     const { task } = setup();
     for (const bad of [
-      { pulse: "at_risk", summary: "   " },
-      { pulse: "at_risk", summary: "x".repeat(281) },
+      { pulse: "at_risk", summary: "   ", target: LATER },
+      { pulse: "at_risk", summary: "x".repeat(1001), target: LATER },
       { pulse: "late", summary: "x" },
+      { pulse: "at_risk", summary: "x", target: "31/03/2099" },
     ]) {
       const res = await postStatusPulseAction({ taskId: task.id, version: task.version, ...bad });
       expect(res, JSON.stringify(bad).slice(0, 40)).toMatchObject({ ok: false, error: "invalid" });
     }
-    const ok = await postStatusPulseAction({ taskId: task.id, version: task.version, pulse: "on_track", summary: "x".repeat(280) });
+    const ok = await postStatusPulseAction({ taskId: task.id, version: task.version, pulse: "on_track", summary: "x".repeat(1000) });
     expect(ok.ok).toBe(true);
   });
 
   it("needs edit rights on the task", async () => {
     const { task } = setup();
     deniedKeys.add("tasks.edit");
-    const res = await postStatusPulseAction({ taskId: task.id, version: task.version, pulse: "blocked", summary: "No pump" });
+    const res = await postStatusPulseAction({
+      taskId: task.id,
+      version: task.version,
+      pulse: "blocked",
+      summary: "No pump",
+      target: LATER,
+    });
     expect(res).toMatchObject({ ok: false, error: "permission" });
     expect(listStatusUpdates(task.id)).toEqual([]);
     expect(getTask(task.id)?.at_risk).toBe(false);
@@ -333,7 +510,7 @@ describe("activity feed", () => {
     const { task } = setup();
     const top = await comment(task.id, "Hello");
     await comment(task.id, "Reply", top.id);
-    await postStatusPulseAction({ taskId: task.id, version: task.version, pulse: "at_risk", summary: "Rain" });
+    await postStatusPulseAction({ taskId: task.id, version: task.version, pulse: "at_risk", summary: "Rain", target: LATER });
     const a = await getTaskActivityAction(task.id);
     expect(a?.comments).toHaveLength(2);
     expect(a?.statusUpdates.map((u) => u.pulse)).toEqual(["at_risk"]);

@@ -50,6 +50,7 @@ import {
   listComments,
   listDateChanges,
   listStatusUpdates,
+  listTaskEpisodes,
   listTaskStatusEvents,
   listTasks,
   restoreTask,
@@ -97,6 +98,9 @@ async function reloadTasksFromSql() {
       "task_date_changes",
       "task_status_events",
       "task_segments",
+      // A status change keeps the task's At risk / Blocked episode in step (1.46).
+      "task_status_updates",
+      "task_risk_episodes",
     ]),
     { force: true }
   );
@@ -124,6 +128,8 @@ export async function getTaskDrawerAction(taskId: string) {
     statusUpdates: listStatusUpdates(taskId),
     /** Flag blocker / Request input, oldest first (1.12.0). */
     inputRequests: listTaskInputRequests(taskId),
+    /** At risk / Blocked episodes, newest first (1.46.0). */
+    episodes: listTaskEpisodes(taskId),
     /** Audited edits on the task, in words, for the activity timeline. */
     changes: await taskAuditChanges(session.org_id, taskId),
     calendars: listCalendars(task.project_id),

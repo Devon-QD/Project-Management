@@ -8,7 +8,7 @@ import { companyDisplayName } from "@/modules/directory/store";
 import { listSuppliers } from "@/modules/procurement/suppliers/store";
 import { applySupplierMetrics } from "@/modules/procurement/suppliers/store";
 import { isComplete } from "@/modules/tasks/overdue";
-import { getTask, listTasks, updateTask } from "@/modules/tasks/store";
+import { flagAtRiskEpisode, getTask, listTasks, updateTask } from "@/modules/tasks/store";
 import { emitDomainEvent } from "@/lib/events/store";
 import { memoryRepo } from "@/lib/persistence/repo";
 import {
@@ -694,6 +694,13 @@ export function markDeliveryLate(deliveryId: string) {
     updateTask(taskId, {
       at_risk: true,
       priority: task.priority === "critical" ? "critical" : "high",
+    });
+    // An At risk episode (1.46.0): the task panel asks for a back-on-track
+    // date and the report lists it for the period.
+    const po = getPO(d.po_id);
+    flagAtRiskEpisode(task, {
+      source: "late_delivery",
+      note: `Late delivery${po?.number ? ` on ${po.number}` : ""}.`,
     });
   }
   const po = getPO(d.po_id);

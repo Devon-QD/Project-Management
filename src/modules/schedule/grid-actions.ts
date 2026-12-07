@@ -185,7 +185,17 @@ export async function applyGridEditsAction(input: {
   }
 
   await reloadSqlCollections(
-    new Set(["tasks", "task_dependencies", "task_checklist_items", "task_date_changes", "task_status_events", "task_segments"]),
+    new Set([
+      "tasks",
+      "task_dependencies",
+      "task_checklist_items",
+      "task_date_changes",
+      "task_status_events",
+      "task_segments",
+      // A status change keeps the task's At risk / Blocked episode in step (1.46).
+      "task_status_updates",
+      "task_risk_episodes",
+    ]),
     { force: true }
   );
 

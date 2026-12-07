@@ -55,6 +55,7 @@ export const INPUT_REQUEST_COLLECTIONS = [
   "tasks",
   "input_requests",
   "task_status_updates",
+  "task_risk_episodes",
   "notifications",
   "project_members",
   "users",
@@ -238,7 +239,7 @@ export async function createInputRequest(
         Number(input.version),
         "blocked",
         blockedPulseSummary(to.full_name, question),
-        { inputRequestId: id }
+        { inputRequestId: id, target: deadline }
       );
       if (!res.ok) return refuse(res.error, res.message, res.task);
       pulse = res.update;

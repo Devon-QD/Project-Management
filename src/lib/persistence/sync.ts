@@ -325,6 +325,11 @@ const DATA_FIXUPS: { name: string; sql: string }[] = [
       WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = e.task_id)`,
   },
   {
+    name: "task_risk_episodes orphan task_id dropped",
+    sql: `DELETE FROM task_risk_episodes e
+      WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = e.task_id)`,
+  },
+  {
     name: "input_requests orphan task_id dropped",
     sql: `DELETE FROM input_requests e
       WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = e.task_id)`,
@@ -2334,6 +2339,8 @@ export const SQL_SOT_KEYS = new Set([
   "task_status_events",
   "task_date_changes",
   "task_status_updates",
+  // At risk / Blocked episodes (1.46.0): a task child, beside its pulses.
+  "task_risk_episodes",
   // Flag blocker / Request input (1.12.0): a task child, like pulses.
   "input_requests",
   // Recurring task patterns (release E): edited beside their tasks.
@@ -2392,6 +2399,7 @@ export const TASK_CHILD_KEYS = new Set([
   "task_status_events",
   "task_date_changes",
   "task_status_updates",
+  "task_risk_episodes",
   "input_requests",
   "task_comments",
   "task_checklist_items",

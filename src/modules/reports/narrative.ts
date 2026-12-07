@@ -1,5 +1,6 @@
 import { formatIsoDate, formatMoney } from "@/lib/format";
 import type { ProjectReportData } from "@/modules/reports/types";
+import { CLOSE_REASON_LABEL } from "@/modules/tasks/episodes";
 
 const HEALTH_WORD = {
   green: "on track",
@@ -124,6 +125,39 @@ export function generateNarrative(d: ProjectReportData): string {
         `what-if overlay “${d.schedule.whatIf.name}” on ${plural(d.schedule.whatIf.count, "task")} (stored dates unchanged)`
       );
     if (sched.length) paras.push(`Schedule: ${sched.join("; ")}.`);
+  }
+
+  const eps = d.episodes ?? [];
+  if (eps.length) {
+    const tasks = new Set(eps.map((e) => e.taskId)).size;
+    const open = eps.filter((e) => e.open);
+    const late = open.filter((e) => e.daysPast > 0);
+    const closed = eps.filter((e) => !e.open);
+    const bits = [`${plural(tasks, "task")} at risk or blocked during the period`];
+    if (open.length) {
+      bits.push(
+        `${open.length} still open at its end${
+          late.length
+            ? `, ${late.length} past the back-on-track date (${late
+                .slice(0, 3)
+                .map((e) => `${e.title}, ${plural(e.daysPast, "day")}`)
+                .join("; ")}${late.length > 3 ? "; …" : ""})`
+            : ""
+        }`
+      );
+    }
+    if (closed.length) {
+      bits.push(
+        `${closed.length} ended (${closed
+          .slice(0, 3)
+          .map(
+            (e) =>
+              `${e.title} ${CLOSE_REASON_LABEL[e.closeReason ?? "on_track"]} on ${formatIsoDate(e.closedOn!)}`
+          )
+          .join("; ")}${closed.length > 3 ? "; …" : ""})`
+      );
+    }
+    paras.push(`At risk and blocked: ${bits.join("; ")}. Each one is listed under Assessment and notes.`);
   }
 
   const c = d.cost;

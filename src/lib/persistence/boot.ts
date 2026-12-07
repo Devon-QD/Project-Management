@@ -65,8 +65,9 @@ function astHour(now = new Date()) {
 }
 
 /**
- * Local stand-in for Inngest daily crons: overdue digest from 07:00 AST,
- * contract clock from 06:00 AST. Idempotent per day / per threshold.
+ * Local stand-in for Inngest daily crons: overdue digest and At risk /
+ * Blocked reminders from 07:00 AST, contract clock from 06:00 AST.
+ * Idempotent per day / per threshold.
  * Off with PM_TU_LOCAL_CRON=off.
  */
 function startLocalDigestTimer(tokenDir: string) {
@@ -90,6 +91,14 @@ function startLocalDigestTimer(tokenDir: string) {
           headers,
         });
         if (!res.ok) console.warn(`[contract-clock] local tick failed: ${res.status}`);
+      }
+      if (hour >= 7) {
+        // At risk / Blocked past their back-on-track date (1.46.0).
+        const res = await fetch(`http://127.0.0.1:${port}/api/internal/episode-reminders`, {
+          method: "POST",
+          headers,
+        });
+        if (!res.ok) console.warn(`[episode-reminders] local tick failed: ${res.status}`);
       }
     } catch {
       // server not listening yet — next tick retries
@@ -146,6 +155,14 @@ export async function startPersistence() {
       if (statusBackfill.inserted) {
         console.log(
           `[persistence] backfilled ${statusBackfill.inserted} task_status_event(s)`
+        );
+      }
+      // At risk / Blocked episodes (1.46.0) for tasks flagged before them.
+      const { backfillRiskEpisodes } = await import("@/modules/tasks/episode-backfill");
+      const episodeBackfill = backfillRiskEpisodes();
+      if (episodeBackfill.opened) {
+        console.log(
+          `[persistence] opened ${episodeBackfill.opened} at-risk / blocked episode(s) for tasks flagged before 1.46.0`
         );
       }
       const { backfillFirstResourceRates } = await import(

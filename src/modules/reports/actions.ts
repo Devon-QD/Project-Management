@@ -66,6 +66,9 @@ export async function prepareProjectReportAction(
       "submittals",
       "tasks",
       "task_recurrences",
+      // At-risk reasons and At risk / Blocked episodes (1.11, 1.46).
+      "task_status_updates",
+      "task_risk_episodes",
       "budget_lines",
       "cost_entries",
       "purchase_orders",

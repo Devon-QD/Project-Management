@@ -1,9 +1,10 @@
 /**
  * Command drawer (1.11.0): the task drawer as one place to talk and decide.
  * - comment, reply in the thread, pin the comment as a key decision;
- * - post an At risk status pulse: header pill, timeline entry, both filters;
- * - add a successor with a type and lag; it overlaps, so the drawer offers to
- *   shift it;
+ * - mark it At risk in Health (1.46.0: a back-on-track date and a note):
+ *   header pill, the episode card, timeline entry, both filters;
+ * - add a successor (type-to-search picker) with a type and lag; it
+ *   overlaps, so the drawer offers to shift it;
  * - reload: thread, pin and pulse come back; the Gantt hover card says
  *   the task is at risk from a status pulse.
  *   PLAYWRIGHT_BASE_URL=http://host:3000 scripts/e2e-docker.sh e2e/command-drawer.spec.ts
@@ -104,14 +105,21 @@ test("comment, reply, pin, pulse and add a successor in the task drawer", async 
   await expect(decisions).toContainText(decision);
   await expect(thread.getByRole("button", { name: "Unpin key decision" })).toBeVisible();
 
-  // Status pulse: At risk with a short summary.
-  const pulseForm = drawer.getByTestId("task-pulse-form");
-  await pulseForm.getByRole("radiogroup", { name: "Status pulse" }).getByRole("radio", { name: "At risk" }).click();
-  await expect(pulseForm.getByRole("radio", { name: "At risk" })).toHaveAttribute("aria-checked", "true");
+  // Health: At risk with a back-on-track date and a note.
+  const health = drawer.getByTestId("task-health");
+  await health.getByRole("radiogroup", { name: "Health" }).getByRole("radio", { name: "At risk" }).click();
+  await expect(health.getByRole("radio", { name: "At risk" })).toHaveAttribute("aria-checked", "true");
+  const healthForm = health.getByTestId("task-health-form");
+  await expect(healthForm).toHaveAttribute("data-mode", "open");
+  await healthForm.getByLabel("Back on track by").fill(iso(mondayAhead(), 14));
   const summary = `${stamp} Survey crew short two people this week`;
-  await pulseForm.getByRole("textbox", { name: "Pulse summary" }).fill(summary);
-  await expect(pulseForm).toContainText(`${280 - summary.length} characters left`);
-  await pulseForm.getByRole("button", { name: "Post pulse" }).click();
+  await healthForm.getByRole("textbox", { name: "Health note" }).fill(summary);
+  await expect(healthForm).toContainText(`${1000 - summary.length} characters left`);
+  await healthForm.getByRole("button", { name: "Save" }).click();
+  await expect(healthForm).toBeHidden({ timeout: 20_000 });
+  const episode = health.getByTestId("task-episode");
+  await expect(episode).toHaveAttribute("data-level", "at_risk");
+  await expect(episode.getByTestId("task-episode-entry").first()).toContainText(summary);
   const pill = drawer.getByTestId("task-pulse-pill").first();
   await expect(pill).toHaveAttribute("data-pulse", "at_risk", { timeout: 20_000 });
   await expect(pill).toContainText("At risk");
@@ -135,9 +143,10 @@ test("comment, reply, pin, pulse and add a successor in the task drawer", async 
   const successors = drawer.getByTestId("task-successors");
   await successors.scrollIntoViewIfNeeded();
   await expect(successors).toContainText(`${stamp} Frame`);
-  const add = successors.getByLabel("Add successor");
-  const roofValue = await add.locator("option", { hasText: `${stamp} Roof` }).getAttribute("value");
-  await add.selectOption(roofValue!);
+  const add = successors.getByRole("combobox", { name: "Add successor" });
+  await add.fill(`${stamp} Roof`);
+  await successors.getByRole("option", { name: new RegExp(`${stamp} Roof`) }).click();
+  await expect(add).toHaveValue(new RegExp(`${stamp} Roof`));
   await successors.getByLabel("New successor link type").selectOption("FS");
   await successors.getByLabel("New successor lag days").fill("1");
   await successors.getByRole("button", { name: "Add", exact: true }).click();
@@ -150,11 +159,12 @@ test("comment, reply, pin, pulse and add a successor in the task drawer", async 
   await shift.getByRole("button", { name: "Leave as is" }).click();
   await expect(shift).toBeHidden();
 
-  // Reload: the thread, the pin and the pulse are stored.
+  // Reload: the thread, the pin and the episode are stored.
   await page.reload();
   const again = page.getByRole("dialog", { name: `${stamp} Survey` });
   await expect(again.getByTestId("key-decisions")).toContainText(decision, { timeout: 30_000 });
   await expect(again.getByTestId("task-pulse-pill").first()).toHaveAttribute("data-pulse", "at_risk");
+  await expect(again.getByTestId("task-episode")).toContainText(summary);
   await expect(again.getByTestId("task-replies")).toContainText(reply);
   await expect(again.getByTestId("task-successors")).toContainText(`${stamp} Roof`);
 

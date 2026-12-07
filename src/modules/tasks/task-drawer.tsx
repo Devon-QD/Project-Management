@@ -1,7 +1,9 @@
 "use client";
 
 import {
+  memo,
   useCallback,
+  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -14,6 +16,7 @@ import { PresenceAvatars, usePresence } from "@/components/live/presence";
 import { subscribeLive } from "@/components/live/live-connection";
 import { LIVE_EVENT_NAME } from "@/components/live/use-live-refresh";
 import { usePendingAction } from "@/hooks/use-pending-action";
+import { useStableCallback } from "@/hooks/use-stable-callback";
 import { motionAllowed } from "@/lib/layout/motion-pref";
 import { talkTouchesActivity } from "@/lib/live/talk-types";
 import type { LiveEvent } from "@/lib/live/types";
@@ -24,7 +27,6 @@ import { ConflictDialog } from "@/components/live/conflict-dialog";
 import { ProgressFill } from "@/components/progress-fill";
 import { useMentionDirectory } from "@/components/mentions/mention-directory";
 import { MentionText } from "@/components/mentions/mention-text";
-import { MentionTextarea } from "@/components/mentions/mention-textarea";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -83,7 +85,6 @@ import type {
   TaskStatusUpdate,
 } from "@/modules/tasks/store";
 import {
-  atRiskReason,
   currentPulse,
   latestPulse,
   type TaskActivity,
@@ -97,9 +98,17 @@ import {
 import {
   ActivityTimeline,
   KeyDecisions,
-  PulseComposer,
   PulsePill,
 } from "@/modules/tasks/task-activity";
+import { HealthSection, type HealthRequest } from "@/modules/tasks/task-health";
+import type { TaskRiskEpisode } from "@/modules/tasks/episodes";
+import {
+  ChecklistAdd,
+  DescriptionEditForm,
+  OverdueFlagForm,
+  TitleEditForm,
+} from "@/modules/tasks/drawer-fields";
+import { TaskPicker } from "@/modules/tasks/task-picker";
 import { SuccessorsEditor } from "@/modules/tasks/successors-editor";
 import type { InputRequest } from "@/modules/input-requests/model";
 import {
@@ -112,14 +121,36 @@ import {
   BallInCourtText,
 } from "@/modules/tasks/ball-in-court";
 import { TaskUndoControls, useRecordTaskUndo } from "@/modules/tasks/task-undo";
-import { isAtRisk } from "@/modules/tasks/at-risk";
-import { AtRiskBadge } from "@/modules/tasks/at-risk-badge";
 import { DueBadge, VarianceText } from "@/modules/tasks/due-badge";
 import { dueInfo, varianceDays } from "@/modules/tasks/overdue";
 import { TaskDateEditor } from "@/modules/tasks/task-date-editor";
 import { TaskResourcesEditor } from "@/modules/tasks/task-resources-editor";
 import { TaskSplitEditor } from "@/modules/tasks/task-split-editor";
 import { TaskFieldsSection } from "@/modules/custom-fields/task-fields-section";
+
+/*
+ * Sections that redraw only when their own props change (1.46.0). The panel
+ * hands them stable callbacks and a task list that keeps its identity, so
+ * a keystroke, a save elsewhere in the panel or a presence update no
+ * longer redraws the link editors, resources or the timeline.
+ */
+const MemoDependenciesEditor = memo(DependenciesEditor);
+const MemoSuccessorsEditor = memo(SuccessorsEditor);
+const MemoActivityTimeline = memo(ActivityTimeline);
+const MemoResourcesEditor = memo(TaskResourcesEditor);
+
+/** Fields that decide which links a task breaks (the link check re-runs on them). */
+function linkSignature(tasks: readonly Task[]): string {
+  let out = "";
+  for (const t of tasks) {
+    out += `${t.id}|${t.start_date}|${t.end_date}|${t.start_time ?? ""}|${t.end_time ?? ""}|${t.schedule_mode ?? ""}|${t.calendar_id ?? ""}|${t.constraint_type ?? ""}|${t.constraint_date ?? ""}|${t.inactive ? 1 : 0}|${t.deleted_at ? 1 : 0}|`;
+    for (const d of t.dependencies ?? []) {
+      out += `${d.depends_on_task_id}:${d.type}:${d.lag_days}:${d.lag_unit ?? ""}:${d.lag_hours ?? ""},`;
+    }
+    out += "\n";
+  }
+  return out;
+}
 
 /** Timeline refresh after a live event or a task version bump (ms). */
 const ACTIVITY_REFRESH_MS = 350;
@@ -171,31 +202,35 @@ export function TaskDrawer({
   onSeriesChanged,
   onOpenTask,
 }: Props) {
-  const [task, setTask] = useState<Task | null>(null);
+  // The row is already on the page: draw the panel at once (1.46.0) and
+  // fill the rest (history, resources, links) when the server answers.
+  const [task, setTask] = useState<Task | null>(
+    () => projectTasks.find((t) => t.id === taskId) ?? null
+  );
+  /** The server's part of the panel has arrived for this task. */
+  const [loaded, setLoaded] = useState(false);
   const [comments, setComments] = useState<TaskComment[]>([]);
-  const [checkText, setCheckText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [addingSubtask, setAddingSubtask] = useState(false);
   const [editingDescription, setEditingDescription] = useState(false);
-  const [description, setDescription] = useState("");
   const [editingDates, setEditingDates] = useState(false);
   const [dateChanges, setDateChanges] = useState<TaskDateChange[]>([]);
   const [statusEvents, setStatusEvents] = useState<TaskStatusEvent[]>([]);
   const [statusUpdates, setStatusUpdates] = useState<TaskStatusUpdate[]>([]);
+  const [episodes, setEpisodes] = useState<TaskRiskEpisode[]>([]);
+  /** A Status-list choice (Blocked, or leaving Blocked) for Health to ask about. */
+  const [healthRequest, setHealthRequest] = useState<HealthRequest | null>(null);
   const [inputRequests, setInputRequests] = useState<InputRequest[]>([]);
   const [requesting, setRequesting] = useState(false);
   const [requestNote, setRequestNote] = useState<string | null>(null);
   const [auditChanges, setAuditChanges] = useState<TimelineChange[]>([]);
   const [activityFilter, setActivityFilter] = useState<TimelineFilter>("all");
-  const pulseInputRef = useRef<HTMLTextAreaElement>(null);
   const [held, setHeld] = useState<{
     status: TaskStatus;
     message: string;
   } | null>(null);
   const [flagging, setFlagging] = useState(false);
-  const [flagReason, setFlagReason] = useState("");
   const [editingTitle, setEditingTitle] = useState(false);
-  const [title, setTitle] = useState("");
   const [calendars, setCalendars] = useState<ScheduleCalendar[]>([]);
   const [resources, setResources] = useState<ScheduleResource[]>([]);
   const [assignments, setAssignments] = useState<ScheduleAssignment[]>([]);
@@ -244,15 +279,111 @@ export function TaskDrawer({
     if (res.task) setTask(res.task);
   }
 
+  // Saves that show at once (1.46.0): ticks and status changes go on screen
+  // before the server answers and are sent one after another, each with the
+  // version the previous one returned. A refusal puts the server's row back.
+  const savesInFlight = useRef(0);
+  const saveChain = useRef<Promise<void>>(Promise.resolve());
+  const burstFailed = useRef(false);
+  /** The last row the server confirmed (what a queued save builds on). */
+  const confirmed = useRef<Task | null>(task);
+  /** What is on screen, including saves not answered yet. */
+  const shownTask = useRef<Task | null>(task);
+  shownTask.current = task;
   useEffect(() => {
-    start(async () => {
-      const data = await getTaskDrawerAction(taskId);
-      if (data) {
-        setTask(data.task);
+    if (savesInFlight.current === 0) confirmed.current = task;
+  }, [task]);
+
+  type QueuedResult = {
+    ok: boolean;
+    task?: Task;
+    rescheduled?: readonly Task[];
+    error?: string;
+    message?: string;
+  };
+  type QueuedDone = { task: Task; rescheduled?: readonly Task[] };
+  function queueSave(
+    optimistic: (t: Task) => Task,
+    send: (base: Task, next: Task) => Promise<QueuedResult>,
+    handlers: {
+      onDone?: (res: QueuedDone) => void;
+      onFail?: (res: QueuedResult) => void;
+    } = {}
+  ) {
+    const cur = shownTask.current;
+    if (!cur) return;
+    const next = optimistic(cur);
+    shownTask.current = next;
+    setTask(next);
+    savesInFlight.current += 1;
+    const step = async () => {
+      if (burstFailed.current) {
+        savesInFlight.current -= 1;
+        if (savesInFlight.current === 0) burstFailed.current = false;
+        return;
+      }
+      const base = confirmed.current ?? next;
+      let res: QueuedResult;
+      try {
+        res = await send(base, next);
+      } catch {
+        res = { ok: false, error: "network", message: "Could not save. Check your connection and try again." };
+      }
+      savesInFlight.current -= 1;
+      const idle = savesInFlight.current === 0;
+      if (res.ok && res.task) {
+        const saved = res.task;
+        confirmed.current = saved;
+        onUpdated(saved);
+        for (const t of res.rescheduled ?? []) if (t.id !== saved.id) onUpdated(t);
+        if (idle) setTask(saved);
+        handlers.onDone?.({ task: saved, rescheduled: res.rescheduled });
+      } else {
+        burstFailed.current = !idle;
+        const back = res.task ?? confirmed.current;
+        if (back) confirmed.current = back;
+        setTask(back);
+        if (handlers.onFail) handlers.onFail(res);
+        else noteSaveError(res);
+      }
+      if (idle) burstFailed.current = false;
+    };
+    const run = saveChain.current.then(step);
+    saveChain.current = run;
+    // `pending` covers queued saves too, so other buttons wait as before.
+    start(() => run);
+  }
+
+  const listRef = useRef(projectTasks);
+  listRef.current = projectTasks;
+  useEffect(() => {
+    let live = true;
+    setLoaded(false);
+    const fromList = listRef.current.find((t) => t.id === taskId) ?? null;
+    if (fromList) {
+      setTask((cur) =>
+        cur && cur.id === taskId && cur.version >= fromList.version ? cur : fromList
+      );
+    }
+    getTaskDrawerAction(taskId)
+      .then((data) => {
+        if (!live) return;
+        if (!data) {
+          setLoaded(true);
+          return;
+        }
+        setTask((cur) =>
+          savesInFlight.current > 0 && cur?.id === data.task.id
+            ? cur
+            : !cur || cur.id !== data.task.id || data.task.version >= cur.version
+              ? data.task
+              : cur
+        );
         setComments(data.comments);
         setDateChanges(data.dateChanges);
         setStatusEvents(data.statusEvents ?? []);
         setStatusUpdates(data.statusUpdates ?? []);
+        setEpisodes(data.episodes ?? []);
         setInputRequests(data.inputRequests ?? []);
         setAuditChanges(data.changes ?? []);
         setCalendars(data.calendars ?? []);
@@ -265,18 +396,28 @@ export function TaskDrawer({
         setPartDay(Boolean(data.partDay));
         setHoursPerDay(data.hoursPerDay ?? 8);
         setReasonRequired(data.reasonRequired);
-      }
-    });
+        setLoaded(true);
+      })
+      .catch(() => {
+        if (live) setError("Could not load this task's details. Close it and open it again.");
+      });
     setContractAsk(null);
     setScheduleNote(null);
-  }, [taskId, start]);
+    setHealthRequest(null);
+    return () => {
+      live = false;
+    };
+  }, [taskId]);
 
   // Something in the project moved: is a link of this task broken now?
-  const warnedTasks = useRef(projectTasks);
+  // Only dates, links and scheduling settings can change that (1.46.0: a
+  // tick or a note elsewhere no longer re-runs the whole-project check).
+  const linkSig = useMemo(() => linkSignature(projectTasks), [projectTasks]);
+  const warnedSig = useRef(linkSig);
   const projectId = task?.project_id ?? null;
   useEffect(() => {
-    if (!projectId || warnedTasks.current === projectTasks) return;
-    warnedTasks.current = projectTasks;
+    if (!projectId || warnedSig.current === linkSig) return;
+    warnedSig.current = linkSig;
     const t = window.setTimeout(() => {
       scheduleModeStateAction(projectId)
         .then((state) => setLinkWarning(state.linkWarnings[taskId] ?? null))
@@ -285,7 +426,7 @@ export function TaskDrawer({
         });
     }, 600);
     return () => window.clearTimeout(t);
-  }, [projectTasks, projectId, taskId]);
+  }, [linkSig, projectId, taskId]);
 
   useEffect(() => {
     const latest = projectTasks.find((t) => t.id === taskId);
@@ -293,8 +434,10 @@ export function TaskDrawer({
       onClose();
       return;
     }
+    // Our own saves are on screen already; their answers set the row.
+    if (savesInFlight.current > 0) return;
     setTask((cur) => {
-      if (!cur || latest.version > cur.version) return latest;
+      if (!cur || cur.id !== latest.id || latest.version > cur.version) return latest;
       return cur;
     });
     // onClose is an inline parent callback; only react to the task list.
@@ -306,6 +449,7 @@ export function TaskDrawer({
     setDateChanges(a.dateChanges);
     setStatusEvents(a.statusEvents);
     setStatusUpdates(a.statusUpdates);
+    if (a.episodes) setEpisodes(a.episodes);
     setInputRequests(a.inputRequests ?? []);
     setAuditChanges(a.changes);
   }, []);
@@ -401,6 +545,253 @@ export function TaskDrawer({
 
   const { canWrite } = useProjectAcl();
 
+  // ---- Stable handlers (1.46.0) ------------------------------------------
+  // The sections below are memoised; handing them the same functions on
+  // every render lets a tick or a typed letter redraw only what changed.
+  const upsertComment = useCallback((c: TaskComment) => {
+    setComments((list) =>
+      list.some((x) => x.id === c.id)
+        ? list.map((x) => (x.id === c.id ? c : x))
+        : [...list, c]
+    );
+  }, []);
+  const upsertRequest = useCallback((r: InputRequest) => {
+    setInputRequests((list) =>
+      list.some((x) => x.id === r.id)
+        ? list.map((x) => (x.id === r.id ? r : x))
+        : [...list, r]
+    );
+  }, []);
+  const onComment = useCallback(
+    (c: TaskComment) => {
+      setError(null);
+      upsertComment(c);
+    },
+    [upsertComment]
+  );
+  const onFailed = useStableCallback(noteSaveError);
+  const canEditOther = useCallback(
+    (t: Task) =>
+      canWrite &&
+      (canEditTaskAs(role, actorId, t) || !roleHasPermission(role, "tasks.edit")),
+    [canWrite, role, actorId]
+  );
+  const onDepsSaved = useStableCallback((t: Task) => {
+    setTask(t);
+    onUpdated(t);
+  });
+  const onSuccessorSaved = useStableCallback((t: Task) => {
+    if (t.id === shownTask.current?.id) setTask(t);
+    onUpdated(t);
+  });
+  const onResourcesSaved = useStableCallback((t: Task, rows: ScheduleAssignment[]) => {
+    setAssignments(rows);
+    setTask(t);
+    onUpdated(t);
+    void getTaskDrawerAction(t.id).then((d) => {
+      if (d) setDateChanges(d.dateChanges);
+    });
+  });
+  const onResourcesTask = useStableCallback((t: Task) => {
+    setTask(t);
+    onUpdated(t);
+  });
+  const onSuccessorsMoved = useStableCallback((moved: Task[]) => moved.forEach(onUpdated));
+  const cancelDescription = useCallback(() => setEditingDescription(false), []);
+  const cancelFlagging = useCallback(() => setFlagging(false), []);
+  const onHealthRequestHandled = useCallback(() => setHealthRequest(null), []);
+
+  // Title and description show the new text at once (1.46.0).
+  const saveTitle = useStableCallback((title: string) => {
+    setEditingTitle(false);
+    if (title === shownTask.current?.title) return;
+    queueSave(
+      (t) => ({ ...t, title }),
+      (base) => updateTaskAction({ taskId: base.id, version: base.version, title }),
+      {
+        onFail: (res) => {
+          noteSaveError(res);
+          setEditingTitle(true);
+        },
+      }
+    );
+  });
+  const saveDescription = useStableCallback((description: string) => {
+    setEditingDescription(false);
+    if (description === shownTask.current?.description) return;
+    queueSave(
+      (t) => ({ ...t, description }),
+      (base) =>
+        updateTaskAction({ taskId: base.id, version: base.version, description }),
+      {
+        onDone: () => setError(null),
+        onFail: (res) => {
+          noteSaveError(res);
+          setEditingDescription(true);
+        },
+      }
+    );
+  });
+  const markOverdue = useStableCallback((reason: string) => {
+    queueSave(
+      (t) => t,
+      async (base) => {
+        const res = await markOverdueAction({
+          taskId: base.id,
+          version: base.version,
+          reason,
+        });
+        return res.ok ? res : { ...res, error: res.message };
+      },
+      {
+        onDone: () => {
+          setError(null);
+          setFlagging(false);
+        },
+        onFail: (res) => setError(res.message ?? "Could not save"),
+      }
+    );
+  });
+
+  // Checklist: a tick or a new item shows at once; saves go one by one.
+  const toggleCheck = useStableCallback((itemId: string) => {
+    const flip = (t: Task) => ({
+      ...t,
+      checklist: t.checklist.map((c) => (c.id === itemId ? { ...c, done: !c.done } : c)),
+    });
+    queueSave(flip, (base, next) =>
+      updateTaskAction({
+        taskId: base.id,
+        version: base.version,
+        checklist: next.checklist,
+      })
+    );
+  });
+  const addCheck = useStableCallback((text: string) => {
+    const item = { id: crypto.randomUUID(), text, done: false };
+    queueSave(
+      (t) => ({ ...t, checklist: [...t.checklist, item] }),
+      (base, next) =>
+        updateTaskAction({
+          taskId: base.id,
+          version: base.version,
+          checklist: next.checklist,
+        })
+    );
+  });
+
+  // Status: shows at once. Blocked (and leaving Blocked while a blocked
+  // episode is open) goes through Health, which asks for the note and date.
+  const openEp = episodes.find((e) => e.closed_on == null) ?? null;
+  const changeStatus = useStableCallback(
+    (status: TaskStatus, override_reason?: string) => {
+      const cur = shownTask.current;
+      if (!cur || status === cur.status) return;
+      if (status === "blocked") {
+        setHealthRequest({ pulse: "blocked", nonce: Date.now() });
+        return;
+      }
+      if (
+        cur.status === "blocked" &&
+        openEp?.level === "blocked" &&
+        (status === "todo" || status === "in_progress")
+      ) {
+        setHealthRequest({ pulse: "on_track", status, nonce: Date.now() });
+        return;
+      }
+      const before = cur;
+      const done = status === "done" ? { progress: 100 } : {};
+      queueSave(
+        (t) => ({ ...t, status, ...done }),
+        (base) =>
+          updateTaskAction({
+            taskId: base.id,
+            version: base.version,
+            status,
+            ...done,
+            override_reason,
+          }),
+        {
+          onDone: () => {
+            setHeld(null);
+            setError(null);
+            recordUndo({
+              kind: "status",
+              label: `Status · ${before.title}`,
+              taskId: before.id,
+              status: before.status,
+              progress: before.progress,
+            });
+          },
+          onFail: (res) => {
+            if (res.error === "waiting" || res.error === "override_denied") {
+              setHeld({ status, message: res.message ?? "Waiting on predecessors" });
+            } else {
+              noteSaveError(res);
+            }
+          },
+        }
+      );
+    }
+  );
+  const onHealthSaved = useStableCallback(
+    (update: TaskStatusUpdate, t: Task, episode: TaskRiskEpisode | null) => {
+      setError(null);
+      setHeld(null);
+      setStatusUpdates((list) => [update, ...list.filter((u) => u.id !== update.id)]);
+      if (episode) {
+        setEpisodes((list) => [episode, ...list.filter((e) => e.id !== episode.id)]);
+      }
+      setTask((cur) => (!cur || cur.id !== t.id || t.version >= cur.version ? t : cur));
+      // Even when the flag didn't move, the Gantt's at-risk reason may have.
+      onUpdated(t);
+    }
+  );
+
+  // Lists the link editors and the subtasks read, rebuilt only when the
+  // project's tasks or this task change.
+  const linkTasks = useMemo(
+    () => (task ? projectTasks.map((t) => (t.id === task.id ? task : t)) : projectTasks),
+    [projectTasks, task]
+  );
+  const ownId = task?.id ?? taskId;
+  const subtasks = useMemo(
+    () => projectTasks.filter((t) => t.parent_id === ownId),
+    [projectTasks, ownId]
+  );
+  /** Parent choices: any task but this one; its own subtasks are greyed. */
+  const parentChoices = useMemo(() => {
+    const below = new Set<string>([ownId]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const t of projectTasks) {
+        if (t.parent_id && below.has(t.parent_id) && !below.has(t.id)) {
+          below.add(t.id);
+          grew = true;
+        }
+      }
+    }
+    return { tasks: projectTasks.filter((t) => t.id !== ownId), below };
+  }, [projectTasks, ownId]);
+  const parentUnavailable = useCallback(
+    (t: { id: string }) => (parentChoices.below.has(t.id) ? "a subtask of this task" : null),
+    [parentChoices]
+  );
+  const changeParent = useStableCallback((parentId: string | null) => {
+    const cur = shownTask.current;
+    if (!cur || parentId === (cur.parent_id ?? null)) return;
+    queueSave(
+      (t) => ({ ...t, parent_id: parentId }),
+      (base) => setTaskParentAction({ taskId: base.id, version: base.version, parentId }),
+      { onFail: (res) => setError(res.error ?? res.message ?? "Could not save") }
+    );
+  });
+
+  // The top of the panel paints first; the long sections follow a moment
+  // later, so opening a task feels instant on big projects.
+  const showLower = useDeferredValue(true, false);
+
   if (!task) {
     return (
       <div
@@ -418,19 +809,8 @@ export function TaskDrawer({
       !roleHasPermission(role, "tasks.edit"));
   const canComment = canWrite;
   /** A successor's link lives on that task, so its edit rights apply. */
-  const canEditOther = (t: Task) =>
-    canWrite &&
-    (canEditTaskAs(role, actorId, t) || !roleHasPermission(role, "tasks.edit"));
   const latest = latestPulse(statusUpdates);
   const pulseView = currentPulse(task, latest);
-
-  function upsertComment(c: TaskComment) {
-    setComments((list) =>
-      list.some((x) => x.id === c.id)
-        ? list.map((x) => (x.id === c.id ? c : x))
-        : [...list, c]
-    );
-  }
 
   function jumpToComment(commentId: string) {
     setActivityFilter("all");
@@ -446,14 +826,6 @@ export function TaskDrawer({
       el.classList.add("mention-highlight");
       setTimeout(() => el.classList.remove("mention-highlight"), 6000);
     });
-  }
-
-  function upsertRequest(r: InputRequest) {
-    setInputRequests((list) =>
-      list.some((x) => x.id === r.id)
-        ? list.map((x) => (x.id === r.id ? r : x))
-        : [...list, r]
-    );
   }
 
   function jumpToRequest(requestId: string) {
@@ -478,12 +850,13 @@ export function TaskDrawer({
       block: "center",
       behavior: motionAllowed() ? "smooth" : "auto",
     });
-    pulseInputRef.current?.focus({ preventScroll: true });
+    el?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"], button')
+      ?.focus({ preventScroll: true });
   }
   const canDelete = canWrite && roleHasPermission(role, "tasks.delete");
   const canOverride = roleHasPermission(role, "tasks.manage");
   const due = dueInfo(task, today);
-  const hasChildren = projectTasks.some((t) => t.parent_id === task.id);
+  const hasChildren = subtasks.length > 0;
   const deleteBlocked =
     task.date_locked ||
     Boolean(task.is_time_bar) ||
@@ -491,95 +864,25 @@ export function TaskDrawer({
     Boolean(task.auto_generated) ||
     hasChildren;
 
-  function changeStatus(status: TaskStatus, override_reason?: string) {
-    if (!task || status === task.status) return;
-    const current = task;
-    start(async () => {
-      const res = await updateTaskAction({
-        taskId: current.id,
-        version: current.version,
-        status,
-        ...(status === "done" ? { progress: 100 } : {}),
-        override_reason,
-      });
-      if (!res.ok) {
-        if (res.error === "waiting" || res.error === "override_denied") {
-          setHeld({
-            status,
-            message: res.message ?? "Waiting on predecessors",
-          });
-        } else {
-          noteSaveError(res);
-        }
-        if (res.task) setTask(res.task);
-        return;
-      }
-      setHeld(null);
-      setError(null);
-      recordUndo({
-        kind: "status",
-        label: `Status · ${current.title}`,
-        taskId: current.id,
-        status: current.status,
-        progress: current.progress,
-      });
-      applySaved(res);
-    });
-  }
-
   return (
     <div
       {...drawer.panelProps}
       role="dialog"
       aria-label={task.title}
+      data-saving={pending || undefined}
       className={cn(DRAWER_PANEL_CLASS, "flex flex-col")}
     >
       <div className="flex items-start justify-between border-b p-4">
         <div className="min-w-0 flex-1">
           <PresenceAvatars viewers={viewers} className="mb-1.5" />
           {editingTitle && canEdit ? (
-            <form
-              className="flex gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                start(async () => {
-                  const res = await updateTaskAction({
-                    taskId: task.id,
-                    version: task.version,
-                    title,
-                  });
-                  if (!res.ok) {
-                    noteSaveError(res);
-                    return;
-                  }
-                  applySaved(res);
-                  setEditingTitle(false);
-                });
-              }}
-            >
-              <Input
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                aria-label="Task title"
-                className="rounded-md"
-                maxLength={200}
-              />
-              <Button
-                type="submit"
-                size="sm"
-                className="rounded-md"
-                disabled={pending}
-              >
-                Save
-              </Button>
-            </form>
+            <TitleEditForm initial={task.title} pending={pending} onSave={saveTitle} />
           ) : (
             <button
               type="button"
               className="font-heading text-left text-lg font-semibold hover:underline"
               onClick={() => {
                 if (!canEdit) return;
-                setTitle(task.title);
                 setEditingTitle(true);
               }}
             >
@@ -711,66 +1014,20 @@ export function TaskDrawer({
                 size="sm"
                 variant="ghost"
                 className="h-7 rounded-md text-xs"
-                onClick={() => {
-                  setDescription(task.description);
-                  setEditingDescription(true);
-                }}
+                onClick={() => setEditingDescription(true)}
               >
                 Edit
               </Button>
             ) : null}
           </div>
           {editingDescription ? (
-            <form
-              className="grid gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                start(async () => {
-                  const res = await updateTaskAction({
-                    taskId: task.id,
-                    version: task.version,
-                    description,
-                  });
-                  if (!res.ok) {
-                    noteSaveError(res);
-                    if (res.task) setTask(res.task);
-                    return;
-                  }
-                  setError(null);
-                  applySaved(res);
-                  setEditingDescription(false);
-                });
-              }}
-            >
-              <MentionTextarea
-                value={description}
-                onValueChange={setDescription}
-                projectId={task.project_id}
-                aria-label="Task description"
-                placeholder="Describe the work — type @ to mention someone"
-                maxLength={4000}
-                className="bg-background"
-              />
-              <div className="flex gap-2">
-                <Button
-                  type="submit"
-                  size="sm"
-                  className="rounded-md"
-                  disabled={pending}
-                >
-                  Save
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="rounded-md"
-                  onClick={() => setEditingDescription(false)}
-                >
-                  Cancel
-                </Button>
-              </div>
-            </form>
+            <DescriptionEditForm
+              initial={task.description}
+              projectId={task.project_id}
+              pending={pending}
+              onSave={saveDescription}
+              onCancel={cancelDescription}
+            />
           ) : task.description ? (
             <p className="text-sm">
               <MentionText text={task.description} />
@@ -811,7 +1068,7 @@ export function TaskDrawer({
           </dl>
           <SchedulingField
             task={task}
-            summary={projectTasks.some((t) => t.parent_id === task.id && !t.deleted_at)}
+            summary={subtasks.some((t) => !t.deleted_at)}
             canEdit={canEdit}
             pending={pending}
             linkWarning={linkWarning}
@@ -1144,35 +1401,16 @@ export function TaskDrawer({
               <span className="text-muted-foreground font-semibold uppercase">
                 Parent
               </span>
-              <select
-                aria-label="Parent task"
-                className="border-input bg-background h-8 rounded-md border px-2"
+              <TaskPicker
+                label="Parent task"
+                tasks={parentChoices.tasks}
                 value={task.parent_id ?? ""}
-                disabled={!canEdit || pending}
-                onChange={(e) => {
-                  const parentId = e.target.value || null;
-                  start(async () => {
-                    const res = await setTaskParentAction({
-                      taskId: task.id,
-                      version: task.version,
-                      parentId,
-                    });
-                    if (res.ok) {
-                      applySaved(res);
-                    } else setError(res.error);
-                  });
-                }}
-              >
-                <option value="">(root)</option>
-                {projectTasks
-                  .filter((t) => t.id !== task.id)
-                  .map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.wbs_code ? `${t.wbs_code} · ` : ""}
-                      {t.title}
-                    </option>
-                  ))}
-              </select>
+                onChange={(id) => changeParent(id || null)}
+                unavailable={parentUnavailable}
+                noneLabel="(top level)"
+                placeholder="(top level)"
+                disabled={!canEdit}
+              />
             </label>
             <label className="grid gap-1 text-xs">
               <span className="text-muted-foreground font-semibold uppercase">
@@ -1397,7 +1635,7 @@ export function TaskDrawer({
               <h4 className="text-muted-foreground text-xs font-semibold uppercase">
                 Resources
               </h4>
-              <TaskResourcesEditor
+              <MemoResourcesEditor
                 task={task}
                 reasonRequired={reasonRequired !== false}
                 resources={resources}
@@ -1405,19 +1643,9 @@ export function TaskDrawer({
                 calendars={calendars}
                 canEdit={canEdit}
                 segments={segments}
-                onSaved={(t, rows) => {
-                  setAssignments(rows);
-                  setTask(t);
-                  onUpdated(t);
-                  void getTaskDrawerAction(t.id).then((d) => {
-                    if (d) setDateChanges(d.dateChanges);
-                  });
-                }}
-                onTask={(t) => {
-                  setTask(t);
-                  onUpdated(t);
-                }}
-                onSuccessorsMoved={(moved) => moved.forEach(onUpdated)}
+                onSaved={onResourcesSaved}
+                onTask={onResourcesTask}
+                onSuccessorsMoved={onSuccessorsMoved}
               />
             </div>
           ) : null}
@@ -1470,9 +1698,6 @@ export function TaskDrawer({
               </option>
             ))}
           </select>
-          {isAtRisk(task) ? (
-            <AtRiskBadge reason={atRiskReason(task, latest) ?? undefined} />
-          ) : null}
           <WaitingOnText
             task={task}
             tasks={projectTasks}
@@ -1488,44 +1713,23 @@ export function TaskDrawer({
               onCancel={() => setHeld(null)}
             />
           ) : null}
-          <div id="task-pulse" className="space-y-1.5 pt-1">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="text-muted-foreground text-xs font-semibold uppercase">
-                Status pulse
-              </h4>
-              {latest ? (
-                <span className="text-muted-foreground text-xs">
-                  Last: {latest.author_name}
-                </span>
-              ) : null}
-            </div>
-            {canEdit ? (
-              <PulseComposer
-                key={task.id}
-                task={task}
-                initial={latest?.pulse ?? (task.at_risk ? "at_risk" : "on_track")}
-                textareaRef={pulseInputRef}
-                onFailed={noteSaveError}
-                onPosted={(update, t) => {
-                  setError(null);
-                  setStatusUpdates((list) => [update, ...list]);
-                  if (t.version !== task.version) setTask(t);
-                  // Even when the flag didn't move, the Gantt's at-risk reason
-                  // (late delivery → status pulse) may have: let it refresh.
-                  onUpdated(t);
-                }}
-              />
-            ) : latest ? (
-              <p className="text-sm">
-                <PulsePill
-                  view={{ pulse: latest.pulse, source: "pulse", update: latest }}
-                />{" "}
-                {latest.summary}
-              </p>
-            ) : (
-              <p className="text-muted-foreground text-sm">No pulse yet.</p>
-            )}
-          </div>
+          {loaded ? (
+            <HealthSection
+              task={task}
+              episodes={episodes}
+              updates={statusUpdates}
+              today={today}
+              canEdit={canEdit}
+              request={healthRequest}
+              onRequestHandled={onHealthRequestHandled}
+              onSaved={onHealthSaved}
+              onFailed={onFailed}
+            />
+          ) : (
+            <p id="task-pulse" className="text-muted-foreground pt-1 text-sm">
+              Loading health…
+            </p>
+          )}
         </section>
 
         <section id="task-overdue-flag" className="space-y-2">
@@ -1577,60 +1781,7 @@ export function TaskDrawer({
             </div>
           ) : canEdit ? (
             flagging ? (
-              <form
-                className="grid gap-2"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  start(async () => {
-                    const res = await markOverdueAction({
-                      taskId: task.id,
-                      version: task.version,
-                      reason: flagReason,
-                    });
-                    if (!res.ok) {
-                      setError(res.message);
-                      if (res.task) setTask(res.task);
-                      return;
-                    }
-                    setError(null);
-                    setFlagging(false);
-                    setFlagReason("");
-                    applySaved(res);
-                  });
-                }}
-              >
-                <input
-                  type="text"
-                  aria-label="Reason for marking overdue"
-                  required
-                  maxLength={500}
-                  value={flagReason}
-                  onChange={(e) => setFlagReason(e.target.value)}
-                  placeholder="e.g. Contractor has not mobilised"
-                  className="border-input bg-background h-8 rounded-md border px-2 text-sm"
-                  autoFocus
-                />
-                <div className="flex gap-2">
-                  <Button
-                    type="submit"
-                    size="sm"
-                    variant="destructive"
-                    className="rounded-md"
-                    disabled={pending || !flagReason.trim()}
-                  >
-                    Mark overdue
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="rounded-md"
-                    onClick={() => setFlagging(false)}
-                  >
-                    Cancel
-                  </Button>
-                </div>
-              </form>
+              <OverdueFlagForm pending={pending} onSubmit={markOverdue} onCancel={cancelFlagging} />
             ) : (
               <Button
                 type="button"
@@ -1652,33 +1803,35 @@ export function TaskDrawer({
 
         <section id="task-predecessors" className="space-y-2">
           <h3 className="text-sm font-semibold">Predecessors</h3>
-          <DependenciesEditor
-            key={`${task.id}-${task.version}`}
-            task={task}
-            tasks={projectTasks.map((t) => (t.id === task.id ? task : t))}
-            canEdit={canEdit}
-            partDay={partDay}
-            hoursPerDay={hoursPerDay}
-            onSaved={(t) => {
-              setTask(t);
-              onUpdated(t);
-            }}
-          />
+          {showLower ? (
+            <MemoDependenciesEditor
+              key={`${task.id}-${task.version}`}
+              task={task}
+              tasks={linkTasks}
+              canEdit={canEdit}
+              partDay={partDay}
+              hoursPerDay={hoursPerDay}
+              onSaved={onDepsSaved}
+            />
+          ) : (
+            <p className="text-muted-foreground text-sm">Loading…</p>
+          )}
         </section>
 
         <section id="task-successors" className="space-y-2">
           <h3 className="text-sm font-semibold">Successors</h3>
-          <SuccessorsEditor
-            task={task}
-            tasks={projectTasks.map((t) => (t.id === task.id ? task : t))}
-            canEditTask={canEditOther}
-            partDay={partDay}
-            hoursPerDay={hoursPerDay}
-            onSaved={(t) => {
-              if (t.id === task.id) setTask(t);
-              onUpdated(t);
-            }}
-          />
+          {showLower ? (
+            <MemoSuccessorsEditor
+              task={task}
+              tasks={linkTasks}
+              canEditTask={canEditOther}
+              partDay={partDay}
+              hoursPerDay={hoursPerDay}
+              onSaved={onSuccessorSaved}
+            />
+          ) : (
+            <p className="text-muted-foreground text-sm">Loading…</p>
+          )}
         </section>
 
         <section className="space-y-2">
@@ -1827,13 +1980,11 @@ export function TaskDrawer({
           <section className="space-y-2">
             <h3 className="text-sm font-semibold">Subtasks</h3>
             <ul className="space-y-1 text-sm">
-              {projectTasks
-                .filter((t) => t.parent_id === task.id)
-                .map((t) => (
-                  <li key={t.id} className="text-muted-foreground">
-                    ↳ {t.title} · {t.progress}%
-                  </li>
-                ))}
+              {subtasks.map((t) => (
+                <li key={t.id} className="text-muted-foreground">
+                  ↳ {t.title} · {t.progress}%
+                </li>
+              ))}
             </ul>
             {addingSubtask ? (
               <NewTaskForm
@@ -1869,23 +2020,8 @@ export function TaskDrawer({
                   type="checkbox"
                   checked={item.done}
                   disabled={!canEdit}
-                  onChange={() => {
-                    const checklist = task.checklist.map((c) =>
-                      c.id === item.id ? { ...c, done: !c.done } : c
-                    );
-                    start(async () => {
-                      const res = await updateTaskAction({
-                        taskId: task.id,
-                        version: task.version,
-                        checklist,
-                      });
-                      if (res.ok) {
-                        applySaved(res);
-                      } else {
-                        noteSaveError(res);
-                      }
-                    });
-                  }}
+                  aria-label={item.text}
+                  onChange={() => toggleCheck(item.id)}
                 />
                 <span className={item.done ? "line-through opacity-60" : ""}>
                   {item.text}
@@ -1893,43 +2029,7 @@ export function TaskDrawer({
               </li>
             ))}
           </ul>
-          {canEdit ? (
-            <div className="flex gap-2">
-              <Input
-                value={checkText}
-                onChange={(e) => setCheckText(e.target.value)}
-                placeholder="Add item"
-              />
-              <Button
-                type="button"
-                size="sm"
-                disabled={!checkText.trim()}
-                onClick={() => {
-                  const checklist = [
-                    ...task.checklist,
-                    {
-                      id: crypto.randomUUID(),
-                      text: checkText.trim(),
-                      done: false,
-                    },
-                  ];
-                  setCheckText("");
-                  start(async () => {
-                    const res = await updateTaskAction({
-                      taskId: task.id,
-                      version: task.version,
-                      checklist,
-                    });
-                    if (res.ok) {
-                      applySaved(res);
-                    }
-                  });
-                }}
-              >
-                Add
-              </Button>
-            </div>
-          ) : null}
+          {canEdit ? <ChecklistAdd onAdd={addCheck} /> : null}
         </section>
 
         {canDelete ? (
@@ -2006,24 +2106,25 @@ export function TaskDrawer({
 
         <section id="task-activity" className="space-y-2">
           <h3 className="text-sm font-semibold">Activity</h3>
-          <ActivityTimeline
-            task={task}
-            activity={activity}
-            filter={activityFilter}
-            onFilter={setActivityFilter}
-            canComment={canComment}
-            canPin={canEdit}
-            onComment={(c) => {
-              setError(null);
-              upsertComment(c);
-            }}
-            onCommentChanged={upsertComment}
-            onFailed={noteSaveError}
-            viewerId={actorId}
-            today={today}
-            canCancelAnyRequest={canWrite && roleHasPermission(role, "tasks.manage")}
-            onRequestChanged={upsertRequest}
-          />
+          {showLower && loaded ? (
+            <MemoActivityTimeline
+              task={task}
+              activity={activity}
+              filter={activityFilter}
+              onFilter={setActivityFilter}
+              canComment={canComment}
+              canPin={canEdit}
+              onComment={onComment}
+              onCommentChanged={upsertComment}
+              onFailed={onFailed}
+              viewerId={actorId}
+              today={today}
+              canCancelAnyRequest={canWrite && roleHasPermission(role, "tasks.manage")}
+              onRequestChanged={upsertRequest}
+            />
+          ) : (
+            <p className="text-muted-foreground text-sm">Loading activity…</p>
+          )}
         </section>
       </div>
     </div>

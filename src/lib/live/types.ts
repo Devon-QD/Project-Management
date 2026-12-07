@@ -83,6 +83,7 @@ export const TOPIC_COLLECTION_KEYS: Record<LiveTopic, readonly string[]> = {
     "task_date_changes",
     "task_status_events",
     "task_status_updates",
+    "task_risk_episodes",
     "input_requests",
     "task_recurrences",
     "projects",

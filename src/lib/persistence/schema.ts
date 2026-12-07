@@ -887,6 +887,11 @@ export const ENTITY_SPECS: EntitySpec[] = [
       author_id: "text",
       author_name: "text",
       created_at: "ts",
+      // At risk / Blocked episodes (1.46.0): the entry's episode, its
+      // back-on-track date then, and what the entry did.
+      episode_id: "text",
+      target_date: "date",
+      entry_kind: "text",
     },
     fks: [
       { column: "task_id", ref: "tasks", onDelete: "cascade" },
@@ -897,6 +902,51 @@ export const ENTITY_SPECS: EntitySpec[] = [
       null,
     projectField: "project_id",
     source: "src/modules/tasks/store.ts (tasksMemory.statusUpdates)",
+  },
+  /**
+   * At risk / Blocked episodes (1.46.0): one stretch of time a task is at
+   * risk or blocked, from `since` to back on track, with a back-on-track
+   * date (`target`) and reminder state. Its dated notes are the status
+   * pulses carrying episode_id. Rules: src/modules/tasks/episodes.ts.
+   */
+  {
+    key: "task_risk_episodes",
+    table: "task_risk_episodes",
+    module: "tasks",
+    entityType: "task_risk_episode",
+    container: "array",
+    pk: "id",
+    columns: {
+      id: "text",
+      org_id: "text",
+      project_id: "text",
+      task_id: "text",
+      level: "text",
+      since: "date",
+      target: "date",
+      target_moves: "int",
+      source: "text",
+      prior_status: "text",
+      opened_by: "text",
+      opened_by_name: "text",
+      opened_at: "ts",
+      closed_on: "date",
+      closed_at: "ts",
+      closed_by: "text",
+      closed_by_name: "text",
+      close_reason: "text",
+      heads_up_on: "date",
+      reminded_on: "date",
+      reminder_count: "int",
+    },
+    fks: [
+      { column: "task_id", ref: "tasks", onDelete: "cascade" },
+      { column: "project_id", ref: "projects", onDelete: "cascade" },
+    ],
+    label: (r) =>
+      [s(r.level), s(r.since)].filter(Boolean).join(" since ") || null,
+    projectField: "project_id",
+    source: "src/modules/tasks/store.ts (tasksMemory.riskEpisodes)",
   },
   /**
    * Handover notes (1.13.0): short notes a PM leaves at the top of a project

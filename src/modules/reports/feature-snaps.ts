@@ -19,6 +19,7 @@ import { listActionLines, TASK_MARKER_RE } from "@/modules/notes/action-items";
 import { listMeetingNotes } from "@/modules/notes/store";
 import type {
   DeadlineSnap,
+  EpisodeSnap,
   HoursInPeriodSnap,
   PauseSnap,
   ProjectReportData,
@@ -32,8 +33,10 @@ import { segmentsByTask } from "@/modules/schedule/segments-store";
 import { usageDataFor } from "@/modules/schedule/usage-data";
 import { computeUsage } from "@/modules/schedule/usage-model";
 import { currentPulse, latestPulse, PULSE_LABEL } from "@/modules/tasks/activity";
+import { compareEpisodeSnaps, snapEpisode } from "@/modules/tasks/episodes";
 import {
   getTask,
+  listProjectEpisodes,
   listProjectStatusUpdates,
   type Task,
   type TaskStatusUpdate,
@@ -267,6 +270,43 @@ export function latestPulses(projectId: string): Map<string, TaskStatusUpdate> {
     if (latest) out.set(id, latest);
   }
   return out;
+}
+
+/**
+ * At risk / Blocked episodes for the report period (1.46.0): every episode
+ * on a live task of the project that overlaps the period, as it stood at
+ * the period's end (or the report date, when that is earlier), with the
+ * notes dated inside the period. Open ones first, most overdue first.
+ */
+export function episodeSnaps(
+  projectId: string,
+  tasks: readonly Task[],
+  period: { from: string; to: string },
+  asOf: string
+): EpisodeSnap[] {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const entries = new Map<string, TaskStatusUpdate[]>();
+  for (const u of listProjectStatusUpdates(projectId)) {
+    if (!u.episode_id) continue;
+    const list = entries.get(u.episode_id) ?? [];
+    list.push(u);
+    entries.set(u.episode_id, list);
+  }
+  const out: EpisodeSnap[] = [];
+  for (const episode of listProjectEpisodes(projectId)) {
+    const task = byId.get(episode.task_id);
+    if (!task) continue;
+    const snap = snapEpisode({
+      episode,
+      entries: entries.get(episode.id) ?? [],
+      task,
+      period,
+      asOf,
+      plain: mentionsToPlain,
+    });
+    if (snap) out.push(snap);
+  }
+  return out.sort(compareEpisodeSnaps);
 }
 
 /**

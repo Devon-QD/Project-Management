@@ -15,6 +15,19 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.46.0",
+    date: "2026-12-07",
+    title: "At risk and Blocked, with a timeline",
+    highlights: [
+      "Status and Status pulse are now one Status section. Status says where the work is (To do, In progress, Done…); Health beside it says how it is going: On track, At risk or Blocked. Blocked is the same thing in both: choosing it in either place opens the same form and sets the status to Blocked.",
+      "Marking a task At risk or Blocked asks for a note, the day it started and a date it should be back on track by. Later notes, a change between At risk and Blocked, and a moved date (with the reason) are added to the same timeline in the task panel. Back on track ends it with a note on what fixed it, and Blocked tasks go back to the status they had.",
+      "The project report lists every task that was at risk or blocked during the period under Assessment and notes: since when, the back-on-track date and how often it moved, how it stood at the end of the period, and every note written in the period. The narrative sums it up, and the table downloads as a CSV.",
+      "Reminders: the day before the back-on-track date the assignee gets a heads-up. If the task is still at risk or blocked the morning after the date, everyone on the project team (and the assignee) is told in the app and by e-mail, then again every week until it is back on track or the date moves. Each person gets one e-mail a day at most, and their notification settings apply.",
+      "Tasks that were already at risk or Blocked get a timeline with their recent notes; the panel asks for a back-on-track date. A late delivery or a blocking question starts one too.",
+      "The task panel is quicker. It opens at once from the list. Ticks, status, title and description show as soon as you change them, and the saves follow one after another. Typing redraws only the box you type in. Predecessors, Successors and Parent are type-to-search lists instead of menus of every task. Working out which tasks would make a loop took about 3 seconds on a 5,000-task programme, every time the panel redrew (each key you typed); it now takes a few thousandths of a second.",
+    ],
+  },
+  {
     version: "1.45.2",
     date: "2026-12-06",
     title: "Buttons no longer wait for unrelated work",

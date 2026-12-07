@@ -85,6 +85,40 @@ export function wouldCreateCycle(
 }
 
 /**
+ * Every task that would close a loop as a new predecessor of `taskId`:
+ * the task itself and everything downstream of it. The same answer as
+ * `wouldCreateCycle(tasks, taskId, p)` for each p, in one pass over the
+ * links instead of one pass per candidate. The task panel's "Add
+ * predecessor" list used to call wouldCreateCycle once per task, each call
+ * rebuilding a whole-project map: about 3 s per redraw at 5,000 tasks.
+ */
+export function predecessorLoopIds(
+  tasks: readonly Pick<Task, "id" | "dependencies">[],
+  taskId: string
+): Set<string> {
+  // predecessor → its successors (the reverse of wouldCreateCycle's walk)
+  const successors = new Map<string, string[]>();
+  for (const t of tasks) {
+    for (const d of dependencyList(t)) {
+      const list = successors.get(d.depends_on_task_id);
+      if (list) list.push(t.id);
+      else successors.set(d.depends_on_task_id, [t.id]);
+    }
+  }
+  const out = new Set<string>([taskId]);
+  const stack = [taskId];
+  while (stack.length) {
+    const id = stack.pop()!;
+    for (const s of successors.get(id) ?? []) {
+      if (out.has(s)) continue;
+      out.add(s);
+      stack.push(s);
+    }
+  }
+  return out;
+}
+
+/**
  * `wouldCreateCycle` for many links added one at a time (schedule import),
  * with the same answers, in near-linear time.
  *

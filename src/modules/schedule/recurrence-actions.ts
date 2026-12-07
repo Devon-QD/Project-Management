@@ -85,6 +85,7 @@ const SERIES_KEYS = [
   "task_status_events",
   "task_comments",
   "task_status_updates",
+  "task_risk_episodes",
   "input_requests",
   "task_recurrences",
   "meeting_notes",

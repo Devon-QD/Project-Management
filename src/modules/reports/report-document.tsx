@@ -29,6 +29,7 @@ import type {
   ClaimSnap,
   ContractReportSnap,
   EotSnap,
+  EpisodeSnap,
   FieldValueSnap,
   ProjectReportData,
   SecuritySnap,
@@ -204,6 +205,108 @@ function Paragraphs({ text, empty }: { text: string; empty: string }) {
         </p>
       ))}
     </>
+  );
+}
+
+const EPISODE_LEVEL_WORD = { at_risk: "At risk", blocked: "Blocked" } as const;
+const EPISODE_ENTRY_WORD = {
+  open: "Started",
+  note: "Note",
+  level: "Changed",
+  target: "Date moved",
+  close: "Ended",
+} as const;
+const EPISODE_CLOSE_WORD: Record<string, string> = {
+  on_track: "Back on track",
+  status: "Status changed",
+  done: "Task done",
+  cancelled: "Task cancelled",
+  na: "Marked N/A",
+};
+
+/**
+ * At risk / Blocked episodes in the period (1.46.0), under Assessment and
+ * notes: generated from the snapshot, not editable, so it is always there.
+ */
+function EpisodeTable({ rows, periodEnd }: { rows: EpisodeSnap[]; periodEnd: string }) {
+  return (
+    <div className="rpt-block" data-testid="report-episodes">
+      <h3 className="rpt-h3">At risk and blocked this period</h3>
+      <p className="rpt-fine">
+        Every task that was at risk or blocked at any time in the period, as it
+        stood on {formatIsoDate(periodEnd)}, with the notes written in the
+        period.
+      </p>
+      <table className="rpt-table">
+        <thead>
+          <tr>
+            <th>Task</th>
+            <th>Health</th>
+            <th>Since</th>
+            <th>Back on track by</th>
+            <th>At period end</th>
+            <th>Notes</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((e) => (
+            <tr key={e.episodeId} data-episode-open={e.open ? "true" : "false"}>
+              <td>
+                {e.wbs ? <span className="rpt-muted">{e.wbs} </span> : null}
+                {e.title}
+                {e.assignee ? <div className="rpt-fine">{e.assignee}</div> : null}
+              </td>
+              <td>{EPISODE_LEVEL_WORD[e.level]}</td>
+              <td className="rpt-num">{formatIsoDate(e.since)}</td>
+              <td className="rpt-num">
+                {e.target ? formatIsoDate(e.target) : <span className="rpt-muted">Not set</span>}
+                {e.targetMoves ? (
+                  <div className="rpt-fine">
+                    moved {e.targetMoves} time{e.targetMoves === 1 ? "" : "s"}
+                  </div>
+                ) : null}
+              </td>
+              <td>
+                {e.open ? (
+                  e.daysPast > 0 ? (
+                    <span className="rpt-neg">
+                      Open, {e.daysPast} day{e.daysPast === 1 ? "" : "s"} past
+                    </span>
+                  ) : (
+                    "Open"
+                  )
+                ) : (
+                  <>
+                    {EPISODE_CLOSE_WORD[e.closeReason ?? "on_track"] ?? "Ended"}{" "}
+                    {e.closedOn ? formatIsoDate(e.closedOn) : ""}
+                  </>
+                )}
+              </td>
+              <td>
+                {e.openingNote && !e.entries.some((x) => x.kind === "open") ? (
+                  <div className="rpt-fine">Started: {e.openingNote}</div>
+                ) : null}
+                {e.entries.length ? (
+                  e.entries.map((x, i) => (
+                    <div key={i}>
+                      <span className="rpt-muted">
+                        {formatIsoDate(x.date)} · {EPISODE_ENTRY_WORD[x.kind]}
+                        {x.kind === "level" && x.level ? ` to ${EPISODE_LEVEL_WORD[x.level]}` : ""}
+                        {x.kind === "target" && x.target ? ` to ${formatIsoDate(x.target)}` : ""}
+                        {x.by ? ` · ${x.by}` : ""}:
+                      </span>{" "}
+                      {x.note || "—"}
+                    </div>
+                  ))
+                ) : (
+                  <span className="rpt-muted">No notes in the period.</span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -875,6 +978,9 @@ export function ReportDocument({
           }
         >
           <Paragraphs text={meta.narrative} empty="No assessment written." />
+          {d.episodes?.length ? (
+            <EpisodeTable rows={d.episodes} periodEnd={d.asOf < d.period.to ? d.asOf : d.period.to} />
+          ) : null}
           <h3 className="rpt-h3">Notes</h3>
           <Paragraphs text={meta.notes} empty="No additional notes." />
           {meta.textUpdatedAt ? (
@@ -888,6 +994,11 @@ export function ReportDocument({
             </p>
           )}
         </div>
+        {mode === "screen" && narrativeEditor && d.episodes?.length ? (
+          <div className="rpt-screen-only">
+            <EpisodeTable rows={d.episodes} periodEnd={d.asOf < d.period.to ? d.asOf : d.period.to} />
+          </div>
+        ) : null}
       </Section>
 
       {sections.includes("schedule") ? (

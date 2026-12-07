@@ -14,7 +14,14 @@ import { reportTableCsv } from "@/modules/reports/csv";
 import { generateNarrative } from "@/modules/reports/narrative";
 import { addAssignment, addResource } from "@/modules/schedule/import/store";
 import { createRecurrence } from "@/modules/schedule/recurrence-store";
-import { addStatusUpdate, createTask, updateTask } from "@/modules/tasks/store";
+import {
+  addStatusUpdate,
+  closeEpisode,
+  createTask,
+  openEpisode,
+  patchEpisode,
+  updateTask,
+} from "@/modules/tasks/store";
 
 // Monday to Sunday; the status date is the Wednesday after.
 const period = { from: "2026-11-16", to: "2026-11-22" };
@@ -284,5 +291,101 @@ describe("report: features since 1.5", () => {
     expect(d.cost.scheduleCost).toBeNull();
     expect(d.actionItems).toEqual([]);
     expect(csvTablesFor(d).map((t) => t.key)).not.toContain("deadlines");
+  });
+});
+
+describe("at risk and blocked episodes (1.46.0)", () => {
+  it("lists the period's episodes with their notes in the snapshot, the narrative and the CSV", () => {
+    const p = project("EPI");
+    const make = (title: string) =>
+      createTask({
+        org_id: DEMO_ORG_ID,
+        project_id: p.id,
+        title,
+        start_date: "2026-11-02",
+        end_date: "2026-11-30",
+      });
+    const steel = make("Steel erection");
+    const roof = make("Roof sheeting");
+    const old = make("Old issue");
+    make("Never at risk");
+
+    // Open at the end of the period, raised to Blocked, two days past its date.
+    const ep1 = openEpisode({ task: steel, level: "at_risk", since: "2026-11-12", target: "2026-11-20", source: "health", actor });
+    addStatusUpdate({
+      task: steel,
+      pulse: "at_risk",
+      summary: "Steel late from the supplier",
+      author: actor,
+      created_at: "2026-11-12T15:00:00.000Z",
+      episode: { id: ep1.id, target: "2026-11-20", kind: "open" },
+    });
+    addStatusUpdate({
+      task: steel,
+      pulse: "blocked",
+      summary: "Crane down, waiting on the hire firm",
+      author: actor,
+      created_at: "2026-11-18T15:00:00.000Z",
+      episode: { id: ep1.id, target: "2026-11-20", kind: "level" },
+    });
+    patchEpisode(ep1.id, { level: "blocked" });
+
+    // Back on track inside the period.
+    const ep2 = openEpisode({ task: roof, level: "at_risk", since: "2026-11-17", target: "2026-11-21", source: "health", actor });
+    addStatusUpdate({
+      task: roof,
+      pulse: "at_risk",
+      summary: "Rain",
+      author: actor,
+      created_at: "2026-11-17T15:00:00.000Z",
+      episode: { id: ep2.id, target: "2026-11-21", kind: "open" },
+    });
+    closeEpisode(ep2.id, { reason: "on_track", actor, at: "2026-11-20T15:00:00.000Z" });
+    addStatusUpdate({
+      task: roof,
+      pulse: "on_track",
+      summary: "Weather cleared, sheeting resumed",
+      author: actor,
+      created_at: "2026-11-20T15:00:00.000Z",
+      episode: { id: ep2.id, target: "2026-11-21", kind: "close" },
+    });
+
+    // Over before the period: not listed.
+    const ep3 = openEpisode({ task: old, level: "at_risk", since: "2026-11-01", target: "2026-11-05", source: "health", actor });
+    closeEpisode(ep3.id, { reason: "on_track", actor, at: "2026-11-06T15:00:00.000Z" });
+
+    const d = report(p.id);
+    expect(d.episodes?.map((e) => e.title)).toEqual(["Steel erection", "Roof sheeting"]);
+    expect(d.episodes![0]).toMatchObject({
+      level: "blocked",
+      open: true,
+      since: "2026-11-12",
+      target: "2026-11-20",
+      daysPast: 2,
+      openingNote: "Steel late from the supplier",
+    });
+    expect(d.episodes![0]!.entries.map((e) => [e.date, e.kind, e.note])).toEqual([
+      ["2026-11-18", "level", "Crane down, waiting on the hire firm"],
+    ]);
+    expect(d.episodes![1]).toMatchObject({ open: false, closedOn: "2026-11-20", closeReason: "on_track" });
+    expect(d.episodes![1]!.entries.map((e) => e.note)).toEqual(["Rain", "Weather cleared, sheeting resumed"]);
+
+    expect(includedBlocks(d)).toContain("assessment");
+    expect(csvTablesFor(d).map((t) => t.key)).toContain("episodes");
+    const csv = reportTableCsv(d, "episodes");
+    expect(csv).toMatch(/"Steel erection",.*"Blocked","2026-11-12","2026-11-20","0","Open","","2"/);
+    expect(csv).toMatch(/Weather cleared, sheeting resumed/);
+    expect(generateNarrative(d)).toMatch(
+      /At risk and blocked: 2 tasks at risk or blocked during the period; 1 still open at its end, 1 past the back-on-track date/
+    );
+  });
+
+  it("leaves the table and the CSV out when nothing was at risk", () => {
+    const p = project("EPN");
+    createTask({ org_id: DEMO_ORG_ID, project_id: p.id, title: "Calm", start_date: "2026-11-16", end_date: "2026-11-20" });
+    const d = report(p.id);
+    expect(d.episodes).toBeUndefined();
+    expect(csvTablesFor(d).map((t) => t.key)).not.toContain("episodes");
+    expect(generateNarrative(d)).not.toMatch(/At risk and blocked/);
   });
 });
