@@ -11,6 +11,7 @@ import {
   unlockLocalUser,
 } from "@/lib/auth/local-users";
 import { hashPasswordAsync } from "@/lib/auth/password";
+import { loginIdentifierToEmail } from "@/lib/install/default-admin";
 import {
   loginRateLimit,
   noteLoginFailure,
@@ -51,12 +52,13 @@ export async function authenticateLocalLogin(opts: {
   ua: string | null;
   next?: unknown;
 }): Promise<LocalLoginResult> {
-  const email = opts.email.trim().toLowerCase();
+  // `administrator` (no @) → administrator@edgeprojects.local.
+  const email = loginIdentifierToEmail(opts.email);
   const password = opts.password;
   const { ip, ua, remember } = opts;
 
   if (!email || !password) {
-    return { ok: false, error: "Enter email and password." };
+    return { ok: false, error: "Enter your email or username and password." };
   }
 
   const limited = loginRateLimit(ip, email);

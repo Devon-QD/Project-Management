@@ -10,7 +10,7 @@
  * every change through.
  */
 
-import { isCustomerProvision } from "@/lib/install/config";
+import { skipsSampleData } from "@/lib/install/config";
 import {
   ENTITY_SPECS,
   PROMOTED_COLLECTION_KEYS,
@@ -160,7 +160,7 @@ export function lockDemoSeedMode(): DemoSeedMode {
   const g = persistGlobal();
   if (g.demoSeedMode !== "unset") return g.demoSeedMode;
   g.demoSeedMode =
-    isCustomerProvision() || hasLivePersistedData() ? "live" : "first-empty";
+    skipsSampleData() || hasLivePersistedData() ? "live" : "first-empty";
   return g.demoSeedMode;
 }
 
@@ -178,8 +178,8 @@ export function demoSeedMode(): DemoSeedMode {
  */
 export function allowDemoSeed() {
   const g = persistGlobal();
-  // Customer installs never seed, even before the snapshot has loaded.
-  if (isCustomerProvision()) return false;
+  // Customer / standalone installs never seed, even before the snapshot loads.
+  if (skipsSampleData()) return false;
   if (g.demoSeedMode === "live") return false;
   if (g.demoSeedMode === "first-empty") return true;
   if (g.hydrationPending) return false;

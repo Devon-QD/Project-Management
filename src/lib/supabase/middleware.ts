@@ -24,6 +24,10 @@ const PUBLIC_PREFIXES = [
   // provider's ID token are the credential.
   "/api/auth/oidc",
   "/api/health",
+  // Readiness probe (Docker healthcheck, install.sh): reports only whether
+  // Postgres and LISTEN are up. Behind login it redirected, and the probe
+  // passed only when the redirect target happened to answer.
+  "/api/ready",
   "/api/inngest",
   "/api/v1",
   // Loopback + x-backup-token in route; not unauthenticated unlock.

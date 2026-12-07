@@ -12,12 +12,16 @@ export function LoginForm({ error, nextPath, autoFocus = true }: Props) {
       ) : null}
       <div className="pm-auth-field">
         <label htmlFor="email" className="pm-auth-label">
-          Email
+          Email or username
         </label>
         <input
           id="email"
           name="email"
-          type="email"
+          type="text"
+          inputMode="email"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
           autoComplete="username"
           required
           autoFocus={autoFocus}

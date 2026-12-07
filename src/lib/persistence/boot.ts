@@ -133,11 +133,18 @@ export async function startPersistence() {
         ensureDemoSeed();
         ensureDemoFidicContract();
       } else {
-        const { isCustomerProvision } = await import("@/lib/install/config");
+        const { skipsSampleData } = await import("@/lib/install/config");
         console.log(
-          isCustomerProvision()
-            ? "[persistence] skipping demo seed (customer install: PM_TU_PROVISION=customer)"
+          skipsSampleData()
+            ? `[persistence] skipping demo seed (PM_TU_PROVISION=${process.env.PM_TU_PROVISION?.trim()})`
             : `[persistence] skipping demo seed (${demoSeedMode()}: live DB already has rows; skipDemoSeed)`
+        );
+      }
+      // Standalone install on an empty database: the `administrator` account.
+      const { ensureDefaultAdmin } = await import("@/lib/install/default-admin");
+      if (ensureDefaultAdmin().created) {
+        console.log(
+          "[install] new install: created the administrator account (change the password at first sign-in)"
         );
       }
       const { ensureBudgetLedger } = await import("@/modules/budget/ledger");

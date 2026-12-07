@@ -61,3 +61,6 @@ next-env.d.ts
 # MPXJ shade build (keep pinned vendor/mpxj-convert.jar)
 /vendor/mpxj-convert/target/
 test-results/
+
+# Installer bundles (scripts/release/make-installer.sh)
+/dist

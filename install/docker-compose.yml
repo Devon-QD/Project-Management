@@ -1,0 +1,78 @@
+# EdgeProjects — standalone install (install/install.sh writes this to
+# /opt/edgeprojects with a stack.env beside it). Runs a prebuilt image; no
+# source or build on the target machine.
+#
+# Data lives in two named Docker volumes, ${PM_TU_NAME}-pgdata (Postgres)
+# and ${PM_TU_NAME}-data (uploads, keys, backups). They survive upgrades and
+# `docker compose down`. Never run `down -v` or `volume prune -a`.
+
+name: ${PM_TU_COMPOSE_PROJECT:-edgeprojects}
+
+services:
+  postgres:
+    image: ${PM_TU_PG_IMAGE:-postgres:16}
+    container_name: ${PM_TU_NAME:-pm-tu}-postgres
+    restart: unless-stopped
+    shm_size: 256mb
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pmtu}
+      POSTGRES_PASSWORD: ${PM_TU_PG_PASSWORD:?PM_TU_PG_PASSWORD missing from stack.env}
+      POSTGRES_DB: ${POSTGRES_DB:-pmtu}
+    command: postgres -c max_connections=${PM_TU_PG_MAX_CONNECTIONS:-200}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pmtu} -d ${POSTGRES_DB:-pmtu}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  app:
+    image: ${PM_TU_APP_IMAGE:?PM_TU_APP_IMAGE missing from stack.env}
+    container_name: ${PM_TU_NAME:-pm-tu}-app
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    ports:
+      - "${PM_TU_HTTP_PORT:-3001}:3000"
+    env_file:
+      - stack.env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-pmtu}:${PM_TU_PG_PASSWORD}@postgres:5432/${POSTGRES_DB:-pmtu}
+      DATA_BACKEND: postgres
+      PM_TU_REQUIRE_PG: "1"
+      NEXT_MANUAL_SIG_HANDLE: "true"
+      PM_TU_HOST: 0.0.0.0
+      PM_TU_PORT: "3000"
+      PORT: "3000"
+      PM_TU_DATA_DIR: /app/.data
+      PM_TU_BACKUP_DIR: /app/.data/backups
+      JAVA_HOME: /opt/java/openjdk
+    volumes:
+      - appdata:/app/.data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/ready').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 10
+      start_period: 120s
+
+# Created by install.sh and kept outside the Compose project, so the data
+# outlives any project rename, `down`, or reinstall.
+volumes:
+  pgdata:
+    name: ${PM_TU_PGDATA_VOLUME:-pm-tu-pgdata}
+    external: true
+  appdata:
+    name: ${PM_TU_APPDATA_VOLUME:-pm-tu-data}
+    external: true

@@ -40,3 +40,6 @@ coverage
 next-env.d.ts
 npm-debug.log*
 vendor/mpxj-convert/target
+
+# Installer bundle sources, not part of the image
+install
