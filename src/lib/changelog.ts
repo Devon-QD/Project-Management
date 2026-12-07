@@ -15,6 +15,17 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.52.0",
+    date: "2026-12-07",
+    title: "Install EdgeProjects on a new machine in one step",
+    highlights: [
+      "EdgeProjects now comes as one download that installs on any Linux machine with Docker. Unpack it and run install.sh. On a new machine it sets everything up with an empty database and one Admin who signs in as administrator with the password Password123456, and is asked to choose a new password straight away. No sample people or projects are added.",
+      "Run the same installer on a machine that already has EdgeProjects and it upgrades it instead: it keeps the settings, people, passwords and projects, backs up the database first, and replaces only the app. It won't put an older version over a newer one.",
+      "The sign-in page takes an email or a username. Accounts made with a plain name, such as administrator, sign in with just that name.",
+      "Nothing else changes on this server: everyone signs in as before, and no administrator account is added here.",
+    ],
+  },
+  {
     version: "1.51.0",
     date: "2026-12-07",
     title: "Editing a task no longer reschedules the whole project",

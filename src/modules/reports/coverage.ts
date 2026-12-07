@@ -439,6 +439,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.52.0",
+    notReported: "Installation only: a download that installs or upgrades the app, a default administrator on new installs, and sign-in by username. Nothing in a project changes, so the report shows the same as before.",
+  },
+  {
     version: "1.51.0",
     blocks: ["assessment", "schedule"],
     shows: "Overdue tasks in the assessment's counts and health and in the Schedule block's Overdue tasks list are counted against the planned finish (the baseline finish, else the task's finish), so a schedule update that moves work left no longer takes late tasks off them.",
