@@ -439,6 +439,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.49.0",
+    notReported: "Schedule import only: Match pairs tasks by task ID, asks who keeps progress, keeps tasks made in the app, and numbers each update with its data date in Import history. The report shows the schedule the same way; an update's data date can move the project's status date, which the report already uses.",
+  },
+  {
     version: "1.47.0",
     notReported: "Speed only: task lists, boards and task pickers draw, load and update faster, and the list and board gain a Find box. Nothing new for the report to show.",
   },

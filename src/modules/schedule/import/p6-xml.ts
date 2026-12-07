@@ -60,6 +60,9 @@ export function parseP6Xml(text: string): CanonicalSchedule {
     tag(blocks(xml, "Project")[0] ?? "", "Name") ??
     "P6 XML import";
 
+  const projectDataDate = (tag(blocks(xml, "Project")[0] ?? "", "DataDate") ?? "").slice(0, 10);
+  const dataDate = /^\d{4}-\d{2}-\d{2}$/.test(projectDataDate) ? projectDataDate : null;
+
   const wbsBlocks = [...blocks(xml, "WBS"), ...blocks(xml, "WBSElement")];
   const wbsName = new Map<string, { name: string; parent: string; code: string }>();
   for (const b of wbsBlocks) {
@@ -217,5 +220,7 @@ export function parseP6Xml(text: string): CanonicalSchedule {
       },
     ],
     warnings,
+    // P6's data date (1.49.0): what the update's progress is measured to.
+    ...(dataDate ? { statusDate: dataDate } : {}),
   };
 }

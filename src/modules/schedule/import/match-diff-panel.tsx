@@ -101,7 +101,8 @@ export function MatchDiffPanel({
     if (!diff) return;
     const next = new Set(acceptedIds);
     for (const c of diff.changes) {
-      if (c.kind === kind && isChangeSelectable(c)) next.add(c.id);
+      // Tasks made in this app are removed only when ticked one by one (1.49.0).
+      if (c.kind === kind && isChangeSelectable(c) && !c.appCreated) next.add(c.id);
     }
     onAcceptedChange(next);
   }
@@ -186,6 +187,25 @@ export function MatchDiffPanel({
               ? ` · ${s.removalsNeedingConfirm} removals need confirm`
               : ""}
           </p>
+          <p className="text-muted-foreground text-xs" data-msp-diff-match-keys>
+            {s.matchedById ?? 0} matched by task ID · {s.matchedByWbs ?? 0} by WBS ·{" "}
+            {diff.progressFrom === "app"
+              ? "progress kept from this app (the file's % complete is ignored)"
+              : "progress taken from the file"}
+          </p>
+          {diff.idsKnown === false ? (
+            <p className="text-xs text-amber-700 dark:text-amber-400" data-msp-diff-ids-unknown>
+              None of this file&apos;s task IDs are in the project, so tasks were paired by WBS. Check renamed
+              tasks before applying. If the programme was rebuilt in a new file, Replace may suit better.
+            </p>
+          ) : null}
+          {s.appCreatedKept ? (
+            <p className="text-muted-foreground text-xs" data-msp-diff-app-kept>
+              {s.appCreatedKept} task{s.appCreatedKept === 1 ? "" : "s"} made in this app {s.appCreatedKept === 1 ? "is" : "are"}{" "}
+              not in the file. {s.appCreatedKept === 1 ? "It stays" : "They stay"} unless you tick{" "}
+              {s.appCreatedKept === 1 ? "it" : "them"}.
+            </p>
+          ) : null}
         </div>
         <div className="flex flex-wrap gap-1">
           <Button
@@ -195,7 +215,14 @@ export function MatchDiffPanel({
             className="h-7 rounded-md text-xs"
             data-msp-diff-accept-all
             onClick={() =>
-              onAcceptedChange(new Set(actionable.map((c) => c.id)))
+              onAcceptedChange(
+                new Set(
+                  actionable
+                    // Tasks made in this app stay unless ticked one by one (1.49.0).
+                    .filter((c) => !(c.kind === "removed" && c.appCreated))
+                    .map((c) => c.id)
+                )
+              )
             }
           >
             Accept all
@@ -400,7 +427,17 @@ function DiffRow({
         ) : null}
         {row.matchKey ? (
           <p className="text-muted-foreground text-[10px]">
-            matched by {row.matchKey}
+            matched by {row.matchKey === "import_uid" ? "task ID" : "WBS"}
+          </p>
+        ) : null}
+        {row.checkSame ? (
+          <p className="text-[10px] text-amber-700 dark:text-amber-400" data-diff-check-same>
+            Paired by WBS and renamed: check it is the same task before ticking.
+          </p>
+        ) : null}
+        {row.appCreated ? (
+          <p className="text-muted-foreground text-[10px]" data-diff-app-created>
+            Made in this app: kept unless you tick it.
           </p>
         ) : null}
       </td>

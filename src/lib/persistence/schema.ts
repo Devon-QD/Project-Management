@@ -472,6 +472,11 @@ export const ENTITY_SPECS: EntitySpec[] = [
       part_day_scheduling: "bool",
       /** Status date (1.35): progress is measured to it; null = today. */
       status_date: "date",
+      /**
+       * Who keeps progress on schedule updates (1.49.0): file | app; null =
+       * not chosen yet (the import asks).
+       */
+      import_progress_from: "text",
       created_by: "text",
       version: "int",
       deleted_at: "ts",
@@ -1522,6 +1527,15 @@ export const ENTITY_SPECS: EntitySpec[] = [
       replaced_task_ids: "json",
       updated_task_ids: "json",
       updated_snapshots: "json",
+      /** The file's data date (status date) for this update (1.49.0). */
+      data_date: "date",
+      /** "Update n" (1.49.0). */
+      update_no: "int",
+      /** Whose progress this import used: file | app (1.49.0). */
+      progress_from: "text",
+      /** The import set the project's status date from the data date; undo puts this back. */
+      status_date_set: "bool",
+      prev_status_date: "date",
     },
     children: [
       {

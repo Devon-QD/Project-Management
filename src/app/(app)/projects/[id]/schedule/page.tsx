@@ -107,6 +107,7 @@ export default async function ProjectSchedulePage({
               initialLast={importState.lastImport}
               initialCalendars={importState.calendars}
               initialResources={importState.resources}
+              initialUpdates={importState.updates}
               overallocation={data.overallocation}
               historyCount={listImportBatches(id).length}
             />

@@ -55,7 +55,8 @@ import {
   type ImportJobKindClient,
 } from "@/modules/schedule/import/import-client";
 import type { SchedulePreview } from "@/modules/schedule/import/preview";
-import type { ScheduleImportDiff } from "@/modules/schedule/import/diff";
+import type { ImportProgressFrom, ScheduleImportDiff } from "@/modules/schedule/import/diff";
+import type { ImportUpdateInfo } from "@/modules/schedule/import/actions";
 import { MatchDiffPanel } from "@/modules/schedule/import/match-diff-panel";
 import {
   defaultAcceptedIds,
@@ -139,7 +140,7 @@ const LOAD_STATUS: Record<LoadPhase, string> = {
 };
 const MODE_LABEL: Record<ImportMode, string> = {
   append: "Append (add as new tasks)",
-  match: "Match by WBS / UID (update in place)",
+  match: "Match by task ID, then WBS (update in place)",
   replace: "Replace schedule (typed confirm + backup)",
 };
 
@@ -175,6 +176,7 @@ export function ScheduleImportBar({
   autoOpen = false,
   overallocation = null,
   historyCount = 0,
+  initialUpdates = null,
 }: {
   projectId: string | null;
   /** schedule.import — preview / apply / undo / selective. */
@@ -197,6 +199,11 @@ export function ScheduleImportBar({
   /** Packed on the wire (lib/schedule/overallocation-pack). */
   overallocation?: OverallocWire | null;
   historyCount?: number;
+  /**
+   * Schedule updates (1.49.0): tasks from earlier imports (Match is then the
+   * default), who keeps progress, the next update number.
+   */
+  initialUpdates?: ImportUpdateInfo | null;
 }) {
   const router = useRouter();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -220,7 +227,15 @@ export function ScheduleImportBar({
   const [last, setLast] = useState(initialLast);
   const [calendars, setCalendars] = useState(initialCalendars);
   const [resources, setResources] = useState(initialResources);
-  const [mode, setMode] = useState<ImportMode>("append");
+  const [updates, setUpdates] = useState<ImportUpdateInfo | null>(initialUpdates);
+  const [mode, setMode] = useState<ImportMode>(() => startMode(initialUpdates));
+  /** Who keeps progress (1.49.0); null until chosen for this project. */
+  const [progressFrom, setProgressFrom] = useState<ImportProgressFrom | null>(
+    initialUpdates?.progressFrom ?? null
+  );
+  /** Data date and update number as edited (null = the file's / the next one). */
+  const [dataDateEdit, setDataDateEdit] = useState<string | null>(null);
+  const [updateNoEdit, setUpdateNoEdit] = useState<string | null>(null);
   const [assignOutline, setAssignOutline] = useState(true);
   const [replaceConfirm, setReplaceConfirm] = useState("");
   const [csvRemap, setCsvRemap] = useState<CsvRemap>({});
@@ -265,6 +280,11 @@ export function ScheduleImportBar({
       : null;
   const matchCompare =
     !createFlow && mode === "match" && Boolean(projectId) && Boolean(preview);
+  /** Match waits for the progress choice before comparing (asked once per project). */
+  const needsProgressChoice = matchCompare && !progressFrom;
+  const dataDate = dataDateEdit ?? preview?.statusDate ?? "";
+  const updateNo = updateNoEdit ?? String(updates?.nextUpdateNo ?? 1);
+  const importedTasks = updates?.importedTasks ?? 0;
   const removalConfirmRequired =
     matchCompare &&
     useSelectiveMatch &&
@@ -318,6 +338,7 @@ export function ScheduleImportBar({
     preview?.filename,
     preview?.uploadId,
     assignOutline,
+    progressFrom,
   ]);
 
   function resetDiffState() {
@@ -334,7 +355,9 @@ export function ScheduleImportBar({
     setPreview(null);
     setError(null);
     setAckUnsupported(false);
-    setMode("append");
+    setMode(startMode(updates));
+    setDataDateEdit(null);
+    setUpdateNoEdit(null);
     setAssignOutline(true);
     setReplaceConfirm("");
     setCsvRemap({});
@@ -362,6 +385,12 @@ export function ScheduleImportBar({
       resetDiffState();
       return;
     }
+    if (!progressFrom) {
+      // Asked first: the comparison depends on whose progress counts.
+      setDiff(null);
+      setDiffStatus("idle");
+      return;
+    }
     setDiffStatus("loading");
     setDiffError(null);
     const snap = preview;
@@ -373,6 +402,7 @@ export function ScheduleImportBar({
           projectId,
           csvRemap: csvLike ? csvRemap : undefined,
           assignOutlineNumbers: Boolean(!snap.hasFileWbs && assignOutline),
+          progressFrom,
         },
         { signal: new AbortController().signal, onProgress: () => undefined }
       );
@@ -665,6 +695,9 @@ export function ScheduleImportBar({
       setLast(s.lastImport);
       setCalendars(s.calendars);
       setResources(s.resources);
+      setUpdates(s.updates);
+      setProgressFrom(s.updates.progressFrom);
+      setMode(startMode(s.updates));
       router.refresh();
       window.dispatchEvent(
         new CustomEvent("pm-tu:gantt-refresh", { detail: { projectId: id } })
@@ -928,10 +961,12 @@ export function ScheduleImportBar({
             <DialogDescription>
               Microsoft Project XML, native .mpp/.mpt/.mpx (Java MPXJ → MSPDI),
               CSV / Excel, Primavera XER, or Asta/Phoenix/GanttProject/Planner
-              via MPXJ. Default mode is append.
+              via MPXJ.
               {createFlow
                 ? " Apply creates a blank project and loads the programme."
-                : " Match updates by WBS/UID; replace needs typed REPLACE and a backup."}
+                : importedTasks > 0
+                  ? " This project already has imported tasks, so a new version of the schedule matches them by task ID (Match). Replace needs typed REPLACE and a backup."
+                  : " Match updates tasks in place by task ID, then WBS; replace needs typed REPLACE and a backup."}
             </DialogDescription>
           </DialogHeader>
           <DialogBody data-msp-wizard-body>
@@ -1008,6 +1043,8 @@ export function ScheduleImportBar({
                 {!createFlow ? (
                   <ModePicker
                     mode={mode}
+                    defaultMode={startMode(updates)}
+                    importedTasks={importedTasks}
                     onChange={(m) => {
                       setMode(m);
                       if (m !== "match") resetDiffState();
@@ -1128,6 +1165,8 @@ export function ScheduleImportBar({
                 {!createFlow ? (
                   <ModePicker
                     mode={mode}
+                    defaultMode={startMode(updates)}
+                    importedTasks={importedTasks}
                     onChange={(m) => {
                       setMode(m);
                       if (m !== "match") resetDiffState();
@@ -1164,6 +1203,20 @@ export function ScheduleImportBar({
                   }
                 />
                 {matchCompare ? (
+                  <ProgressPicker
+                    value={progressFrom}
+                    onChange={(v) => {
+                      setProgressFrom(v);
+                      setDiffStatus("loading");
+                    }}
+                  />
+                ) : null}
+                {matchCompare && needsProgressChoice ? (
+                  <p className="text-muted-foreground text-xs" data-import-progress-needed>
+                    Choose who updates progress to see what this file changes.
+                  </p>
+                ) : null}
+                {matchCompare && !needsProgressChoice ? (
                   <div className="space-y-2" data-msp-match-compare>
                     <MatchDiffPanel
                       diff={diff}
@@ -1326,13 +1379,26 @@ export function ScheduleImportBar({
             {step === 3 && preview ? (
               <div className="space-y-2 text-sm" data-msp-summary>
                 {!createFlow ? (
-                  <ModePicker
-                    mode={mode}
-                    onChange={(m) => {
-                      setMode(m);
-                      if (m !== "match") resetDiffState();
-                    }}
-                  />
+                  <>
+                    <ModePicker
+                      mode={mode}
+                      defaultMode={startMode(updates)}
+                      importedTasks={importedTasks}
+                      onChange={(m) => {
+                        setMode(m);
+                        if (m !== "match") resetDiffState();
+                      }}
+                    />
+                    {matchCompare ? (
+                      <ProgressPicker
+                        value={progressFrom}
+                        onChange={(v) => {
+                          setProgressFrom(v);
+                          setDiffStatus("loading");
+                        }}
+                      />
+                    ) : null}
+                  </>
                 ) : (
                   <p data-import-mode="append">
                     Mode: <strong>append</strong> on a new project
@@ -1415,8 +1481,47 @@ export function ScheduleImportBar({
                         preview.unsupported.length === 1 ? "is" : "are"
                       } skipped; Preview lists them under Unsupported fields.`
                     : ""}{" "}
-                  Cap is 500 tasks.
+                  Up to {(preview.maxTasks ?? MAX_IMPORT_TASKS).toLocaleString("en")} tasks per file.
                 </p>
+                {!createFlow ? (
+                  <div className="space-y-1" data-import-update>
+                    <div className="flex flex-wrap items-end gap-3">
+                      <label className="space-y-1 text-xs">
+                        <span className="block font-medium">Update no.</span>
+                        <Input
+                          type="number"
+                          min={0}
+                          max={9999}
+                          value={updateNo}
+                          onChange={(e) => setUpdateNoEdit(e.target.value)}
+                          className="h-8 w-24 rounded-md"
+                          aria-label="Update number"
+                          data-import-update-no
+                        />
+                      </label>
+                      <label className="space-y-1 text-xs">
+                        <span className="block font-medium">Data date</span>
+                        <Input
+                          type="date"
+                          value={dataDate}
+                          onChange={(e) => setDataDateEdit(e.target.value)}
+                          className="h-8 w-40 rounded-md"
+                          aria-label="Data date"
+                          data-import-data-date
+                        />
+                      </label>
+                    </div>
+                    <p className="text-muted-foreground text-xs">
+                      {preview.statusDate
+                        ? "Data date from the file's status date: the date its progress is measured to."
+                        : "The file has no status date. Enter the date its progress is measured to, if you know it."}{" "}
+                      Import history lists each update with its number and data date.
+                      {mode === "match" && progressFrom === "file" && dataDate
+                        ? " It also becomes the project's status date (Undo puts the old one back)."
+                        : ""}
+                    </p>
+                  </div>
+                ) : null}
                 {mode === "replace" && !createFlow ? (
                   <div
                     className="border-destructive/40 space-y-1 border p-3"
@@ -1468,7 +1573,7 @@ export function ScheduleImportBar({
               <Button
                 type="button"
                 className="rounded-md"
-                disabled={!preview || pending}
+                disabled={!preview || pending || (step === 2 && needsProgressChoice)}
                 onClick={() => {
                   if (step === 1 && csvLike && preview) {
                     if (remapTimer.current) clearTimeout(remapTimer.current);
@@ -1519,7 +1624,8 @@ export function ScheduleImportBar({
                       (removalConfirmRequired && !confirmRemovals))) ||
                   (matchCompare &&
                     useSelectiveMatch &&
-                    (diffStatus === "loading" || diffStatus === "error"))
+                    (diffStatus === "loading" || diffStatus === "error")) ||
+                  needsProgressChoice
                 }
                 onClick={() => {
                   if (!preview) return;
@@ -1566,6 +1672,15 @@ export function ScheduleImportBar({
                       useSelectiveMatch &&
                       diffStatus === "ready" &&
                       diff != null;
+                    // The update's details (1.49.0).
+                    const n = Number(updateNo);
+                    const update = {
+                      dataDate: dataDate || null,
+                      ...(updateNo.trim() !== "" && Number.isInteger(n) && n >= 0
+                        ? { updateNo: n }
+                        : {}),
+                      ...(mode === "match" && progressFrom ? { progressFrom } : {}),
+                    };
 
                     const res = selective
                       ? await writeJob("selective", {
@@ -1578,6 +1693,7 @@ export function ScheduleImportBar({
                           },
                           csvRemap: csvLike ? csvRemap : undefined,
                           assignOutlineNumbers: fileHasNoWbs && assignOutline,
+                          ...update,
                         })
                       : await writeJob("apply", {
                           uploadId: preview.uploadId,
@@ -1587,6 +1703,7 @@ export function ScheduleImportBar({
                             mode === "replace" ? replaceConfirm : undefined,
                           csvRemap: csvLike ? csvRemap : undefined,
                           assignOutlineNumbers: fileHasNoWbs && assignOutline,
+                          ...update,
                         });
                     if (cancelledRef.current) return;
                     if (!res.ok) {
@@ -1703,11 +1820,65 @@ function workingDaysLabel(weekdays: boolean[]) {
   return on.length ? on.join(" ") : "no working days";
 }
 
+/** Match when the project has tasks from an earlier import (1.49.0); else append. */
+function startMode(updates: ImportUpdateInfo | null | undefined): ImportMode {
+  return updates && updates.importedTasks > 0 ? "match" : "append";
+}
+
+/**
+ * Who keeps % complete and actual dates (1.49.0): one side owns progress, as
+ * in practice; asked once per project and remembered.
+ */
+function ProgressPicker({
+  value,
+  onChange,
+}: {
+  value: ImportProgressFrom | null;
+  onChange: (v: ImportProgressFrom) => void;
+}) {
+  return (
+    <fieldset className="space-y-1 border p-3" data-import-progress-from={value ?? ""}>
+      <legend className="text-sm font-semibold">Who updates progress on this project?</legend>
+      <p className="text-muted-foreground text-xs">
+        % complete and actual start and finish. Remembered for this project; you can change it on any update.
+      </p>
+      {(["app", "file"] as const).map((v) => (
+        <label key={v} className="flex cursor-pointer items-start gap-2 text-xs">
+          <input
+            type="radio"
+            name="import_progress_from"
+            value={v}
+            checked={value === v}
+            onChange={() => onChange(v)}
+          />
+          <span>
+            {v === "app" ? (
+              <>
+                <span className="font-medium">This app</span> — the site updates progress here. Keep it and
+                ignore the file&apos;s.
+              </>
+            ) : (
+              <>
+                <span className="font-medium">The schedule file</span> — the scheduler updates progress in
+                Project or P6. Take the file&apos;s.
+              </>
+            )}
+          </span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
 function ModePicker({
   mode,
+  defaultMode,
+  importedTasks,
   onChange,
 }: {
   mode: ImportMode;
+  defaultMode: ImportMode;
+  importedTasks: number;
   onChange: (m: ImportMode) => void;
 }) {
   return (
@@ -1729,13 +1900,20 @@ function ModePicker({
             <span className="font-medium">{m}</span>
             {" — "}
             {MODE_LABEL[m]}
-            {m === "append" ? " (default)" : ""}
+            {m === defaultMode ? " (default)" : ""}
             {m === "match"
               ? " · Preview shows selective accept/reject when ready"
               : ""}
           </span>
         </label>
       ))}
+      {mode === "append" && importedTasks > 0 ? (
+        <p className="text-xs text-amber-700 dark:text-amber-400" data-import-append-warning>
+          This project already has {importedTasks.toLocaleString("en")} task
+          {importedTasks === 1 ? "" : "s"} from earlier imports. Append adds every task in the file again as new
+          tasks; to update them with a new version of the schedule, use match.
+        </p>
+      ) : null}
     </fieldset>
   );
 }

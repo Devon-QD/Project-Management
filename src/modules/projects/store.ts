@@ -89,6 +89,12 @@ export type Project = {
    * earned value counts to it, and the Gantt draws it. Null = today.
    */
   status_date?: string | null;
+  /**
+   * Who keeps progress when a schedule update is matched in (1.49.0):
+   * "file" takes the file's % complete and actual dates, "app" keeps what
+   * is entered here (site updates). Null = not chosen yet (the import asks).
+   */
+  import_progress_from?: "file" | "app" | null;
   /** User id of the creator — own-scope delete. */
   created_by: string;
   version: number;
@@ -456,6 +462,17 @@ export function setProjectStatusDate(projectId: string, date: string | null) {
   const project = getProject(projectId);
   if (!project) return null;
   project.status_date = date ? date.slice(0, 10) : null;
+  project.version += 1;
+  kickProjects();
+  return project;
+}
+
+/** Who keeps progress on schedule updates (1.49.0); saved by the import. */
+export function setImportProgressFrom(projectId: string, from: "file" | "app") {
+  const project = getProject(projectId);
+  if (!project) return null;
+  if (project.import_progress_from === from) return project;
+  project.import_progress_from = from;
   project.version += 1;
   kickProjects();
   return project;

@@ -224,6 +224,8 @@ const MAPPED_PROJECT = new Set([
   "DaysPerMonth",
   "StartDate",
   "FinishDate",
+  // The update's data date (1.49.0).
+  "StatusDate",
   "Calendars",
   "Calendar",
   "Tasks",
@@ -1106,6 +1108,8 @@ export function createMspBuilder(opts?: { maxTasks?: number }) {
   let minutesPerDay = 480;
   let hoursPerDay = 8;
   let projectCalendarUid: number | null = null;
+  /** Project › Status Date: what the file's progress is measured to (1.49.0). */
+  let statusDate: string | null = null;
   let fieldDefs: ReturnType<typeof canonicalFieldDefs> | null = null;
   let headDone = false;
   const calendars: CanonicalCalendar[] = [];
@@ -1127,6 +1131,8 @@ export function createMspBuilder(opts?: { maxTasks?: number }) {
     projectCalendarUid = tag(projectHead, "CalendarUID")
       ? num(tag(projectHead, "CalendarUID"))
       : null;
+    const status = (tag(projectHead, "StatusDate") ?? "").trim().slice(0, 10);
+    statusDate = /^\d{4}-\d{2}-\d{2}$/.test(status) ? status : null;
     collectUnsupported(
       // Custom field definitions are read below (1.22).
       projectHead.replace(/<ExtendedAttributes>[\s\S]*?<\/ExtendedAttributes>/g, ""),
@@ -1542,6 +1548,7 @@ export function createMspBuilder(opts?: { maxTasks?: number }) {
       ),
       recomputed: RECOMPUTED,
       warnings,
+      ...(statusDate ? { statusDate } : {}),
       ...(fieldDefs?.defs.length ? { customFieldDefs: fieldDefs.defs } : {}),
     };
   }

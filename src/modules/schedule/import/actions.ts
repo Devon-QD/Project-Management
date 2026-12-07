@@ -31,7 +31,10 @@ import { BLANK_TEMPLATE_ID } from "@/modules/projects/template-ids";
 import { projectForSession } from "@/modules/projects/resolve";
 import {
   applyCanonical,
+  nextImportUpdateNo,
+  resolveProgressFrom,
   undoLastImport,
+  type ImportUpdateInput,
 } from "@/modules/schedule/import/apply";
 import { diffScheduleImport } from "@/modules/schedule/import/diff";
 import {
@@ -260,6 +263,8 @@ export async function applyScheduleImportAction(input: {
   replaceConfirm?: string;
   csvRemap?: CsvRemap;
   assignOutlineNumbers?: boolean;
+  /** Progress owner, data date and update number (1.49.0). */
+  update?: ImportUpdateInput;
 }) {
   const session = await requireSession();
   await requirePermission(session, "schedule.import", {
@@ -292,6 +297,7 @@ export async function applyScheduleImportAction(input: {
       mode,
       replaceConfirm: input.replaceConfirm,
       assignOutlineNumbers: input.assignOutlineNumbers,
+      update: input.update,
     });
   } catch (err) {
     return { ok: false as const, error: (err as Error).message };
@@ -332,6 +338,8 @@ export async function diffScheduleImportAction(input: {
   payloadB64: string;
   csvRemap?: CsvRemap;
   assignOutlineNumbers?: boolean;
+  /** Who keeps progress (1.49.0); default: the project's choice. */
+  progressFrom?: "file" | "app";
 }) {
   const session = await requireSession();
   await requirePermission(session, "schedule.import", {
@@ -348,6 +356,7 @@ export async function diffScheduleImportAction(input: {
     projectId: project.id,
     parsed: parsed.parsed,
     assignOutlineNumbers: input.assignOutlineNumbers,
+    progressFrom: resolveProgressFrom(project.id, input.progressFrom),
   });
   return { ok: true as const, diff, format: parsed.parsed.format };
 }
@@ -363,6 +372,8 @@ export async function applyScheduleDiffSelectionAction(input: {
   selection: ScheduleDiffSelection;
   csvRemap?: CsvRemap;
   assignOutlineNumbers?: boolean;
+  /** Progress owner, data date and update number (1.49.0). */
+  update?: ImportUpdateInput;
 }) {
   const session = await requireSession();
   await requirePermission(session, "schedule.import", {
@@ -392,6 +403,7 @@ export async function applyScheduleDiffSelectionAction(input: {
       parsed: parsed.parsed,
       selection: selectionParsed.data,
       assignOutlineNumbers: input.assignOutlineNumbers,
+      update: input.update,
     });
   } catch (err) {
     return { ok: false as const, error: (err as Error).message };
@@ -898,6 +910,29 @@ export async function scheduleImportStateAction(projectId: string) {
     resources: listResources(projectId),
     assignments: listAssignments(projectId),
     workCalendar: projectWorkCalendar(projectId) as WorkCalendar | null,
+    updates: importUpdateInfo(projectId),
+  };
+}
+
+/**
+ * What the import wizard needs for a schedule update (1.49.0): tasks that
+ * came from a schedule file (Match is the default then), who keeps progress
+ * (null = not chosen yet), and the next update number.
+ */
+export type ImportUpdateInfo = {
+  importedTasks: number;
+  progressFrom: "file" | "app" | null;
+  nextUpdateNo: number;
+};
+
+function importUpdateInfo(projectId: string): ImportUpdateInfo {
+  let importedTasks = 0;
+  for (const t of listTasks(projectId)) if (t.import_uid) importedTasks += 1;
+  const saved = getProject(projectId)?.import_progress_from;
+  return {
+    importedTasks,
+    progressFrom: saved === "file" || saved === "app" ? saved : null,
+    nextUpdateNo: nextImportUpdateNo(projectId),
   };
 }
 
@@ -1453,5 +1488,8 @@ export async function importHistoryAction(projectId: string) {
       undone_at: b.undone_at,
       created_count: b.task_ids.length,
       summary: parseChangeSummary(b.change_summary),
+      data_date: b.data_date ?? null,
+      update_no: b.update_no ?? null,
+      progress_from: b.progress_from ?? null,
     }));
 }

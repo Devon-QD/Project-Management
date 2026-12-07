@@ -32,7 +32,7 @@ Live app: Next.js on `127.0.0.1:3000`, PGlite at `~/Projects/pm-tu/.data/pglite`
 | Constraints       | **None**                                                                                                 | `date_locked` is contractual lock, not MSP ConstraintType.                                                                                 |
 | Import today      | Schedule wizard + `/projects/new` + Scale                                                                | `.xml` / `.mpp` (sidecar → XML) / `.csv` / `.xlsx` / `.xer`. Scale tab is still Excel/CSV/XML; native `.mpp` is Schedule wizard.           |
 | XML parse today   | Full MSPDI `ParsedSchedule`                                                                              | Summary rows kept. WBS, predecessors, %, calendars, resources, baselines, constraints, notes. Cap 500; truncation is an unsupported field. |
-| Apply modes       | Append (default), match by WBS/UID, replace                                                              | Replace requires typing `REPLACE` and writes a JSON + baseline backup. Apply never wipes `.data`.                                          |
+| Apply modes       | Append (default), match by task ID then WBS, replace                                                              | Replace requires typing `REPLACE` and writes a JSON + baseline backup. Apply never wipes `.data`.                                          |
 | Export today      | Schedule → Export XML                                                                                    | MSPDI download.                                                                                                                            |
 
 ### 1.2 Gaps this plan fills (schema + UI, then XML)
@@ -115,7 +115,7 @@ Flow:
 3. **Mapping** — MSP/P6 tags are fixed. **CSV/Excel columns are remappable**: each PM-TU field has a dropdown of file headers (contractor Excel rarely matches). Re-parse without re-upload.
 4. **Preview** — WBS tree, dates, %, predecessor labels (`FS+2d`), resource names, calendar name, constraint, cost, baseline dates, **per-task CPM vs file dates** (`same` or `S+Nd F+Nd`). File dates are kept.
 5. **Unsupported** — grouped list with counts and a sample. **Apply is disabled until the user acknowledges.** Truncation at 500 is listed here. Nothing in the file is dropped without appearing here. Apply **stashes** the same list (size-capped JSON) on `schedule_import_batches.unsupported_stash`.
-6. **Mode** — default **Append**. **Match by WBS / UID** updates existing tasks in place (WBS first, then stored `import_uid`). **Replace schedule** requires typing `REPLACE` and a named baseline. **Every mode** writes a JSON snapshot to `file_objects` (`pre-{mode}-…json`) before mutating. Live `.data` is never wiped.
+6. **Mode** — default **Append**, or **Match** when the project already has imported tasks (1.49.0). **Match by task ID, then WBS** updates existing tasks in place: the file's task ID (stored as `import_uid`, from the same tool) first; WBS only onto tasks without an ID of their own (made in the app or from another tool). WBS first, then ID, when the file has no lasting IDs (CSV without an ID column) or none of its IDs is in the project. Match asks once per project who keeps progress (`projects.import_progress_from`: file | app); tasks made in the app are not pre-ticked for removal; each import stores `update_no` and `data_date` (the file's StatusDate / P6 data date), and a matched update with the file's progress moves the project's status date (undo restores it). **Replace schedule** requires typing `REPLACE` and a named baseline. **Every mode** writes a JSON snapshot to `file_objects` (`pre-{mode}-…json`) before mutating. Live `.data` is never wiped.
 7. **Apply** — creates or updates tasks (parents first), then links, resources, assignments, calendars, optional named baseline. Audit `schedule_imported`. Cap 50,000 tasks by default (`PM_TU_IMPORT_MAX_TASKS`).
 
 Undo last import remains: deletes created tasks, restores match snapshots, restores replace-deleted tasks.
@@ -390,7 +390,7 @@ Square edges, shared AppShell, no new nav chrome.
 5. **Task cost ≠ budget.** Import will not touch POs, cost codes, or forecasts.
 6. **Calendars** are working _days_ for **CPM only**. FIDIC clocks stay calendar days. No hour-by-hour shifts. `clndr_data` weekday bitmaps in XER are listed, not parsed.
 7. **One XML baseline** on import. Extra MSP baselines are listed, not applied.
-8. **Append is default.** Match updates by WBS/UID. Replace is explicit (`REPLACE` + named baseline). **All modes** snapshot JSON to `file_objects` before mutate. Duplicate appends still duplicate.
+8. **Append is default** (Match once the project has imported tasks, 1.49.0). Match updates by task ID, then WBS. Replace is explicit (`REPLACE` + named baseline). **All modes** snapshot JSON to `file_objects` before mutate. Duplicate appends still duplicate.
 9. **Task cap** (50,000 by default, `PM_TU_IMPORT_MAX_TASKS`) — truncation listed as unsupported.
 10. **P6 XER/XML subset.** Activity/WBS/relationships/calendars/resources round-trip a small fixture; remaining quirks listed.
 11. **No silent field maps** for priority, physical %, overtime, or currency.

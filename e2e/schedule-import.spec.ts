@@ -36,8 +36,14 @@ async function walkWizard(
   await wizard.locator('input[type="file"]').setInputFiles(file);
   await expect(wizard.getByRole("button", { name: "Next" })).toBeEnabled({ timeout: 15_000 });
   await wizard.getByRole("button", { name: "Next" }).click();
-  if (opts?.mode && opts.mode !== "append") {
+  // A project with imported tasks opens in match (1.49.0): pick the mode.
+  if (opts?.mode) {
     await wizard.getByRole("radio", { name: new RegExp(`^${opts.mode}`) }).first().check();
+  }
+  if (opts?.mode === "match") {
+    // Asked once per project: whose progress counts.
+    const fromFile = wizard.getByRole("radio", { name: /^The schedule file/ }).first();
+    if (await fromFile.count()) await fromFile.check();
   }
   await wizard.getByRole("button", { name: "Next" }).click();
   const ack = wizard.getByLabel("Acknowledge unsupported fields");
@@ -133,7 +139,8 @@ test.describe("Schedule import wizard", () => {
     await walkWizard(
       page,
       { name: `${stamp}.csv`, mimeType: "text/csv", buffer: Buffer.from(csv) },
-      "Import"
+      "Import",
+      { mode: "append" }
     );
     await expect(page.getByRole("button", { name: `${stamp} CSV Pile` }).first()).toBeVisible({
       timeout: 15_000,
@@ -163,7 +170,8 @@ test.describe("Schedule import wizard", () => {
         mimeType: "application/vnd.ms-project",
         buffer: mppBuf,
       },
-      "Import"
+      "Import",
+      { mode: "append" }
     );
     await expect(page.getByRole("button", { name: /Task #1/ }).first()).toBeVisible({
       timeout: 15_000,
@@ -177,7 +185,8 @@ test.describe("Schedule import wizard", () => {
         mimeType: "text/plain",
         buffer: Buffer.from(sampleP6Xer(`${stamp}X`)),
       },
-      "Import"
+      "Import",
+      { mode: "append" }
     );
     await expect(page.getByRole("button", { name: `${stamp}X Mobilise` }).first()).toBeVisible({
       timeout: 15_000,

@@ -35,6 +35,7 @@ import {
   exportScheduleXmlAction,
   scheduleImportStateAction,
 } from "@/modules/schedule/import/actions";
+import type { ImportUpdateInfo } from "@/modules/schedule/import/actions";
 import { ScheduleImportBar } from "@/modules/schedule/import/wizard";
 import type {
   ScheduleCalendar,
@@ -186,6 +187,7 @@ export function ImportExportCentreClient({
   const [last, setLast] = useState<LastImport | null>(null);
   const [calendars, setCalendars] = useState<ScheduleCalendar[]>([]);
   const [resources, setResources] = useState<ScheduleResource[]>([]);
+  const [updates, setUpdates] = useState<ImportUpdateInfo | null>(null);
 
   const projectId = target && target !== NEW_TARGET ? target : null;
   const createFlow = target === NEW_TARGET;
@@ -204,6 +206,7 @@ export function ImportExportCentreClient({
       setLast(null);
       setCalendars([]);
       setResources([]);
+      setUpdates(null);
       setBarError(null);
       setBarLoading(false);
       return;
@@ -218,6 +221,7 @@ export function ImportExportCentreClient({
         setLast(s.lastImport);
         setCalendars(s.calendars);
         setResources(s.resources);
+        setUpdates(s.updates);
         setBarLoading(false);
       } catch {
         if (cancelled) return;
@@ -384,10 +388,11 @@ export function ImportExportCentreClient({
             <p>
               Detect → parse → preview → acknowledge unsupported fields → apply
               through <code>applyCanonical</code>. Modes: append, match by
-              WBS/UID, replace (typed confirm).
+              task ID then WBS (a new version of a schedule already loaded),
+              replace (typed confirm).
             </p>
             <p className="text-muted-foreground">
-              Caps: 500 tasks / 8&nbsp;MB. .mpp converts in-process via the pinned
+              Default caps: 50,000 tasks / 100&nbsp;MB. .mpp converts via the pinned
               MPXJ jar, then the MSPDI wizard — not a second mapper.
             </p>
           </div>
@@ -566,6 +571,7 @@ export function ImportExportCentreClient({
                 initialLast={last}
                 initialCalendars={calendars}
                 initialResources={resources}
+                initialUpdates={updates}
                 seedFile={canImportTarget ? seedFile : null}
                 autoOpen={canImportTarget && autoOpen && !seedFile}
                 onSeedFileConsumed={() => setSeedFile(null)}

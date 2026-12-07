@@ -40,7 +40,7 @@ function seed(pId: string, stamp = "App") {
 }
 
 describe("match-mode schedule diff", () => {
-  it("classifies unchanged, modified, added, and removed by WBS then import_uid", () => {
+  it("classifies unchanged, modified, added, and removed by task ID then WBS", () => {
     const p = project();
     seed(p.id, "App");
 
@@ -80,7 +80,7 @@ describe("match-mode schedule diff", () => {
     const pile = diff.changes.find(
       (c) => c.kind === "modified" && c.name.includes("Piling")
     )!;
-    expect(pile.matchKey).toBe("wbs");
+    expect(pile.matchKey).toBe("import_uid");
     expect(pile.fields.some((f) => f.field === "name")).toBe(true);
     expect(
       diff.changes.some((c) => c.kind === "unchanged" || c.kind === "modified")

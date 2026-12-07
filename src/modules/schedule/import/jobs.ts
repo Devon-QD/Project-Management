@@ -24,7 +24,7 @@ import { hasPermission } from "@/lib/permissions/check";
 import { createProjectFromWizard, getProject } from "@/modules/projects/store";
 import { BLANK_TEMPLATE_ID } from "@/modules/projects/template-ids";
 import { projectForSession } from "@/modules/projects/resolve";
-import { applyCanonical } from "@/modules/schedule/import/apply";
+import { applyCanonical, resolveProgressFrom } from "@/modules/schedule/import/apply";
 import { detectImportFormatOnly, XML_SNIFF_BYTES } from "@/modules/schedule/import/detect";
 import { diffScheduleImport } from "@/modules/schedule/import/diff";
 import { importLimits } from "@/modules/schedule/import/limits";
@@ -101,7 +101,22 @@ export type ImportJobInput = {
   code?: string;
   /** The user confirmed importing a file already imported into the project. */
   allowDuplicate?: boolean;
+  /** Who keeps progress on this project (1.49.0): file | app. */
+  progressFrom?: "file" | "app";
+  /** The update's data date (YYYY-MM-DD), or null for none; absent = the file's. */
+  dataDate?: string | null;
+  /** "Update n" (1.49.0); absent = the next number. */
+  updateNo?: number;
 };
+
+/** The update fields of a job, for the apply steps. */
+function updateOf(job: ImportJobInput) {
+  return {
+    progressFrom: job.progressFrom,
+    dataDate: job.dataDate,
+    updateNo: job.updateNo,
+  };
+}
 
 /** Session fields a job needs after its request has finished. */
 /**
@@ -709,6 +724,7 @@ async function execute(
       projectId,
       parsed,
       assignOutlineNumbers: job.assignOutlineNumbers,
+      progressFrom: resolveProgressFrom(projectId, job.progressFrom),
     });
     writeResultFile(meta, "diff.json", { diff, format: parsed.format });
     return { file: "diff.json" };
@@ -765,6 +781,7 @@ async function execute(
           replaceConfirm: job.replaceConfirm,
           assignOutlineNumbers: job.assignOutlineNumbers,
           fileSha256: sha,
+          update: updateOf(job),
         }),
       saveOpts
     );
@@ -811,6 +828,7 @@ async function execute(
           selection: selection.data,
           assignOutlineNumbers: job.assignOutlineNumbers,
           fileSha256: sha,
+          update: updateOf(job),
         }),
       saveOpts
     );
@@ -1083,7 +1101,7 @@ export async function submitImportJob(
   const writes = kind === "apply" || kind === "selective" || kind === "create";
   const dedupe = writes
     ? `write:${kind === "create" ? `new:${session.sub}` : projectId}:${meta.sha256}`
-    : `${kind}:${meta.id}:${projectId ?? ""}:${JSON.stringify(input.csvRemap ?? {})}:${input.assignOutlineNumbers ? 1 : 0}`;
+    : `${kind}:${meta.id}:${projectId ?? ""}:${JSON.stringify(input.csvRemap ?? {})}:${input.assignOutlineNumbers ? 1 : 0}:${input.progressFrom ?? ""}`;
   const row: ImportJobRow = {
     id: randomUUID(),
     org_id: session.org_id,
@@ -1109,6 +1127,7 @@ export async function submitImportJob(
         name: input.name ? String(input.name).slice(0, 200) : undefined,
         code: input.code ? String(input.code).slice(0, 40) : undefined,
         allowDuplicate: Boolean(input.allowDuplicate),
+        ...updateFields(input),
       },
       actor: {
         sub: session.sub,
@@ -1241,5 +1260,22 @@ export function parseImportJobInput(raw: unknown): ImportJobInput {
     name: typeof r.name === "string" ? r.name : undefined,
     code: typeof r.code === "string" ? r.code : undefined,
     allowDuplicate: Boolean(r.allowDuplicate),
+    ...updateFields(r),
   };
+}
+
+/** progressFrom / dataDate / updateNo, checked (1.49.0). */
+function updateFields(r: Record<string, unknown> | ImportJobInput): Pick<ImportJobInput, "progressFrom" | "dataDate" | "updateNo"> {
+  const raw = r as Record<string, unknown>;
+  const out: Pick<ImportJobInput, "progressFrom" | "dataDate" | "updateNo"> = {};
+  if (raw.progressFrom === "file" || raw.progressFrom === "app") out.progressFrom = raw.progressFrom;
+  if (raw.dataDate === null) out.dataDate = null;
+  else if (typeof raw.dataDate === "string") {
+    out.dataDate = /^\d{4}-\d{2}-\d{2}$/.test(raw.dataDate) ? raw.dataDate : null;
+  }
+  const n = Number(raw.updateNo);
+  if (raw.updateNo != null && raw.updateNo !== "" && Number.isInteger(n) && n >= 0 && n <= 9999) {
+    out.updateNo = n;
+  }
+  return out;
 }

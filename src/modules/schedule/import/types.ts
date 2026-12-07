@@ -387,6 +387,17 @@ export type CanonicalSchedule = {
   warnings: string[];
   /** Custom task fields defined in the file (MS Project XML). */
   customFieldDefs?: CanonicalFieldDef[];
+  /**
+   * The file's status date / data date (YYYY-MM-DD): what its progress is
+   * measured to (Project's Status Date, P6's data date). Absent or null =
+   * the file does not say.
+   */
+  statusDate?: string | null;
+  /**
+   * True when some task IDs are row numbers, not IDs kept by the file
+   * (a CSV without an ID column). Match then pairs tasks by WBS first.
+   */
+  rowUids?: boolean;
   /** Present for CSV/Excel so the Mapping step can remap headers. */
   csvHeaders?: string[];
   csvRemap?: CsvRemap;

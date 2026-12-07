@@ -27,7 +27,7 @@ file → detect → parse → CanonicalSchedule → wizard (preview / ack) → a
 
 - **Import:** MSPDI (full), MPP/MPX/MPT + Asta/Phoenix/GanttProject/Planner via MPXJ→MSPDI (full when JRE+jar ready), CSV/XLSX (partial), XER + cheap P6 XML (partial, Node — not MPXJ).
 - **Export:** MSPDI + optional XER via MPXJ. Native `.mpp` **write** is unavailable (MPXJ 16.11 has no `MPPWriter`).
-- **Modes:** append (default), match by WBS then `import_uid`, replace (typed `REPLACE` + JSON snapshot + undo).
+- **Modes:** append (default; match once the project has imported tasks), match by `import_uid` then WBS (1.49.0), replace (typed `REPLACE` + JSON snapshot + undo).
 - **Intermediate model:** `CanonicalSchedule` already exists and is the right unified shape for brief §5.
 
 The Universal brief §§6–13/15 mostly **extends** this surface (selective compare, Centre UI, export parity, `.pmtu`, finer permissions). It does **not** require redesigning the pipeline, inventing a second task mapper, or adding a separate MPXJ compose service.
@@ -98,7 +98,7 @@ Legend: **Full** = stored + import maps · **Partial** = model/CPM/UI yes but im
 
 | Brief field | Status | Notes |
 |-------------|--------|-------|
-| External UIDs | **Full** | `import_uid`; match WBS then UID |
+| External UIDs | **Full** | `import_uid`; match by UID, then WBS (1.49.0) |
 | WBS / summary / nested | **Full** | `wbs_code` + `parent_id` from outline |
 | Milestones / planned / actual / % | **Full** | date-only; `progress` 0–100 |
 | Early / late / total & free float / critical | Partial | CPM computes; **not persisted**; import keeps file dates |

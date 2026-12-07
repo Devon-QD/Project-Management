@@ -83,6 +83,8 @@ export function previewFrom(
     csvSheets: parsed.csvSheets ?? [],
     differences: describeDifferences(parsed),
     csvDateOrderAmbiguous: parsed.csvDateOrderAmbiguous ?? false,
+    /** The file's status date / data date (1.49.0); null = the file does not say. */
+    statusDate: parsed.statusDate ?? null,
     cpmDeltas,
     tasks: parsed.tasks.map((t) => {
       // Map lookup: .find() per task was O(n²) on 5k-task schedules.

@@ -142,6 +142,15 @@ export function ImportHistory({
                   aria-expanded={expanded === r.id}
                   onClick={() => setExpanded(expanded === r.id ? null : r.id)}
                 >
+                  {r.update_no != null || r.data_date ? (
+                    <p className="text-xs font-semibold" data-import-history-update>
+                      {r.update_no != null ? `Update ${r.update_no}` : "Update"}
+                      {r.data_date ? ` · data date ${fmtDate(r.data_date)}` : ""}
+                      {r.progress_from === "app" ? (
+                        <span className="text-muted-foreground font-normal"> · progress kept from this app</span>
+                      ) : null}
+                    </p>
+                  ) : null}
                   <p className="text-xs">
                     <span className="font-medium">{r.filename}</span>
                     <span className="text-muted-foreground"> · {r.mode} · {fmtWhen(r.created_at)} · {r.created_by_name}</span>

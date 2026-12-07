@@ -489,6 +489,8 @@ function rowsToCanonical(
   const assignments: CanonicalAssignment[] = [];
   const resByName = new Map<string, CanonicalResource>();
   let truncated = 0;
+  /** A row without its own numeric ID gets its row number (not a lasting ID). */
+  let rowUids = false;
 
   for (const r of body) {
     const name = String(r[idx.title] ?? "").trim();
@@ -498,7 +500,9 @@ function rowsToCanonical(
       continue;
     }
     const idRaw = idx.id >= 0 ? String(r[idx.id] ?? "").trim() : "";
-    const uid = idRaw && /^\d+$/.test(idRaw) ? Number(idRaw) : tasks.length + 1;
+    const hasId = Boolean(idRaw && /^\d+$/.test(idRaw));
+    if (!hasId) rowUids = true;
+    const uid = hasId ? Number(idRaw) : tasks.length + 1;
     const wbs = idx.wbs >= 0 ? String(r[idx.wbs] ?? "").trim() : "";
     const parentRaw = idx.parent >= 0 ? String(r[idx.parent] ?? "").trim() : "";
     const pct =
@@ -704,6 +708,7 @@ function rowsToCanonical(
       },
     ],
     warnings,
+    ...(rowUids ? { rowUids: true } : {}),
     csvHeaders: rawHeader.filter(Boolean),
     csvRemap: { ...detectedRemap(idx, rawHeader), dateOrder: dateCtx.order },
     csvDateOrderAmbiguous: !remap?.dateOrder && (detected.ambiguous || detected.conflicting),

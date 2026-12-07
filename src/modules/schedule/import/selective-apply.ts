@@ -18,7 +18,15 @@ import {
 import { createImportBaselines } from "@/modules/schedule/import/file-baselines";
 import { constraintFromMsp } from "@/modules/schedule/constraints";
 import { ensureElapsedCalendar } from "@/modules/schedule/elapsed-calendar";
-import { findMatch, type ApplyResult } from "@/modules/schedule/import/apply";
+import {
+  createTaskMatcher,
+  matchOptionsFor,
+  resolveProgressFrom,
+  stampImportUpdate,
+  withoutProgress,
+  type ApplyResult,
+  type ImportUpdateInput,
+} from "@/modules/schedule/import/apply";
 import {
   changeIdFor,
   diffScheduleImport,
@@ -290,6 +298,8 @@ export function applyScheduleDiffSelection(input: {
   diff?: ScheduleImportDiff;
   /** SHA-256 of the uploaded file, kept on the batch (1.27.0). */
   fileSha256?: string | null;
+  /** Progress owner, data date and update number (1.49.0). */
+  update?: ImportUpdateInput;
 }): SelectiveApplyResult {
   const parsedSelection = scheduleDiffSelectionSchema.safeParse(input.selection);
   if (!parsedSelection.success) {
@@ -304,12 +314,14 @@ export function applyScheduleDiffSelection(input: {
       ? false
       : Boolean(selection.confirmRemovals);
 
+  const progressFrom = resolveProgressFrom(input.project_id, input.update?.progressFrom);
   const diff =
     input.diff ??
     diffScheduleImport({
       projectId: input.project_id,
       parsed: input.parsed,
       assignOutlineNumbers: input.assignOutlineNumbers,
+      progressFrom,
     });
 
   const sel = selectedSet(selection, diff);
@@ -324,7 +336,11 @@ export function applyScheduleDiffSelection(input: {
   const appliedChangeIds: string[] = [];
   const skippedChangeIds: string[] = [];
 
-  const toApply = diff.changes.filter((c) => isSelected(c, sel));
+  // "Accept all" leaves tasks made in this app alone (1.49.0): removing one
+  // takes ticking it.
+  const toApply = diff.changes.filter(
+    (c) => isSelected(c, sel) && !(sel === "all" && c.kind === "removed" && c.appCreated)
+  );
   const skippedUnselected = diff.changes.filter(
     (c) =>
       c.kind !== "unchanged" &&
@@ -370,8 +386,9 @@ export function applyScheduleDiffSelection(input: {
       if (!t.wbs.trim()) t.wbs = codes[i] ?? t.wbs;
     });
   }
+  const matcher = createTaskMatcher(matchLive, matchOptionsFor(input.parsed));
   for (const t of seedTasks) {
-    const match = findMatch(matchLive, t, claimed);
+    const match = matcher.match(t, claimed)?.task;
     if (match) {
       claimed.add(match.id);
       idByUid.set(t.uid, match.id);
@@ -420,7 +437,7 @@ export function applyScheduleDiffSelection(input: {
       const progress = t.percent;
       const status =
         progress >= 100 ? "done" : progress > 0 ? "in_progress" : match.status;
-      updateTask(match.id, {
+      const patch: Partial<Task> = {
         title: t.name,
         description,
         progress,
@@ -457,7 +474,9 @@ export function applyScheduleDiffSelection(input: {
         import_uid: String(t.uid),
         source_type: input.parsed.format,
         source_id: batchId,
-      });
+      };
+      // Progress kept here (site updates, 1.49.0): the file's is not taken.
+      updateTask(match.id, progressFrom === "app" ? withoutProgress(patch) : patch);
       stack.push({ level: t.outlineLevel, id: match.id });
       updated.push(match);
       const changeId = changeIdFor("modified", {
@@ -676,6 +695,13 @@ export function applyScheduleDiffSelection(input: {
     baseline = true;
   }
 
+  const stamp = stampImportUpdate({
+    projectId: input.project_id,
+    mode: "match",
+    parsed: input.parsed,
+    update: input.update,
+    progressFrom,
+  });
   addImportBatch({
     id: batchId,
     org_id: input.org_id,
@@ -701,6 +727,7 @@ export function applyScheduleDiffSelection(input: {
       summarizeImportChange(tasksBefore, listTasks(input.project_id))
     ),
     file_sha256: input.fileSha256 ?? null,
+    ...stamp,
   });
 
   const msp =

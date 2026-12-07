@@ -1,13 +1,14 @@
 /**
  * Match-mode schedule diff: CanonicalSchedule vs live project tasks.
- * Match keys reuse `findMatch` (WBS then import_uid).
+ * Pairs tasks with `createTaskMatcher` (task ID first, then WBS onto tasks
+ * without an ID; 1.49.0), the same pairing the apply steps use.
  *
  * Agent C: call `diffScheduleImport` for the compare step, then
  * `applyScheduleDiffSelection` for accept all / reject all / accept selected.
  */
 
 import { dayDelta } from "@/lib/schedule/cpm";
-import { findMatch } from "@/modules/schedule/import/apply";
+import { createTaskMatcher, matchOptionsFor } from "@/modules/schedule/import/apply";
 import {
   inspectTaskProtection,
   type ProtectionReason,
@@ -36,6 +37,13 @@ export const SCHEDULE_DIFF_KINDS = [
 ] as const;
 export type ScheduleDiffKind = (typeof SCHEDULE_DIFF_KINDS)[number];
 
+/**
+ * Who keeps progress (% complete, status, actual start and finish) on the
+ * project (1.49.0): "file" takes the schedule file's, "app" keeps what is
+ * entered here (site updates). Saved per project.
+ */
+export type ImportProgressFrom = "file" | "app";
+
 export type ScheduleFieldChange = {
   field: ScheduleDiffField;
   before: string | number | null;
@@ -59,6 +67,16 @@ export type ScheduleDiffChange = {
   blockRemoval: boolean;
   /** Soft-delete needs confirmRemovals. */
   confirmRemoval: boolean;
+  /**
+   * Removed rows: the task was made in this app (it never came from a
+   * schedule file), so it stays unless ticked on purpose (1.49.0).
+   */
+  appCreated?: boolean;
+  /**
+   * Modified rows paired by WBS whose name changes: maybe a different task
+   * (left unticked; 1.49.0).
+   */
+  checkSame?: boolean;
 };
 
 export type ScheduleImportDiff = {
@@ -72,7 +90,19 @@ export type ScheduleImportDiff = {
     protectedUpdates: number;
     removalsNeedingConfirm: number;
     removalsBlocked: number;
+    /** Tasks made in this app that the file does not have (kept by default). */
+    appCreatedKept: number;
+    /** Matched tasks paired by task ID / by WBS. */
+    matchedById: number;
+    matchedByWbs: number;
   };
+  /** Whose progress the comparison used. */
+  progressFrom: ImportProgressFrom;
+  /**
+   * False when the file has task IDs but none of them is in the project, so
+   * tasks were paired by WBS (a rebuilt file, or a different programme).
+   */
+  idsKnown: boolean;
 };
 
 function durationLabel(start: string | null, finish: string | null): number | null {
@@ -128,24 +158,12 @@ function importResourcesLabel(
     .join("|");
 }
 
-function matchKeyOf(
-  live: Task,
-  t: CanonicalTask
-): "wbs" | "import_uid" {
-  if (
-    t.wbs &&
-    (live.wbs_code ?? "").toLowerCase() === t.wbs.toLowerCase()
-  ) {
-    return "wbs";
-  }
-  return "import_uid";
-}
-
 function fieldChanges(
   live: Task,
   t: CanonicalTask,
   parsed: CanonicalSchedule,
-  idToUid: Map<string, string>
+  idToUid: Map<string, string>,
+  progressFrom: ImportProgressFrom
 ): ScheduleFieldChange[] {
   const out: ScheduleFieldChange[] = [];
   const push = (
@@ -168,7 +186,8 @@ function fieldChanges(
     durationLabel(live.start_date, live.end_date),
     durationLabel(t.start, t.finish)
   );
-  push("progress", live.progress, t.percent);
+  // Progress kept here (site updates): the file's % complete is not a change.
+  if (progressFrom === "file") push("progress", live.progress, t.percent);
   push(
     "dependencies",
     liveDepsLabel(live.dependencies ?? [], idToUid),
@@ -240,14 +259,17 @@ export function changeIdFor(
 }
 
 /**
- * Compare a parsed schedule to live project tasks (match by WBS then import_uid).
+ * Compare a parsed schedule to live project tasks (task ID first, then WBS).
  */
 export function diffScheduleImport(input: {
   projectId: string;
   parsed: CanonicalSchedule;
   /** When true, invent outline WBS for file rows missing codes (same as apply). */
   assignOutlineNumbers?: boolean;
+  /** Whose progress counts (default: the file's, as before 1.49.0). */
+  progressFrom?: ImportProgressFrom;
 }): ScheduleImportDiff {
+  const progressFrom: ImportProgressFrom = input.progressFrom === "app" ? "app" : "file";
   const live = listTasks(input.projectId);
   const idToUid = new Map(
     live
@@ -261,10 +283,12 @@ export function diffScheduleImport(input: {
   const claimed = new Set<string>();
   const changes: ScheduleDiffChange[] = [];
   const matchedLiveIds = new Set<string>();
+  const matcher = createTaskMatcher(live, matchOptionsFor(input.parsed));
 
   for (const t of importTasks) {
-    const match = findMatch(live, t, claimed);
-    if (!match) {
+    const hit = matcher.match(t, claimed);
+    const match = hit?.task ?? null;
+    if (!hit || !match) {
       changes.push({
         id: changeIdFor("added", { uid: t.uid }),
         kind: "added",
@@ -292,14 +316,15 @@ export function diffScheduleImport(input: {
     claimed.add(match.id);
     matchedLiveIds.add(match.id);
     const protection = inspectTaskProtection(input.projectId, match);
-    const fields = fieldChanges(match, t, input.parsed, idToUid);
+    const fields = fieldChanges(match, t, input.parsed, idToUid, progressFrom);
     const kind: ScheduleDiffKind = fields.length ? "modified" : "unchanged";
+    const checkSame = hit.key === "wbs" && fields.some((f) => f.field === "name");
     // notes change against rich live text is informational — still "modified"
     // but skipScheduleUpdate already covers hard locks; notes never wipe live text on apply.
     changes.push({
       id: changeIdFor(kind, { liveTaskId: match.id, uid: t.uid }),
       kind,
-      matchKey: matchKeyOf(match, t),
+      matchKey: hit.key,
       importUid: t.uid,
       liveTaskId: match.id,
       wbs: t.wbs || match.wbs_code || null,
@@ -309,6 +334,7 @@ export function diffScheduleImport(input: {
       skipScheduleUpdate: protection.skipScheduleUpdate,
       blockRemoval: protection.blockRemoval,
       confirmRemoval: protection.confirmRemoval,
+      ...(checkSame ? { checkSame: true } : {}),
     });
   }
 
@@ -328,6 +354,7 @@ export function diffScheduleImport(input: {
       skipScheduleUpdate: false,
       blockRemoval: protection.blockRemoval,
       confirmRemoval: protection.confirmRemoval,
+      ...(isAppCreated(task) ? { appCreated: true } : {}),
     });
   }
 
@@ -345,7 +372,21 @@ export function diffScheduleImport(input: {
     removalsBlocked: changes.filter(
       (c) => c.kind === "removed" && c.blockRemoval
     ).length,
+    appCreatedKept: changes.filter((c) => c.kind === "removed" && c.appCreated).length,
+    matchedById: changes.filter((c) => c.liveTaskId && c.kind !== "removed" && c.matchKey === "import_uid").length,
+    matchedByWbs: changes.filter((c) => c.liveTaskId && c.kind !== "removed" && c.matchKey === "wbs").length,
   };
 
-  return { projectId: input.projectId, changes, summary };
+  return {
+    projectId: input.projectId,
+    changes,
+    summary,
+    progressFrom,
+    idsKnown: matcher.idsKnown,
+  };
+}
+
+/** Made in this app: never came from a schedule file (no file task ID). */
+export function isAppCreated(task: Pick<Task, "import_uid">): boolean {
+  return !task.import_uid;
 }

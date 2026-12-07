@@ -7,8 +7,11 @@ import { scheduleDateSpan } from "@/lib/schedule/progress";
 import {
   getProject,
   renameProject,
+  setImportProgressFrom,
   setProjectDates,
+  setProjectStatusDate,
 } from "@/modules/projects/store";
+import type { ImportProgressFrom } from "@/modules/schedule/import/diff";
 import { createBaseline, removeBaselines } from "@/modules/schedule/baselines";
 import { createImportBaselines } from "@/modules/schedule/import/file-baselines";
 import { constraintFromMsp } from "@/modules/schedule/constraints";
@@ -31,6 +34,7 @@ import {
   seedResourceRates,
   lastImportBatch,
   listAssignments,
+  listImportBatches,
   listCalendars,
   listResources,
   markBatchUndone,
@@ -59,6 +63,98 @@ import {
 import { outlineCodesFromLevels } from "@/modules/tasks/wbs";
 import { importedTimes, turnOnPartDayForImport } from "@/modules/schedule/part-day-server";
 import { linkImportedSeries, pruneOrphanRecurrences } from "@/modules/schedule/recurrence-store";
+
+/**
+ * One schedule update's details (1.49.0): whose progress counts, the file's
+ * data date and the update number.
+ */
+export type ImportUpdateInput = {
+  /** Saved on the project when given; else the project's choice, else "file". */
+  progressFrom?: ImportProgressFrom | null;
+  /** YYYY-MM-DD, or null for none; undefined = the file's status date. */
+  dataDate?: string | null;
+  /** "Update n"; undefined = the next number. */
+  updateNo?: number | null;
+};
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** The project's saved choice, unless this import gives one. */
+export function resolveProgressFrom(
+  projectId: string,
+  given?: ImportProgressFrom | null
+): ImportProgressFrom {
+  if (given === "file" || given === "app") return given;
+  return getProject(projectId)?.import_progress_from === "app" ? "app" : "file";
+}
+
+/** The next update number: the imports kept on the project, plus one. */
+export function nextImportUpdateNo(projectId: string): number {
+  return listImportBatches(projectId).filter((b) => !b.undone_at).length + 1;
+}
+
+/**
+ * Batch fields for an update, and its side effects: the progress choice is
+ * remembered on the project, and a matched update whose progress comes from
+ * the file moves the project's status date to the file's data date (undo
+ * puts the old one back).
+ */
+export function stampImportUpdate(input: {
+  projectId: string;
+  mode: ImportMode;
+  parsed: Pick<CanonicalSchedule, "statusDate">;
+  update?: ImportUpdateInput;
+  progressFrom: ImportProgressFrom;
+}) {
+  const u = input.update ?? {};
+  const raw = u.dataDate === undefined ? (input.parsed.statusDate ?? null) : u.dataDate;
+  const data_date = raw && ISO_DAY.test(raw.slice(0, 10)) ? raw.slice(0, 10) : null;
+  const n = Number(u.updateNo);
+  const update_no =
+    u.updateNo != null && Number.isInteger(n) && n >= 0 && n <= 9999
+      ? n
+      : nextImportUpdateNo(input.projectId);
+  if (u.progressFrom === "file" || u.progressFrom === "app") {
+    setImportProgressFrom(input.projectId, u.progressFrom);
+  }
+  let status_date_set = false;
+  let prev_status_date: string | null = null;
+  const project = getProject(input.projectId);
+  if (
+    project &&
+    data_date &&
+    input.mode === "match" &&
+    input.progressFrom === "file" &&
+    (project.status_date ?? null) !== data_date
+  ) {
+    prev_status_date = project.status_date ?? null;
+    setProjectStatusDate(input.projectId, data_date);
+    status_date_set = true;
+  }
+  return {
+    data_date,
+    update_no,
+    progress_from: input.progressFrom,
+    status_date_set,
+    prev_status_date,
+  };
+}
+
+/** Fields that say how far a task has got: kept when progress comes from the app. */
+export function withoutProgress<T extends Record<string, unknown>>(patch: T): T {
+  const out = { ...patch };
+  for (const k of [
+    "progress",
+    "status",
+    "actual_start",
+    "actual_finish",
+    "actual_start_time",
+    "actual_finish_time",
+  ]) {
+    delete out[k];
+  }
+  return out;
+}
 
 export type ApplyResult = {
   created: number;
@@ -172,28 +268,66 @@ function writeApplySnapshot(input: {
   }
 }
 
-/** Match live tasks by WBS first, then `import_uid`. Shared with match-mode diff. */
-export function findMatch(
-  live: Task[],
-  t: { uid: number; wbs: string },
-  claimed: Set<string>
-) {
-  const free = live.filter((x) => !claimed.has(x.id));
-  if (t.wbs) {
-    const hit = free.find(
-      (x) => (x.wbs_code ?? "").toLowerCase() === t.wbs.toLowerCase()
-    );
-    if (hit) return hit;
-  }
-  return free.find((x) => x.import_uid === String(t.uid)) ?? null;
+/**
+ * The tool a task ID belongs to: Project's .xml / .mpp / .mpx / .mpt share
+ * Unique IDs, P6's XER and XML share activity object ids. An ID from another
+ * tool's file names a different task.
+ */
+export function idFamily(format: string | null | undefined): string {
+  if (!format) return "";
+  if (format === "msp_xml" || format === "mpp" || format === "mpx" || format === "mpt") return "msp";
+  if (format === "p6_xer" || format === "p6_xml") return "p6";
+  if (format === "excel") return "csv";
+  return format;
+}
+
+export type TaskMatchKey = "import_uid" | "wbs";
+export type TaskMatch = { task: Task; key: TaskMatchKey };
+
+export type TaskMatchOptions = {
+  /** The file's format (`CanonicalSchedule.format`). */
+  format?: string | null;
+  /** Some file IDs are row numbers (a CSV without IDs): WBS first, as before 1.49.0. */
+  rowUids?: boolean;
+  /** Every task ID in the file: when none is in the project, pair by WBS. */
+  fileUids?: readonly number[];
+};
+
+/** Matcher options for a parsed file. */
+export function matchOptionsFor(parsed: {
+  format: string;
+  rowUids?: boolean;
+  tasks: readonly { uid: number }[];
+}): TaskMatchOptions {
+  return {
+    format: parsed.format,
+    rowUids: parsed.rowUids,
+    fileUids: parsed.tasks.map((t) => t.uid),
+  };
 }
 
 /**
- * findMatch for a whole file (1.27.0): the same answers, with the live
- * tasks indexed once. findMatch copies and scans every live task per file
- * row, which is minutes for a 25,000-task re-import.
+ * Pairs file tasks with the project's tasks (1.49.0), the way schedule
+ * updates are compared in practice: by the task's lasting ID first
+ * (Project's Unique ID, P6's activity id), and by WBS only onto a task with
+ * no ID of its own from this kind of file (made in the app, or brought in
+ * from another tool). Inserting a task in Project renumbers the WBS of the
+ * tasks after it, so pairing by WBS first renamed and re-dated the next
+ * task and added the real one again without its history.
+ *
+ * WBS first, then ID (as before) when the file has no lasting IDs (a CSV
+ * without an ID column), or when none of the file's IDs is in the project
+ * (`byWbs`: most likely the programme was rebuilt in a new file).
+ *
+ * The live tasks are indexed once: a 25,000-task re-import stays linear.
  */
-export function createTaskMatcher(live: readonly Task[]) {
+export function createTaskMatcher(live: readonly Task[], opts: TaskMatchOptions = {}) {
+  const family = idFamily(opts.format);
+  /** The task carries an ID from this kind of file. */
+  const ownId = (x: Task) =>
+    typeof x.import_uid === "string" &&
+    x.import_uid !== "" &&
+    (!family || !x.source_type || idFamily(x.source_type) === family);
   const byWbs = new Map<string, Task[]>();
   const byUid = new Map<string, Task[]>();
   const add = (map: Map<string, Task[]>, key: string, t: Task) => {
@@ -205,13 +339,47 @@ export function createTaskMatcher(live: readonly Task[]) {
     add(byWbs, (x.wbs_code ?? "").toLowerCase(), x);
     if (typeof x.import_uid === "string") add(byUid, x.import_uid, x);
   }
-  return (t: { uid: number; wbs: string }, claimed: Set<string>): Task | null => {
-    if (t.wbs) {
-      const hit = byWbs.get(t.wbs.toLowerCase())?.find((x) => !claimed.has(x.id));
-      if (hit) return hit;
+  let idsKnown = true;
+  if (opts.fileUids && !opts.rowUids) {
+    idsKnown = opts.fileUids.some((uid) => byUid.get(String(uid))?.some(ownId));
+  }
+  const byWbsFirst = Boolean(opts.rowUids) || !idsKnown;
+
+  function match(t: { uid: number; wbs: string }, claimed: Set<string>): TaskMatch | null {
+    if (byWbsFirst) {
+      if (t.wbs) {
+        const hit = byWbs.get(t.wbs.toLowerCase())?.find((x) => !claimed.has(x.id));
+        if (hit) return { task: hit, key: "wbs" };
+      }
+      const hit = byUid.get(String(t.uid))?.find((x) => !claimed.has(x.id));
+      return hit ? { task: hit, key: "import_uid" } : null;
     }
-    return byUid.get(String(t.uid))?.find((x) => !claimed.has(x.id)) ?? null;
+    const byId = byUid.get(String(t.uid))?.find((x) => !claimed.has(x.id) && ownId(x));
+    if (byId) return { task: byId, key: "import_uid" };
+    if (t.wbs) {
+      const hit = byWbs.get(t.wbs.toLowerCase())?.find((x) => !claimed.has(x.id) && !ownId(x));
+      if (hit) return { task: hit, key: "wbs" };
+    }
+    return null;
+  }
+
+  return {
+    match,
+    /** True when tasks pair by WBS first (no lasting IDs, or none known here). */
+    byWbs: byWbsFirst,
+    /** False when the file has lasting IDs but none of them is in the project. */
+    idsKnown,
   };
+}
+
+/** One file task's match, by the rules of `createTaskMatcher` (indexes per call). */
+export function findMatch(
+  live: Task[],
+  t: { uid: number; wbs: string },
+  claimed: Set<string>,
+  opts?: TaskMatchOptions
+): Task | null {
+  return createTaskMatcher(live, opts).match(t, claimed)?.task ?? null;
 }
 
 export function applyCanonical(input: {
@@ -226,8 +394,11 @@ export function applyCanonical(input: {
   assignOutlineNumbers?: boolean;
   /** SHA-256 of the uploaded file, kept on the batch (1.27.0). */
   fileSha256?: string | null;
+  /** Progress owner, data date and update number (1.49.0). */
+  update?: ImportUpdateInput;
 }): ApplyResult {
   const { project_id, org_id } = input;
+  const progressFrom = resolveProgressFrom(project_id, input.update?.progressFrom);
   // Custom task fields in the file (1.22): add or match them, re-key values.
   const adopted = adoptImportedFields(input.parsed);
   const parsed = adopted.parsed;
@@ -282,7 +453,7 @@ export function applyCanonical(input: {
   }
 
   const matchLive = mode === "match" ? listTasks(project_id) : [];
-  const matchTask = mode === "match" ? createTaskMatcher(matchLive) : null;
+  const matchTask = mode === "match" ? createTaskMatcher(matchLive, matchOptionsFor(parsed)) : null;
   const claimed = new Set<string>();
 
   const calIdByUid = new Map<number, string>();
@@ -417,7 +588,7 @@ export function applyCanonical(input: {
     // Part-day dates (1.25): the file's times, off the day's edges only.
     const times = importedTimes(project_id, calendar_id, { ...t, start, finish }, t.milestone);
     if (times && Object.values(times).some(Boolean)) partDayFound = true;
-    const match = matchTask ? matchTask(t, claimed) : null;
+    const match = matchTask?.match(t, claimed)?.task ?? null;
     if (match) {
       claimed.add(match.id);
       updatedSnapshots[match.id] = snapshotTask(match);
@@ -428,7 +599,7 @@ export function applyCanonical(input: {
       const progress = t.percent;
       const status =
         progress >= 100 ? "done" : progress > 0 ? "in_progress" : match.status;
-      taskUpdates.push({ id: match.id, patch: {
+      const patch: Partial<Task> = {
         title: t.name,
         description,
         progress,
@@ -462,7 +633,9 @@ export function applyCanonical(input: {
         import_uid: String(t.uid),
         source_type: parsed.format,
         source_id: batchId,
-      } });
+      };
+      // Progress kept here (site updates, 1.49.0): the file's is not taken.
+      taskUpdates.push({ id: match.id, patch: progressFrom === "app" ? withoutProgress(patch) : patch });
       idByUid.set(t.uid, match.id);
       stack.push({ level: t.outlineLevel, id: match.id });
       updated.push(match);
@@ -665,6 +838,13 @@ export function applyCanonical(input: {
     baseline = true;
   }
 
+  const stamp = stampImportUpdate({
+    projectId: project_id,
+    mode,
+    parsed,
+    update: input.update,
+    progressFrom,
+  });
   addImportBatch({
     id: batchId,
     org_id,
@@ -688,6 +868,7 @@ export function applyCanonical(input: {
     unsupported_stash: stashUnsupportedJson(parsed.unsupported),
     change_summary: JSON.stringify(summarizeImportChange(tasksBefore, listTasks(project_id))),
     file_sha256: input.fileSha256 ?? null,
+    ...stamp,
   });
   const msp = parsed.format === "msp_xml" || parsed.format === "mpp";
   if (msp && parsed.name.trim() && (mode === "replace" || mode === "match")) {
@@ -750,6 +931,10 @@ export function undoLastImport(projectId: string) {
       return true;
     })
   );
+  // The status date the update set (1.49.0), unless someone changed it since.
+  if (batch.status_date_set && getProject(projectId)?.status_date === batch.data_date) {
+    setProjectStatusDate(projectId, batch.prev_status_date ?? null);
+  }
   markBatchUndone(batch.id);
   persistGlobal().kick?.();
   return {

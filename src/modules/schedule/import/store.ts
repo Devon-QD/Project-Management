@@ -181,6 +181,15 @@ export type ScheduleImportBatch = {
   change_summary?: string | null;
   /** SHA-256 of the uploaded file (1.27.0): warns before importing it twice. */
   file_sha256?: string | null;
+  /** The file's data date (status date) for this update (1.49.0). */
+  data_date?: string | null;
+  /** "Update n": imports kept on the project, counted (1.49.0). */
+  update_no?: number | null;
+  /** Whose progress this import used (1.49.0). */
+  progress_from?: "file" | "app" | null;
+  /** The import set the project's status date; undo puts `prev_status_date` back. */
+  status_date_set?: boolean | null;
+  prev_status_date?: string | null;
 };
 
 const calendars: ScheduleCalendar[] = persistentArray<ScheduleCalendar>(

@@ -15,6 +15,19 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.49.0",
+    date: "2026-12-07",
+    title: "Updated schedules, handled the way the industry does",
+    highlights: [
+      "When a new version of a schedule comes in, Match now pairs tasks by the task ID the file keeps (Microsoft Project's Unique ID, Primavera's activity id) and uses the WBS number only for tasks that have no ID of their own, such as tasks built in the app. Before, inserting a task in Project renumbered the WBS of the tasks after it, so the app renamed and re-dated the next task as the new one and added the real one again without its comments or history. If none of a file's task IDs are in the project (a programme rebuilt in a new file), tasks are paired by WBS as before and the comparison says so. A CSV without an ID column also pairs by WBS.",
+      "Projects that already have imported tasks open the import in Match, not Append, and choosing Append there warns that every task would be added again.",
+      "Match asks once per project who updates progress: this app (the site) or the schedule file (the scheduler in Project or P6). When it is this app, the file's % complete and actual dates are left alone and are not listed as changes. The answer is remembered and can be changed on any update.",
+      "Tasks made in the app that the file doesn't have are no longer ticked for removal, and Accept all leaves them alone; they go only if you tick them. A task paired by WBS whose name changes is shown with a warning and left unticked.",
+      "Each import is an update with a number and a data date. The data date comes from the file's status date (Project) or data date (P6), or you can type it; Import history shows Update 5 · data date 30 Nov. When progress comes from the file, a matched update also moves the project's status date to the data date, and Undo last import puts the old one back.",
+      "The compare list shows how many tasks were paired by task ID and by WBS, and whose progress it used. The import wizard no longer says it takes at most 500 tasks; it shows the real limit (50,000 by default).",
+    ],
+  },
+  {
     version: "1.47.0",
     date: "2026-12-07",
     title: "Task lists stay quick on big projects",

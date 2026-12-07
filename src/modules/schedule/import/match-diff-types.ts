@@ -10,6 +10,7 @@ import type {
 } from "@/modules/schedule/import/diff";
 
 export type {
+  ImportProgressFrom,
   ScheduleDiffChange,
   ScheduleDiffKind,
   ScheduleFieldChange,
@@ -43,13 +44,20 @@ export function protectionLabel(reason: string): string {
   );
 }
 
-/** Default: accept all non-unchanged rows that are not hard-blocked. */
+/**
+ * Default: accept all non-unchanged rows that are not hard-blocked, except
+ * (1.49.0) removing tasks made in this app (site tasks the schedule file
+ * never had) and changes to a task paired by WBS whose name changes (maybe a
+ * different task). Both stay ticked off until someone ticks them.
+ */
 export function defaultAcceptedIds(diff: ScheduleImportDiff): string[] {
   return diff.changes
     .filter((c) => {
       if (c.kind === "unchanged") return false;
       if (c.kind === "modified" && c.skipScheduleUpdate) return false;
+      if (c.kind === "modified" && c.checkSame) return false;
       if (c.kind === "removed" && c.blockRemoval) return false;
+      if (c.kind === "removed" && c.appCreated) return false;
       return true;
     })
     .map((c) => c.id);

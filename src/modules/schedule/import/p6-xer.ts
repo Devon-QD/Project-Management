@@ -160,6 +160,7 @@ export function parseP6Xer(text: string): CanonicalSchedule {
   const name =
     pick(projects[0] ?? {}, ["proj_short_name", "proj_name", "proj_id"]) || "P6 import";
   const hoursPerDay = Number(pick(projects[0] ?? {}, ["day_hr_cnt"])) || 8;
+  const dataDate = toIsoDate(pick(projects[0] ?? {}, ["last_recalc_date"])) ?? null;
 
   const calendars: CanonicalCalendar[] = objs(byName.get("CALENDAR")).map((row, i) => {
     const uid = intId(pick(row, ["clndr_id"]), i + 1);
@@ -382,6 +383,8 @@ export function parseP6Xer(text: string): CanonicalSchedule {
       },
     ],
     warnings,
+    // P6's data date (1.49.0): what the update's progress is measured to.
+    ...(dataDate ? { statusDate: dataDate } : {}),
   };
 }
 
