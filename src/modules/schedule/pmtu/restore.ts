@@ -77,6 +77,8 @@ import {
   createTask,
   forceSoftDeleteImportedTask,
   listTasks,
+  openEpisode,
+  patchEpisode,
   setCommentPinned,
   setTaskDependencies,
   updateTask,
@@ -101,6 +103,8 @@ export type PmtuRestoreResult = {
   comments: number;
   /** Status pulses (1.11.0+ packages). */
   statusUpdates: number;
+  /** At risk / Blocked episodes (1.46.0+ packages). */
+  riskEpisodes: number;
   /** Input requests (1.12.0+ packages). */
   inputRequests: number;
   /** Handover notes added (1.13.0+ packages). */
@@ -215,7 +219,7 @@ export function restorePmtuPackage(input: {
   // Optional: packages from before 1.11.0 have no comments or pulses.
   const activityIn = unpacked.files.has("schedule/activity.json")
     ? readPmtuJson(unpacked, "schedule/activity.json", pmtuActivitySchema)
-    : { comments: [], statusUpdates: [], inputRequests: [] };
+    : { comments: [], statusUpdates: [], inputRequests: [], riskEpisodes: [] };
   // Optional: packages from before 1.13.0 have no handover notes.
   const handoverIn = unpacked.files.has("schedule/handover.json")
     ? readPmtuJson(unpacked, "schedule/handover.json", pmtuHandoverSchema)
@@ -610,11 +614,53 @@ export function restorePmtuPackage(input: {
     }
     comments += 1;
   }
+  // At risk / Blocked episodes (1.46.0+) before the pulses that are their
+  // entries, so each entry points at its episode's new id. People travel by
+  // name: someone not in this organisation keeps their name with no user
+  // behind it. The reminder days come too, so a restore does not repeat
+  // reminders already sent.
+  let riskEpisodes = 0;
+  const episodeMap = new Map<string, string>();
+  const statusIn = new Map(tasksIn.map((t) => [t.id, asStatus(t.status)]));
+  for (const e of activityIn.riskEpisodes) {
+    const taskId = idMap.get(e.task_id);
+    if (!taskId || episodeMap.has(e.id)) continue;
+    const opener = matchUser(org_id, e.opened_by_name);
+    const closer = e.closed_on ? matchUser(org_id, e.closed_by_name) : null;
+    const ep = openEpisode({
+      task: { id: taskId, org_id, project_id, status: statusIn.get(e.task_id) ?? "todo" },
+      level: e.level,
+      since: e.since,
+      target: e.target ?? null,
+      source: e.source,
+      actor: null,
+      prior_status: e.prior_status ?? null,
+      opened_at: e.opened_at,
+    });
+    patchEpisode(ep.id, {
+      opened_by: opener?.id ?? null,
+      opened_by_name: opener?.full_name ?? e.opened_by_name ?? null,
+      target_moves: e.target_moves,
+      closed_on: e.closed_on ?? null,
+      closed_at: e.closed_on ? (e.closed_at ?? null) : null,
+      closed_by: closer?.id ?? null,
+      closed_by_name: e.closed_on ? (closer?.full_name ?? e.closed_by_name ?? null) : null,
+      close_reason: e.closed_on ? (e.close_reason ?? "status") : null,
+      heads_up_on: e.heads_up_on ?? null,
+      reminded_on: e.reminded_on ?? null,
+      reminder_count: e.reminder_count,
+    });
+    episodeMap.set(e.id, ep.id);
+    riskEpisodes += 1;
+  }
+
   let statusUpdates = 0;
   for (const u of activityIn.statusUpdates) {
     const taskId = idMap.get(u.task_id);
     if (!taskId) continue;
     const author = matchUser(org_id, u.author_name);
+    // An entry whose episode did not come across is restored as a plain pulse.
+    const episodeId = u.episode_id ? episodeMap.get(u.episode_id) : undefined;
     addStatusUpdate({
       task: { id: taskId, org_id, project_id },
       pulse: u.pulse,
@@ -624,6 +670,13 @@ export function restorePmtuPackage(input: {
         name: author?.full_name ?? (u.author_name || "Unknown"),
       },
       created_at: u.created_at,
+      episode: episodeId
+        ? {
+            id: episodeId,
+            target: u.target_date ?? null,
+            kind: u.entry_kind ?? (u.pulse === "on_track" ? "close" : "note"),
+          }
+        : null,
     });
     statusUpdates += 1;
   }
@@ -794,6 +847,7 @@ export function restorePmtuPackage(input: {
     views,
     comments,
     statusUpdates,
+    riskEpisodes,
     inputRequests,
     handoverNotes,
     notes,

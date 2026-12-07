@@ -23,14 +23,22 @@ import { mentionsToPlain } from "@/lib/mentions/tokens";
 import { listProjectHandoverNotes } from "@/modules/handover/store";
 import { listMeetingNotes, listNoteTaskLinks } from "@/modules/notes/store";
 import type { TaskPulse } from "@/modules/tasks/activity";
+import type {
+  EpisodeCloseReason,
+  EpisodeEntryKind,
+  EpisodeLevel,
+  EpisodeSource,
+} from "@/modules/tasks/episodes";
 import type { InputRequestStatus } from "@/modules/input-requests/model";
 import { listProjectInputRequests } from "@/modules/input-requests/store";
 import {
   listCommentsForTasks,
+  listProjectEpisodes,
   listProjectStatusUpdates,
   listTasks,
   type Task,
   type TaskDependency,
+  type TaskStatus,
 } from "@/modules/tasks/store";
 
 /** Safe project metadata for the package (no org secrets / auth). */
@@ -159,6 +167,31 @@ export type PmtuStatusUpdateRow = {
   summary: string;
   author_name: string;
   created_at: string;
+  /** An entry on an At risk / Blocked episode (1.46.0+); absent otherwise. */
+  episode_id?: string;
+  target_date?: string | null;
+  entry_kind?: EpisodeEntryKind | null;
+};
+
+/** An At risk / Blocked episode (1.46.0+); people by name, never by user id. */
+export type PmtuRiskEpisodeRow = {
+  id: string;
+  task_id: string;
+  level: EpisodeLevel;
+  since: string;
+  target: string | null;
+  target_moves: number;
+  source: EpisodeSource;
+  prior_status: TaskStatus | null;
+  opened_by_name: string | null;
+  opened_at: string;
+  closed_on: string | null;
+  closed_at: string | null;
+  closed_by_name: string | null;
+  close_reason: EpisodeCloseReason | null;
+  heads_up_on: string | null;
+  reminded_on: string | null;
+  reminder_count: number;
 };
 
 /** An input request (1.12.0+); people by name, never by user id. */
@@ -181,12 +214,13 @@ export type PmtuInputRequestRow = {
 
 /**
  * Comments, replies, key decisions and status pulses (1.11.0+); input
- * requests (1.12.0+).
+ * requests (1.12.0+); At risk / Blocked episodes (1.46.0+).
  */
 export type PmtuActivity = {
   comments: PmtuCommentRow[];
   statusUpdates: PmtuStatusUpdateRow[];
   inputRequests: PmtuInputRequestRow[];
+  riskEpisodes: PmtuRiskEpisodeRow[];
 };
 
 /** A handover note (1.13.0+): people by name, mentions as plain text. */
@@ -352,12 +386,16 @@ function viewRows(projectId: string): PmtuViewRow[] {
     .filter((v) => v.shared || v.owner_name);
 }
 
-/** Comments and pulses on the project's live tasks; never user ids. */
+/** Comments, pulses and episodes on the project's live tasks; never user ids. */
 function activityRows(taskIds: Set<string>, projectId: string): PmtuActivity {
   const names = new Map(listLocalUsers().map((u) => [u.id, u.full_name]));
   const plain = (text: string) => mentionsToPlain(text, (id) => names.get(id));
+  const nameOf = (id: string | null, fallback: string | null) =>
+    (id ? names.get(id) : null) ?? fallback ?? null;
   const comments = listCommentsForTasks(taskIds);
   const ids = new Set(comments.map((c) => c.id));
+  const episodes = listProjectEpisodes(projectId).filter((e) => taskIds.has(e.task_id));
+  const episodeIds = new Set(episodes.map((e) => e.id));
   return {
     comments: comments
       .map((c) => ({
@@ -382,6 +420,13 @@ function activityRows(taskIds: Set<string>, projectId: string): PmtuActivity {
         summary: u.summary,
         author_name: names.get(u.author_id) ?? u.author_name,
         created_at: u.created_at,
+        ...(u.episode_id && episodeIds.has(u.episode_id)
+          ? {
+              episode_id: u.episode_id,
+              target_date: u.target_date ?? null,
+              entry_kind: u.entry_kind ?? null,
+            }
+          : {}),
       })),
     inputRequests: listProjectInputRequests(projectId)
       .filter((r) => taskIds.has(r.task_id))
@@ -401,6 +446,25 @@ function activityRows(taskIds: Set<string>, projectId: string): PmtuActivity {
         cancelled_at: r.cancelled_at ?? null,
         cancelled_by_name: r.cancelled_by_name ?? null,
       })),
+    riskEpisodes: episodes.map((e) => ({
+      id: e.id,
+      task_id: e.task_id,
+      level: e.level,
+      since: e.since,
+      target: e.target ?? null,
+      target_moves: e.target_moves ?? 0,
+      source: e.source,
+      prior_status: e.prior_status ?? null,
+      opened_by_name: nameOf(e.opened_by, e.opened_by_name),
+      opened_at: e.opened_at,
+      closed_on: e.closed_on ?? null,
+      closed_at: e.closed_at ?? null,
+      closed_by_name: e.closed_on ? nameOf(e.closed_by, e.closed_by_name) : null,
+      close_reason: e.close_reason ?? null,
+      heads_up_on: e.heads_up_on ?? null,
+      reminded_on: e.reminded_on ?? null,
+      reminder_count: e.reminder_count ?? 0,
+    })),
   };
 }
 

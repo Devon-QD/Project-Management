@@ -583,6 +583,7 @@ describe("pmtu pack/unpack", () => {
     });
     expect(restored.comments).toBe(0);
     expect(restored.statusUpdates).toBe(0);
+    expect(restored.riskEpisodes).toBe(0);
     expect(restored.inputRequests).toBe(0);
     expect(restored.created).toBe(2);
   });

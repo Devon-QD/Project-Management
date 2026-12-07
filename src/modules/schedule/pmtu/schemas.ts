@@ -5,6 +5,13 @@ import { MAX_SEGMENTS, SEGMENT_SOURCES } from "@/lib/schedule/segments";
 import { HANDOVER_BODY_MAX } from "@/modules/handover/model";
 import { PULSE_SUMMARY_MAX, TASK_PULSES } from "@/modules/tasks/activity";
 import {
+  CLOSE_REASON_LABEL,
+  ENTRY_KIND_LABEL,
+  EPISODE_LEVELS,
+  type EpisodeSource,
+} from "@/modules/tasks/episodes";
+import { TASK_STATUSES } from "@/modules/tasks/schemas";
+import {
   ANSWER_MAX,
   INPUT_REQUEST_STATUSES,
   QUESTION_MAX,
@@ -293,7 +300,26 @@ export const pmtuCommentSchema = z.object({
   pinned_by_name: z.string().max(200).nullable().optional(),
 });
 
-/** Status pulses (1.11.0+): On track / At risk / Blocked and a short summary. */
+const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+/** Every value of a string union, from a record keyed by it (so none is missed). */
+function enumOf<T extends string>(all: Record<T, unknown>) {
+  return z.enum(Object.keys(all) as [T, ...T[]]);
+}
+
+const EPISODE_SOURCE: Record<EpisodeSource, true> = {
+  health: true,
+  status: true,
+  late_delivery: true,
+  input_request: true,
+  backfill: true,
+};
+
+/**
+ * Status pulses (1.11.0+): On track / At risk / Blocked and a short summary.
+ * An entry on an At risk / Blocked episode (1.46.0+) names it by its id in
+ * the package's `riskEpisodes`; absent on other pulses and older packages.
+ */
 export const pmtuStatusUpdateSchema = z.object({
   id: z.string().min(1),
   task_id: z.string().min(1),
@@ -304,6 +330,36 @@ export const pmtuStatusUpdateSchema = z.object({
     .transform((v) => v.slice(0, PULSE_SUMMARY_MAX)),
   author_name: z.string().max(200),
   created_at: z.string().min(1).max(64),
+  episode_id: z.string().min(1).max(100).nullable().optional(),
+  target_date: isoDay.nullable().optional(),
+  entry_kind: enumOf(ENTRY_KIND_LABEL).nullable().optional(),
+});
+
+/**
+ * At risk / Blocked episodes (1.46.0+): one stretch a task was at risk or
+ * blocked. People travel by name, never by user id; `task_id` points at a
+ * task in the package, and its entries are the status pulses carrying its
+ * `id` as `episode_id`.
+ */
+export const pmtuRiskEpisodeSchema = z.object({
+  id: z.string().min(1).max(100),
+  task_id: z.string().min(1),
+  level: z.enum(EPISODE_LEVELS),
+  since: isoDay,
+  target: isoDay.nullable().optional(),
+  target_moves: z.number().int().min(0).max(10_000).optional().default(0),
+  source: enumOf(EPISODE_SOURCE),
+  prior_status: z.enum(TASK_STATUSES).nullable().optional(),
+  opened_by_name: z.string().max(200).nullable().optional(),
+  opened_at: z.string().min(1).max(64),
+  closed_on: isoDay.nullable().optional(),
+  closed_at: z.string().max(64).nullable().optional(),
+  closed_by_name: z.string().max(200).nullable().optional(),
+  close_reason: enumOf(CLOSE_REASON_LABEL).nullable().optional(),
+  /** Reminder bookkeeping, so a restore does not repeat reminders already sent. */
+  heads_up_on: isoDay.nullable().optional(),
+  reminded_on: isoDay.nullable().optional(),
+  reminder_count: z.number().int().min(0).max(10_000).optional().default(0),
 });
 
 /** Input requests (1.12.0+): who asked whom by name, the question and its state. */
@@ -367,6 +423,8 @@ export const pmtuActivitySchema = z.object({
   statusUpdates: z.array(pmtuStatusUpdateSchema).max(20_000).default([]),
   /** 1.12.0+; packages from 1.11.0 have none. */
   inputRequests: z.array(pmtuInputRequestSchema).max(20_000).default([]),
+  /** At risk / Blocked episodes (1.46.0+); older packages have none. */
+  riskEpisodes: z.array(pmtuRiskEpisodeSchema).max(20_000).default([]),
 });
 
 /**
