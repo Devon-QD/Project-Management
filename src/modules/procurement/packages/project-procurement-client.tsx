@@ -32,6 +32,7 @@ import {
 } from "@/modules/procurement/packages/actions";
 import { setProjectProcurementOnScheduleAction } from "@/modules/projects/actions";
 import { cn } from "@/lib/utils";
+import { TaskPickerField } from "@/modules/tasks/task-picker";
 
 type PackageRow = {
   id: string;
@@ -806,23 +807,12 @@ function CreatePackageForm({
           className="border-input bg-background h-8 rounded-md border px-2 text-sm"
         />
       </label>
-      <label className="flex flex-col gap-1 text-xs">
-        <span className="text-muted-foreground font-medium">
+      <div className="flex flex-col gap-1 text-xs">
+        <span className="text-muted-foreground font-medium" aria-hidden="true">
           Task (optional)
         </span>
-        <select
-          name="task_id"
-          defaultValue=""
-          className="border-input bg-background h-8 rounded-md border px-2 text-sm"
-        >
-          <option value="">—</option>
-          {meta.tasks.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.title}
-            </option>
-          ))}
-        </select>
-      </label>
+        <TaskPickerField name="task_id" label="Task (optional)" tasks={meta.tasks} noneLabel="—" />
+      </div>
       <label className="flex flex-col gap-1 text-xs">
         <span className="text-muted-foreground font-medium">
           Cost code (optional)

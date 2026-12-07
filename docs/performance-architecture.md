@@ -714,3 +714,45 @@ On the same image `session-touch` passes 12 of 12 (its three tests, 4 times each
    preview in 5 ms. The button waits on a React transition, and React 19
    ties overlapping async transitions together, so any slow server action
    on the page (such as the old keep-alive render) holds it.
+
+## 17. Task list, board and pickers on large projects (1.47.0)
+
+Measured with jiti on real staging rows (Orion, 5,000 tasks; a 25,000-task
+copy), Node on the host. Browser timings were not taken: builds were on hold.
+
+| Step | Before, 5,000 | Before, 25,000 | After, 5,000 | After, 25,000 |
+|---|---|---|---|---|
+| Waiting on text per redraw (a `Map` of the project built per row) | 2,142 ms | 93,470 ms | 6 ms all rows, 0 ms for the ~40 drawn | 36 ms / 0.1 ms |
+| Predecessor names (table) via `tasks.find` per link | 129 ms | 3,852 ms | in the 6 ms above | in the 36 ms above |
+| Board parent name via `tasks.find` per card | 111 ms | 2,180 ms | `Map` | `Map` |
+| Rows drawn | 5,000 | 25,000 | ~40 (lists over 200 rows) | ~40 |
+| Live update after one save, per open list | 9.8 MB action + 9.8 MB `router.refresh` | 49 MB × 2 | 3.2 KB up, 55 KB down | 3.3 KB up, 210 KB down |
+| First load of the list's tasks (JSON size) | 9.83 MB | 49.2 MB | 5.53 MB packed | 27.3 MB packed |
+
+**How the live update works** (`task-sync.ts`). Tasks are split into 256
+buckets by a hash of the id. The browser sends one check value per bucket;
+`syncProjectTasksAction` returns the tasks of the buckets that differ, and
+the browser swaps those buckets. Check values hash a canonical form (keys
+sorted, null and missing alike), so key order and packed rows never count
+as a change; any change to any field does. Cost: 48 ms server time per
+call on Orion (230 ms at 25,000), 3 ms in the browser after the first
+time (51 ms on Orion, 250 ms at 25,000, spread over idle time).
+The list and board set `data-live-task-rows`, so saves to tasks
+(`entityType: "task"`) skip their `router.refresh`; workload and network
+keep it (their pages build people and the critical path on the server).
+
+**Packed rows.** `packTasks` drops null fields and names them once;
+`unpackTasks` puts them back (31–37 ms on Orion in the browser, about what
+parsing the dropped 4.3 MB cost).
+
+**Drawn rows** (`use-virtual-rows.ts`). Rows are measured as drawn; others
+count as the average so far. The visible span moves in 240 px steps with
+900 px drawn above and below. Lists up to 200 rows (board columns up to
+120 cards) draw everything, so Ctrl+F works on ordinary projects; the new
+Find box covers long ones. A row being edited unmounts if scrolled far away.
+
+**Pickers.** Native selects of every task became `TaskPicker` (type to
+search, 50 shown) in New task (parent), timesheets (new and edited rows),
+procurement packages, purchase orders (create and edit) and document task
+links (one select per document before). Interface links already cap their
+list at 80 matches.

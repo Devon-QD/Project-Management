@@ -28,6 +28,7 @@ import {
   useRecordTaskUndo,
 } from "@/modules/tasks/task-undo";
 import type { Task } from "@/modules/tasks/store";
+import type { PackedTasks } from "@/modules/tasks/task-sync";
 import { useLiveTaskList } from "@/modules/tasks/use-live-task-list";
 import {
   UNASSIGNED_PERSON_ID,
@@ -50,7 +51,8 @@ export type WorkloadPersonSeed = {
 
 type Props = {
   projectId: string;
-  initialTasks: Task[];
+  /** Packed rows from the page (1.47.0), or plain tasks. */
+  initialTasks: Task[] | PackedTasks;
   people: WorkloadPersonSeed[];
   role: string;
   actorId: string;
@@ -156,6 +158,8 @@ function WorkloadViewInner({
     [peopleSeed, tasks, capacities]
   );
 
+  /** One lookup for drops and the cell list (1.47.0). */
+  const taskById = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
   const nameById = useMemo(() => {
     const m = new Map<string, string>();
     for (const p of people) m.set(p.id, p.name);
@@ -457,7 +461,7 @@ function WorkloadViewInner({
                         e.dataTransfer.getData("text/task-id") || dragTaskId;
                       setDragTaskId(null);
                       if (!id || !canEditBase) return;
-                      const task = tasks.find((t) => t.id === id);
+                      const task = taskById.get(id);
                       if (!task) return;
                       const nextId =
                         person.id === UNASSIGNED_PERSON_ID
@@ -574,7 +578,7 @@ function WorkloadViewInner({
           ) : (
             <ul className="divide-border divide-y">
               {activeCell.tasks.map((t) => {
-                const full = tasks.find((x) => x.id === t.taskId);
+                const full = taskById.get(t.taskId);
                 const draggable = Boolean(full && canEditTask(full));
                 return (
                   <li

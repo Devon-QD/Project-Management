@@ -5,6 +5,7 @@ import { PageShell } from "@/components/page-shell";
 import { tzDateIso } from "@/lib/schedule/progress";
 import { requireSession } from "@/modules/auth/actions";
 import { listTasks } from "@/modules/tasks/store";
+import { packTasks } from "@/modules/tasks/task-sync";
 import { TaskBoard } from "@/modules/tasks/task-board";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +25,7 @@ export default async function TaskBoardPage({ params }: Props) {
     <PageShell width="wide" rhythm="dense">
       <TaskBoard
         projectId={id}
-        initialTasks={tasks}
+        initialTasks={packTasks(tasks)}
         role={session.role_name}
         actorId={session.sub}
         today={tzDateIso()}

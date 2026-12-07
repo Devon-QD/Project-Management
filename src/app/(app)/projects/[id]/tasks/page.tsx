@@ -6,6 +6,7 @@ import { tzDateIso } from "@/lib/schedule/progress";
 import { requireSession } from "@/modules/auth/actions";
 import { taskNoteLinks } from "@/modules/notes/task-links";
 import { listTasks } from "@/modules/tasks/store";
+import { packTasks } from "@/modules/tasks/task-sync";
 import { TaskTable } from "@/modules/tasks/task-table";
 
 export const dynamic = "force-dynamic";
@@ -25,7 +26,7 @@ export default async function ProjectTasksPage({ params }: Props) {
     <PageShell width="wide" rhythm="dense">
       <TaskTable
         projectId={id}
-        initialTasks={tasks}
+        initialTasks={packTasks(tasks)}
         role={session.role_name}
         actorId={session.sub}
         today={tzDateIso()}

@@ -9,6 +9,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PresenceAvatars, usePresence } from "@/components/live/presence";
 import { useLiveRefresh } from "@/components/live/use-live-refresh";
+import { TaskPicker } from "@/modules/tasks/task-picker";
 import {
   addTimesheetEntriesAction,
   deleteTimesheetEntryAction,
@@ -103,6 +104,8 @@ export function TimesheetsClient(props: {
   const viewers = usePresence("timesheet_week", `${projectId}:${from}`, editing !== null);
 
   const taskName = useMemo(() => new Map(tasks.map((t) => [t.id, `${t.wbs ? `${t.wbs} ` : ""}${t.title}`])), [tasks]);
+  /** For the type-to-search task picker (1.47.0): no drop-down of every task. */
+  const pickerTasks = useMemo(() => tasks.map((t) => ({ id: t.id, title: t.title, wbs_code: t.wbs })), [tasks]);
   const totals = useMemo(() => timesheetTotals(rows), [rows]);
   const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(from, i)), [from]);
   const byDay = useMemo(() => {
@@ -293,12 +296,7 @@ export function TimesheetsClient(props: {
           </select>
           <Input ref={nameRef} aria-label="Name" list="ts-names" required placeholder={draft.kind === "labour" ? "Worker or crew" : "Plant item / reg."} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} className="h-8" />
           <Input aria-label={draft.kind === "labour" ? "Trade" : "Plant type"} list="ts-trades" placeholder={draft.kind === "labour" ? "Trade" : "Plant type"} value={draft.trade ?? ""} onChange={(e) => setDraft({ ...draft, trade: e.target.value })} className="h-8" />
-          <select aria-label="Task" className={field} value={draft.task_id ?? ""} onChange={(e) => setDraft({ ...draft, task_id: e.target.value || null })}>
-            <option value="">No task</option>
-            {tasks.map((t) => (
-              <option key={t.id} value={t.id}>{taskName.get(t.id)}</option>
-            ))}
-          </select>
+          <TaskPicker label="Task" tasks={pickerTasks} value={draft.task_id ?? ""} onChange={(id) => setDraft({ ...draft, task_id: id || null })} noneLabel="No task" className="w-56" />
           <Input aria-label="Hours" type="number" min={0} max={24} step={0.25} value={draft.hours} onChange={(e) => setDraft({ ...draft, hours: Number(e.target.value) })} className="h-8" />
           <Input aria-label="Overtime hours" type="number" min={0} max={24} step={0.25} placeholder="OT" value={draft.overtime_hours || ""} onChange={(e) => setDraft({ ...draft, overtime_hours: Number(e.target.value) || 0 })} className="h-8" />
           <Input aria-label="Rate TTD per hour" type="number" min={0} step={0.01} placeholder="Rate/h" value={draft.rate ?? ""} onChange={(e) => setDraft({ ...draft, rate: e.target.value === "" ? null : Number(e.target.value) })} className="h-8" />
@@ -335,10 +333,7 @@ export function TimesheetsClient(props: {
                               {lists}
                               <Input aria-label="Name" list="ts-names" value={editDraft.name} onChange={(e) => setEditDraft({ ...editDraft, name: e.target.value })} className="h-8 w-44" />
                               <Input aria-label="Trade" list="ts-trades" value={editDraft.trade ?? ""} onChange={(e) => setEditDraft({ ...editDraft, trade: e.target.value })} className="h-8 w-36" />
-                              <select aria-label="Task" className={field} value={editDraft.task_id ?? ""} onChange={(e) => setEditDraft({ ...editDraft, task_id: e.target.value || null })}>
-                                <option value="">No task</option>
-                                {tasks.map((t) => (<option key={t.id} value={t.id}>{taskName.get(t.id)}</option>))}
-                              </select>
+                              <TaskPicker label="Task" tasks={pickerTasks} value={editDraft.task_id ?? ""} onChange={(id) => setEditDraft({ ...editDraft, task_id: id || null })} noneLabel="No task" className="w-56" />
                               <Input aria-label="Hours" type="number" step={0.25} value={editDraft.hours} onChange={(e) => setEditDraft({ ...editDraft, hours: Number(e.target.value) })} className="h-8 w-20" />
                               <Input aria-label="Overtime hours" type="number" step={0.25} value={editDraft.overtime_hours} onChange={(e) => setEditDraft({ ...editDraft, overtime_hours: Number(e.target.value) || 0 })} className="h-8 w-20" />
                               <Input aria-label="Rate" type="number" step={0.01} value={editDraft.rate ?? ""} onChange={(e) => setEditDraft({ ...editDraft, rate: e.target.value === "" ? null : Number(e.target.value) })} className="h-8 w-24" />

@@ -30,6 +30,7 @@ import {
 } from "@/modules/procurement/actions";
 import { AddPOButton } from "@/modules/procurement/create-po-form";
 import type { PurchaseOrderRow } from "@/modules/procurement/list-types";
+import { TaskPicker } from "@/modules/tasks/task-picker";
 
 export type { PurchaseOrderRow };
 
@@ -461,20 +462,15 @@ export function PurchaseOrdersClient({
                 </div>
                 <div className={formFieldClass}>
                   <Label htmlFor={`${formId}-task`}>Linked task</Label>
-                  <Select
+                  <TaskPicker
                     id={`${formId}-task`}
+                    label="Linked task"
+                    tasks={projectTasks}
                     value={taskId}
-                    onChange={(e) => setTaskId(e.target.value)}
+                    onChange={setTaskId}
                     disabled={pending || Boolean(updateBlocked)}
-                    className="rounded-md"
-                  >
-                    <option value="">—</option>
-                    {projectTasks.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.title}
-                      </option>
-                    ))}
-                  </Select>
+                    noneLabel="—"
+                  />
                 </div>
                 <div className={formFieldClass}>
                   <Label htmlFor={`${formId}-delivery`}>Expected delivery</Label>

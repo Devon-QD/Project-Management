@@ -43,6 +43,7 @@ import {
 import { collapseNetwork, defaultCollapseLevel, linksBetweenBoxes } from "@/modules/tasks/network-collapse";
 import { initials, STATUS_LABEL } from "@/modules/schedule/gantt-model";
 import { TaskDrawer } from "@/modules/tasks/task-drawer-lazy";
+import type { PackedTasks } from "@/modules/tasks/task-sync";
 import { useLiveTaskList } from "@/modules/tasks/use-live-task-list";
 import type { DependencyType, Task } from "@/modules/tasks/store";
 
@@ -57,7 +58,8 @@ const STATUS_FILL: Record<Task["status"], string> = {
 
 type Props = {
   projectId: string;
-  initialTasks: Task[];
+  /** Packed rows from the page (1.47.0), or plain tasks. */
+  initialTasks: Task[] | PackedTasks;
   role: string;
   actorId: string;
   today: string;
@@ -138,7 +140,7 @@ export function DependencyGraphView({
   // Grouped by summary task (1.44): big programmes open at the deepest outline
   // level that keeps the diagram readable.
   const [level, setLevel] = useState(() => {
-    const live = initialTasks.filter(isLive);
+    const live = tasks.filter(isLive);
     return defaultCollapseLevel(live, plainLinks(live), DEP_GRAPH_COMFORT_NODES);
   });
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());

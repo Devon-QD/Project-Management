@@ -16,7 +16,7 @@ import {
   DEPENDENCY_TYPES,
   formatLink,
   predecessorLoopIds,
-  waitingOn,
+  waitingOnLabel,
 } from "@/modules/tasks/dependencies";
 import type { DependencyType, Task, TaskDependency } from "@/modules/tasks/store";
 import { TaskPicker } from "@/modules/tasks/task-picker";
@@ -113,26 +113,37 @@ export function LagInput({
   );
 }
 
-/** "Waiting on: X (FS, must finish first)" — empty when nothing holds the task. */
+/**
+ * "Waiting on: X (FS, must finish first)" — empty when nothing holds the task.
+ * Lists pass `byId` (one lookup for every row); building it from `tasks` per
+ * row took 2 seconds a redraw on 5,000 tasks (1.47.0).
+ */
 export function WaitingOnText({
   task,
   tasks,
+  byId,
   today,
   className,
 }: {
   task: Task;
-  tasks: Task[];
+  tasks?: Task[];
+  byId?: Map<string, Task>;
   today: string;
   className?: string;
 }) {
-  const waits = useMemo(() => {
-    if (task.status !== "todo" && task.status !== "blocked") return [];
-    return waitingOn(task, new Map(tasks.map((t) => [t.id, t])), today, "in_progress");
-  }, [task, tasks, today]);
-  if (!waits.length) return null;
+  const text = useMemo(() => {
+    if (task.status !== "todo" && task.status !== "blocked") return null;
+    return waitingOnLabel(task, byId ?? new Map((tasks ?? []).map((t) => [t.id, t])), today);
+  }, [task, tasks, byId, today]);
+  if (!text) return null;
+  return <WaitingOnLine text={text} className={className} />;
+}
+
+export function WaitingOnLine({ text, className }: { text: string | null; className?: string }) {
+  if (!text) return null;
   return (
     <span className={cn("text-health-at-risk text-xs font-semibold", className)}>
-      Waiting on: {waits.map((w) => `${w.task.title} (${w.type})`).join(", ")}
+      Waiting on: {text}
     </span>
   );
 }

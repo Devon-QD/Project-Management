@@ -11,6 +11,7 @@ import {
   workCalendarOf,
 } from "@/modules/schedule/import/store";
 import { listTasks } from "@/modules/tasks/store";
+import { packTasks } from "@/modules/tasks/task-sync";
 import {
   WorkloadView,
   type WorkloadPersonSeed,
@@ -73,7 +74,7 @@ export default async function ProjectWorkloadPage({ params }: Props) {
     <PageShell width="wide" rhythm="dense">
       <WorkloadView
         projectId={id}
-        initialTasks={tasks}
+        initialTasks={packTasks(tasks)}
         people={people}
         role={session.role_name}
         actorId={session.sub}

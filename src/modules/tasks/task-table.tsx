@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
+  useDeferredValue,
   useMemo,
   useState,
   type Dispatch,
@@ -10,6 +11,7 @@ import {
 } from "react";
 
 import { Can } from "@/components/can";
+import { useVirtualRows } from "@/hooks/use-virtual-rows";
 import { ProgressFill } from "@/components/progress-fill";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { canEditTaskAs } from "@/lib/permissions/ui-scope";
@@ -29,8 +31,8 @@ import {
   varianceDays,
   type DueFilter,
 } from "@/modules/tasks/overdue";
-import { DependenciesEditor, WaitingOnText } from "@/modules/tasks/dependency-ui";
-import { formatLink } from "@/modules/tasks/dependencies";
+import { DependenciesEditor, WaitingOnLine } from "@/modules/tasks/dependency-ui";
+import { formatLink, waitingOnLabel } from "@/modules/tasks/dependencies";
 import { TaskDateEditor } from "@/modules/tasks/task-date-editor";
 import { TaskDrawer } from "@/modules/tasks/task-drawer-lazy";
 import {
@@ -39,13 +41,16 @@ import {
   applyTaskUndoResult,
 } from "@/modules/tasks/task-undo";
 import { orderTasksTree, type Task } from "@/modules/tasks/store";
+import { taskHasWords, taskQueryWords } from "@/modules/tasks/task-picker";
+import type { PackedTasks } from "@/modules/tasks/task-sync";
 import { useLiveTaskList } from "@/modules/tasks/use-live-task-list";
 import { FromNoteChip, type TaskNoteLink } from "@/modules/notes/from-note-chip";
 import { RecurringMark } from "@/modules/schedule/recurring-mark";
 
 type Props = {
   projectId: string;
-  initialTasks: Task[];
+  /** Packed rows from the page (1.47.0), or plain tasks. */
+  initialTasks: Task[] | PackedTasks;
   role: string;
   actorId: string;
   /** YYYY-MM-DD in America/Port_of_Spain. */
@@ -72,7 +77,7 @@ const SORTS: { key: SortKey; label: string }[] = [
 ];
 
 export function TaskTable({ projectId, initialTasks, role, actorId, today, noteLinks }: Props) {
-  const [tasks, setTasks] = useLiveTaskList(projectId, initialTasks);
+  const [tasks, setTasks] = useLiveTaskList(projectId, initialTasks, { ownsRefresh: true });
   return (
     <TaskUndoProvider
       tasks={tasks}
@@ -115,7 +120,12 @@ function TaskTableInner({
   const [editingDates, setEditingDates] = useState<string | null>(null);
   const [editingDeps, setEditingDeps] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [find, setFind] = useState("");
+  const findDeferred = useDeferredValue(find);
+  const findKey = taskQueryWords(findDeferred).join(" ");
   const { canWrite } = useProjectAcl();
+  /** One lookup for every row (1.47.0): a search per row took seconds on 5,000 tasks. */
+  const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
 
   const filter = parseDueFilter(searchParams.get("due"));
   const sort = (SORTS.find((s) => s.key === searchParams.get("sort"))?.key ??
@@ -129,7 +139,10 @@ function TaskTableInner({
       due: dueInfo(r.task, today),
       variance: varianceDays(r.task),
     }));
-    const filtered = tree.filter((r) => matchesDueFilter(r.due.state, filter));
+    const words = findKey ? findKey.split(" ") : [];
+    const filtered = tree.filter(
+      (r) => matchesDueFilter(r.due.state, filter) && taskHasWords(r.task, words)
+    );
     if (sort === "wbs") return filtered;
     const flat = filtered.map((r) => ({ ...r, depth: 0 }));
     return flat.sort((a, b) => {
@@ -145,11 +158,13 @@ function TaskTableInner({
       }
       return (b.variance ?? -Infinity) - (a.variance ?? -Infinity);
     });
-  }, [tasks, today, filter, sort]);
+  }, [tasks, today, filter, sort, findKey]);
+  const rowKeys = useMemo(() => rows.map((r) => r.task.id), [rows]);
+  // Long lists draw only the rows near the screen (1.47.0).
+  const view = useVirtualRows<HTMLTableSectionElement>({ keys: rowKeys, estimate: 64 });
 
   const selectedId = searchParams.get("task");
-  const selected =
-    selectedId && tasks.some((t) => t.id === selectedId) ? selectedId : null;
+  const selected = selectedId && byId.has(selectedId) ? selectedId : null;
 
   function setParam(key: string, value: string | null) {
     const next = new URLSearchParams(searchParams.toString());
@@ -240,7 +255,15 @@ function TaskTableInner({
             </button>
           );
         })}
-        <label className="ml-auto flex items-center gap-1.5">
+        <input
+          type="search"
+          aria-label="Find a task"
+          placeholder="Find a task (name or WBS)"
+          value={find}
+          onChange={(e) => setFind(e.target.value)}
+          className="border-input bg-background ml-auto h-7 w-56 rounded-md border px-2 text-xs"
+        />
+        <label className="flex items-center gap-1.5">
           <span className="text-muted-foreground font-medium">Sort</span>
           <select
             aria-label="Sort tasks"
@@ -299,7 +322,7 @@ function TaskTableInner({
               <th className="py-3 pr-4 whitespace-nowrap">%</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody ref={view.listRef}>
             {rows.length === 0 ? (
               <tr>
                 <td colSpan={10} className="text-muted-foreground py-4">
@@ -309,9 +332,15 @@ function TaskTableInner({
                 </td>
               </tr>
             ) : null}
-            {rows.map(({ task: t, depth, due, variance }) => (
+            {view.padTop > 0 ? (
+              <tr aria-hidden="true" data-virtual-pad="top">
+                <td colSpan={10} style={{ height: view.padTop, padding: 0, border: 0 }} />
+              </tr>
+            ) : null}
+            {rows.slice(view.start, view.end).map(({ task: t, depth, due, variance }) => (
               <tr
                 key={t.id}
+                ref={view.measure(t.id)}
                 data-due-state={due.state}
                 data-at-risk={isAtRisk(t) ? "1" : undefined}
                 className={cn("border-b align-middle", dueRowClass(due))}
@@ -350,7 +379,7 @@ function TaskTableInner({
                     {t.status}
                     {isAtRisk(t) ? <AtRiskBadge compact /> : null}
                   </span>
-                  <WaitingOnText task={t} tasks={tasks} today={today} className="block max-w-48" />
+                  <WaitingOnLine text={waitingOnLabel(t, byId, today)} className="block max-w-48" />
                 </td>
                 <td className="py-3 pr-3">
                   <DueBadge info={due} />
@@ -416,8 +445,7 @@ function TaskTableInner({
                     <span className="flex max-w-full flex-col gap-0.5">
                       {(t.dependencies ?? []).length
                         ? t.dependencies.map((d) => {
-                            const title =
-                              tasks.find((x) => x.id === d.depends_on_task_id)?.title ?? "?";
+                            const title = byId.get(d.depends_on_task_id)?.title ?? "?";
                             return (
                               <span
                                 key={d.depends_on_task_id}
@@ -469,6 +497,11 @@ function TaskTableInner({
                 </td>
               </tr>
             ))}
+            {view.padBottom > 0 ? (
+              <tr aria-hidden="true" data-virtual-pad="bottom">
+                <td colSpan={10} style={{ height: view.padBottom, padding: 0, border: 0 }} />
+              </tr>
+            ) : null}
           </tbody>
         </table>
       </div>

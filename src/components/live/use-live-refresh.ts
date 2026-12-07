@@ -16,6 +16,13 @@ import {
 } from "@/lib/live/types";
 
 export const LIVE_EVENT_NAME = "pm-tu:live";
+
+/**
+ * `document.documentElement.dataset` key set while a task list that fetches
+ * its own changed tasks is on the page (useLiveTaskList, 1.47.0): saves to
+ * tasks then skip the page refresh, which re-sent the whole project.
+ */
+export const LIVE_TASK_ROWS_FLAG = "liveTaskRows";
 /** Bell nudge relayed from the shared live stream. */
 export const LIVE_NOTIFY_EVENT_NAME = "pm-tu:live-notify";
 
@@ -140,6 +147,10 @@ export function useLiveRefresh(opts?: {
       if (!liveEventConcernsPath(event, pathname)) return;
       window.dispatchEvent(new CustomEvent(LIVE_EVENT_NAME, { detail: event }));
       onEventRef.current?.(event);
+      // The task list on this page fetches the changed tasks itself (1.47.0).
+      if (event.entityType === "task" && document.documentElement.dataset[LIVE_TASK_ROWS_FLAG] === "1") {
+        return;
+      }
       scheduleRefresh();
     },
     [projectId, topicsKey, scheduleRefresh, pathname]

@@ -6,7 +6,6 @@ import { useMemo, useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
 import { previewKind, type PreviewFile } from "@/lib/files/preview-kind";
 import { cn } from "@/lib/utils";
 import {
@@ -17,6 +16,7 @@ import {
 } from "@/modules/documents/actions";
 import type { ProjectDocument } from "@/modules/documents/store";
 import { useNotesDock } from "@/modules/notes/notes-dock-context";
+import { TaskPickerField } from "@/modules/tasks/task-picker";
 
 const ACCEPT =
   ".pdf,.dwg,.dxf,.png,.jpg,.jpeg,.webp,.gif,.doc,.docx,.xls,.xlsx,.csv,.txt,.zip";
@@ -186,6 +186,7 @@ export function DocumentsClient({
                     className="flex flex-wrap gap-2"
                     action={(fd) =>
                       start(async () => {
+                        if (!fd.get("task_id")) return;
                         fd.set("document_id", d.id);
                         const res = await linkDrawingTaskAction(fd);
                         if (res.ok) {
@@ -206,15 +207,14 @@ export function DocumentsClient({
                       })
                     }
                   >
-                    <Select name="task_id" required defaultValue="" aria-label={`Link task for ${d.title}`}>
-                      <option value="">Link a task</option>
-                      {tasks.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.wbs_code ? `${t.wbs_code} ` : ""}
-                          {t.title}
-                        </option>
-                      ))}
-                    </Select>
+                    {/* Type to search (1.47.0): a drop-down of every task per document was slow. */}
+                    <TaskPickerField
+                      name="task_id"
+                      label={`Link task for ${d.title}`}
+                      tasks={tasks}
+                      placeholder="Link a task"
+                      className="w-64"
+                    />
                     <Button type="submit" size="sm" className="rounded-md" disabled={pending}>
                       Link
                     </Button>

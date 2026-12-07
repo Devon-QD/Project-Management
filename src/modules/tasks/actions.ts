@@ -19,6 +19,7 @@ import { autoWbsNumberingEnabled, getProject } from "@/modules/projects/store";
 import { listLocalUsers } from "@/lib/auth/local-users";
 import { elapsedWorkingEstimate } from "@/lib/schedule/part-day";
 import { tzDateIso } from "@/lib/schedule/progress";
+import { changedBuckets, taskBucket, taskBucketHashes, TASK_SYNC_BUCKETS } from "@/modules/tasks/task-sync";
 import {
   planSuccessorShifts,
   waitingOn,
@@ -112,6 +113,30 @@ export async function listProjectTasksAction(projectId: string) {
   await ensureSqlSotHydrated();
   await reloadTasksFromSql();
   return listTasks(projectId);
+}
+
+/**
+ * What changed in a project's task list since the browser's copy (1.47.0).
+ * `hashes` is the browser's check value per bucket (taskBucketHashes); the
+ * reply carries the tasks of the buckets that differ, so one save sends a
+ * few tasks, not the whole project.
+ */
+export async function syncProjectTasksAction(projectId: string, hashes: unknown) {
+  const session = await requireSession();
+  await requirePermission(session, "tasks.view", { projectId });
+  await ensureSqlSotHydrated();
+  await reloadTasksFromSql();
+  const tasks = listTasks(projectId);
+  const client =
+    Array.isArray(hashes) &&
+    hashes.length === TASK_SYNC_BUCKETS &&
+    hashes.every((h) => typeof h === "string" && h.length <= 40)
+      ? (hashes as string[])
+      : [];
+  const buckets = changedBuckets(taskBucketHashes(tasks), client);
+  if (!buckets.length) return { buckets, rows: [] };
+  const wanted = new Set(buckets);
+  return { buckets, rows: tasks.filter((t) => wanted.has(taskBucket(t.id))) };
 }
 
 export async function getTaskDrawerAction(taskId: string) {

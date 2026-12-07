@@ -15,6 +15,19 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.47.0",
+    date: "2026-12-07",
+    title: "Task lists stay quick on big projects",
+    highlights: [
+      "The task list and board no longer freeze when a big project redraws. Working out each task's Waiting on line looked through the whole project once for every row: about 2 seconds each time the list redrew on the 5,000-task Orion programme, and over a minute and a half at 25,000 tasks. It now takes a few thousandths of a second. Predecessor names in the list, parent names on the board and the workload view's task lookups got the same fix.",
+      "When someone saves a change, open task lists, boards, workload and network views now fetch only the tasks that changed (about 55 KB on Orion) instead of the whole project (about 10 MB). The list and board also skip the page reload they did on top of that, which sent the whole project a second time.",
+      "Long lists draw only what is on screen: the task list and each board column draw the rows near where you are looking, and more as you scroll. Lists of up to 200 tasks (120 cards in a board column) still draw everything.",
+      "The task list and board have a Find box: type part of a task's name or WBS code to show only the tasks that match. On long lists, use it rather than the browser's Find (Ctrl+F), which only sees the rows on screen.",
+      "Picking a task is type-to-search wherever it was a long menu: the parent in New task, timesheet rows, procurement packages, purchase orders and linking a task to a document. Type part of the name or WBS code; up to 50 matches show.",
+      "The task list, board, workload and network pages load lighter: empty fields are left out when the page is sent, which takes the first load of Orion's tasks from 9.8 MB to 5.5 MB.",
+    ],
+  },
+  {
     version: "1.46.1",
     date: "2026-12-07",
     title: "Task panel in a clearer order",

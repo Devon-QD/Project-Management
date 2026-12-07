@@ -7,6 +7,7 @@ import { requireSession } from "@/modules/auth/actions";
 import { projectCpmContext } from "@/modules/schedule/project-cpm";
 import { DependencyGraphView } from "@/modules/tasks/dependency-graph-view";
 import { listTasks } from "@/modules/tasks/store";
+import { packTasks } from "@/modules/tasks/task-sync";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -25,7 +26,7 @@ export default async function TaskDependenciesPage({ params }: Props) {
     <PageShell width="wide" rhythm="dense">
       <DependencyGraphView
         projectId={id}
-        initialTasks={tasks}
+        initialTasks={packTasks(tasks)}
         role={session.role_name}
         actorId={session.sub}
         today={tzDateIso()}

@@ -18,6 +18,7 @@ import { Select } from "@/components/ui/select";
 import { formFieldClass } from "@/lib/control-styles";
 import { createPOAction, submitPOAction } from "@/modules/procurement/actions";
 import type { PurchaseOrderRow } from "@/modules/procurement/list-types";
+import { TaskPicker } from "@/modules/tasks/task-picker";
 
 type Props = {
   suppliers: { id: string; name: string }[];
@@ -304,21 +305,16 @@ export function AddPODialog({
           <div className="grid gap-4 sm:grid-cols-2">
             <div className={formFieldClass}>
               <Label htmlFor={`${formId}-task`}>Linked task</Label>
-              <Select
+              <input type="hidden" name="task_id" value={taskId} />
+              <TaskPicker
                 id={`${formId}-task`}
-                name="task_id"
+                label="Linked task"
+                tasks={projectTasks}
                 value={taskId}
-                onChange={(e) => setTaskId(e.target.value)}
+                onChange={setTaskId}
                 disabled={pending}
-                className="rounded-md"
-              >
-                <option value="">—</option>
-                {projectTasks.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.title}
-                  </option>
-                ))}
-              </Select>
+                noneLabel="—"
+              />
             </div>
             <div className={formFieldClass}>
               <Label htmlFor={`${formId}-delivery`}>Expected delivery</Label>

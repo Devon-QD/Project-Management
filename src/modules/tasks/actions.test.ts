@@ -50,8 +50,10 @@ import {
   markOverdueAction,
   setTaskDependenciesAction,
   shiftSuccessorsAction,
+  syncProjectTasksAction,
   updateTaskAction,
 } from "@/modules/tasks/actions";
+import { mergeTaskBuckets, taskBucket, taskBucketHashes } from "@/modules/tasks/task-sync";
 import { createTask, getTask, listDateChanges, listTasks, updateTask } from "@/modules/tasks/store";
 
 function form(fields: Record<string, string>) {
@@ -522,5 +524,48 @@ describe("dependencies, override and overdue flag", () => {
 
     const blank = await markOverdueAction({ taskId: a.id, version: getTask(a.id)!.version, reason: " " });
     expect(blank.ok).toBe(false);
+  });
+});
+
+describe("syncProjectTasksAction (1.47.0)", () => {
+  beforeEach(() => {
+    denied.value = false;
+    deniedKeys.clear();
+  });
+
+  it("sends only the tasks of the buckets that changed", async () => {
+    const project = newProject();
+    const made: string[] = [];
+    for (let i = 0; i < 40; i++) {
+      const res = await createTaskAction(form({ project_id: project.id, title: `Sync ${i}` }));
+      if (!res.ok) throw new Error("setup failed");
+      made.push(res.task.id);
+    }
+    // The browser's copy, as it arrived (store rows change in place).
+    const client = structuredClone(listTasks(project.id));
+    expect(await syncProjectTasksAction(project.id, taskBucketHashes(client))).toEqual({
+      buckets: [],
+      rows: [],
+    });
+
+    const id = made[3]!;
+    const saved = await updateTaskAction({ taskId: id, version: getTask(id)!.version, progress: 40 });
+    expect(saved.ok).toBe(true);
+    const res = await syncProjectTasksAction(project.id, taskBucketHashes(client));
+    expect(res.buckets).toEqual([taskBucket(id)]);
+    expect(res.rows.length).toBeLessThan(5);
+    expect(res.rows.find((t) => t.id === id)?.progress).toBe(40);
+    const merged = mergeTaskBuckets(client, res.buckets, res.rows);
+    expect(taskBucketHashes(merged)).toEqual(taskBucketHashes(listTasks(project.id)));
+
+    // Nothing usable from the browser: the whole list.
+    const all = await syncProjectTasksAction(project.id, "nope");
+    expect(all.rows).toHaveLength(listTasks(project.id).length);
+  });
+
+  it("requires tasks.view", async () => {
+    const project = newProject();
+    deniedKeys.add("tasks.view");
+    await expect(syncProjectTasksAction(project.id, [])).rejects.toThrow(/tasks.view/);
   });
 });

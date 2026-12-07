@@ -439,6 +439,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.47.0",
+    notReported: "Speed only: task lists, boards and task pickers draw, load and update faster, and the list and board gain a Find box. Nothing new for the report to show.",
+  },
+  {
     version: "1.46.1",
     notReported: "Task panel layout only (sections reordered, Request input moved to Activity), and .pmtu backups keep the At risk / Blocked timelines the report already lists since 1.46.0. Nothing new for the report to show.",
   },

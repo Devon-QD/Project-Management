@@ -1,8 +1,16 @@
 "use client";
 
-import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import {
+  useDeferredValue,
+  useMemo,
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from "react";
 
 import { Can } from "@/components/can";
+import { useVirtualRows } from "@/hooks/use-virtual-rows";
 import { micaLaneClass } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { usePendingAction } from "@/hooks/use-pending-action";
@@ -13,8 +21,9 @@ import { BallInCourtText } from "@/modules/tasks/ball-in-court";
 import { isAtRisk } from "@/modules/tasks/at-risk";
 import { AtRiskBadge } from "@/modules/tasks/at-risk-badge";
 import { DueBadge, dueRowClass } from "@/modules/tasks/due-badge";
+import { waitingOnLabel } from "@/modules/tasks/dependencies";
 import { dueInfo } from "@/modules/tasks/overdue";
-import { OverridePrompt, WaitingOnText } from "@/modules/tasks/dependency-ui";
+import { OverridePrompt, WaitingOnLine } from "@/modules/tasks/dependency-ui";
 import { roleHasPermission } from "@/lib/permissions/matrix";
 import { canEditTaskAs } from "@/lib/permissions/ui-scope";
 import { TaskDateEditor } from "@/modules/tasks/task-date-editor";
@@ -27,6 +36,8 @@ import {
   useRecordTaskUndo,
 } from "@/modules/tasks/task-undo";
 import type { Task, TaskStatus } from "@/modules/tasks/store";
+import { taskHasWords, taskQueryWords } from "@/modules/tasks/task-picker";
+import type { PackedTasks } from "@/modules/tasks/task-sync";
 import { useLiveTaskList } from "@/modules/tasks/use-live-task-list";
 
 const COLUMNS: { key: TaskStatus; label: string }[] = [
@@ -44,7 +55,8 @@ function boardColumn(status: Task["status"] | null | undefined): TaskStatus {
 
 type Props = {
   projectId: string;
-  initialTasks: Task[];
+  /** Packed rows from the page (1.47.0), or plain tasks. */
+  initialTasks: Task[] | PackedTasks;
   role: string;
   actorId: string;
   /** YYYY-MM-DD in America/Port_of_Spain. */
@@ -52,7 +64,7 @@ type Props = {
 };
 
 export function TaskBoard({ projectId, initialTasks, role, actorId, today }: Props) {
-  const [tasks, setTasks] = useLiveTaskList(projectId, initialTasks);
+  const [tasks, setTasks] = useLiveTaskList(projectId, initialTasks, { ownsRefresh: true });
   return (
     <TaskUndoProvider
       tasks={tasks}
@@ -93,6 +105,11 @@ function TaskBoardInner({
   const [held, setHeld] = useState<{ taskId: string; status: TaskStatus; message: string } | null>(null);
   const canOverride = roleHasPermission(role, "tasks.manage");
   const recordUndo = useRecordTaskUndo();
+  const [find, setFind] = useState("");
+  const findDeferred = useDeferredValue(find);
+  const findKey = taskQueryWords(findDeferred).join(" ");
+  /** One lookup for every card (1.47.0): a search per card took seconds on 5,000 tasks. */
+  const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
 
   function addTask(task: Task) {
     setTasks((list) => [...list, task]);
@@ -100,14 +117,16 @@ function TaskBoardInner({
   }
 
   const byStatus = useMemo(() => {
+    const words = findKey ? findKey.split(" ") : [];
     const map: Record<string, Task[]> = {};
     for (const c of COLUMNS) map[c.key] = [];
     for (const t of tasks) {
       if (t.status === "cancelled" || t.status === "na") continue;
+      if (!taskHasWords(t, words)) continue;
       map[boardColumn(t.status)]!.push(t);
     }
     return map;
-  }, [tasks]);
+  }, [tasks, findKey]);
 
   function move(task: Task, status: TaskStatus, override_reason?: string) {
     // Show the move at once; the server reply confirms or puts it back.
@@ -187,16 +206,31 @@ function TaskBoardInner({
         />
       ) : null}
       {message ? <p className="text-sm">{message}</p> : null}
+      <input
+        type="search"
+        aria-label="Find a task"
+        placeholder="Find a task (name or WBS)"
+        value={find}
+        onChange={(e) => setFind(e.target.value)}
+        className="border-input bg-background h-7 w-56 self-end rounded-md border px-2 text-xs"
+      />
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {COLUMNS.map((col) => (
           <div key={col.key} className={cn(micaLaneClass, "min-h-48 p-3")}>
             <h3 className="mb-3 text-sm font-semibold">{col.label}</h3>
-            <ul className="space-y-2">
-              {(byStatus[col.key] ?? []).map((task) => {
+            <BoardColumnList
+              items={byStatus[col.key] ?? []}
+              render={(task, measure) => {
                 const due = dueInfo(task, today);
                 const late = due.state === "overdue" || due.state === "seriously_overdue";
                 return (
-                <li key={task.id} data-due-state={due.state} data-at-risk={isAtRisk(task) ? "1" : undefined}>
+                <li
+                  key={task.id}
+                  ref={measure}
+                  className="pb-2"
+                  data-due-state={due.state}
+                  data-at-risk={isAtRisk(task) ? "1" : undefined}
+                >
                   <button
                     type="button"
                     className={cn(
@@ -222,7 +256,7 @@ function TaskBoardInner({
                     </div>
                     {task.parent_id ? (
                       <div className="text-muted-foreground text-xs">
-                        ↳ {tasks.find((t) => t.id === task.parent_id)?.title ?? "Subtask"}
+                        ↳ {byId.get(task.parent_id)?.title ?? "Subtask"}
                       </div>
                     ) : null}
                     <div className="text-muted-foreground text-xs">
@@ -234,7 +268,7 @@ function TaskBoardInner({
                     <div className="text-muted-foreground text-xs">
                       {task.progress}% · v{task.version}
                     </div>
-                    <WaitingOnText task={task} tasks={tasks} today={today} className="mt-1 block" />
+                    <WaitingOnLine text={waitingOnLabel(task, byId, today)} className="mt-1 block" />
                   </button>
                   {held?.taskId === task.id ? (
                     <div className="mt-1">
@@ -297,8 +331,8 @@ function TaskBoardInner({
                   </Can>
                 </li>
                 );
-              })}
-            </ul>
+              }}
+            />
           </div>
         ))}
       </div>
@@ -322,5 +356,29 @@ function TaskBoardInner({
         />
       ) : null}
     </div>
+  );
+}
+
+/**
+ * One board column. Long columns draw only the cards near the screen
+ * (1.47.0); each card's spacing is padding, so measured heights include it.
+ */
+function BoardColumnList({
+  items,
+  render,
+}: {
+  items: Task[];
+  render: (task: Task, measure: (el: HTMLElement | null) => void) => ReactNode;
+}) {
+  const keys = useMemo(() => items.map((t) => t.id), [items]);
+  const view = useVirtualRows<HTMLUListElement>({ keys, estimate: 150, threshold: 120 });
+  return (
+    <ul ref={view.listRef}>
+      {view.padTop > 0 ? <li aria-hidden="true" data-virtual-pad="top" style={{ height: view.padTop }} /> : null}
+      {items.slice(view.start, view.end).map((task) => render(task, view.measure(task.id)))}
+      {view.padBottom > 0 ? (
+        <li aria-hidden="true" data-virtual-pad="bottom" style={{ height: view.padBottom }} />
+      ) : null}
+    </ul>
   );
 }

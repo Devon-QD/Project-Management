@@ -16,6 +16,18 @@ export function pickerLabel(t: PickerTask): string {
   return `${t.wbs_code ? `${t.wbs_code} · ` : ""}${t.title}`;
 }
 
+/** The words of a search, in lower case. */
+export function taskQueryWords(query: string): string[] {
+  return query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+/** True when the task's WBS code or name contain every word (any case). */
+export function taskHasWords(t: PickerTask, words: readonly string[]): boolean {
+  if (!words.length) return true;
+  const hay = `${(t.wbs_code ?? "").toLowerCase()} ${t.title.toLowerCase()}`;
+  return words.every((w) => hay.includes(w));
+}
+
 /**
  * Tasks whose WBS code or name contain every word of `query` (any case),
  * names starting with the query first, then schedule order. At most `max`.
@@ -26,15 +38,14 @@ export function matchTasks<T extends PickerTask>(
   query: string,
   max = PICKER_MAX_SHOWN
 ): { shown: T[]; total: number } {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const words = taskQueryWords(query);
   if (!words.length) return { shown: tasks.slice(0, max), total: tasks.length };
   const first: T[] = [];
   const rest: T[] = [];
   const head = words.join(" ");
   for (const t of tasks) {
     const title = t.title.toLowerCase();
-    const hay = `${(t.wbs_code ?? "").toLowerCase()} ${title}`;
-    if (!words.every((w) => hay.includes(w))) continue;
+    if (!taskHasWords(t, words)) continue;
     if (title.startsWith(head) || (t.wbs_code ?? "").toLowerCase().startsWith(head)) first.push(t);
     else rest.push(t);
   }
@@ -61,7 +72,10 @@ export function TaskPicker<T extends PickerTask>({
   noneLabel,
   className,
   testId,
+  id,
 }: {
+  /** The input's id, for a `<label htmlFor>` outside. */
+  id?: string;
   label: string;
   tasks: readonly T[];
   value: string;
@@ -136,6 +150,7 @@ export function TaskPicker<T extends PickerTask>({
     <div className={cn("relative min-w-0", className)} data-testid={testId}>
       <input
         ref={inputRef}
+        id={id}
         type="text"
         role="combobox"
         aria-label={label}
@@ -209,5 +224,36 @@ export function TaskPicker<T extends PickerTask>({
         </ul>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * TaskPicker for forms read with FormData: the picked id goes in a hidden
+ * input named `name` ("" = none). Replaces `<select name=…>` lists of every
+ * task (1.47.0).
+ */
+export function TaskPickerField<T extends PickerTask>({
+  name,
+  defaultValue = "",
+  onChange,
+  ...picker
+}: {
+  name: string;
+  defaultValue?: string;
+  onChange?: (id: string) => void;
+} & Omit<Parameters<typeof TaskPicker<T>>[0], "value" | "onChange">) {
+  const [value, setValue] = useState(defaultValue);
+  return (
+    <>
+      <input type="hidden" name={name} value={value} />
+      <TaskPicker
+        {...picker}
+        value={value}
+        onChange={(id) => {
+          setValue(id);
+          onChange?.(id);
+        }}
+      />
+    </>
   );
 }

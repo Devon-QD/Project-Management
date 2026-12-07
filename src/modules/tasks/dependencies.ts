@@ -346,6 +346,13 @@ export function waitingOn(
   return out;
 }
 
+/** "X (FS), Y (SS)" for what holds a task, or null (1.47.0: lists pass one shared lookup). */
+export function waitingOnLabel(task: Task, byId: Map<string, Task>, today: string): string | null {
+  if (task.status !== "todo" && task.status !== "blocked") return null;
+  const waits = waitingOn(task, byId, today, "in_progress");
+  return waits.length ? waits.map((w) => `${w.task.title} (${w.type})`).join(", ") : null;
+}
+
 export function waitingOnText(list: WaitingOn[]) {
   return list.map((w) => `${w.task.title} (${w.type}, ${w.condition})`).join("; ");
 }
