@@ -904,7 +904,7 @@ export function TaskDrawer({
             </p>
           </div>
         </div>
-        {/* Header actions: Close, Request input (1.12.0) and undo. */}
+        {/* Header actions: Close and undo. Request input lives in Activity (1.46.1). */}
         <div
           data-slot="drawer-actions"
           className="flex max-w-[45%] flex-col items-end gap-2"
@@ -917,53 +917,9 @@ export function TaskDrawer({
           >
             Close
           </Button>
-          {canComment ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="rounded-md"
-              data-testid="request-input-open"
-              aria-expanded={requesting}
-              title="Flag blocker / Request input: ask a project member, with a deadline"
-              onClick={() => {
-                setRequestNote(null);
-                setRequesting((v) => !v);
-              }}
-            >
-              <MessageCircleQuestion aria-hidden className="size-4" />
-              Request input
-            </Button>
-          ) : null}
           <TaskUndoControls />
         </div>
       </div>
-
-      {requesting ? (
-        <RequestInputForm
-          key={task.id}
-          task={task}
-          today={today}
-          canEditTask={canEdit}
-          onCancel={() => setRequesting(false)}
-          onFailed={noteSaveError}
-          onCreated={(res) => {
-            setError(null);
-            setRequesting(false);
-            setRequestNote(res.pulseNote);
-            upsertRequest(res.request);
-            if (res.pulse) setStatusUpdates((list) => [res.pulse!, ...list]);
-            if (res.task.version !== task.version) setTask(res.task);
-            // A Blocked pulse may have flagged the task: let the host refresh.
-            if (res.pulse) onUpdated(res.task);
-            jumpToRequest(res.request.id);
-          }}
-        />
-      ) : requestNote ? (
-        <p role="status" className="text-muted-foreground border-b px-4 py-2 text-xs">
-          {requestNote}
-        </p>
-      ) : null}
 
       <KeyDecisions
         comments={comments}
@@ -1004,684 +960,6 @@ export function TaskDrawer({
             }}
           />
         ) : null}
-
-        <section id="task-description" className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold">Description</h3>
-            {canEdit && !editingDescription ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className="h-7 rounded-md text-xs"
-                onClick={() => setEditingDescription(true)}
-              >
-                Edit
-              </Button>
-            ) : null}
-          </div>
-          {editingDescription ? (
-            <DescriptionEditForm
-              initial={task.description}
-              projectId={task.project_id}
-              pending={pending}
-              onSave={saveDescription}
-              onCancel={cancelDescription}
-            />
-          ) : task.description ? (
-            <p className="text-sm">
-              <MentionText text={task.description} />
-            </p>
-          ) : (
-            <p className="text-muted-foreground text-sm">No description.</p>
-          )}
-        </section>
-
-        <section id="task-schedule" className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold">Schedule</h3>
-            <DueBadge info={due} />
-          </div>
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-            <dt className="text-muted-foreground">Current</dt>
-            <dd data-testid="task-current-dates">
-              {withTime(task.start_date, task.start_time)} → {withTime(task.end_date, task.end_time)}
-              {task.start_date && task.end_date && (partDay || hasTimes(task)) ? (
-                <span className="text-muted-foreground ml-2 text-xs" data-testid="task-duration">
-                  {formatDuration(cpmTaskDuration(task, workCalendar, hoursPerDay), hoursPerDay)}
-                </span>
-              ) : null}
-            </dd>
-            <dt className="text-muted-foreground">Baseline</dt>
-            <dd>
-              {task.baseline_start ?? "—"} → {task.baseline_due ?? "—"}
-            </dd>
-            <dt className="text-muted-foreground">Variance</dt>
-            <dd>
-              <VarianceText days={varianceDays(task)} />
-            </dd>
-            <dt className="text-muted-foreground">Actual</dt>
-            <dd>
-              {withTime(task.actual_start, task.actual_start_time)} →{" "}
-              {withTime(task.actual_finish, task.actual_finish_time)}
-            </dd>
-          </dl>
-          <SchedulingField
-            task={task}
-            summary={subtasks.some((t) => !t.deleted_at)}
-            canEdit={canEdit}
-            pending={pending}
-            linkWarning={linkWarning}
-            contractAsk={contractAsk}
-            note={scheduleNote}
-            onMode={(mode, contract_ok) => {
-              setScheduleNote(null);
-              start(async () => {
-                const res = await updateTaskAction({
-                  taskId: task.id,
-                  version: task.version,
-                  schedule_mode: mode,
-                  ...(contract_ok ? { contract_ok: true } : {}),
-                });
-                if (res.ok) {
-                  setContractAsk(null);
-                  applySaved(res);
-                  const moved = res.rescheduled?.length ?? 0;
-                  setScheduleNote(
-                    mode === "auto"
-                      ? res.anchored
-                        ? `Nothing comes before it, so it keeps its start: start no earlier than ${autoDayLabel(res.anchored)}.`
-                        : moved
-                          ? `Automatic: ${moved} task${moved === 1 ? "" : "s"} moved to follow the links.`
-                          : "Automatic: its dates already follow its links."
-                      : "Manual: its dates stay where they are."
-                  );
-                } else if (res.error === "contract_confirm") {
-                  setContractAsk(res.message ?? "This task is tied to a contract date. Switch it anyway?");
-                } else noteSaveError(res);
-              });
-            }}
-            onCancelContract={() => setContractAsk(null)}
-            onClearDelay={() => {
-              start(async () => {
-                const res = await updateTaskAction({
-                  taskId: task.id,
-                  version: task.version,
-                  leveling_delay: null,
-                });
-                if (res.ok) applySaved(res);
-                else noteSaveError(res);
-              });
-            }}
-            onRespectLinks={() => {
-              start(async () => {
-                const res = await respectLinksAction({ taskId: task.id, version: task.version, source: "drawer" });
-                if (res.ok) {
-                  applySaved({ task: res.task, rescheduled: res.rescheduled });
-                  setLinkWarning(null);
-                  setScheduleNote("Moved to where its links allow. The move is in its date history.");
-                  void getTaskDrawerAction(task.id).then((d) => {
-                    if (d) setDateChanges(d.dateChanges);
-                  });
-                } else noteSaveError(res);
-              });
-            }}
-          />
-          {canEdit ? (
-            <div className="grid grid-cols-2 gap-2">
-              <label className="grid gap-1 text-xs">
-                <span className="text-muted-foreground font-semibold uppercase">
-                  Actual start
-                </span>
-                <Input
-                  type="date"
-                  aria-label="Actual start"
-                  data-actual-start
-                  className="h-8 rounded-md"
-                  key={`${task.id}-as-${task.version}`}
-                  defaultValue={task.actual_start ?? ""}
-                  disabled={pending}
-                  onBlur={(e) => {
-                    const actual_start = e.target.value || null;
-                    if (actual_start === (task.actual_start ?? null)) return;
-                    start(async () => {
-                      const res = await updateTaskAction({
-                        taskId: task.id,
-                        version: task.version,
-                        actual_start,
-                      });
-                      if (res.ok) {
-                        applySaved(res);
-                      } else noteSaveError(res);
-                    });
-                  }}
-                />
-              </label>
-              <label className="grid gap-1 text-xs">
-                <span className="text-muted-foreground font-semibold uppercase">
-                  Actual finish
-                </span>
-                <Input
-                  type="date"
-                  aria-label="Actual finish"
-                  data-actual-finish
-                  className="h-8 rounded-md"
-                  key={`${task.id}-af-${task.version}`}
-                  defaultValue={task.actual_finish ?? ""}
-                  disabled={pending}
-                  onBlur={(e) => {
-                    const actual_finish = e.target.value || null;
-                    if (actual_finish === (task.actual_finish ?? null)) return;
-                    start(async () => {
-                      const res = await updateTaskAction({
-                        taskId: task.id,
-                        version: task.version,
-                        actual_finish,
-                      });
-                      if (res.ok) {
-                        applySaved(res);
-                      } else noteSaveError(res);
-                    });
-                  }}
-                />
-              </label>
-            </div>
-          ) : null}
-          {canEdit ? (
-            editingDates ? (
-              <TaskDateEditor
-                task={task}
-                partDay={partDay}
-                reasonRequired={reasonRequired}
-                source="drawer"
-                onSaved={(t) => {
-                  setTask(t);
-                  onUpdated(t);
-                  void getTaskDrawerAction(t.id).then((d) => {
-                    if (d) setDateChanges(d.dateChanges);
-                  });
-                }}
-                onSuccessorsMoved={(moved) => moved.forEach(onUpdated)}
-                onDone={() => setEditingDates(false)}
-                onCancel={() => setEditingDates(false)}
-              />
-            ) : (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="rounded-md"
-                disabled={Boolean(task.date_locked)}
-                onClick={() => setEditingDates(true)}
-              >
-                {task.date_locked ? "Dates locked" : "Edit dates"}
-              </Button>
-            )
-          ) : null}
-          <TaskSplitEditor
-            task={task}
-            canEdit={canEdit}
-            onSegments={setSegments}
-            onSaved={(t) => {
-              setTask(t);
-              onUpdated(t);
-              void getTaskDrawerAction(t.id).then((d) => {
-                if (d) setDateChanges(d.dateChanges);
-              });
-            }}
-            onSuccessorsMoved={(moved) => moved.forEach(onUpdated)}
-          />
-          <div className="space-y-1">
-            <h4 className="text-muted-foreground text-xs font-semibold uppercase">
-              Assignee
-            </h4>
-            {canEdit ? (
-              <AssigneeSelect
-                task={task}
-                onSaved={(t) => {
-                  setTask(t);
-                  onUpdated(t);
-                }}
-                onError={setError}
-              />
-            ) : (
-              <p className="text-sm">{task.assignee_name ?? "Unassigned"}</p>
-            )}
-          </div>
-          <div className="space-y-1">
-            <h4 className="text-muted-foreground text-xs font-semibold uppercase">
-              Ball in court
-            </h4>
-            {canEdit ? (
-              <BallInCourtSelect
-                task={task}
-                onSaved={(t) => {
-                  setTask(t);
-                  onUpdated(t);
-                }}
-                onError={setError}
-              />
-            ) : (
-              <p className="text-sm">
-                <BallInCourtText task={task} />
-              </p>
-            )}
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <label className="grid gap-1 text-xs">
-              <span className="text-muted-foreground font-semibold uppercase">
-                Priority
-              </span>
-              <select
-                aria-label="Priority"
-                className="border-input bg-background h-8 rounded-md border px-2"
-                value={task.priority}
-                disabled={!canEdit || pending}
-                onChange={(e) => {
-                  const priority = e.target.value as Task["priority"];
-                  start(async () => {
-                    const res = await updateTaskAction({
-                      taskId: task.id,
-                      version: task.version,
-                      priority,
-                    });
-                    if (res.ok) {
-                      applySaved(res);
-                    } else noteSaveError(res);
-                  });
-                }}
-              >
-                {TASK_PRIORITIES.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label
-              className="grid gap-1 text-xs"
-              title="Microsoft Project's Priority, 0 to 1000. Levelling delays lower numbers first; 1000 means levelling never moves the task. Blank = the number for its priority."
-            >
-              <span className="text-muted-foreground font-semibold uppercase">
-                Levelling priority
-              </span>
-              <Input
-                key={`${task.id}-lp-${task.version}`}
-                type="number"
-                min={0}
-                max={1000}
-                step={1}
-                inputMode="numeric"
-                defaultValue={task.level_priority ?? ""}
-                placeholder={String(priorityNumber(task.priority))}
-                aria-label="Levelling priority"
-                data-testid="task-level-priority"
-                className="h-8 rounded-md"
-                disabled={!canEdit || pending}
-                onBlur={(e) => {
-                  const raw = e.target.value.trim();
-                  const level_priority = raw === "" ? null : normalizeLevelPriority(raw);
-                  if (raw !== "" && level_priority == null) return;
-                  if (level_priority === (task.level_priority ?? null)) return;
-                  start(async () => {
-                    const res = await updateTaskAction({
-                      taskId: task.id,
-                      version: task.version,
-                      level_priority,
-                    });
-                    if (res.ok) {
-                      applySaved(res);
-                    } else noteSaveError(res);
-                  });
-                }}
-              />
-              {(task.level_priority ?? 0) >= DO_NOT_LEVEL ? (
-                <span className="text-muted-foreground" data-testid="task-do-not-level">
-                  Do not level
-                </span>
-              ) : null}
-            </label>
-            <label
-              className="col-span-2 flex items-start gap-2 text-xs"
-              title="Microsoft Project's Active field. An inactive task stays in the plan with its status, but takes no part in the critical path, automatic scheduling, cost, resource load or % complete; its successors ignore its links."
-            >
-              <input
-                type="checkbox"
-                className="accent-primary mt-0.5"
-                checked={!task.inactive}
-                aria-label="Active"
-                data-testid="task-active"
-                disabled={!canEdit || pending}
-                onChange={(e) => {
-                  const inactive = !e.target.checked;
-                  start(async () => {
-                    const res = await updateTaskAction({ taskId: task.id, version: task.version, inactive });
-                    if (res.ok) {
-                      applySaved(res);
-                    } else noteSaveError(res);
-                  });
-                }}
-              />
-              <span className="grid gap-0.5">
-                <span className="text-muted-foreground font-semibold uppercase">Active</span>
-                {task.inactive ? (
-                  <span className="text-muted-foreground" data-testid="task-inactive-note">
-                    Inactive: kept in the plan, left out of the critical path, cost and load.
-                  </span>
-                ) : null}
-              </span>
-            </label>
-            <label className="grid gap-1 text-xs">
-              <span className="text-muted-foreground font-semibold uppercase">
-                WBS
-              </span>
-              <Input
-                key={`${task.id}-wbs-${task.version}`}
-                defaultValue={task.wbs_code ?? ""}
-                aria-label="WBS code"
-                className="h-8 rounded-md"
-                disabled={!canEdit || pending}
-                onBlur={(e) => {
-                  const wbs_code = e.target.value.trim() || null;
-                  if (wbs_code === (task.wbs_code ?? null)) return;
-                  start(async () => {
-                    const res = await updateTaskAction({
-                      taskId: task.id,
-                      version: task.version,
-                      wbs_code,
-                    });
-                    if (res.ok) {
-                      applySaved(res);
-                    } else noteSaveError(res);
-                  });
-                }}
-              />
-            </label>
-            <label className="grid gap-1 text-xs">
-              <span className="text-muted-foreground font-semibold uppercase">
-                Parent
-              </span>
-              <TaskPicker
-                label="Parent task"
-                tasks={parentChoices.tasks}
-                value={task.parent_id ?? ""}
-                onChange={(id) => changeParent(id || null)}
-                unavailable={parentUnavailable}
-                noneLabel="(top level)"
-                placeholder="(top level)"
-                disabled={!canEdit}
-              />
-            </label>
-            <label className="grid gap-1 text-xs">
-              <span className="text-muted-foreground font-semibold uppercase">
-                Calendar
-              </span>
-              <select
-                aria-label="Task calendar"
-                className="border-input bg-background h-8 rounded-md border px-2"
-                value={task.calendar_id ?? ""}
-                disabled={!canEdit || pending || calendars.length === 0}
-                onChange={(e) => {
-                  const calendar_id = e.target.value || null;
-                  start(async () => {
-                    const res = await updateTaskAction({
-                      taskId: task.id,
-                      version: task.version,
-                      calendar_id,
-                    });
-                    if (res.ok) {
-                      applySaved(res);
-                    } else noteSaveError(res);
-                  });
-                }}
-              >
-                <option value="">Project calendar</option>
-                {calendars.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <label className="flex items-center gap-2 text-xs">
-            <input
-              type="checkbox"
-              checked={Boolean(task.milestone)}
-              disabled={!canEdit || pending}
-              aria-label="Milestone"
-              onChange={(e) => {
-                const milestone = e.target.checked;
-                start(async () => {
-                  const res = await updateTaskAction({
-                    taskId: task.id,
-                    version: task.version,
-                    milestone,
-                  });
-                  if (res.ok) {
-                    applySaved(res);
-                  } else noteSaveError(res);
-                });
-              }}
-            />
-            Milestone
-          </label>
-          <DeadlineField
-            task={task}
-            contractDeadline={contractDeadline}
-            workCalendar={workCalendar}
-            disabled={!canEdit || pending}
-            onSave={(deadline) => {
-              if (deadline === (task.deadline ?? null)) return;
-              start(async () => {
-                const res = await updateTaskAction({
-                  taskId: task.id,
-                  version: task.version,
-                  deadline,
-                });
-                if (res.ok) {
-                  applySaved(res);
-                } else noteSaveError(res);
-              });
-            }}
-          />
-          <div className="grid grid-cols-2 gap-2">
-            <label className="grid gap-1 text-xs">
-              <span className="text-muted-foreground font-semibold uppercase">
-                Constraint
-              </span>
-              <select
-                aria-label="Constraint type"
-                className="border-input bg-background h-8 rounded-md border px-2"
-                value={task.constraint_type ?? "ASAP"}
-                disabled={!canEdit || pending}
-                onChange={(e) => {
-                  const constraint_type = e.target.value;
-                  start(async () => {
-                    const res = await updateTaskAction({
-                      taskId: task.id,
-                      version: task.version,
-                      constraint_type,
-                    });
-                    if (res.ok) {
-                      applySaved(res);
-                    } else noteSaveError(res);
-                  });
-                }}
-              >
-                {CONSTRAINT_TYPES.map((c) => (
-                  <option key={c} value={c}>
-                    {CONSTRAINT_LABEL[c]}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="grid gap-1 text-xs">
-              <span className="text-muted-foreground font-semibold uppercase">
-                Constraint date
-              </span>
-              <Input
-                type="date"
-                aria-label="Constraint date"
-                className="h-8 rounded-md"
-                key={`${task.id}-cd-${task.version}`}
-                defaultValue={task.constraint_date ?? ""}
-                disabled={!canEdit || pending}
-                onBlur={(e) => {
-                  const constraint_date = e.target.value || null;
-                  if (constraint_date === (task.constraint_date ?? null))
-                    return;
-                  start(async () => {
-                    const res = await updateTaskAction({
-                      taskId: task.id,
-                      version: task.version,
-                      constraint_date,
-                    });
-                    if (res.ok) {
-                      applySaved(res);
-                    } else noteSaveError(res);
-                  });
-                }}
-              />
-            </label>
-            <label
-              className="grid gap-1 text-xs"
-              title="The task's own cost (TT$). It counts in schedule cost only when the task's resources carry no cost."
-            >
-              <span className="text-muted-foreground font-semibold uppercase">
-                Fixed cost
-              </span>
-              <Input
-                type="number"
-                min={0}
-                step="0.01"
-                aria-label="Fixed cost"
-                className="h-8 rounded-md"
-                key={`${task.id}-cost-${task.version}`}
-                defaultValue={task.cost_amount ?? ""}
-                disabled={!canEdit || pending}
-                onBlur={(e) => {
-                  const raw = e.target.value.trim();
-                  const cost_amount = raw === "" ? null : Number(raw);
-                  if (cost_amount === (task.cost_amount ?? null)) return;
-                  start(async () => {
-                    const res = await updateTaskAction({
-                      taskId: task.id,
-                      version: task.version,
-                      cost_amount,
-                    });
-                    if (res.ok) {
-                      applySaved(res);
-                    } else noteSaveError(res);
-                  });
-                }}
-              />
-            </label>
-            <label className="grid gap-1 text-xs">
-              <span className="text-muted-foreground font-semibold uppercase">
-                Cost code
-              </span>
-              <select
-                aria-label="Task cost code"
-                title="Schedule cost on this task goes to this budget line when its resources have no cost code"
-                className="border-input bg-background h-8 rounded-md border px-2 text-xs"
-                value={task.cost_code_id ?? ""}
-                disabled={!canEdit || pending}
-                onChange={(e) => {
-                  const cost_code_id = e.target.value || null;
-                  if (cost_code_id === (task.cost_code_id ?? null)) return;
-                  start(async () => {
-                    const res = await updateTaskAction({
-                      taskId: task.id,
-                      version: task.version,
-                      cost_code_id,
-                    });
-                    if (res.ok) {
-                      applySaved(res);
-                    } else noteSaveError(res);
-                  });
-                }}
-              >
-                <option value="">None</option>
-                {costCodes.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.code} · {c.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <TaskFieldsSection
-            taskId={task.id}
-            version={task.version}
-            stored={task.custom_fields}
-            canEdit={canEdit}
-            pending={pending}
-            onSave={(custom_fields) =>
-              start(async () => {
-                const res = await updateTaskAction({
-                  taskId: task.id,
-                  version: task.version,
-                  custom_fields,
-                });
-                if (res.ok) {
-                  applySaved(res);
-                } else noteSaveError(res);
-              })
-            }
-          />
-          {resources.length || canEdit ? (
-            <div className="space-y-1" id="task-resources">
-              <h4 className="text-muted-foreground text-xs font-semibold uppercase">
-                Resources
-              </h4>
-              <MemoResourcesEditor
-                task={task}
-                reasonRequired={reasonRequired !== false}
-                resources={resources}
-                assignments={assignments}
-                calendars={calendars}
-                canEdit={canEdit}
-                segments={segments}
-                onSaved={onResourcesSaved}
-                onTask={onResourcesTask}
-                onSuccessorsMoved={onSuccessorsMoved}
-              />
-            </div>
-          ) : null}
-          {dateChanges.length ? (
-            <div className="space-y-1">
-              <h4 className="text-muted-foreground text-xs font-semibold uppercase">
-                Date history
-              </h4>
-              <ul className="space-y-1.5 text-xs">
-                {dateChanges.map((c) => (
-                  <li key={c.id} className="border-b pb-1.5">
-                    <div>
-                      <span className="text-muted-foreground">
-                        {c.old_start ?? "—"} → {c.old_due ?? "—"}
-                      </span>{" "}
-                      ⇒{" "}
-                      <span className="font-semibold">
-                        {c.new_start ?? "—"} → {c.new_due ?? "—"}
-                      </span>
-                    </div>
-                    <div className="italic">“{c.reason}”</div>
-                    <div className="text-muted-foreground">
-                      {byId.get(c.changed_by)?.name ?? c.changed_by_name} ·{" "}
-                      {new Date(c.changed_at).toLocaleString("en-TT", {
-                        timeZone: "America/Port_of_Spain",
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                      })}{" "}
-                      · {c.source}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-        </section>
 
         <section id="task-status" className="space-y-2">
           <h3 className="text-sm font-semibold">Status</h3>
@@ -1729,108 +1007,6 @@ export function TaskDrawer({
             <p id="task-pulse" className="text-muted-foreground pt-1 text-sm">
               Loading health…
             </p>
-          )}
-        </section>
-
-        <section id="task-overdue-flag" className="space-y-2">
-          <h3 className="text-sm font-semibold">Overdue flag</h3>
-          {task.overdue_flag_reason ? (
-            <div className="border-destructive bg-destructive/5 space-y-1 border p-2 text-xs">
-              <p>
-                <span className="text-destructive font-bold">
-                  Marked overdue
-                </span>{" "}
-                by {task.overdue_flagged_by_name ?? "—"}
-                {task.overdue_flagged_at
-                  ? ` · ${new Date(task.overdue_flagged_at).toLocaleString(
-                      "en-TT",
-                      {
-                        timeZone: "America/Port_of_Spain",
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                      }
-                    )}`
-                  : ""}
-              </p>
-              <p className="italic">“{task.overdue_flag_reason}”</p>
-              {canEdit ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="rounded-md"
-                  disabled={pending}
-                  onClick={() =>
-                    start(async () => {
-                      const res = await clearOverdueFlagAction({
-                        taskId: task.id,
-                        version: task.version,
-                      });
-                      if (!res.ok) {
-                        setError(res.message);
-                        if (res.task) setTask(res.task);
-                        return;
-                      }
-                      applySaved(res);
-                    })
-                  }
-                >
-                  Clear flag
-                </Button>
-              ) : null}
-            </div>
-          ) : canEdit ? (
-            flagging ? (
-              <OverdueFlagForm pending={pending} onSubmit={markOverdue} onCancel={cancelFlagging} />
-            ) : (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="rounded-md"
-                onClick={() => setFlagging(true)}
-              >
-                Mark overdue…
-              </Button>
-            )
-          ) : (
-            <p className="text-muted-foreground text-sm">Not flagged.</p>
-          )}
-          <p className="text-muted-foreground text-xs">
-            Clears automatically when the dates change or the task is completed.
-          </p>
-        </section>
-
-        <section id="task-predecessors" className="space-y-2">
-          <h3 className="text-sm font-semibold">Predecessors</h3>
-          {showLower ? (
-            <MemoDependenciesEditor
-              key={`${task.id}-${task.version}`}
-              task={task}
-              tasks={linkTasks}
-              canEdit={canEdit}
-              partDay={partDay}
-              hoursPerDay={hoursPerDay}
-              onSaved={onDepsSaved}
-            />
-          ) : (
-            <p className="text-muted-foreground text-sm">Loading…</p>
-          )}
-        </section>
-
-        <section id="task-successors" className="space-y-2">
-          <h3 className="text-sm font-semibold">Successors</h3>
-          {showLower ? (
-            <MemoSuccessorsEditor
-              task={task}
-              tasks={linkTasks}
-              canEditTask={canEditOther}
-              partDay={partDay}
-              hoursPerDay={hoursPerDay}
-              onSaved={onSuccessorSaved}
-            />
-          ) : (
-            <p className="text-muted-foreground text-sm">Loading…</p>
           )}
         </section>
 
@@ -1976,6 +1152,128 @@ export function TaskDrawer({
           </p>
         </section>
 
+        <section id="task-overdue-flag" className="space-y-2">
+          <h3 className="text-sm font-semibold">Overdue flag</h3>
+          {task.overdue_flag_reason ? (
+            <div className="border-destructive bg-destructive/5 space-y-1 border p-2 text-xs">
+              <p>
+                <span className="text-destructive font-bold">
+                  Marked overdue
+                </span>{" "}
+                by {task.overdue_flagged_by_name ?? "—"}
+                {task.overdue_flagged_at
+                  ? ` · ${new Date(task.overdue_flagged_at).toLocaleString(
+                      "en-TT",
+                      {
+                        timeZone: "America/Port_of_Spain",
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                      }
+                    )}`
+                  : ""}
+              </p>
+              <p className="italic">“{task.overdue_flag_reason}”</p>
+              {canEdit ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="rounded-md"
+                  disabled={pending}
+                  onClick={() =>
+                    start(async () => {
+                      const res = await clearOverdueFlagAction({
+                        taskId: task.id,
+                        version: task.version,
+                      });
+                      if (!res.ok) {
+                        setError(res.message);
+                        if (res.task) setTask(res.task);
+                        return;
+                      }
+                      applySaved(res);
+                    })
+                  }
+                >
+                  Clear flag
+                </Button>
+              ) : null}
+            </div>
+          ) : canEdit ? (
+            flagging ? (
+              <OverdueFlagForm pending={pending} onSubmit={markOverdue} onCancel={cancelFlagging} />
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="rounded-md"
+                onClick={() => setFlagging(true)}
+              >
+                Mark overdue…
+              </Button>
+            )
+          ) : (
+            <p className="text-muted-foreground text-sm">Not flagged.</p>
+          )}
+          <p className="text-muted-foreground text-xs">
+            Clears automatically when the dates change or the task is completed.
+          </p>
+        </section>
+
+        <section id="task-description" className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold">Description</h3>
+            {canEdit && !editingDescription ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-7 rounded-md text-xs"
+                onClick={() => setEditingDescription(true)}
+              >
+                Edit
+              </Button>
+            ) : null}
+          </div>
+          {editingDescription ? (
+            <DescriptionEditForm
+              initial={task.description}
+              projectId={task.project_id}
+              pending={pending}
+              onSave={saveDescription}
+              onCancel={cancelDescription}
+            />
+          ) : task.description ? (
+            <p className="text-sm">
+              <MentionText text={task.description} />
+            </p>
+          ) : (
+            <p className="text-muted-foreground text-sm">No description.</p>
+          )}
+        </section>
+
+        <section className="space-y-2">
+          <h3 className="text-sm font-semibold">Checklist</h3>
+          <ul className="space-y-1 text-sm">
+            {task.checklist.map((item) => (
+              <li key={item.id} className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={item.done}
+                  disabled={!canEdit}
+                  aria-label={item.text}
+                  onChange={() => toggleCheck(item.id)}
+                />
+                <span className={item.done ? "line-through opacity-60" : ""}>
+                  {item.text}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {canEdit ? <ChecklistAdd onAdd={addCheck} /> : null}
+        </section>
+
         <Can permission="tasks.create" role={role}>
           <section className="space-y-2">
             <h3 className="text-sm font-semibold">Subtasks</h3>
@@ -2011,25 +1309,763 @@ export function TaskDrawer({
           </section>
         </Can>
 
-        <section className="space-y-2">
-          <h3 className="text-sm font-semibold">Checklist</h3>
-          <ul className="space-y-1 text-sm">
-            {task.checklist.map((item) => (
-              <li key={item.id} className="flex items-center gap-2">
+        <section id="task-people" className="space-y-3">
+          <h3 className="text-sm font-semibold">People</h3>
+          <div className="space-y-1">
+            <h4 className="text-muted-foreground text-xs font-semibold uppercase">
+              Assignee
+            </h4>
+            {canEdit ? (
+              <AssigneeSelect
+                task={task}
+                onSaved={(t) => {
+                  setTask(t);
+                  onUpdated(t);
+                }}
+                onError={setError}
+              />
+            ) : (
+              <p className="text-sm">{task.assignee_name ?? "Unassigned"}</p>
+            )}
+          </div>
+          <div className="space-y-1">
+            <h4 className="text-muted-foreground text-xs font-semibold uppercase">
+              Ball in court
+            </h4>
+            {canEdit ? (
+              <BallInCourtSelect
+                task={task}
+                onSaved={(t) => {
+                  setTask(t);
+                  onUpdated(t);
+                }}
+                onError={setError}
+              />
+            ) : (
+              <p className="text-sm">
+                <BallInCourtText task={task} />
+              </p>
+            )}
+          </div>
+          {resources.length || canEdit ? (
+            <div className="space-y-1" id="task-resources">
+              <h4 className="text-muted-foreground text-xs font-semibold uppercase">
+                Resources
+              </h4>
+              <MemoResourcesEditor
+                task={task}
+                reasonRequired={reasonRequired !== false}
+                resources={resources}
+                assignments={assignments}
+                calendars={calendars}
+                canEdit={canEdit}
+                segments={segments}
+                onSaved={onResourcesSaved}
+                onTask={onResourcesTask}
+                onSuccessorsMoved={onSuccessorsMoved}
+              />
+            </div>
+          ) : null}
+        </section>
+
+        <section id="task-schedule" className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold">Schedule</h3>
+            <DueBadge info={due} />
+          </div>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+            <dt className="text-muted-foreground">Current</dt>
+            <dd data-testid="task-current-dates">
+              {withTime(task.start_date, task.start_time)} → {withTime(task.end_date, task.end_time)}
+              {task.start_date && task.end_date && (partDay || hasTimes(task)) ? (
+                <span className="text-muted-foreground ml-2 text-xs" data-testid="task-duration">
+                  {formatDuration(cpmTaskDuration(task, workCalendar, hoursPerDay), hoursPerDay)}
+                </span>
+              ) : null}
+            </dd>
+            <dt className="text-muted-foreground">Baseline</dt>
+            <dd>
+              {task.baseline_start ?? "—"} → {task.baseline_due ?? "—"}
+            </dd>
+            <dt className="text-muted-foreground">Variance</dt>
+            <dd>
+              <VarianceText days={varianceDays(task)} />
+            </dd>
+            <dt className="text-muted-foreground">Actual</dt>
+            <dd>
+              {withTime(task.actual_start, task.actual_start_time)} →{" "}
+              {withTime(task.actual_finish, task.actual_finish_time)}
+            </dd>
+          </dl>
+          {canEdit ? (
+            editingDates ? (
+              <TaskDateEditor
+                task={task}
+                partDay={partDay}
+                reasonRequired={reasonRequired}
+                source="drawer"
+                onSaved={(t) => {
+                  setTask(t);
+                  onUpdated(t);
+                  void getTaskDrawerAction(t.id).then((d) => {
+                    if (d) setDateChanges(d.dateChanges);
+                  });
+                }}
+                onSuccessorsMoved={(moved) => moved.forEach(onUpdated)}
+                onDone={() => setEditingDates(false)}
+                onCancel={() => setEditingDates(false)}
+              />
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="rounded-md"
+                disabled={Boolean(task.date_locked)}
+                onClick={() => setEditingDates(true)}
+              >
+                {task.date_locked ? "Dates locked" : "Edit dates"}
+              </Button>
+            )
+          ) : null}
+          <SchedulingField
+            task={task}
+            summary={subtasks.some((t) => !t.deleted_at)}
+            canEdit={canEdit}
+            pending={pending}
+            linkWarning={linkWarning}
+            contractAsk={contractAsk}
+            note={scheduleNote}
+            onMode={(mode, contract_ok) => {
+              setScheduleNote(null);
+              start(async () => {
+                const res = await updateTaskAction({
+                  taskId: task.id,
+                  version: task.version,
+                  schedule_mode: mode,
+                  ...(contract_ok ? { contract_ok: true } : {}),
+                });
+                if (res.ok) {
+                  setContractAsk(null);
+                  applySaved(res);
+                  const moved = res.rescheduled?.length ?? 0;
+                  setScheduleNote(
+                    mode === "auto"
+                      ? res.anchored
+                        ? `Nothing comes before it, so it keeps its start: start no earlier than ${autoDayLabel(res.anchored)}.`
+                        : moved
+                          ? `Automatic: ${moved} task${moved === 1 ? "" : "s"} moved to follow the links.`
+                          : "Automatic: its dates already follow its links."
+                      : "Manual: its dates stay where they are."
+                  );
+                } else if (res.error === "contract_confirm") {
+                  setContractAsk(res.message ?? "This task is tied to a contract date. Switch it anyway?");
+                } else noteSaveError(res);
+              });
+            }}
+            onCancelContract={() => setContractAsk(null)}
+            onClearDelay={() => {
+              start(async () => {
+                const res = await updateTaskAction({
+                  taskId: task.id,
+                  version: task.version,
+                  leveling_delay: null,
+                });
+                if (res.ok) applySaved(res);
+                else noteSaveError(res);
+              });
+            }}
+            onRespectLinks={() => {
+              start(async () => {
+                const res = await respectLinksAction({ taskId: task.id, version: task.version, source: "drawer" });
+                if (res.ok) {
+                  applySaved({ task: res.task, rescheduled: res.rescheduled });
+                  setLinkWarning(null);
+                  setScheduleNote("Moved to where its links allow. The move is in its date history.");
+                  void getTaskDrawerAction(task.id).then((d) => {
+                    if (d) setDateChanges(d.dateChanges);
+                  });
+                } else noteSaveError(res);
+              });
+            }}
+          />
+          {canEdit ? (
+            <div className="grid grid-cols-2 gap-2">
+              <label className="grid gap-1 text-xs">
+                <span className="text-muted-foreground font-semibold uppercase">
+                  Actual start
+                </span>
+                <Input
+                  type="date"
+                  aria-label="Actual start"
+                  data-actual-start
+                  className="h-8 rounded-md"
+                  key={`${task.id}-as-${task.version}`}
+                  defaultValue={task.actual_start ?? ""}
+                  disabled={pending}
+                  onBlur={(e) => {
+                    const actual_start = e.target.value || null;
+                    if (actual_start === (task.actual_start ?? null)) return;
+                    start(async () => {
+                      const res = await updateTaskAction({
+                        taskId: task.id,
+                        version: task.version,
+                        actual_start,
+                      });
+                      if (res.ok) {
+                        applySaved(res);
+                      } else noteSaveError(res);
+                    });
+                  }}
+                />
+              </label>
+              <label className="grid gap-1 text-xs">
+                <span className="text-muted-foreground font-semibold uppercase">
+                  Actual finish
+                </span>
+                <Input
+                  type="date"
+                  aria-label="Actual finish"
+                  data-actual-finish
+                  className="h-8 rounded-md"
+                  key={`${task.id}-af-${task.version}`}
+                  defaultValue={task.actual_finish ?? ""}
+                  disabled={pending}
+                  onBlur={(e) => {
+                    const actual_finish = e.target.value || null;
+                    if (actual_finish === (task.actual_finish ?? null)) return;
+                    start(async () => {
+                      const res = await updateTaskAction({
+                        taskId: task.id,
+                        version: task.version,
+                        actual_finish,
+                      });
+                      if (res.ok) {
+                        applySaved(res);
+                      } else noteSaveError(res);
+                    });
+                  }}
+                />
+              </label>
+            </div>
+          ) : null}
+          <TaskSplitEditor
+            task={task}
+            canEdit={canEdit}
+            onSegments={setSegments}
+            onSaved={(t) => {
+              setTask(t);
+              onUpdated(t);
+              void getTaskDrawerAction(t.id).then((d) => {
+                if (d) setDateChanges(d.dateChanges);
+              });
+            }}
+            onSuccessorsMoved={(moved) => moved.forEach(onUpdated)}
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <label className="grid gap-1 text-xs">
+              <span className="text-muted-foreground font-semibold uppercase">
+                Calendar
+              </span>
+              <select
+                aria-label="Task calendar"
+                className="border-input bg-background h-8 rounded-md border px-2"
+                value={task.calendar_id ?? ""}
+                disabled={!canEdit || pending || calendars.length === 0}
+                onChange={(e) => {
+                  const calendar_id = e.target.value || null;
+                  start(async () => {
+                    const res = await updateTaskAction({
+                      taskId: task.id,
+                      version: task.version,
+                      calendar_id,
+                    });
+                    if (res.ok) {
+                      applySaved(res);
+                    } else noteSaveError(res);
+                  });
+                }}
+              >
+                <option value="">Project calendar</option>
+                {calendars.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="flex items-end pb-2">
+              <label className="flex items-center gap-2 text-xs">
                 <input
                   type="checkbox"
-                  checked={item.done}
-                  disabled={!canEdit}
-                  aria-label={item.text}
-                  onChange={() => toggleCheck(item.id)}
+                  checked={Boolean(task.milestone)}
+                  disabled={!canEdit || pending}
+                  aria-label="Milestone"
+                  onChange={(e) => {
+                    const milestone = e.target.checked;
+                    start(async () => {
+                      const res = await updateTaskAction({
+                        taskId: task.id,
+                        version: task.version,
+                        milestone,
+                      });
+                      if (res.ok) {
+                        applySaved(res);
+                      } else noteSaveError(res);
+                    });
+                  }}
                 />
-                <span className={item.done ? "line-through opacity-60" : ""}>
-                  {item.text}
+                Milestone
+              </label>
+            </div>
+          </div>
+          <DeadlineField
+            task={task}
+            contractDeadline={contractDeadline}
+            workCalendar={workCalendar}
+            disabled={!canEdit || pending}
+            onSave={(deadline) => {
+              if (deadline === (task.deadline ?? null)) return;
+              start(async () => {
+                const res = await updateTaskAction({
+                  taskId: task.id,
+                  version: task.version,
+                  deadline,
+                });
+                if (res.ok) {
+                  applySaved(res);
+                } else noteSaveError(res);
+              });
+            }}
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <label className="grid gap-1 text-xs">
+              <span className="text-muted-foreground font-semibold uppercase">
+                Constraint
+              </span>
+              <select
+                aria-label="Constraint type"
+                className="border-input bg-background h-8 rounded-md border px-2"
+                value={task.constraint_type ?? "ASAP"}
+                disabled={!canEdit || pending}
+                onChange={(e) => {
+                  const constraint_type = e.target.value;
+                  start(async () => {
+                    const res = await updateTaskAction({
+                      taskId: task.id,
+                      version: task.version,
+                      constraint_type,
+                    });
+                    if (res.ok) {
+                      applySaved(res);
+                    } else noteSaveError(res);
+                  });
+                }}
+              >
+                {CONSTRAINT_TYPES.map((c) => (
+                  <option key={c} value={c}>
+                    {CONSTRAINT_LABEL[c]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="grid gap-1 text-xs">
+              <span className="text-muted-foreground font-semibold uppercase">
+                Constraint date
+              </span>
+              <Input
+                type="date"
+                aria-label="Constraint date"
+                className="h-8 rounded-md"
+                key={`${task.id}-cd-${task.version}`}
+                defaultValue={task.constraint_date ?? ""}
+                disabled={!canEdit || pending}
+                onBlur={(e) => {
+                  const constraint_date = e.target.value || null;
+                  if (constraint_date === (task.constraint_date ?? null))
+                    return;
+                  start(async () => {
+                    const res = await updateTaskAction({
+                      taskId: task.id,
+                      version: task.version,
+                      constraint_date,
+                    });
+                    if (res.ok) {
+                      applySaved(res);
+                    } else noteSaveError(res);
+                  });
+                }}
+              />
+            </label>
+          </div>
+          {dateChanges.length ? (
+            <div className="space-y-1">
+              <h4 className="text-muted-foreground text-xs font-semibold uppercase">
+                Date history
+              </h4>
+              <ul className="space-y-1.5 text-xs">
+                {dateChanges.map((c) => (
+                  <li key={c.id} className="border-b pb-1.5">
+                    <div>
+                      <span className="text-muted-foreground">
+                        {c.old_start ?? "—"} → {c.old_due ?? "—"}
+                      </span>{" "}
+                      ⇒{" "}
+                      <span className="font-semibold">
+                        {c.new_start ?? "—"} → {c.new_due ?? "—"}
+                      </span>
+                    </div>
+                    <div className="italic">“{c.reason}”</div>
+                    <div className="text-muted-foreground">
+                      {byId.get(c.changed_by)?.name ?? c.changed_by_name} ·{" "}
+                      {new Date(c.changed_at).toLocaleString("en-TT", {
+                        timeZone: "America/Port_of_Spain",
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                      })}{" "}
+                      · {c.source}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </section>
+
+        <section id="task-predecessors" className="space-y-2">
+          <h3 className="text-sm font-semibold">Predecessors</h3>
+          {showLower ? (
+            <MemoDependenciesEditor
+              key={`${task.id}-${task.version}`}
+              task={task}
+              tasks={linkTasks}
+              canEdit={canEdit}
+              partDay={partDay}
+              hoursPerDay={hoursPerDay}
+              onSaved={onDepsSaved}
+            />
+          ) : (
+            <p className="text-muted-foreground text-sm">Loading…</p>
+          )}
+        </section>
+
+        <section id="task-successors" className="space-y-2">
+          <h3 className="text-sm font-semibold">Successors</h3>
+          {showLower ? (
+            <MemoSuccessorsEditor
+              task={task}
+              tasks={linkTasks}
+              canEditTask={canEditOther}
+              partDay={partDay}
+              hoursPerDay={hoursPerDay}
+              onSaved={onSuccessorSaved}
+            />
+          ) : (
+            <p className="text-muted-foreground text-sm">Loading…</p>
+          )}
+        </section>
+
+        <section id="task-details" className="space-y-3">
+          <h3 className="text-sm font-semibold">Details</h3>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="grid gap-1 text-xs">
+              <span className="text-muted-foreground font-semibold uppercase">
+                Priority
+              </span>
+              <select
+                aria-label="Priority"
+                className="border-input bg-background h-8 rounded-md border px-2"
+                value={task.priority}
+                disabled={!canEdit || pending}
+                onChange={(e) => {
+                  const priority = e.target.value as Task["priority"];
+                  start(async () => {
+                    const res = await updateTaskAction({
+                      taskId: task.id,
+                      version: task.version,
+                      priority,
+                    });
+                    if (res.ok) {
+                      applySaved(res);
+                    } else noteSaveError(res);
+                  });
+                }}
+              >
+                {TASK_PRIORITIES.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label
+              className="grid gap-1 text-xs"
+              title="Microsoft Project's Priority, 0 to 1000. Levelling delays lower numbers first; 1000 means levelling never moves the task. Blank = the number for its priority."
+            >
+              <span className="text-muted-foreground font-semibold uppercase">
+                Levelling priority
+              </span>
+              <Input
+                key={`${task.id}-lp-${task.version}`}
+                type="number"
+                min={0}
+                max={1000}
+                step={1}
+                inputMode="numeric"
+                defaultValue={task.level_priority ?? ""}
+                placeholder={String(priorityNumber(task.priority))}
+                aria-label="Levelling priority"
+                data-testid="task-level-priority"
+                className="h-8 rounded-md"
+                disabled={!canEdit || pending}
+                onBlur={(e) => {
+                  const raw = e.target.value.trim();
+                  const level_priority = raw === "" ? null : normalizeLevelPriority(raw);
+                  if (raw !== "" && level_priority == null) return;
+                  if (level_priority === (task.level_priority ?? null)) return;
+                  start(async () => {
+                    const res = await updateTaskAction({
+                      taskId: task.id,
+                      version: task.version,
+                      level_priority,
+                    });
+                    if (res.ok) {
+                      applySaved(res);
+                    } else noteSaveError(res);
+                  });
+                }}
+              />
+              {(task.level_priority ?? 0) >= DO_NOT_LEVEL ? (
+                <span className="text-muted-foreground" data-testid="task-do-not-level">
+                  Do not level
                 </span>
-              </li>
-            ))}
-          </ul>
-          {canEdit ? <ChecklistAdd onAdd={addCheck} /> : null}
+              ) : null}
+            </label>
+            <label
+              className="col-span-2 flex items-start gap-2 text-xs"
+              title="Microsoft Project's Active field. An inactive task stays in the plan with its status, but takes no part in the critical path, automatic scheduling, cost, resource load or % complete; its successors ignore its links."
+            >
+              <input
+                type="checkbox"
+                className="accent-primary mt-0.5"
+                checked={!task.inactive}
+                aria-label="Active"
+                data-testid="task-active"
+                disabled={!canEdit || pending}
+                onChange={(e) => {
+                  const inactive = !e.target.checked;
+                  start(async () => {
+                    const res = await updateTaskAction({ taskId: task.id, version: task.version, inactive });
+                    if (res.ok) {
+                      applySaved(res);
+                    } else noteSaveError(res);
+                  });
+                }}
+              />
+              <span className="grid gap-0.5">
+                <span className="text-muted-foreground font-semibold uppercase">Active</span>
+                {task.inactive ? (
+                  <span className="text-muted-foreground" data-testid="task-inactive-note">
+                    Inactive: kept in the plan, left out of the critical path, cost and load.
+                  </span>
+                ) : null}
+              </span>
+            </label>
+            <label className="grid gap-1 text-xs">
+              <span className="text-muted-foreground font-semibold uppercase">
+                WBS
+              </span>
+              <Input
+                key={`${task.id}-wbs-${task.version}`}
+                defaultValue={task.wbs_code ?? ""}
+                aria-label="WBS code"
+                className="h-8 rounded-md"
+                disabled={!canEdit || pending}
+                onBlur={(e) => {
+                  const wbs_code = e.target.value.trim() || null;
+                  if (wbs_code === (task.wbs_code ?? null)) return;
+                  start(async () => {
+                    const res = await updateTaskAction({
+                      taskId: task.id,
+                      version: task.version,
+                      wbs_code,
+                    });
+                    if (res.ok) {
+                      applySaved(res);
+                    } else noteSaveError(res);
+                  });
+                }}
+              />
+            </label>
+            <label className="grid gap-1 text-xs">
+              <span className="text-muted-foreground font-semibold uppercase">
+                Parent
+              </span>
+              <TaskPicker
+                label="Parent task"
+                tasks={parentChoices.tasks}
+                value={task.parent_id ?? ""}
+                onChange={(id) => changeParent(id || null)}
+                unavailable={parentUnavailable}
+                noneLabel="(top level)"
+                placeholder="(top level)"
+                disabled={!canEdit}
+              />
+            </label>
+            <label
+              className="grid gap-1 text-xs"
+              title="The task's own cost (TT$). It counts in schedule cost only when the task's resources carry no cost."
+            >
+              <span className="text-muted-foreground font-semibold uppercase">
+                Fixed cost
+              </span>
+              <Input
+                type="number"
+                min={0}
+                step="0.01"
+                aria-label="Fixed cost"
+                className="h-8 rounded-md"
+                key={`${task.id}-cost-${task.version}`}
+                defaultValue={task.cost_amount ?? ""}
+                disabled={!canEdit || pending}
+                onBlur={(e) => {
+                  const raw = e.target.value.trim();
+                  const cost_amount = raw === "" ? null : Number(raw);
+                  if (cost_amount === (task.cost_amount ?? null)) return;
+                  start(async () => {
+                    const res = await updateTaskAction({
+                      taskId: task.id,
+                      version: task.version,
+                      cost_amount,
+                    });
+                    if (res.ok) {
+                      applySaved(res);
+                    } else noteSaveError(res);
+                  });
+                }}
+              />
+            </label>
+            <label className="grid gap-1 text-xs">
+              <span className="text-muted-foreground font-semibold uppercase">
+                Cost code
+              </span>
+              <select
+                aria-label="Task cost code"
+                title="Schedule cost on this task goes to this budget line when its resources have no cost code"
+                className="border-input bg-background h-8 rounded-md border px-2 text-xs"
+                value={task.cost_code_id ?? ""}
+                disabled={!canEdit || pending}
+                onChange={(e) => {
+                  const cost_code_id = e.target.value || null;
+                  if (cost_code_id === (task.cost_code_id ?? null)) return;
+                  start(async () => {
+                    const res = await updateTaskAction({
+                      taskId: task.id,
+                      version: task.version,
+                      cost_code_id,
+                    });
+                    if (res.ok) {
+                      applySaved(res);
+                    } else noteSaveError(res);
+                  });
+                }}
+              >
+                <option value="">None</option>
+                {costCodes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.code} · {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <TaskFieldsSection
+            taskId={task.id}
+            version={task.version}
+            stored={task.custom_fields}
+            canEdit={canEdit}
+            pending={pending}
+            onSave={(custom_fields) =>
+              start(async () => {
+                const res = await updateTaskAction({
+                  taskId: task.id,
+                  version: task.version,
+                  custom_fields,
+                });
+                if (res.ok) {
+                  applySaved(res);
+                } else noteSaveError(res);
+              })
+            }
+          />
+        </section>
+
+        <section id="task-activity" className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold">Activity</h3>
+            {canComment ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="rounded-md"
+                data-testid="request-input-open"
+                aria-expanded={requesting}
+                title="Flag blocker / Request input: ask a project member, with a deadline"
+                onClick={() => {
+                  setRequestNote(null);
+                  setRequesting((v) => !v);
+                }}
+              >
+                <MessageCircleQuestion aria-hidden className="size-4" />
+                Request input
+              </Button>
+            ) : null}
+          </div>
+          {requesting ? (
+            <RequestInputForm
+              key={task.id}
+              task={task}
+              today={today}
+              canEditTask={canEdit}
+              onCancel={() => setRequesting(false)}
+              onFailed={noteSaveError}
+              onCreated={(res) => {
+                setError(null);
+                setRequesting(false);
+                setRequestNote(res.pulseNote);
+                upsertRequest(res.request);
+                if (res.pulse) setStatusUpdates((list) => [res.pulse!, ...list]);
+                if (res.task.version !== task.version) setTask(res.task);
+                // A Blocked pulse may have flagged the task: let the host refresh.
+                if (res.pulse) onUpdated(res.task);
+                jumpToRequest(res.request.id);
+              }}
+            />
+          ) : requestNote ? (
+            <p role="status" className="text-muted-foreground text-xs">
+              {requestNote}
+            </p>
+          ) : null}
+          {showLower && loaded ? (
+            <MemoActivityTimeline
+              task={task}
+              activity={activity}
+              filter={activityFilter}
+              onFilter={setActivityFilter}
+              canComment={canComment}
+              canPin={canEdit}
+              onComment={onComment}
+              onCommentChanged={upsertComment}
+              onFailed={onFailed}
+              viewerId={actorId}
+              today={today}
+              canCancelAnyRequest={canWrite && roleHasPermission(role, "tasks.manage")}
+              onRequestChanged={upsertRequest}
+            />
+          ) : (
+            <p className="text-muted-foreground text-sm">Loading activity…</p>
+          )}
         </section>
 
         {canDelete ? (
@@ -2103,29 +2139,6 @@ export function TaskDrawer({
             });
           }}
         />
-
-        <section id="task-activity" className="space-y-2">
-          <h3 className="text-sm font-semibold">Activity</h3>
-          {showLower && loaded ? (
-            <MemoActivityTimeline
-              task={task}
-              activity={activity}
-              filter={activityFilter}
-              onFilter={setActivityFilter}
-              canComment={canComment}
-              canPin={canEdit}
-              onComment={onComment}
-              onCommentChanged={upsertComment}
-              onFailed={onFailed}
-              viewerId={actorId}
-              today={today}
-              canCancelAnyRequest={canWrite && roleHasPermission(role, "tasks.manage")}
-              onRequestChanged={upsertRequest}
-            />
-          ) : (
-            <p className="text-muted-foreground text-sm">Loading activity…</p>
-          )}
-        </section>
       </div>
     </div>
   );

@@ -15,6 +15,17 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.46.1",
+    date: "2026-12-07",
+    title: "Task panel in a clearer order",
+    highlights: [
+      "The task panel now reads from top to bottom in the order you usually need it: Status and Health, Progress and the overdue flag first; then the work itself (Description, Checklist, Subtasks); then People (assignee, ball in court, resources); then Schedule (dates, scheduling, calendar, milestone, deadline, constraint and date history together); then Predecessors and Successors; then Details (priority, levelling priority, active, WBS, parent, fixed cost, cost code and your custom fields); and Activity at the end.",
+      "Request input has moved from the top of the panel to the Activity heading, next to the comments and answers it belongs with. The question form opens there too, and a request you send shows up right below it. The Waiting on pill at the top still jumps to an open request.",
+      "Delete is now the last thing in the panel.",
+      "Project backup files (.pmtu) now keep each task's At risk and Blocked timeline with its notes and dates, so a restored project shows them in the panel and the report.",
+    ],
+  },
+  {
     version: "1.46.0",
     date: "2026-12-07",
     title: "At risk and Blocked, with a timeline",

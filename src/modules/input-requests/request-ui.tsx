@@ -177,7 +177,7 @@ export function RequestInputForm({
     <form
       data-testid="request-input-form"
       aria-label="Flag blocker or request input"
-      className="pm-activity-enter bg-accent-tint/40 grid gap-2.5 border-b px-4 py-3"
+      className="pm-activity-enter bg-accent-tint/40 grid gap-2.5 rounded-md border p-3"
       onSubmit={(e) => {
         e.preventDefault();
         if (!to) {

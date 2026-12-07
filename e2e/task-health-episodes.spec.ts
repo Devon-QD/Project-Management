@@ -70,6 +70,24 @@ test("Blocked from Status opens Health; notes, a moved date and back on track sh
   await expect(health).toBeVisible({ timeout: 30_000 });
   // One Health control: the old "Status pulse" block is gone.
   await expect(drawer.getByText("Status pulse", { exact: true })).toHaveCount(0);
+  // 1.46.1 layout: state first, then the work, people, dates, links and
+  // details; Request input sits with Activity, not in the header.
+  const order = await drawer
+    .locator("section[id^='task-']")
+    .evaluateAll((els) => els.map((e) => e.id));
+  const at = (id: string) => {
+    expect(order, id).toContain(id);
+    return order.indexOf(id);
+  };
+  expect(at("task-status")).toBeLessThan(at("task-overdue-flag"));
+  expect(at("task-overdue-flag")).toBeLessThan(at("task-description"));
+  expect(at("task-description")).toBeLessThan(at("task-people"));
+  expect(at("task-people")).toBeLessThan(at("task-schedule"));
+  expect(at("task-schedule")).toBeLessThan(at("task-predecessors"));
+  expect(at("task-successors")).toBeLessThan(at("task-details"));
+  expect(at("task-details")).toBeLessThan(at("task-activity"));
+  await expect(drawer.locator("#task-activity").getByTestId("request-input-open")).toBeVisible();
+  await expect(drawer.locator('[data-slot="drawer-actions"]').getByTestId("request-input-open")).toHaveCount(0);
 
   // ---- Blocked from the Status list: the form asks first.
   await status.selectOption("blocked");
