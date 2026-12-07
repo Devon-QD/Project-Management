@@ -68,11 +68,12 @@ test("check the schedule, and review each update in Import history", async ({ pa
     await listed.click();
     await expect(dialog).toBeHidden();
   } else {
-    await dialog.getByRole("button", { name: "Close" }).click();
+    // The footer's Close (the corner X is also named Close).
+    await dialog.getByRole("button", { name: "Close" }).last().click();
     await expect(dialog).toBeHidden();
   }
 
-  // ---- An update: Piling renamed and moved a week later.
+  // ---- An update: Piling renamed.
   await page.getByTestId("schedule-import-menu").click();
   await page.getByRole("menuitem", { name: /Import schedule/ }).click();
   const updated = xml.replace(`${stamp} Piling`, `${stamp} Piling upd`);
@@ -93,6 +94,13 @@ test("check the schedule, and review each update in Import history", async ({ pa
   await expect(review.locator("[data-update-review]")).toBeVisible({ timeout: 15_000 });
   await expect(review).toContainText("Forecast finish");
   await expect(review.locator("li[data-check]")).toHaveCount(14);
+  // The rows fit the drawer: the check names show and the status chips aren't cut off.
+  const row = review.locator('li[data-check="logic"]');
+  const name = await row.getByText("Missing logic", { exact: true }).boundingBox();
+  const chip = await row.locator("[data-check-status]").last().boundingBox();
+  expect(name!.width).toBeGreaterThan(40);
+  expect(chip!.x + chip!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  await page.screenshot({ path: "test-results/schedule-check-history.png" });
 });
 
 test("Check schedule on a 5,000-task programme", async ({ page }) => {
@@ -110,4 +118,8 @@ test("Check schedule on a 5,000-task programme", async ({ page }) => {
   console.log(`check ready in ${ms} ms: ${await dialog.locator("[data-checks-headline]").textContent()}`);
   await expect(dialog.locator("li[data-check]")).toHaveCount(14);
   expect(ms).toBeLessThan(20_000);
+  const float = dialog.locator('li[data-check="high_float"]');
+  await float.getByRole("button").first().click();
+  await expect(float.locator("[data-check-detail]")).toBeVisible();
+  await page.screenshot({ path: "test-results/schedule-check-orion.png" });
 });

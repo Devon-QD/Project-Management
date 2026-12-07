@@ -73,7 +73,7 @@ function CheckRow({
     <li className="border-t first:border-t-0" data-check={c.id}>
       <button
         type="button"
-        className="hover:bg-muted/50 grid w-full grid-cols-[1.5rem_1fr_auto] items-center gap-2 px-2 py-1.5 text-left sm:grid-cols-[1.5rem_1fr_9rem_7rem_auto]"
+        className="hover:bg-muted/50 grid w-full grid-cols-[1.5rem_1fr_auto] items-center gap-2 px-2 py-1.5 text-left @xl:grid-cols-[1.5rem_1fr_9rem_7rem_auto]"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
@@ -82,9 +82,9 @@ function CheckRow({
           <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} aria-hidden />
           <span className="truncate">{c.name}</span>
         </span>
-        <span className="hidden text-xs tabular-nums sm:block">{c.result}</span>
-        <span className="text-muted-foreground hidden text-xs sm:block">{c.target}</span>
-        <span className="flex items-center gap-1">
+        <span className="hidden text-xs tabular-nums @xl:block">{c.result}</span>
+        <span className="text-muted-foreground hidden text-xs @xl:block">{c.target}</span>
+        <span className="flex shrink-0 items-center gap-1">
           {changed ? (
             <span className="text-muted-foreground text-[11px]" title={`Before the update: ${before!.result}`}>
               <CheckStatusChip status={before!.status} className="opacity-60" /> →
@@ -95,7 +95,7 @@ function CheckRow({
       </button>
       {open ? (
         <div className="space-y-2 px-2 pb-2.5 pl-8 text-xs" data-check-detail>
-          <p className="sm:hidden">
+          <p className="@xl:hidden">
             <span className="font-medium">{c.result}</span> <span className="text-muted-foreground">(target {c.target})</span>
           </p>
           <p className="text-muted-foreground">{meta.explain}</p>
@@ -149,8 +149,9 @@ export function CheckList({
   showHeader?: boolean;
 }) {
   const beforeById = new Map((before ?? []).map((b) => [b.id, b]));
+  // Sized by its own width: a narrow drawer on a wide screen gets the compact rows.
   return (
-    <div className="space-y-2" data-schedule-checks>
+    <div className="@container space-y-2" data-schedule-checks>
       {showHeader ? (
         <div className="text-xs">
           <p className="text-sm font-semibold" data-checks-headline>
@@ -164,7 +165,7 @@ export function CheckList({
         </div>
       ) : null}
       <ul className="rounded-md border">
-        <li className="text-muted-foreground hidden grid-cols-[1.5rem_1fr_9rem_7rem_auto] gap-2 px-2 py-1 text-[11px] sm:grid">
+        <li className="text-muted-foreground hidden grid-cols-[1.5rem_1fr_9rem_7rem_auto] gap-2 px-2 py-1 text-[11px] @xl:grid">
           <span>#</span>
           <span>Check</span>
           <span>Result</span>
