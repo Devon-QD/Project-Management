@@ -77,15 +77,20 @@ test("Blocked from Status opens Health; notes, a moved date and back on track sh
   await expect(form).toHaveAttribute("data-mode", "open");
   await expect(health.getByRole("radio", { name: "Blocked" })).toHaveAttribute("aria-checked", "true");
   await expect(status).not.toHaveValue("blocked");
-  // A note and a date are required.
+  // A date and a note are required: the browser stops Save without the
+  // date (the date box is required), the form itself without the note.
   await form.getByRole("button", { name: "Save" }).click();
-  await expect(form.getByRole("alert")).toHaveText("Write a short note.");
-  const opening = `${stamp} Crane down, waiting on the hire firm`;
-  await form.getByRole("textbox", { name: "Health note" }).fill(opening);
-  await form.getByRole("button", { name: "Save" }).click();
-  await expect(form.getByRole("alert")).toHaveText("Pick a back-on-track date.");
+  await expect(form).toBeVisible();
+  expect(
+    await form.getByLabel("Back on track by").evaluate((el) => (el as HTMLInputElement).validity.valueMissing)
+  ).toBe(true);
   await form.getByLabel("Since").fill(astDay(-2));
   await form.getByLabel("Back on track by").fill(astDay(5));
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form.getByRole("alert")).toHaveText("Write a short note.");
+  await expect(status).not.toHaveValue("blocked");
+  const opening = `${stamp} Crane down, waiting on the hire firm`;
+  await form.getByRole("textbox", { name: "Health note" }).fill(opening);
   await form.getByRole("button", { name: "Save" }).click();
   await expect(form).toBeHidden({ timeout: 20_000 });
   await expect(status).toHaveValue("blocked");
@@ -153,7 +158,8 @@ test("Blocked from Status opens Health; notes, a moved date and back on track sh
   // ---- The report: Assessment and notes lists the episode with its notes.
   await page.goto(`/projects/${projectId}/reports`);
   await page.getByRole("button", { name: "Generate report" }).click();
-  const table = page.getByTestId("report-episodes").first();
+  // The report page draws it twice: for print (hidden on screen) and on screen.
+  const table = page.getByTestId("report-episodes").filter({ visible: true }).first();
   await expect(table).toBeVisible({ timeout: 90_000 });
   await expect(table).toContainText("At risk and blocked this period");
   await expect(table).toContainText(`${stamp} Steel`);
