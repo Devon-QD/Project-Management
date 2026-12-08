@@ -37,6 +37,21 @@ You are asked to choose a new password straight away. Then add people from
 Settings → Users. On an upgrade no `administrator` account is added: sign in
 as before.
 
+## Updates
+
+New versions are published on GitHub. Each install checks every six hours
+and shows a new version in **Settings → Updates** (Admins also see a dot on
+Settings). **Nothing installs until an Admin presses Install update.** The
+updater then downloads the version, checks it, backs up the database and
+installs it; the app is offline for a minute or two. If the new version
+doesn't start, the previous one is started again.
+
+The updater is the systemd timer `edgeprojects-updater` (runs
+`/opt/edgeprojects/updater.sh` every 30 seconds; it only acts on a request
+from the app). Its log per update is in `/opt/edgeprojects/logs/`. To turn
+off the check entirely, add `PM_TU_UPDATE_CHECK=off` to `stack.env` and run
+`install.sh` again.
+
 ## Options
 
 ```bash

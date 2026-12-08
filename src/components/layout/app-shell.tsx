@@ -25,6 +25,8 @@ type AppShellProps = {
   actorId?: string | null;
   /** Neutral sidebar rail (the Amber theme) instead of tinted glass. */
   softRail?: boolean;
+  /** Admins: newer version available (Settings dot). */
+  updateVersion?: string | null;
   className?: string;
 };
 
@@ -41,6 +43,7 @@ export function AppShell({
   brandName,
   actorId,
   softRail = false,
+  updateVersion = null,
   className,
 }: AppShellProps) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -71,6 +74,7 @@ export function AppShell({
             soft={softRail}
             collapsed={collapsed}
             onToggleCollapsed={toggle}
+            updateVersion={updateVersion}
           />
         </div>
 
@@ -82,7 +86,12 @@ export function AppShell({
             <SheetHeader className="sr-only">
               <SheetTitle>Navigation</SheetTitle>
             </SheetHeader>
-            <Sidebar className="w-full" brandName={brandName} soft={softRail} />
+            <Sidebar
+              className="w-full"
+              brandName={brandName}
+              soft={softRail}
+              updateVersion={updateVersion}
+            />
           </SheetContent>
         </Sheet>
 

@@ -439,6 +439,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.53.0",
+    notReported: "Installation only: Settings → Updates and the Install update button. Nothing in a project changes, so the report shows the same as before.",
+  },
+  {
     version: "1.52.0",
     notReported: "Installation only: a download that installs or upgrades the app, a default administrator on new installs, and sign-in by username. Nothing in a project changes, so the report shows the same as before.",
   },

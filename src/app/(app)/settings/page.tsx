@@ -3,6 +3,7 @@ import {
   ArrowLeftRight,
   Blocks,
   Calculator,
+  Download,
   Hash,
   KeyRound,
   Mail,
@@ -22,8 +23,10 @@ import {
   floatSurfaceClass,
 } from "@/components/ui/card";
 import { hasPermission } from "@/lib/permissions/check";
+import { sessionIsAdmin } from "@/lib/permissions/session-roles";
 import { cn } from "@/lib/utils";
 import { requireSession } from "@/modules/auth/actions";
+import { cachedUpdateCheck } from "@/modules/updates/store";
 
 type HubTile = {
   href: string;
@@ -31,6 +34,8 @@ type HubTile = {
   description: string;
   icon: LucideIcon;
   permission?: string;
+  /** Admins only (no permission key covers it). */
+  adminOnly?: boolean;
   group: "access" | "workspace";
 };
 
@@ -73,6 +78,14 @@ const TILES: HubTile[] = [
     description: "Org 2FA switch and your authenticator. Off until you turn it on.",
     icon: KeyRound,
     permission: "settings.manage",
+    group: "access",
+  },
+  {
+    href: "/settings/updates",
+    label: "Updates",
+    description: "See new versions and install one when you choose.",
+    icon: Download,
+    adminOnly: true,
     group: "access",
   },
   {
@@ -163,8 +176,16 @@ function TileGrid({ tiles }: { tiles: HubTile[] }) {
 
 export default async function SettingsHubPage() {
   const session = await requireSession();
+  const admin = sessionIsAdmin(session);
+  const update = admin ? cachedUpdateCheck() : null;
   const visible = TILES.filter(
-    (t) => !t.permission || hasPermission(session, t.permission)
+    (t) =>
+      (!t.adminOnly || admin) &&
+      (!t.permission || hasPermission(session, t.permission))
+  ).map((t) =>
+    t.href === "/settings/updates" && update?.available && update.latest
+      ? { ...t, description: `Version ${update.latest.version} is available. Install it when you choose.` }
+      : t
   );
   const access = visible.filter((t) => t.group === "access");
   const workspace = visible.filter((t) => t.group === "workspace");

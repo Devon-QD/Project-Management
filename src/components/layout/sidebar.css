@@ -502,3 +502,12 @@ html:not(.dark) .pm-sidebar--soft .pm-sidebar-mark {
 html[data-motion="reduce"] .pm-inbox-badge {
   transition: none;
 }
+
+/* Update available (1.53.0): a plain dot on Settings, Admins only. */
+.pm-inbox-badge.pm-update-dot,
+.pm-sidebar--collapsed .pm-inbox-badge.pm-update-dot {
+  min-width: 0.625rem;
+  width: 0.625rem;
+  height: 0.625rem;
+  padding: 0;
+}

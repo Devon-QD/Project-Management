@@ -15,6 +15,16 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.53.0",
+    date: "2026-12-07",
+    title: "Updates install only when an Admin says so",
+    highlights: [
+      "Settings → Updates shows the version you run and whether a newer one is out, with what's new in it. The app checks every six hours, or when you press Check now. Admins see a dot on Settings while an update is waiting.",
+      "Nothing installs by itself. An Admin presses Install update and confirms; the database is backed up first, then the app restarts on the new version (offline for a minute or two) and the page reconnects by itself. If the new version doesn't start, the previous one is started again.",
+      "Installs made with the installer get the updater with them. A server set up another way, like this office one, shows new versions but is still updated by hand.",
+    ],
+  },
+  {
     version: "1.52.0",
     date: "2026-12-07",
     title: "Install EdgeProjects on a new machine in one step",

@@ -16,6 +16,8 @@ import { mentionDirectory } from "@/modules/mentions/directory";
 import { serializeLivePermissionMatrix } from "@/modules/users/roles-store";
 import { ensureDemoOrgSettings, getOrgSettings, orgDisplayName } from "@/lib/org/settings-store";
 import { ensureSqlSotHydrated } from "@/lib/persistence/request";
+import { sessionIsAdmin } from "@/lib/permissions/session-roles";
+import { cachedUpdateCheck, refreshUpdateCheckSoon } from "@/modules/updates/store";
 
 export default async function AppLayout({
   children,
@@ -49,6 +51,14 @@ export default async function AppLayout({
   const orgSettings = session ? getOrgSettings(session.org_id) : null;
   const brandName = session ? orgDisplayName(session.org_id) : undefined;
   const permissionMatrix = serializeLivePermissionMatrix();
+  // Admins see a dot on Settings when a newer version is out. Cached answer
+  // only; a check older than six hours refreshes in the background.
+  let updateVersion: string | null = null;
+  if (sessionIsAdmin(session)) {
+    const update = cachedUpdateCheck();
+    if (update.available && update.latest) updateVersion = update.latest.version;
+    refreshUpdateCheckSoon();
+  }
 
   return (
     <MentionDirectoryProvider users={directory} viewerId={session?.sub ?? null}>
@@ -59,6 +69,7 @@ export default async function AppLayout({
         brandName={brandName}
         actorId={session?.sub ?? null}
         softRail={orgSettings ? isSoftRail(orgSettings.sidebar_color) : false}
+        updateVersion={updateVersion}
       >
         <IdleTimeout />
         <Suspense fallback={null}>

@@ -56,6 +56,8 @@ type SidebarProps = {
   onToggleCollapsed?: () => void;
   /** Neutral rail with dark text in light mode (Amber theme). */
   soft?: boolean;
+  /** Admins: a newer version is out (1.53.0); a dot on Settings. */
+  updateVersion?: string | null;
 };
 
 function isNavActive(pathname: string, href: string) {
@@ -168,6 +170,7 @@ export function Sidebar({
   brandName,
   onToggleCollapsed,
   soft = false,
+  updateVersion = null,
 }: SidebarProps) {
   const title = brandName?.trim() || APP_NAME;
   const pathname = usePathname();
@@ -264,6 +267,19 @@ export function Sidebar({
             icon={Settings}
             active={isNavActive(pathname, "/settings")}
             collapsed={collapsed}
+            {...(updateVersion
+              ? {
+                  linkHref: "/settings/updates",
+                  hint: `update ${updateVersion} available`,
+                  badge: (
+                    <span
+                      className="pm-inbox-badge pm-update-dot"
+                      data-testid="sidebar-update-dot"
+                      aria-hidden
+                    />
+                  ),
+                }
+              : {})}
           />
         </div>
       </nav>

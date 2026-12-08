@@ -17,6 +17,10 @@
 #   - replaces the old app with this version. Existing people, passwords
 #     and projects are untouched; no administrator account is added.
 #
+# Both also set up the updater (systemd timer edgeprojects-updater): new
+# versions published on GitHub show in Settings → Updates, and install only
+# when an Admin presses Install update there.
+#
 # Options:
 #   --yes               answer yes to every question
 #   --port <n>          web port on this machine (new installs; default 3001)
@@ -228,6 +232,46 @@ for v in "$PGDATA_VOLUME" "$APPDATA_VOLUME"; do
 done
 cp "$HERE/docker-compose.yml" "$INSTALL_DIR/docker-compose.yml"
 printf '%s\n' "$VERSION" >"$INSTALL_DIR/VERSION"
+# Where Settings → Updates looks for new versions.
+[ -n "$(get_env "$ENV_FILE" PM_TU_UPDATE_REPO)" ] || set_env "$ENV_FILE" PM_TU_UPDATE_REPO "Devon-QD/Project-Management"
+
+# Host updater: installs a new version only after an Admin presses Install
+# update in the app. Copied via a temp file so a running updater (which may
+# be the one calling this script) keeps reading its old copy.
+UPDATER_UNIT="$PROJECT-updater"
+UPDATER_OK=0
+if [ -f "$HERE/updater.sh" ]; then
+  cp "$HERE/updater.sh" "$INSTALL_DIR/.updater.sh.new"
+  chmod 755 "$INSTALL_DIR/.updater.sh.new"
+  mv -f "$INSTALL_DIR/.updater.sh.new" "$INSTALL_DIR/updater.sh"
+  if [ "$(id -u)" = 0 ] && command -v systemctl >/dev/null 2>&1 && [ -d /etc/systemd/system ]; then
+    cat >"/etc/systemd/system/$UPDATER_UNIT.service" <<EOU
+[Unit]
+Description=EdgeProjects updater (installs an update only after an Admin asks for it)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+Environment=PM_TU_INSTALL_DIR=$INSTALL_DIR
+ExecStart=$INSTALL_DIR/updater.sh
+EOU
+    cat >"/etc/systemd/system/$UPDATER_UNIT.timer" <<EOU
+[Unit]
+Description=Run the EdgeProjects updater every 30 seconds
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=30s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
+EOU
+    systemctl daemon-reload && systemctl enable --now "$UPDATER_UNIT.timer" >/dev/null 2>&1 && UPDATER_OK=1
+  fi
+  [ "$UPDATER_OK" = 1 ] || warn "updater not set up (needs root and systemd): Settings → Updates will show new versions, but you install them by running install.sh by hand."
+fi
 
 compose() { docker compose --project-directory "$INSTALL_DIR" -f "$INSTALL_DIR/docker-compose.yml" --env-file "$ENV_FILE" "$@"; }
 PG_USER="$(get_env "$ENV_FILE" POSTGRES_USER)"; PG_USER="${PG_USER:-pmtu}"
@@ -278,6 +322,8 @@ for _ in $(seq 1 120); do
   # /api/health is public on every version; ready = Postgres + LISTEN up.
   if docker exec "$APP_C" node -e "fetch('http://127.0.0.1:3000/api/health',{redirect:'manual'}).then((r)=>r.json()).then((j)=>process.exit(j.persistence?.status==='ok'&&j.persistence?.sql_sot&&j.live?.listening?0:1)).catch(()=>process.exit(1))" >/dev/null 2>&1; then ok=1; break; fi
   if ! running "$APP_C"; then break; fi
+  # Docker restarts a crashing app forever; three crashes is enough.
+  [ "$(docker container inspect -f '{{.RestartCount}}' "$APP_C" 2>/dev/null || echo 0)" -ge 3 ] && break
   sleep 5
 done
 [ "$ok" = 1 ] || die "the app did not become ready. Check: docker logs $APP_C"
@@ -293,7 +339,8 @@ if [ "$MODE" = new ]; then
     Password:  Password123456   (you will be asked to choose a new one)
 
     Settings:  $ENV_FILE   (keep a copy: it holds the secrets)
-    Upgrade:   run the install.sh of a newer bundle on this machine.
+    Updates:   Settings → Updates shows new versions; an Admin presses
+               Install update to install one. Nothing updates by itself.
 EOM
 else
   say "Upgraded${OLD_VERSION:+ from $OLD_VERSION} to $VERSION. Data and accounts were kept."

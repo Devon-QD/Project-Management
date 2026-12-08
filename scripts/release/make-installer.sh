@@ -2,7 +2,7 @@
 # Pack the downloadable installer for the version in package.json:
 #
 #   dist/edgeprojects-<version>-linux-amd64.tar.gz
-#     install.sh  docker-compose.yml  README.md  VERSION
+#     install.sh  updater.sh  docker-compose.yml  README.md  VERSION
 #     images/pm-tu-app-<version>.tar.gz  images/postgres-16.tar.gz
 #
 # Needs an already built linux/amd64 app image of this version. Build one
@@ -43,8 +43,8 @@ mkdir -p "$OUT"
 STAGE="$(mktemp -d "$OUT/.stage.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/$NAME/images"
-cp "$ROOT/install/install.sh" "$ROOT/install/docker-compose.yml" "$ROOT/install/README.md" "$STAGE/$NAME/"
-chmod +x "$STAGE/$NAME/install.sh"
+cp "$ROOT/install/install.sh" "$ROOT/install/updater.sh" "$ROOT/install/docker-compose.yml" "$ROOT/install/README.md" "$STAGE/$NAME/"
+chmod +x "$STAGE/$NAME/install.sh" "$STAGE/$NAME/updater.sh"
 printf '%s\n' "$VERSION" >"$STAGE/$NAME/VERSION"
 [ "$IMAGE" = "pm-tu-app:$VERSION" ] || docker tag "$IMAGE" "pm-tu-app:$VERSION"
 echo "saving pm-tu-app:$VERSION"
