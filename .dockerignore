@@ -43,3 +43,6 @@ vendor/mpxj-convert/target
 
 # Installer bundle sources, not part of the image
 install
+
+# Installer bundles (scripts/release/make-installer.sh): GBs, never in the image
+dist
