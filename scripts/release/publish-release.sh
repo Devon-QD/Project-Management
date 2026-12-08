@@ -29,10 +29,10 @@ fi
 
 NOTES="$(mktemp)"; trap 'rm -f "$NOTES"' EXIT
 TITLE="$(cd "$ROOT" && npx --yes tsx -e "
+import fs from 'node:fs';
 import { CHANGELOG } from './src/lib/changelog.ts';
 const e = CHANGELOG.find((x) => x.version === '$VERSION');
 if (!e) { console.error('no What\\'s new entry for $VERSION'); process.exit(1); }
-const fs = await import('node:fs');
 fs.writeFileSync('$NOTES', e.highlights.map((h) => '- ' + h).join('\n') + '\n');
 console.log(e.title);
 ")"
