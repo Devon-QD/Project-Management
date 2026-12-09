@@ -1,5 +1,6 @@
 "use client";
 
+import { ChangedDot } from "@/modules/notifications/changed-dot";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { CalendarSync, ChevronDown, ClipboardCheck, FlaskConical, Monitor, Pin, Repeat, Rewind, TableProperties, TriangleAlert } from "lucide-react";
@@ -5489,6 +5490,7 @@ function GanttViewInner({
         ) : (
           <span className="size-5 shrink-0" />
         )}
+        <ChangedDot taskId={t.id} />
         <span
           className="text-muted-foreground shrink-0 tabular-nums"
           data-wbs={row.wbs}
