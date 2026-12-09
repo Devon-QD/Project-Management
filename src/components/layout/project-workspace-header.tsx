@@ -166,7 +166,7 @@ export function ProjectWorkspaceHeader({
         {handover && !popout ? (
           <div
             data-slot="project-handover"
-            className="mx-auto w-full max-w-7xl px-4 pt-4 sm:px-6"
+            className="mx-auto w-full max-w-7xl px-4 pt-4 empty:hidden sm:px-6"
           >
             {handover}
           </div>

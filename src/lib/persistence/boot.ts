@@ -100,6 +100,14 @@ function startLocalDigestTimer(tokenDir: string) {
         });
         if (!res.ok) console.warn(`[episode-reminders] local tick failed: ${res.status}`);
       }
+      if (hour >= 7) {
+        // Notification digest email (1.54.0), once per person per day.
+        const res = await fetch(`http://127.0.0.1:${port}/api/internal/notification-digest`, {
+          method: "POST",
+          headers,
+        });
+        if (!res.ok) console.warn(`[notification-digest] local tick failed: ${res.status}`);
+      }
     } catch {
       // server not listening yet — next tick retries
     }

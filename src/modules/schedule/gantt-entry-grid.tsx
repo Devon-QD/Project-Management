@@ -9,6 +9,7 @@
  * store, so moving round the grid redraws two cells, not the Gantt.
  */
 
+import { ChangedDot } from "@/modules/notifications/changed-dot";
 import { memo, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
@@ -190,6 +191,7 @@ function EntryCell({
         ) : (
           <span className="size-4 shrink-0" />
         )}
+        <ChangedDot taskId={data.rowId} />
         <span className="text-muted-foreground shrink-0 tabular-nums">{data.wbs}</span>
         <span className={cn("min-w-0 truncate", data.hasChildren ? "font-semibold" : "font-medium")} title={data.title}>
           {data.milestone ? <span aria-hidden>◆ </span> : null}

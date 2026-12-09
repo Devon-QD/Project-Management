@@ -34,6 +34,11 @@ const TOAST_EVENTS = new Set([
   "input_request.cancelled",
   "mention.replied",
   "ball_in_court.replied",
+  // Task change notices (1.54.0): someone on the team changed a task.
+  "task.flagged",
+  "task.back_on_track",
+  "task.completed",
+  "task.changes_summary",
 ]);
 
 /** Invisible hit target covering the toast; close X sits above it (z-index 1). */

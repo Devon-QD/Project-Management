@@ -14,6 +14,17 @@ import { cn } from "@/lib/utils";
 import { saveNotificationPrefsAction } from "@/modules/notifications/actions";
 import type { UserNotificationPrefs } from "@/modules/notifications/rules";
 
+/**
+ * Task changes on my projects (1.54.0). Ticked = pop-up (and email for
+ * flags); unticked = the bell and the digest only.
+ */
+const TASK_CHANGE_TOGGLES: { key: string; label: string }[] = [
+  { key: "task.flagged", label: "A task is flagged At risk or Blocked (pop-up and email)" },
+  { key: "task.back_on_track", label: "A task is back on track (pop-up)" },
+  { key: "task.completed", label: "A task is completed (pop-up)" },
+  { key: "task.changes_summary", label: "Many tasks change at once, e.g. a schedule import (pop-up)" },
+];
+
 export function NotificationPrefsForm({
   initial,
 }: {
@@ -68,8 +79,36 @@ export function NotificationPrefsForm({
             />
           </div>
         </div>
+        <fieldset className="grid gap-2" data-testid="task-change-prefs">
+          <legend className="mb-1 text-sm font-medium">Task changes on my projects</legend>
+          <p className="text-muted-foreground text-xs">
+            Every change a teammate makes to a task on your project teams goes to
+            your bell. Untick one to keep it in the bell and the digest only.
+          </p>
+          {TASK_CHANGE_TOGGLES.map((t) => (
+            <label key={t.key} className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={!prefs.muted_events.includes(t.key)}
+                onChange={(e) =>
+                  setPrefs((p) => ({
+                    ...p,
+                    muted_events: e.target.checked
+                      ? p.muted_events.filter((k) => k !== t.key)
+                      : [...p.muted_events, t.key],
+                  }))
+                }
+              />
+              {t.label}
+            </label>
+          ))}
+        </fieldset>
         <div className="grid gap-2">
           <Label>Digest</Label>
+          <p className="text-muted-foreground text-xs">
+            One email at 07:00 with the task changes you have not seen yet
+            (weekly: on Mondays).
+          </p>
           <select
             className="border-input bg-background h-9 rounded-md border px-3 text-sm"
             value={prefs.digest}

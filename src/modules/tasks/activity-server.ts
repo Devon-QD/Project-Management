@@ -7,6 +7,7 @@ import { logAudit } from "@/lib/audit/log";
 import { listEntityAudit } from "@/lib/audit/query";
 import type { SessionPayload } from "@/lib/auth/session";
 import { emitEvent } from "@/lib/events/emit";
+import { trackTaskChanges } from "@/modules/notifications/task-change-notify";
 import { queueTalk } from "@/lib/live/talk";
 import { CONFLICT_MESSAGE } from "@/lib/live/types";
 import { requirePermission } from "@/lib/permissions/check";
@@ -162,6 +163,8 @@ export async function applyHealthChange(
   const actor = { id: session.sub, name: session.full_name };
   const open = getOpenEpisode(before.id);
   const raising = pulse !== "on_track";
+  // The project team hears the flag, with the note (1.54.0).
+  const changeNotice = trackTaskChanges(before.project_id, [before.id]);
   const invalid = (message: string): HealthFailure => ({
     ok: false,
     error: "invalid",
@@ -336,6 +339,7 @@ export async function applyHealthChange(
     actorId: session.sub,
     userIds: [],
   });
+  await changeNotice.notify(session, { notes: { [task.id]: summary } });
   return { ok: true as const, update, task, episode };
 }
 

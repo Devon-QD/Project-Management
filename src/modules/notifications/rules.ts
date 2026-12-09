@@ -37,6 +37,41 @@ const RULE_SEED: NotificationRule[] = [
     channels: ["in_app", "email"],
     priority: "normal",
   },
+  // Task change notices (1.54.0): every project member hears what someone
+  // else changed. Flags email at once; quiet changes stay in the bell and
+  // the daily digest.
+  {
+    event_key: "task.flagged",
+    channels: ["in_app", "toast", "email"],
+    priority: "high",
+  },
+  {
+    event_key: "task.back_on_track",
+    channels: ["in_app", "toast"],
+    priority: "normal",
+  },
+  {
+    event_key: "task.completed",
+    channels: ["in_app", "toast"],
+    priority: "normal",
+  },
+  {
+    event_key: "task.progress",
+    channels: ["in_app"],
+    priority: "low",
+    batchable: true,
+  },
+  {
+    event_key: "task.dates_moved",
+    channels: ["in_app"],
+    priority: "low",
+    batchable: true,
+  },
+  {
+    event_key: "task.changes_summary",
+    channels: ["in_app", "toast"],
+    priority: "normal",
+  },
   {
     event_key: "mention.created",
     channels: ["in_app", "toast", "email"],
@@ -153,6 +188,8 @@ export type UserNotificationPrefs = {
   quiet_hours_end: string | null;
   digest: "off" | "daily" | "weekly";
   muted_events: string[];
+  /** When the last digest email went out (1.54.0). */
+  last_digest_at?: string | null;
 };
 
 const prefs = persistentMap<UserNotificationPrefs>(
@@ -179,6 +216,7 @@ export function savePrefs(userId: string, patch: Partial<UserNotificationPrefs>)
   const current = getPrefs(userId);
   const next = { ...current, ...patch, user_id: userId };
   prefs.set(userId, next);
+  touch("user_notification_prefs");
   return next;
 }
 

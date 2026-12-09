@@ -15,6 +15,7 @@ import { getProjectWorkspaceAction } from "@/modules/projects/actions";
 import { ProjectAclProvider } from "@/modules/projects/project-acl-context";
 import { getPrimaryContract } from "@/modules/contracts/store";
 import { HandoverCard } from "@/modules/handover/handover-card";
+import { ProjectChangesCard } from "@/modules/notifications/project-changes-card";
 import { loadHandoverSnapshot } from "@/modules/handover/server";
 import { ensureContractLibrary } from "@/modules/contracts/library";
 import { procurementEnabled } from "@/modules/projects/procurement-module";
@@ -93,11 +94,15 @@ export default async function ProjectWorkspaceLayout({
         viewAvailability={viewAvailability}
         readOnly={!acl.canWrite}
         handover={
-          handover ? (
-            <Suspense fallback={null}>
-              <HandoverCard key={id} snapshot={handover} />
-            </Suspense>
-          ) : null
+          <>
+            {/* What teammates changed since your last visit (1.54.0). */}
+            <ProjectChangesCard key={`changes-${id}`} projectId={id} />
+            {handover ? (
+              <Suspense fallback={null}>
+                <HandoverCard key={id} snapshot={handover} />
+              </Suspense>
+            ) : null}
+          </>
         }
       >
         {/* Meeting notes pane beside Schedule, Tasks and Documents (1.14.0). */}

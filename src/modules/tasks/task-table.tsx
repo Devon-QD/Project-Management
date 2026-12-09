@@ -1,5 +1,6 @@
 "use client";
 
+import { ChangedDot } from "@/modules/notifications/changed-dot";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -370,6 +371,7 @@ function TaskTableInner({
                     title={t.title}
                   >
                     {depth > 0 ? "↳ " : ""}
+                    <ChangedDot taskId={t.id} className="mr-1.5 align-middle" />
                     {t.title}
                     {t.recurrence_id ? (
                       <RecurringMark occurrence={t.occurrence_index != null} className="ml-1 align-middle" />

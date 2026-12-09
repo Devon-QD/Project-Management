@@ -15,6 +15,17 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.54.0",
+    date: "2026-12-09",
+    title: "Your team hears when a task changes",
+    highlights: [
+      "When someone changes a task, everyone else on that project's team gets a notice in the bell saying what changed: At risk or Blocked (with the note), back on track, completed, progress 40% → 60%, or a finish moved 12 Dec → 16 Dec. Only people on the project team are told, never the whole site. It works from the task panel, the Gantt table, the status buttons and schedule imports.",
+      "At risk and Blocked also pop up for anyone online and are emailed straight away (outside your quiet hours). Several progress edits in a row by the same person become one notice, and a schedule import or a big paste becomes one summary.",
+      "Opening a project shows Since your last visit: what teammates changed that you haven't seen, with a dot on those rows in Tasks and the Gantt. Mark all seen clears it.",
+      "The Digest setting now sends its email: one at 07:00 with the changes you haven't seen yet (weekly: Mondays). Account → Notifications lets you turn the pop-ups for each kind of change off.",
+    ],
+  },
+  {
     version: "1.53.0",
     date: "2026-12-07",
     title: "Updates install only when an Admin says so",

@@ -362,6 +362,8 @@ export const ENTITY_SPECS: EntitySpec[] = [
       quiet_hours_start: "text",
       quiet_hours_end: "text",
       digest: "text",
+      // Digest email (1.54.0): when the last one went out.
+      last_digest_at: "ts",
     },
     children: [
       {
@@ -2560,6 +2562,9 @@ export const ENTITY_SPECS: EntitySpec[] = [
       href: "text",
       read_at: "ts",
       created_at: "ts",
+      // Task change notices (1.54.0): who made the change, what was told.
+      actor_id: "text",
+      meta: "json",
     },
     children: [
       {

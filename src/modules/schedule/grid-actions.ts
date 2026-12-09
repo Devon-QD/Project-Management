@@ -11,6 +11,7 @@
 
 import { logAudit } from "@/lib/audit/log";
 import { emitEvent } from "@/lib/events/emit";
+import { trackTaskChanges } from "@/modules/notifications/task-change-notify";
 import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
 import { requirePermission } from "@/lib/permissions/check";
 import { addDaysIso, durationDays } from "@/lib/schedule/cpm";
@@ -273,6 +274,16 @@ export async function applyGridEditsAction(input: {
   const dateReason = reason || (baseline ? "" : DRAFT_DATE_REASON);
 
   // ---- Apply.
+  // The project team hears what changed on the rows edited (1.54.0); tasks
+  // automatic scheduling moves as a knock-on are not news of their own.
+  const changeNotice = trackTaskChanges(
+    projectId,
+    ops.flatMap((op) => {
+      if (op.op === "create" || op.op === "set-outline") return [];
+      const id = opTaskId(op);
+      return id && !createdKeys.has(id) ? [id] : [];
+    })
+  );
   const actor = { id: session.sub, name: session.full_name };
   const autoWbs = autoWbsNumberingEnabled(project);
   const created: Record<string, string> = {};
@@ -335,6 +346,7 @@ export async function applyGridEditsAction(input: {
     if (!applied) return "";
     const auto = await rescheduleProject(projectId, "edits in the Gantt table", { session });
     lastMoved = auto.moved.length;
+    await changeNotice.notify(session, { source: "Gantt table" });
     await flushPersistence(null);
     return auto.moved.length
       ? ` · ${auto.moved.length} automatic task${auto.moved.length === 1 ? "" : "s"} followed`

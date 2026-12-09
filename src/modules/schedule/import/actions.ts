@@ -10,6 +10,7 @@ import type { z } from "zod";
 import { logAudit } from "@/lib/audit/log";
 import { commitLiveProject } from "@/lib/live/resolve-project";
 import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
+import { trackTaskChanges } from "@/modules/notifications/task-change-notify";
 import { requirePermission } from "@/lib/permissions/check";
 import { isUpload } from "@/lib/files/store";
 import type { WorkCalendar } from "@/lib/working-days";
@@ -288,6 +289,8 @@ export async function applyScheduleImportAction(input: {
   if (!parsed.ok) return { ok: false as const, error: parsed.error };
   const blocked = blockingValidationError(parsed.parsed);
   if (blocked) return { ok: false as const, error: blocked };
+  // The project team gets one summary of what the import changed (1.54.0).
+  const changeNotice = trackTaskChanges(project.id);
   let result;
   try {
     result = applyCanonical({
@@ -325,6 +328,7 @@ export async function applyScheduleImportAction(input: {
   });
   revalidatePath(`/projects/${project.id}/schedule`);
   revalidatePath(`/projects/${project.id}/tasks`);
+  await changeNotice.notify(session, { source: input.filename, summary: true });
   // SQL SoT + 6 workers: other workers 404 unless this write is committed first.
   await flushPersistence(null);
   return { ok: true as const, ...result };
@@ -395,6 +399,8 @@ export async function applyScheduleDiffSelectionAction(input: {
     csvRemap: parseCsvRemap(input.csvRemap),
   });
   if (!parsed.ok) return { ok: false as const, error: parsed.error };
+  // The project team gets one summary of what the import changed (1.54.0).
+  const changeNotice = trackTaskChanges(project.id);
   let result;
   try {
     result = applyScheduleDiffSelection({
@@ -431,6 +437,7 @@ export async function applyScheduleDiffSelectionAction(input: {
   });
   revalidatePath(`/projects/${project.id}/schedule`);
   revalidatePath(`/projects/${project.id}/tasks`);
+  await changeNotice.notify(session, { source: input.filename, summary: true });
   await flushPersistence(null);
   return { ok: true as const, ...result };
 }

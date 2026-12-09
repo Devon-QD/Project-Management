@@ -70,7 +70,7 @@ import {
 import { projectHasBaseline } from "@/modules/schedule/baselines";
 import { contractDeadlineDates } from "@/modules/schedule/deadlines";
 import { processMentions } from "@/modules/mentions/service";
-import { notifyTaskUpdated } from "@/modules/notifications/engine";
+import { trackTaskChanges } from "@/modules/notifications/task-change-notify";
 import { taskAuditChanges } from "@/modules/tasks/activity-server";
 import { postTaskComment } from "@/modules/tasks/comment-server";
 import { listTaskInputRequests } from "@/modules/input-requests/store";
@@ -347,6 +347,8 @@ export async function updateTaskAction(input: {
       : patch;
   if (fullPatch !== patch) changed.push("overdue_flag_reason");
 
+  // Every other project team member hears what changed (1.54.0).
+  const changeNotice = trackTaskChanges(before.project_id, [taskId]);
   const result = updateTask(taskId, fullPatch, version, {
     actor: { id: session.sub, name: session.full_name },
   });
@@ -383,12 +385,6 @@ export async function updateTaskAction(input: {
     entity_id: result.task.id,
     project_id: result.task.project_id,
     payload: { status: result.task.status, progress: result.task.progress },
-  });
-  await notifyTaskUpdated({
-    org_id: session.org_id,
-    project_id: result.task.project_id,
-    task: result.task,
-    actor: session,
   });
   if (override) {
     await logAudit({
@@ -441,6 +437,7 @@ export async function updateTaskAction(input: {
       )
     : null;
 
+  await changeNotice.notify(session);
   await flushPersistence(null);
   return {
     ok: true as const,
@@ -552,6 +549,7 @@ export async function changeTaskDatesAction(input: {
     if (!r.ok) return { ok: false as const, error: "invalid", message: r.message };
     dates = r;
   }
+  const changeNotice = trackTaskChanges(beforeDates.project_id, [beforeDates.id]);
   // A split task's pieces move with it (date-change-server.ts).
   const res = changeTaskDatesWithSegments({
     task: beforeDates,
@@ -573,6 +571,7 @@ export async function changeTaskDatesAction(input: {
   // Automatic task: a start set by hand holds as "Start no earlier than".
   const held = await holdHandSetStart(session, beforeDates, res.task, d.source);
   const auto = await rescheduleProject(res.task.project_id, causeFor("the dates", res.task), { session });
+  await changeNotice.notify(session);
   await flushPersistence(null);
   const task = getTask(res.task.id) ?? res.task;
   return {

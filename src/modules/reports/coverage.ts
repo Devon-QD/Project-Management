@@ -439,6 +439,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.54.0",
+    notReported: "Notifications only: task change notices to the project team, Since your last visit, and the digest email. No task data changes, so the report shows the same as before.",
+  },
+  {
     version: "1.53.0",
     notReported: "Installation only: Settings → Updates and the Install update button. Nothing in a project changes, so the report shows the same as before.",
   },
