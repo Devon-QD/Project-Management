@@ -28,7 +28,7 @@ jobs:
           node-version: "22"
           cache: npm
       # vendor/mpxj-convert.jar (schedule import tests) needs Java 21.
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -52,7 +52,7 @@ jobs:
           node-version: "22"
           cache: npm
       # Import display tests convert .mpp/.mpx/.gan/.planner with MPXJ (Java 21).
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
