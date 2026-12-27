@@ -88,7 +88,7 @@ function IssueRow({ issue }: { issue: ValidationIssue }) {
           {issue.children!.map((child, idx) => (
             <li
               key={`${child.code}-${idx}`}
-              className="text-muted-foreground font-mono text-[11px]"
+              className="text-muted-foreground font-mono text-xs"
               data-code={child.code}
             >
               {child.message}

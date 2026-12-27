@@ -1,3 +1,4 @@
+import { hasPermission } from "@/lib/permissions/check";
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { PageHeader } from "@/components/page-header";
 import { PageShell } from "@/components/page-shell";
@@ -22,10 +23,11 @@ export default async function ExtendSettingsPage({ searchParams }: Props) {
   return (
     <PageShell>
       <PageHeader
-        title="Extend"
-        description="Portals, WhatsApp/SMS/Teams/Slack stubs, BI views, AI summaries, native-app decision."
+        title="Portal access"
+        description="Clients and subcontractors who can sign in to see their own projects."
+        backHref="/settings"
       />
-      <ExtendClient key={data.projectId} initial={data} role={session.role_name} projects={projects} />
+      <ExtendClient key={data.projectId} initial={data} canInvite={hasPermission(session, "users.create")} projects={projects} />
     </PageShell>
   );
 }

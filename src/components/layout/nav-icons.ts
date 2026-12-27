@@ -33,6 +33,7 @@ export const LEFT_NAV_ICONS = [
  * Same header size/gap as left-nav pages.
  */
 const CHROME_NAV_ICONS = [
+  { href: "/portfolio", icon: Briefcase },
   { href: "/announcements", icon: Megaphone },
   { href: "/account", icon: User },
   { href: "/changelog", icon: ScrollText },

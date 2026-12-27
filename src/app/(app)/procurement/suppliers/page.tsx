@@ -31,7 +31,7 @@ export default async function SuppliersPage() {
     <PageShell>
       <PageHeader
         title="Suppliers"
-        description="Scorecards: on-time %, spend (TT$), rating. Select a supplier to fix a name or details. Delete lives in each row’s overflow menu."
+        description="How much was ordered from each supplier and how often they delivered on time."
       />
       <SuppliersClient
         initialSuppliers={rows}

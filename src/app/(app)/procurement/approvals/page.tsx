@@ -15,26 +15,23 @@ export default async function ApprovalsPage() {
     <PageShell>
       <PageHeader
         title="Approvals"
-        description="Amount limits + 48h escalation to Admin."
+        description="Purchase orders waiting for a decision. One not decided in time goes to an Admin."
       />
+      <ApprovalActions approvals={data.approvals} />
       <section className="space-y-2">
-        <h2 className="text-sm font-semibold">Rules</h2>
+        <h2 className="text-sm font-semibold">Who approves what</h2>
         <ul className="text-muted-foreground space-y-1 text-sm">
           {data.rules.map((r) => (
             <li key={r.id}>
               {r.name}: {formatMoney(r.min_amount_base)}–
               {r.max_amount_base == null
-                ? "∞"
+                ? "any amount"
                 : formatMoney(r.max_amount_base)}{" "}
-              → {r.approver_role} (escalate {r.escalate_after_hours}h)
+              → {r.approver_role} (goes to an Admin after {r.escalate_after_hours} hours)
             </li>
           ))}
         </ul>
       </section>
-      <ApprovalActions
-        approvals={data.approvals}
-        role={session.role_name}
-      />
     </PageShell>
   );
 }

@@ -41,10 +41,10 @@ describe("authenticateLocalLogin SQL path", () => {
     expect(result.ok).toBe(true);
     expect(mocks.preparePgRequest).not.toHaveBeenCalled();
     expect(mocks.reloadSqlCollections).toHaveBeenCalledTimes(1);
-    expect(mocks.reloadSqlCollections.mock.calls[0][0]).toEqual(LOGIN_SQL_KEYS);
+    expect(mocks.reloadSqlCollections.mock.calls[0]![0]).toEqual(LOGIN_SQL_KEYS);
     expect(LOGIN_SQL_KEYS.has("users")).toBe(true);
     expect(LOGIN_SQL_KEYS.size).toBe(1);
-    expect(mocks.reloadSqlCollections.mock.calls[0][1]).toEqual({ force: true });
+    expect(mocks.reloadSqlCollections.mock.calls[0]![1]).toEqual({ force: true });
   });
 });
 

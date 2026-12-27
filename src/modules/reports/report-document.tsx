@@ -41,6 +41,7 @@ import { INDICATOR_ICONS, type IndicatorIcon as IndicatorIconId } from "@/lib/fo
 import { IndicatorIcon } from "@/modules/custom-fields/indicator-icon";
 
 import "./report.css";
+import { statusLabel } from "@/lib/status-label";
 
 export type ReportMeta = {
   runId: string;
@@ -608,7 +609,7 @@ function ContractRegisters({
                     {formatIsoDate(s.expiresAt)}
                     {s.daysToExpiry != null ? ` (${s.daysToExpiry} d)` : ""}
                   </td>
-                  <td>{s.status}</td>
+                  <td>{statusLabel(s.status)}</td>
                 </tr>
               ))}
             </tbody>
@@ -638,7 +639,7 @@ function ContractRegisters({
                   <td>{cl.kind}</td>
                   <td>{cl.summary}</td>
                   <td>{formatIsoDate(cl.awareDate)}</td>
-                  <td>{cl.status}</td>
+                  <td>{statusLabel(cl.status)}</td>
                   <td className="rpt-num">
                     {cl.claimedAmount == null
                       ? "—"
@@ -672,7 +673,7 @@ function ContractRegisters({
                 <tr key={e.number}>
                   <td>Taking-Over</td>
                   <td>
-                    {e.number} · {e.status}
+                    {e.number} · {statusLabel(e.status)}
                   </td>
                   <td>{formatIsoDate(e.appliedAt)}</td>
                   <td>{formatIsoDate(e.issuedAt)}</td>
@@ -682,7 +683,7 @@ function ContractRegisters({
               {dnp.map((x, i) => (
                 <tr key={`dnp-${i}`}>
                   <td>DNP</td>
-                  <td>{x.status}</td>
+                  <td>{statusLabel(x.status)}</td>
                   <td>{formatIsoDate(x.start)}</td>
                   <td>{formatIsoDate(x.expires)}</td>
                   <td>
@@ -1833,7 +1834,7 @@ export function ReportDocument({
                       <td>
                         <strong>{pkg.title}</strong>
                         <div className="rpt-fine">
-                          {pkg.method} · {pkg.status}
+                          {pkg.method} · {statusLabel(pkg.status)}
                           {pkg.task ? ` · ${pkg.task}` : ""}
                         </div>
                       </td>
@@ -1958,7 +1959,7 @@ export function ReportDocument({
                   {(d.procurement.prs ?? []).map((p, i) => (
                     <tr key={i}>
                       <td>{p.title}</td>
-                      <td>{p.status.replace(/_/g, " ")}</td>
+                      <td>{statusLabel(p.status)}</td>
                       <td>{formatDate(p.created)}</td>
                     </tr>
                   ))}
@@ -2154,7 +2155,7 @@ export function ReportDocument({
                     <tr key={idx}>
                       <td>{i.title}</td>
                       <td>{i.severity}</td>
-                      <td>{i.status}</td>
+                      <td>{statusLabel(i.status)}</td>
                       <td>{formatDate(i.reportedAt)}</td>
                     </tr>
                   ))}

@@ -1,6 +1,6 @@
 import { DEMO_ORG_ID } from "@/lib/permissions";
 import { DEFAULT_SIDEBAR_COLOR } from "@/lib/org/sidebar-brand";
-import { persistentMap } from "@/lib/persistence/state";
+import { persistentMap, touch } from "@/lib/persistence/state";
 
 export type OrgSettings = {
   org_id: string;
@@ -81,6 +81,7 @@ export function updateOrgSettings(
     updated_at: new Date().toISOString(),
   };
   settings.set(orgId, next);
+  touch("org_settings");
   return next;
 }
 

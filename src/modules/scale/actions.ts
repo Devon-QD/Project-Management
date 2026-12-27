@@ -14,27 +14,17 @@ import { importKindFor, parseImport } from "@/modules/scale/import-parse";
 import { getCompany } from "@/modules/directory/store";
 import { createDailyLog } from "@/modules/field/daily-logs";
 import {
-  INTEGRATION_PROVIDERS,
-  connectIntegration,
-  disconnectIntegration,
-  getIntegration,
-  type IntegrationKind,
-} from "@/modules/scale/integrations";
-import {
   addCompliance,
   getImport,
   markImportApplied,
   createApiKey,
   createIncident,
   createPayApp,
+  getPayApp,
   createWebhook,
   deliverWebhook,
   queueImport,
-  refreshRates,
-  saveCustomReport,
-  OFFLINE_DRAFT_KINDS,
   listOfflineDrafts,
-  saveOfflineDraft,
   scaleBundle,
   submitPayApp,
   syncOfflineDrafts,
@@ -52,8 +42,6 @@ export async function scaleBundleAction(projectId?: string) {
   if (!project) {
     return {
       projectId: "",
-      calendar: getIntegration(session.org_id, "calendar"),
-      accounting: getIntegration(session.org_id, "accounting"),
       drafts: [],
       imports: [],
       payApps: [],
@@ -66,39 +54,12 @@ export async function scaleBundleAction(projectId?: string) {
       deliveries: [],
     } as Awaited<ReturnType<typeof scaleBundle>> & {
       projectId: string;
-      calendar: ReturnType<typeof getIntegration>;
-      accounting: ReturnType<typeof getIntegration>;
     };
   }
   return {
     ...scaleBundle(project.id, session.org_id),
     projectId: project.id,
-    calendar: getIntegration(session.org_id, "calendar"),
-    accounting: getIntegration(session.org_id, "accounting"),
   };
-}
-
-export async function saveOfflineDraftAction(formData: FormData) {
-  const session = await requireSession();
-  await requirePermission(session, "field.create");
-  boot();
-  const project = projectForSession(session, formData.get("project_id"));
-  if (!project) return { ok: false as const, error: "Choose a valid project." };
-  const kind = String(formData.get("kind") ?? "daily_log").trim();
-  if (!(OFFLINE_DRAFT_KINDS as readonly string[]).includes(kind)) {
-    return { ok: false as const, error: "Unsupported draft type." };
-  }
-  const body = String(formData.get("body") ?? "").trim();
-  if (!body) return { ok: false as const, error: "Write something in the draft." };
-  if (body.length > 5000) return { ok: false as const, error: "Draft is too long (5000 characters max)." };
-  const row = saveOfflineDraft({
-    org_id: session.org_id,
-    project_id: project.id,
-    kind: kind as (typeof OFFLINE_DRAFT_KINDS)[number],
-    body,
-    created_by: session.full_name,
-  });
-  return { ok: true as const, row: { ...row, body } };
 }
 
 export async function syncOfflineDraftsAction(projectId: string) {
@@ -238,25 +199,10 @@ export async function createPayAppAction(formData: FormData) {
 
 export async function submitPayAppAction(id: string) {
   const session = await requireSession();
-  await requirePermission(session, "budget.edit");
+  await requirePermission(session, "budget.edit", { projectId: getPayApp(id)?.project_id });
   const row = submitPayApp(id);
   if (!row) return { ok: false as const, error: "not_found" };
   return { ok: true as const, row };
-}
-
-export async function refreshRatesAction() {
-  const session = await requireSession();
-  await requirePermission(session, "settings.view");
-  const rates = refreshRates();
-  await logAudit({
-    session,
-    org_id: session.org_id,
-    action: "update",
-    entity_type: "exchange_rates",
-    entity_id: "feed",
-    entity_label: "FX feed refresh",
-  });
-  return { ok: true as const, rates };
 }
 
 export async function createApiKeyAction(formData: FormData) {
@@ -301,57 +247,6 @@ export async function testWebhookAction(id: string) {
   return { ok: true as const, delivery: d };
 }
 
-export async function connectIntegrationAction(formData: FormData) {
-  const session = await requireSession();
-  await requirePermission(session, "integrations.manage");
-  boot();
-  const kind = String(formData.get("kind") ?? "") as IntegrationKind;
-  const providers = INTEGRATION_PROVIDERS[kind] as readonly string[] | undefined;
-  const provider = String(formData.get("provider") ?? "");
-  if (!providers || !providers.includes(provider)) {
-    return { ok: false as const, error: "Choose a provider." };
-  }
-  const account_label = String(formData.get("account_label") ?? "").trim().slice(0, 200);
-  const credential = String(formData.get("credential") ?? "").trim();
-  if (!credential) return { ok: false as const, error: "Enter the API token or credential for this connection." };
-  if (credential.length > 4000) return { ok: false as const, error: "Credential is too long." };
-  const row = connectIntegration({
-    org_id: session.org_id,
-    kind,
-    provider,
-    account_label,
-    credential,
-    by: session.full_name,
-  });
-  await logAudit({
-    session,
-    org_id: session.org_id,
-    action: "integration_connected",
-    entity_type: "integration_connection",
-    entity_id: row.id,
-    entity_label: `${kind} · ${provider}`,
-    after_data: { provider, account_label, credential_set: true },
-  });
-  return { ok: true as const, row };
-}
-
-export async function disconnectIntegrationAction(kind: IntegrationKind) {
-  const session = await requireSession();
-  await requirePermission(session, "integrations.manage");
-  if (!(kind in INTEGRATION_PROVIDERS)) return { ok: false as const, error: "Unknown integration." };
-  const row = disconnectIntegration(session.org_id, kind);
-  if (!row) return { ok: false as const, error: "Not connected." };
-  await logAudit({
-    session,
-    org_id: session.org_id,
-    action: "integration_disconnected",
-    entity_type: "integration_connection",
-    entity_id: row.id,
-    entity_label: `${kind} · ${row.provider}`,
-  });
-  return { ok: true as const, row };
-}
-
 export async function queueImportAction(formData: FormData) {
   const session = await requireSession();
   const project = projectForSession(session, formData.get("project_id"));
@@ -371,7 +266,7 @@ export async function queueImportAction(formData: FormData) {
     if (ext === "xer") {
       return {
         ok: false as const,
-        error: "Use Project → Schedule → Import for Primavera XER (this Scale tab is Excel / CSV / XML).",
+        error: "Use Project → Schedule → Import for Primavera XER (this page takes Excel, CSV and XML).",
       };
     }
     return { ok: false as const, error: "Use .xlsx, .csv or MS Project .xml files." };
@@ -438,25 +333,3 @@ export async function applyImportAction(id: string) {
   return { ok: true as const, row };
 }
 
-export async function saveCustomReportAction(formData: FormData) {
-  const session = await requireSession();
-  await requirePermission(session, "reports.export");
-  const name = String(formData.get("name") ?? "").trim();
-  const data_source = String(formData.get("data_source") ?? "tasks").trim();
-  const columns = String(formData.get("columns") ?? "title,status")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const filters = String(formData.get("filters") ?? "");
-  const chart = String(formData.get("chart") ?? "table");
-  if (!name) return { ok: false as const, error: "Invalid" };
-  const row = saveCustomReport({
-    org_id: session.org_id,
-    name,
-    data_source,
-    columns,
-    filters,
-    chart,
-  });
-  return { ok: true as const, row };
-}

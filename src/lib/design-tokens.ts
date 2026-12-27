@@ -54,8 +54,8 @@ export const HEALTH = {
   on_track: {
     key: "on_track",
     label: "On track",
-    // Light-mode --health-on-track: --status-on-track (#0284C7) toward ink.
-    color: "#076194",
+    // Light-mode --health-on-track: --status-on-track (#15803D) toward ink.
+    color: "#145F36",
   },
   at_risk: {
     key: "at_risk",

@@ -35,22 +35,22 @@ export default async function FieldHubPage({ params }: Props) {
     {
       href: `/projects/${id}/field/photos`,
       label: "Photos",
-      hint: "Camera, GPS, Site Mode",
+      hint: "Take or choose several at once",
     },
     {
       href: `/projects/${id}/documents?type=drawing`,
       label: "Drawing register",
-      hint: "Rev · SUPERSEDED · linked tasks",
+      hint: "Current and old revisions, with their tasks",
     },
     {
       href: `/projects/${id}/field/punch`,
       label: "Punch",
-      hint: "Open items on the phone",
+      hint: "Things to fix, with a photo and a due date",
     },
     {
       href: `/projects/${id}/field/calendar`,
-      label: "Calendar",
-      hint: "Look-ahead",
+      label: "Next 3 weeks",
+      hint: "Work coming up",
     },
   ];
 

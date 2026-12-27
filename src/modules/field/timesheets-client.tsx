@@ -25,6 +25,7 @@ import {
   timesheetTotals,
   type TimesheetKind,
 } from "@/modules/field/timesheet-math";
+import { StatusChip } from "@/components/status-chip";
 
 type TaskOpt = { id: string; title: string; wbs: string | null };
 
@@ -60,6 +61,8 @@ export function TimesheetsClient(props: {
   tasks: TaskOpt[];
   canCreate: boolean;
   canApprove: boolean;
+  costCodes: { id: string; label: string }[];
+  lastCostCode: string;
 }) {
   const { projectId, from, to, tasks, canCreate, canApprove } = props;
   const router = useRouter();
@@ -70,6 +73,7 @@ export function TimesheetsClient(props: {
   const [editing, setEditing] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<TimesheetInput | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [costCode, setCostCode] = useState(props.lastCostCode);
   const [pending, start] = useTransition();
   const nameRef = useRef<HTMLInputElement>(null);
 
@@ -159,7 +163,7 @@ export function TimesheetsClient(props: {
   function status(ids: string[], action: "submit" | "approve" | "reject" | "reopen") {
     if (!ids.length) return;
     start(async () => {
-      const res = await setTimesheetStatusAction(projectId, ids, action);
+      const res = await setTimesheetStatusAction(projectId, ids, action, costCode || null);
       if (!res.ok) {
         toast.error(res.error);
         return;
@@ -255,6 +259,20 @@ export function TimesheetsClient(props: {
         </div>
       </div>
 
+      {canApprove && props.costCodes.length ? (
+        <label className="flex flex-wrap items-center gap-2 text-sm">
+          When I approve, add the cost to
+          <select className={field} value={costCode} onChange={(e) => setCostCode(e.target.value)}>
+            <option value="">nothing (keep it out of the budget)</option>
+            {props.costCodes.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+
       <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4" data-testid="timesheet-totals">
         <div className="rounded-lg border p-2">
           <dt className="text-muted-foreground text-xs">Labour hours</dt>
@@ -270,14 +288,14 @@ export function TimesheetsClient(props: {
           {totals.unpriced ? <dd className="text-muted-foreground text-xs">{totals.unpriced} without a rate</dd> : null}
         </div>
         <div className="rounded-lg border p-2">
-          <dt className="text-muted-foreground text-xs">Peak headcount</dt>
+          <dt className="text-muted-foreground text-xs">Most people on site</dt>
           <dd className="font-semibold tabular-nums">{Math.max(0, ...Object.values(totals.headcountByDay))}</dd>
         </div>
       </dl>
 
       {canCreate ? (
         <form
-          className="bg-muted/40 grid grid-cols-2 gap-2 rounded-lg border p-2 sm:grid-cols-[8rem_7rem_1fr_9rem_1fr_4.5rem_4.5rem_6rem_auto]"
+          className="bg-muted/40 grid grid-cols-2 gap-2 rounded-lg border p-2 sm:grid-cols-4 xl:grid-cols-[8rem_7rem_minmax(8rem,1fr)_9rem_minmax(10rem,1fr)_5rem_5rem_6rem_auto]"
           data-testid="timesheet-add"
           onSubmit={(e) => {
             e.preventDefault();
@@ -296,7 +314,7 @@ export function TimesheetsClient(props: {
           </select>
           <Input ref={nameRef} aria-label="Name" list="ts-names" required placeholder={draft.kind === "labour" ? "Worker or crew" : "Plant item / reg."} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} className="h-8" />
           <Input aria-label={draft.kind === "labour" ? "Trade" : "Plant type"} list="ts-trades" placeholder={draft.kind === "labour" ? "Trade" : "Plant type"} value={draft.trade ?? ""} onChange={(e) => setDraft({ ...draft, trade: e.target.value })} className="h-8" />
-          <TaskPicker label="Task" tasks={pickerTasks} value={draft.task_id ?? ""} onChange={(id) => setDraft({ ...draft, task_id: id || null })} noneLabel="No task" className="w-56" />
+          <TaskPicker label="Task" tasks={pickerTasks} value={draft.task_id ?? ""} onChange={(id) => setDraft({ ...draft, task_id: id || null })} noneLabel="No task" className="w-full min-w-0" />
           <Input aria-label="Hours" type="number" min={0} max={24} step={0.25} value={draft.hours} onChange={(e) => setDraft({ ...draft, hours: Number(e.target.value) })} className="h-8" />
           <Input aria-label="Overtime hours" type="number" min={0} max={24} step={0.25} placeholder="OT" value={draft.overtime_hours || ""} onChange={(e) => setDraft({ ...draft, overtime_hours: Number(e.target.value) || 0 })} className="h-8" />
           <Input aria-label="Rate TTD per hour" type="number" min={0} step={0.01} placeholder="Rate/h" value={draft.rate ?? ""} onChange={(e) => setDraft({ ...draft, rate: e.target.value === "" ? null : Number(e.target.value) })} className="h-8" />
@@ -362,7 +380,7 @@ export function TimesheetsClient(props: {
                           <td className="text-muted-foreground hidden max-w-56 truncate pr-2 text-xs sm:table-cell">{r.task_id ? taskName.get(r.task_id) ?? "—" : "—"}</td>
                           <td className="pr-2 text-right tabular-nums">{r.hours}{r.overtime_hours ? <span className="text-muted-foreground text-xs"> +{r.overtime_hours}</span> : null} h</td>
                           <td className="hidden pr-2 text-right tabular-nums sm:table-cell">{(() => { const c = entryCost(r); return c == null ? <span className="text-muted-foreground text-xs">no rate</span> : money(c); })()}</td>
-                          <td className={`pr-2 text-xs capitalize ${STATUS_CLASS[r.status]}`}>{r.status}</td>
+                          <td className={`pr-2 text-xs capitalize ${STATUS_CLASS[r.status]}`}><StatusChip status={r.status} /></td>
                           <td className="w-8 pr-2">
                             {r.canEdit ? (
                               <Button size="sm" variant="ghost" className="h-7 w-7 p-0" aria-label={`Delete ${r.name}`} disabled={pending} onClick={() => remove(r.id)}>

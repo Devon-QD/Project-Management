@@ -34,6 +34,12 @@ const ACTIONS = [
     keywords: "project portfolio home dashboard",
   },
   {
+    href: "/portfolio",
+    label: "Go to portfolio",
+    icon: Briefcase,
+    keywords: "portfolio directors cost forecast claims approvals late",
+  },
+  {
     href: "/roadmap",
     label: "Go to roadmap",
     icon: Map,

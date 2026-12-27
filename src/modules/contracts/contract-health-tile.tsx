@@ -24,7 +24,7 @@ export function ContractHealthTile({
   if (!health.hasContract) {
     return (
       <Surface href={contractHref(projectId)} projectId={projectId}>
-        <p className="text-muted-foreground text-[10px] font-bold tracking-[0.08em] uppercase">
+        <p className="text-muted-foreground text-xs font-bold tracking-[0.08em] uppercase">
           Contract health
         </p>
         <p className="mt-2 text-xs leading-snug">
@@ -39,7 +39,7 @@ export function ContractHealthTile({
 
   return (
     <Surface href={href} projectId={projectId}>
-      <h3 className="text-muted-foreground text-[10px] font-bold tracking-[0.08em] uppercase">
+      <h3 className="text-muted-foreground text-xs font-bold tracking-[0.08em] uppercase">
         Contract health
       </h3>
       <div className="mt-2 flex min-w-0 items-baseline justify-between gap-2">
@@ -51,11 +51,11 @@ export function ContractHealthTile({
         >
           {health.claimsAtRisk}
         </span>
-        <span className="text-muted-foreground min-w-0 truncate text-[10px]">
+        <span className="text-muted-foreground min-w-0 truncate text-xs">
           at time-bar risk
         </span>
       </div>
-      <div className="text-muted-foreground mt-1 flex justify-between text-[10px] tabular-nums">
+      <div className="text-muted-foreground mt-1 flex justify-between text-xs tabular-nums">
         <span>Completion</span>
         <span>
           {health.daysToCompletion == null
@@ -64,7 +64,7 @@ export function ContractHealthTile({
         </span>
       </div>
       {health.nextOurs[0] ? (
-        <p className="mt-2 line-clamp-1 text-[10px] leading-snug">
+        <p className="mt-2 line-clamp-1 text-xs leading-snug">
           <span className="text-muted-foreground">Next ours: </span>
           {humanizeRuleKey(health.nextOurs[0].rule_key)}{" "}
           <DeadlineChip
@@ -75,19 +75,19 @@ export function ContractHealthTile({
           />
         </p>
       ) : (
-        <p className="text-muted-foreground mt-2 text-[10px]">
+        <p className="text-muted-foreground mt-2 text-xs">
           No open ours deadlines
         </p>
       )}
       {health.certified != null ? (
-        <div className="text-muted-foreground mt-1 flex justify-between text-[10px] tabular-nums">
+        <div className="text-muted-foreground mt-1 flex justify-between text-xs tabular-nums">
           <span>Certified / paid</span>
           <span>
             {Math.round(health.certified)} / {Math.round(health.paid ?? 0)}
           </span>
         </div>
       ) : null}
-      <p className="text-primary mt-2 text-[10px] font-semibold">
+      <p className="text-primary mt-2 text-xs font-semibold">
         {health.ourSide === "employer"
           ? "Payments & variations →"
           : health.ourSide === "engineer"

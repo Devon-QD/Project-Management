@@ -59,6 +59,7 @@ import {
   tasksForMaster,
   updateMaster,
 } from "@/modules/schedule/master-store";
+import { getTask } from "@/modules/tasks/store";
 
 const MASTER_SOT = new Set([
   "master_schedules",
@@ -343,7 +344,7 @@ export async function updateMasterAction(input: {
     return { ok: false as const, error: "Name is required." };
   }
   const current = getMaster(parsed.data.id);
-  if (!current || current.org_id !== session.org_id) {
+  if (!current || current.org_id !== session.org_id || !canSeeMaster(session, current.id)) {
     return { ok: false as const, error: "Master not found." };
   }
   const master = updateMaster(parsed.data.id, {
@@ -394,7 +395,7 @@ export async function addMasterMemberAction(input: {
   const session = await requireSession();
   await requirePermission(session, "schedule.manage");
   const master = getMaster(input.masterId);
-  if (!master || master.org_id !== session.org_id) {
+  if (!master || master.org_id !== session.org_id || !canSeeMaster(session, master.id)) {
     return { ok: false as const, error: "Master not found." };
   }
   if (!canViewProject(session, input.projectId)) {
@@ -436,8 +437,11 @@ export async function removeMasterMemberAction(input: {
   const session = await requireSession();
   await requirePermission(session, "schedule.manage");
   const master = getMaster(input.masterId);
-  if (!master || master.org_id !== session.org_id) {
+  if (!master || master.org_id !== session.org_id || !canSeeMaster(session, master.id)) {
     return { ok: false as const, error: "Master not found." };
+  }
+  if (!canViewProject(session, input.projectId)) {
+    return { ok: false as const, error: "Project not found." };
   }
   removeMasterMember(input.masterId, input.projectId);
   await logAudit({
@@ -478,8 +482,12 @@ export async function addInterfaceLinkAction(input: {
     return { ok: false as const, error: "invalid", message: "Invalid interface link." };
   }
   const master = getMaster(parsed.data.masterId);
-  if (!master || master.org_id !== session.org_id) {
+  if (!master || master.org_id !== session.org_id || !canSeeMaster(session, master.id)) {
     return { ok: false as const, error: "master_not_found", message: "Master not found." };
+  }
+  const ends = [parsed.data.predTaskId, parsed.data.succTaskId].map((id) => getTask(id));
+  if (ends.some((t) => t && !canViewProject(session, t.project_id))) {
+    return { ok: false as const, error: "not_found", message: "Task not found." };
   }
   const result = addInterfaceLink({
     master_id: parsed.data.masterId,
@@ -517,7 +525,7 @@ export async function removeInterfaceLinkAction(input: {
   await requirePermission(session, "schedule.manage");
   await hydrateMasters();
   const master = getMaster(input.masterId);
-  if (!master || master.org_id !== session.org_id) {
+  if (!master || master.org_id !== session.org_id || !canSeeMaster(session, master.id)) {
     return { ok: false as const, error: "master_not_found", message: "Master not found." };
   }
   const before = listInterfaceLinks(master.id).find((l) => l.id === input.linkId);
@@ -541,7 +549,7 @@ export async function deleteMasterAction(id: string) {
   const session = await requireSession();
   await requirePermission(session, "schedule.manage");
   const master = getMaster(id);
-  if (!master || master.org_id !== session.org_id) {
+  if (!master || master.org_id !== session.org_id || !canSeeMaster(session, master.id)) {
     return { ok: false as const, error: "Master not found." };
   }
   deleteMaster(id);

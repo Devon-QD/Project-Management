@@ -24,8 +24,28 @@ log() {
   fi
 }
 
+# Leave the result where the app reads it (Settings → Updates, and a message
+# to the Admins each morning while it is failing). Never fails the backup.
+report() {
+  local ok="$1" error="${2:-}" now
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  error="$(printf '%s' "$error" | tr -d '"\\' | tr -d '[:cntrl:]' | cut -c1-200)"
+  docker volume inspect "$UPLOADS_VOLUME" >/dev/null 2>&1 || return 0
+  docker run --rm -i -v "${UPLOADS_VOLUME}:/data" alpine:3.20 sh -s -- "$ok" "$now" "$error" <<'SH' || true
+f=/data/backup-status.json
+last="$2"
+if [ "$1" != true ]; then
+  last="$(sed -n 's/.*"last_ok_at":"\([^"]*\)".*/\1/p' "$f" 2>/dev/null)"
+fi
+printf '{"ok":%s,"at":"%s","last_ok_at":"%s","error":"%s"}\n' "$1" "$2" "$last" "$3" >"$f.tmp"
+chmod 644 "$f.tmp"
+mv "$f.tmp" "$f"
+SH
+}
+
 die() {
   log "ERROR: $*"
+  report false "$*"
   exit 1
 }
 
@@ -118,5 +138,6 @@ find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'pmtu-*.dump' -o -name 'pm-tu-da
   -mtime "+${RETENTION_DAYS}" -print -delete \
   | while read -r old; do log "retention removed $old"; done || true
 
+report true
 log "done retention_days=${RETENTION_DAYS}"
 printf '%s\n' "$OUT_FILE"

@@ -15,6 +15,23 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.55.0",
+    date: "2026-12-27",
+    title: "Safer saving, a clearer project page, and purchasing from request to delivery",
+    highlights: [
+      "Saving is safer. Several kinds of change could be lost after a restart; they are now always written to the database, and the app says so when a change could not be saved. Emails that were queued but never sent now go out once an email service is set up.",
+      "Each project opens on one Overview page with its progress curve, people on site, cost and the reasons behind its status. The tabs are grouped: Overview, Tasks, Schedule, Site, Money, Contract, Reports, Setup. Old links still work.",
+      "On a phone, tasks show as cards. Diaries keep a draft on the phone if the signal drops, photos can be added several at a time and retried, and punch items take a photo, a person and a fix-by date. On the board, drag a card to change its status.",
+      "New Portfolio page, opened from Projects: every active project with its status, budget, forecast, claims, late deliveries and what is waiting for a decision.",
+      "Purchase requests and orders can have several items. A request is approved first, then you choose the supplier. Approvers are told straight away, and an order nobody decides in time goes to an Admin. Orders can be emailed to the supplier.",
+      "Record what arrived and when, including part deliveries. A missed delivery is marked late the next morning and its tasks are flagged at risk. Supplier on-time and order figures now come from your real orders; the sample scores are gone.",
+      "Approving a timesheet can add its cost to the budget. Claims now hold the amount and days claimed, and can be closed as agreed, rejected or withdrawn.",
+      "Tighter access: people see and change only what belongs to their own projects, and approvals respect each person's limit. Portal guests see only their own portal.",
+      "Admins are told when the server's nightly backup fails or does not run, and Settings → Updates shows the last good one.",
+      "Removed: screens that looked finished but did nothing, such as AI summaries, WhatsApp and SMS alerts, automations, and calendar and accounting connections.",
+    ],
+  },
+  {
     version: "1.54.0",
     date: "2026-12-09",
     title: "Your team hears when a task changes",

@@ -9,6 +9,7 @@ import {
 } from "@/modules/procurement/actions";
 import type { PurchaseRequestRow } from "@/modules/procurement/list-types";
 import { prDeleteBlockReason } from "@/modules/procurement/pr-guards";
+import { prTotal } from "@/modules/procurement/store";
 import { PurchaseRequestsClient } from "@/modules/procurement/purchase-requests-client";
 
 export const dynamic = "force-dynamic";
@@ -32,6 +33,10 @@ export default async function PurchaseRequestsPage() {
     project_id: pr.project_id,
     status: pr.status,
     items: pr.items,
+    canApprove: hasPermission(session, "procurement.approve", {
+      projectId: pr.project_id,
+      amount: prTotal(pr),
+    }),
     deleteBlock: prDeleteBlockReason(pr.id),
     updated_at: pr.updated_at ?? null,
   }));
@@ -40,7 +45,7 @@ export default async function PurchaseRequestsPage() {
     <PageShell>
       <PageHeader
         title="Purchase requests"
-        description="Request materials before converting to a PO. Select a row to edit. Delete lives in each row’s overflow menu; attached requests stay blocked."
+        description="Ask for materials here. Once a request is approved it can become a purchase order."
       />
       <PurchaseRequestsClient
         initialPrs={rows}
@@ -50,6 +55,7 @@ export default async function PurchaseRequestsPage() {
           code: c.code,
           name: c.name,
         }))}
+        suppliers={meta.suppliers.map((s) => ({ id: s.id, name: s.name }))}
         defaultProjectId={meta.defaultProjectId}
         canCreate={canCreate}
         canEdit={canEdit}

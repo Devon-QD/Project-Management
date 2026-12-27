@@ -5,41 +5,35 @@ import { useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type { IntegrationView } from "@/modules/scale/integrations";
+import { formatDate, formatMoney } from "@/lib/format";
 import {
   addComplianceAction,
-  connectIntegrationAction,
-  disconnectIntegrationAction,
   applyImportAction,
   createApiKeyAction,
   createIncidentAction,
   createPayAppAction,
   createWebhookAction,
   queueImportAction,
-  refreshRatesAction,
-  saveCustomReportAction,
-  saveOfflineDraftAction,
   submitPayAppAction,
   syncOfflineDraftsAction,
   testWebhookAction,
 } from "@/modules/scale/actions";
+import { statusLabel } from "@/lib/status-label";
 
 type Bundle = Awaited<
   ReturnType<typeof import("@/modules/scale/actions").scaleBundleAction>
 >;
 
-const TABS = [
-  "pwa",
-  "import",
-  "calendar",
-  "accounting",
-  "reports",
-  "compliance",
-  "safety",
-  "payments",
-  "fx",
-  "api",
-] as const;
+const TABS = ["import", "compliance", "safety", "payments", "api", "drafts"] as const;
+
+const TAB_LABEL: Record<(typeof TABS)[number], string> = {
+  import: "Schedule import",
+  compliance: "Subcontractor documents",
+  safety: "Safety incidents",
+  payments: "Payment applications",
+  api: "API and webhooks",
+  drafts: "Saved drafts",
+};
 
 type ProjectOption = { id: string; name: string; code: string };
 
@@ -61,7 +55,7 @@ export function ScaleClient({
   const searchParams = useSearchParams();
   const [tab, setTab] = useState<(typeof TABS)[number]>(() => {
     const t = searchParams.get("tab");
-    return (TABS as readonly string[]).includes(t ?? "") ? (t as (typeof TABS)[number]) : "pwa";
+    return (TABS as readonly string[]).includes(t ?? "") ? (t as (typeof TABS)[number]) : "import";
   });
   const [data, setData] = useState(initial);
   const [error, setError] = useState<string | null>(null);
@@ -71,6 +65,8 @@ export function ScaleClient({
   const [apiSecret, setApiSecret] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const canEdit = role !== "Viewer";
+  // Diaries now keep their own draft on the phone; older drafts stay reachable.
+  const tabs = TABS.filter((t) => t !== "drafts" || data.drafts.length > 0);
 
   function refresh(next: Partial<Bundle>) {
     setData((d) => ({ ...d, ...next }));
@@ -101,7 +97,7 @@ export function ScaleClient({
       </label>
       {error ? <p className="text-destructive text-sm">{error}</p> : null}
       <nav className="flex flex-wrap gap-2 text-sm">
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <button
             key={t}
             type="button"
@@ -112,42 +108,13 @@ export function ScaleClient({
                 : "text-muted-foreground hover:text-foreground"
             }
           >
-            {t}
+            {TAB_LABEL[t]}
           </button>
         ))}
       </nav>
 
-      {tab === "pwa" ? (
-        <Section title="PWA · push · offline drafts">
-          <p className="text-muted-foreground text-sm">
-            Installable via manifest; service worker caches shell; push handler
-            stubbed. Save drafts while offline, sync when back.
-          </p>
-          {canEdit ? (
-            <form
-              className="mb-4 flex max-w-lg gap-2"
-              action={(fd) =>
-                start(async () => {
-                  const res = await saveOfflineDraftAction(fd);
-                  if (check(res) && res.ok) refresh({ drafts: [res.row, ...data.drafts] });
-                })
-              }
-            >
-              {projectField}
-              <select
-                name="kind"
-                defaultValue="daily_log"
-                aria-label="Draft type"
-                className="border-input bg-background h-9 w-32 rounded-md border px-3 text-sm"
-              >
-                <option value="daily_log">Daily log</option>
-              </select>
-              <Input name="body" placeholder="Daily log summary" required maxLength={5000} className="flex-1" />
-              <Button type="submit" disabled={pending}>
-                Save draft
-              </Button>
-            </form>
-          ) : null}
+      {tab === "drafts" ? (
+        <Section title="Saved drafts">
           <Button
             type="button"
             variant="outline"
@@ -191,7 +158,7 @@ export function ScaleClient({
       ) : null}
 
       {tab === "import" ? (
-        <Section title="Excel / MS Project import">
+        <Section title="Schedule import">
           {canImport ? (
             <form
               className="mb-4 flex max-w-lg flex-wrap gap-2"
@@ -215,18 +182,14 @@ export function ScaleClient({
                 Upload &amp; parse
               </Button>
               <p className="text-muted-foreground w-full text-xs">
-                Excel / CSV now map WBS, Parent, Predecessors (3FS+2d), %, Resource and
-                Constraint when those columns exist (missing columns stay listed as
-                unsupported). XML is the same engine as Project → Schedule. Native .mpp /
-                .mpx and other MPXJ binaries are on Project → Schedule (Java → MSPDI
-                wizard). P6 XER is on Schedule import (Node mapper). No native .mpp
-                write. Applying here still creates tasks in the selected project.
-                Requires <code>schedule.import</code>.
+                Excel and CSV files can carry WBS, parent, predecessors, % complete,
+                resource and constraint columns. For Microsoft Project (.mpp) and
+                Primavera (.xer) files, use the project&apos;s Schedule page.
               </p>
             </form>
           ) : (
             <p className="text-muted-foreground mb-4 text-sm">
-              Schedule import needs the <code>schedule.import</code> permission.
+              You do not have permission to import schedules.
             </p>
           )}
           <ul className="space-y-2 text-sm">
@@ -244,7 +207,7 @@ export function ScaleClient({
                   ) : (
                     j.filename
                   )}{" "}
-                  · {j.status} — {j.summary}
+                  · {statusLabel(j.status)} — {j.summary}
                 </span>
                 {canImport && j.status === "parsed" ? (
                   <Button
@@ -266,99 +229,6 @@ export function ScaleClient({
                     Apply
                   </Button>
                 ) : null}
-              </li>
-            ))}
-          </ul>
-        </Section>
-      ) : null}
-
-      {tab === "calendar" ? (
-        <Section title="Calendar sync">
-          <IntegrationPanel
-            kind="calendar"
-            providers={["outlook", "google"]}
-            accountHint="Mailbox or calendar ID"
-            row={data.calendar}
-            canEdit={canEdit}
-            pending={pending}
-            onConnect={(fd) =>
-              start(async () => {
-                const res = await connectIntegrationAction(fd);
-                if (check(res) && res.ok) refresh({ calendar: res.row });
-              })
-            }
-            onDisconnect={() =>
-              start(async () => {
-                const res = await disconnectIntegrationAction("calendar");
-                if (check(res) && res.ok) refresh({ calendar: res.row });
-              })
-            }
-          />
-        </Section>
-      ) : null}
-
-      {tab === "accounting" ? (
-        <Section title="Accounting integration">
-          <IntegrationPanel
-            kind="accounting"
-            providers={["quickbooks", "xero", "sage"]}
-            accountHint="Company / tenant / realm ID"
-            row={data.accounting}
-            canEdit={canEdit}
-            pending={pending}
-            onConnect={(fd) =>
-              start(async () => {
-                const res = await connectIntegrationAction(fd);
-                if (check(res) && res.ok) refresh({ accounting: res.row });
-              })
-            }
-            onDisconnect={() =>
-              start(async () => {
-                const res = await disconnectIntegrationAction("accounting");
-                if (check(res) && res.ok) refresh({ accounting: res.row });
-              })
-            }
-          />
-        </Section>
-      ) : null}
-
-      {tab === "reports" ? (
-        <Section title="Custom report builder">
-          {canEdit ? (
-            <form
-              className="mb-4 grid max-w-lg gap-2"
-              action={(fd) =>
-                start(async () => {
-                  const res = await saveCustomReportAction(fd);
-                  if (res.ok)
-                    refresh({
-                      customReports: [res.row, ...data.customReports],
-                    });
-                })
-              }
-            >
-              <Input name="name" placeholder="Report name" required />
-              <Input name="data_source" defaultValue="tasks" />
-              <Input name="columns" defaultValue="title,status,progress" />
-              <Input name="filters" placeholder="status=in_progress" />
-              <select
-                name="chart"
-                className="border-input bg-background h-9 rounded-md border px-2 text-sm"
-                defaultValue="table"
-              >
-                <option value="table">Table</option>
-                <option value="bar">Bar</option>
-                <option value="line">Line</option>
-              </select>
-              <Button type="submit" disabled={pending}>
-                Save definition
-              </Button>
-            </form>
-          ) : null}
-          <ul className="space-y-1 text-sm">
-            {data.customReports.map((r) => (
-              <li key={r.id}>
-                {r.name} · {r.data_source} · {r.columns.join(", ")} · {r.chart}
               </li>
             ))}
           </ul>
@@ -414,7 +284,7 @@ export function ScaleClient({
                 ) : (
                   <span title="Not linked to a directory company">{c.company_name}</span>
                 )}{" "}
-                · {c.doc_type} · {c.expiry_date} · {c.status}
+                · {c.doc_type} · expires {formatDate(c.expiry_date)} · {statusLabel(c.status)}
               </li>
             ))}
           </ul>
@@ -454,7 +324,7 @@ export function ScaleClient({
           <ul className="space-y-1 text-sm">
             {data.incidents.map((i) => (
               <li key={i.id}>
-                {i.title} · {i.severity} · {i.status}
+                {i.title} · {i.severity} · {statusLabel(i.status)}
               </li>
             ))}
           </ul>
@@ -486,7 +356,7 @@ export function ScaleClient({
                 className="w-36"
               />
               <Button type="submit" disabled={pending}>
-                Draft PA
+                Add application
               </Button>
             </form>
           ) : null}
@@ -494,8 +364,9 @@ export function ScaleClient({
             {data.payApps.map((p) => (
               <li key={p.id} className="flex flex-wrap items-center gap-2 border-b py-2">
                 <span>
-                  {p.number} · {p.period} · {p.amount_base} (ret {p.retention_base}) ·{" "}
-                  {p.status}
+                  {p.number} · {p.period} · {formatMoney(p.amount_base)} (retention{" "}
+                  {formatMoney(p.retention_base)}) ·{" "}
+                  {statusLabel(p.status)}
                 </span>
                 {canEdit && p.status === "draft" ? (
                   <Button
@@ -523,34 +394,11 @@ export function ScaleClient({
         </Section>
       ) : null}
 
-      {tab === "fx" ? (
-        <Section title="Exchange-rate feed">
-          <Button
-            type="button"
-            disabled={pending || !canEdit}
-            onClick={() =>
-              start(async () => {
-                const res = await refreshRatesAction();
-                if (res.ok) refresh({ rates: res.rates });
-              })
-            }
-          >
-            Refresh feed
-          </Button>
-          <ul className="mt-3 space-y-1 text-sm">
-            {data.rates.map((r) => (
-              <li key={r.id}>
-                1 {r.quote} = {r.rate} {r.base} · {r.source} · {r.as_of}
-              </li>
-            ))}
-          </ul>
-        </Section>
-      ) : null}
-
       {tab === "api" ? (
-        <Section title="Public API & webhooks">
+        <Section title="API and webhooks">
           <p className="text-muted-foreground text-xs">
-            REST under /api/v1 · hashed API keys · HMAC webhook secrets (local).
+            For your IT team: read-only access under /api/v1, and test messages to a
+            web address of yours.
           </p>
           {canEdit ? (
             <>
@@ -636,7 +484,7 @@ export function ScaleClient({
           <ul className="text-muted-foreground mt-2 space-y-1 text-xs">
             {data.deliveries.map((d) => (
               <li key={d.id}>
-                {d.attempted_at}: {d.event_key} · {d.status}
+                {formatDate(d.attempted_at, { withTime: true })}: {d.event_key} · {statusLabel(d.status)}
               </li>
             ))}
           </ul>
@@ -658,85 +506,5 @@ function Section({
       <h2 className="text-lg font-semibold">{title}</h2>
       {children}
     </section>
-  );
-}
-
-function IntegrationPanel({
-  kind,
-  providers,
-  accountHint,
-  row,
-  canEdit,
-  pending,
-  onConnect,
-  onDisconnect,
-}: {
-  kind: "calendar" | "accounting";
-  providers: string[];
-  accountHint: string;
-  row: IntegrationView | null;
-  canEdit: boolean;
-  pending: boolean;
-  onConnect: (fd: FormData) => void;
-  onDisconnect: () => void;
-}) {
-  const status = !row
-    ? "Not connected"
-    : row.status === "connected" && row.has_credentials
-      ? "Connected · credentials stored encrypted"
-      : row.status === "connected"
-        ? "Credentials unreadable — reconnect"
-        : row.status === "needs_credentials"
-          ? "Connected without credentials (legacy) — reconnect"
-          : "Disconnected";
-  return (
-    <div className="space-y-3">
-      <p className="text-sm">
-        {row ? <span className="capitalize">{row.provider}</span> : null}
-        {row ? " · " : null}
-        {status}
-        {row?.account_label ? ` · ${row.account_label}` : ""}
-        {row?.connected_at && row.status === "connected"
-          ? ` · since ${row.connected_at.slice(0, 10)}${row.connected_by ? ` by ${row.connected_by}` : ""}`
-          : ""}
-        {row?.last_sync_at ? ` · last sync ${row.last_sync_at.slice(0, 16).replace("T", " ")}` : ""}
-      </p>
-      {row?.last_error ? <p className="text-destructive text-sm">{row.last_error}</p> : null}
-      {canEdit ? (
-        <form key={row?.updated_at ?? "new"} action={onConnect} className="grid max-w-lg gap-2">
-          <input type="hidden" name="kind" value={kind} />
-          <select
-            name="provider"
-            defaultValue={row?.provider && providers.includes(row.provider) ? row.provider : providers[0]}
-            aria-label="Provider"
-            className="border-input bg-background h-9 rounded-md border px-3 text-sm capitalize"
-          >
-            {providers.map((p) => (
-              <option key={p} value={p}>
-                {p}
-              </option>
-            ))}
-          </select>
-          <Input name="account_label" placeholder={accountHint} defaultValue={row?.account_label ?? ""} />
-          <Input
-            name="credential"
-            type="password"
-            placeholder={row?.has_credentials ? "Replace API token" : "API token / credential"}
-            autoComplete="new-password"
-            required
-          />
-          <div className="flex gap-2">
-            <Button type="submit" disabled={pending}>
-              {row?.status === "connected" ? "Update connection" : "Connect"}
-            </Button>
-            {row && row.status !== "disconnected" ? (
-              <Button type="button" variant="destructive" disabled={pending} onClick={onDisconnect}>
-                Disconnect
-              </Button>
-            ) : null}
-          </div>
-        </form>
-      ) : null}
-    </div>
   );
 }

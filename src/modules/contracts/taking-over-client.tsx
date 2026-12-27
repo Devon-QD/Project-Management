@@ -26,6 +26,7 @@ import type {
   ContractDnp,
   ProjectContract,
 } from "@/modules/contracts/store";
+import { statusLabel } from "@/lib/status-label";
 
 export function TakingOverClient({
   projectId,
@@ -70,7 +71,7 @@ export function TakingOverClient({
           {events.map((e) => (
             <li key={e.id} className="flex flex-wrap items-center gap-2 border-b py-2">
               <span>
-                {e.number} · Cl. {e.clause_ref} · {e.status}
+                {e.number} · Cl. {e.clause_ref} · {statusLabel(e.status)}
                 {e.applied_at ? ` · applied ${e.applied_at}` : ""}
                 {e.issued_at ? ` · TOC ${e.issued_at}` : ""}
               </span>
@@ -114,7 +115,7 @@ export function TakingOverClient({
               return (
               <li key={d.id} className="flex flex-wrap items-center gap-2 border-b py-2">
                 <span>
-                  Cl. {d.clause_ref} · {d.status} · {d.start_date} → {d.expires_at} (
+                  Cl. {d.clause_ref} · {statusLabel(d.status)} · {d.start_date} → {d.expires_at} (
                   {d.duration_days} d)
                   {d.performance_cert_due_at
                     ? ` · PC due ${d.performance_cert_due_at}`

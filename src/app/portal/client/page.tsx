@@ -13,6 +13,7 @@ import {
 } from "@/modules/extend/portal-access";
 import { listPunch, listRfis } from "@/modules/field-control/store";
 import { getProject } from "@/modules/projects/store";
+import { statusLabel } from "@/lib/status-label";
 
 type Props = { searchParams: Promise<{ project?: string }> };
 
@@ -49,7 +50,7 @@ export default async function ClientPortalPage({ searchParams }: Props) {
           <ul className="space-y-1 text-sm">
             {rfis.map((r) => (
               <li key={r.id}>
-                {r.number} · {r.subject} · {r.status}
+                {r.number} · {r.subject} · {statusLabel(r.status)}
               </li>
             ))}
           </ul>
@@ -63,7 +64,7 @@ export default async function ClientPortalPage({ searchParams }: Props) {
           <ul className="space-y-1 text-sm">
             {punch.map((p) => (
               <li key={p.id}>
-                {p.title} · {p.status}
+                {p.title} · {statusLabel(p.status)}
               </li>
             ))}
           </ul>

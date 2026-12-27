@@ -54,6 +54,7 @@ export function createAnnouncement(input: Omit<Announcement, "id" | "created_at"
     created_at: new Date().toISOString(),
   };
   announcements.push(row);
+  touch("announcements");
   return row;
 }
 
@@ -64,6 +65,7 @@ export function addInRecordAlert(input: Omit<InRecordAlert, "id" | "created_at">
     created_at: new Date().toISOString(),
   };
   alerts.push(row);
+  touch("in_record_alerts");
   return row;
 }
 

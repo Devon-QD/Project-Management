@@ -48,6 +48,10 @@ import type { PackedTasks } from "@/modules/tasks/task-sync";
 import { useLiveTaskList } from "@/modules/tasks/use-live-task-list";
 import { FromNoteChip, type TaskNoteLink } from "@/modules/notes/from-note-chip";
 import { RecurringMark } from "@/modules/schedule/recurring-mark";
+import { formatIsoDate } from "@/lib/format";
+import { useNarrowScreen } from "@/hooks/use-narrow-screen";
+import { TaskListPhone } from "@/modules/tasks/task-list-phone";
+import { StatusChip } from "@/components/status-chip";
 
 type Props = {
   projectId: string;
@@ -117,6 +121,7 @@ function TaskTableInner({
   noteLinks?: Record<string, TaskNoteLink>;
 }) {
   const router = useRouter();
+  const narrow = useNarrowScreen();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [adding, setAdding] = useState(false);
@@ -267,7 +272,7 @@ function TaskTableInner({
           placeholder="Find a task (name or WBS)"
           value={find}
           onChange={(e) => setFind(e.target.value)}
-          className="border-input bg-background ml-auto h-7 w-56 rounded-md border px-2 text-xs"
+          className="border-input bg-background h-7 w-full rounded-md sm:ml-auto sm:w-56 border px-2 text-xs"
         />
         <label className="flex items-center gap-1.5">
           <span className="text-muted-foreground font-medium">Sort</span>
@@ -298,16 +303,27 @@ function TaskTableInner({
         />
       ) : null}
       {message ? <p className="text-sm">{message}</p> : null}
+      {narrow ? (
+        <TaskListPhone
+          rows={rows}
+          hrefFor={taskHref}
+          empty={
+            tasks.length === 0
+              ? "No tasks yet. Use “New task” to add the first one."
+              : "No tasks match this filter."
+          }
+        />
+      ) : (
       <div className="overflow-x-auto">
-        {/* The fixed columns come to 71.5rem; the min width keeps 16rem for
+        {/* The fixed columns come to 73.5rem; the min width keeps 16rem for
             the task name, and narrow windows (or the notes pane) scroll. */}
-        <table className="w-full min-w-[87.5rem] table-fixed text-left text-sm">
+        <table className="w-full min-w-[89.5rem] table-fixed text-left text-sm">
           <colgroup>
             <col className="w-[4.5rem]" />
             <col />
             <col className="w-[7.5rem]" />
             <col className="w-[11rem]" />
-            <col className="w-[11rem]" />
+            <col className="w-[13rem]" />
             <col className="w-[12rem]" />
             <col className="w-[6.5rem]" />
             <col className="w-[3.5rem]" />
@@ -383,7 +399,7 @@ function TaskTableInner({
                 </td>
                 <td className="py-3 pr-3">
                   <span className="inline-flex flex-wrap items-center gap-1">
-                    {t.status}
+                    <StatusChip status={t.status} />
                     {isAtRisk(t) ? <AtRiskBadge compact /> : null}
                   </span>
                   <WaitingOnLine text={waitingOnLabel(t, byId, today)} className="block max-w-48" />
@@ -411,7 +427,7 @@ function TaskTableInner({
                   ) : (
                     <span className="inline-flex flex-wrap items-center gap-2">
                       <span className="whitespace-nowrap">
-                        {t.start_date ?? "—"} → {t.end_date ?? "—"}
+                        {formatIsoDate(t.start_date)} → {formatIsoDate(t.end_date)}
                       </span>
                       {canWrite && canEditTaskAs(role, actorId, t) && !t.date_locked ? (
                         <button
@@ -478,7 +494,7 @@ function TaskTableInner({
                   )}
                 </td>
                 <td className="py-3 pr-3 text-xs whitespace-nowrap">
-                  {t.baseline_due ?? "—"}
+                  {formatIsoDate(t.baseline_due)}
                 </td>
                 <td className="py-3 pr-3 text-xs">
                   <VarianceText days={variance} />
@@ -512,6 +528,7 @@ function TaskTableInner({
           </tbody>
         </table>
       </div>
+      )}
       {selected ? (
         <TaskDrawer
           key={selected}

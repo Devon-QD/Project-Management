@@ -52,7 +52,7 @@ describe("SQL SoT snapshot RAM", () => {
     const g = persistGlobal();
     g.hydrationPending = true;
     const tasks = persistentArray("tasks", () => []);
-    const events = persistentArray("task_status_events", () => []);
+    const events = persistentArray<{ id: string }>("task_status_events", () => []);
     g.snapshot = new Map([
       ["tasks", [{ id: "t-live", title: "Live" }]],
       [
@@ -86,7 +86,7 @@ describe("SQL SoT snapshot RAM", () => {
     const g = persistGlobal();
     g.hydrationPending = true;
     persistentArray("tasks", () => []);
-    const events = persistentArray("task_status_events", () => []);
+    const events = persistentArray<{ id: string }>("task_status_events", () => []);
     g.snapshot = new Map([
       ["tasks", [{ id: "t1" }]],
       [

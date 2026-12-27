@@ -19,6 +19,7 @@ import { DueBadge, VarianceText, dueRowClass } from "@/modules/tasks/due-badge";
 import { parseDueFilter, varianceDays } from "@/modules/tasks/overdue";
 import { NotificationOpenLink } from "@/modules/notifications/notification-open-link";
 import { loadMyWork } from "@/modules/work/my-work";
+import { statusLabel } from "@/lib/status-label";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -196,7 +197,7 @@ export default async function MyWorkPage({ searchParams }: Props) {
                         {isAtRisk(t) ? <AtRiskBadge compact /> : null}
                       </div>
                       <div className="text-muted-foreground text-xs">
-                        {projects.get(t.project_id)?.name ?? t.project_id} · {t.status}{" "}
+                        {projects.get(t.project_id)?.name ?? t.project_id} · {statusLabel(t.status)}{" "}
                         · due {t.end_date ?? "—"} · var.{" "}
                         <VarianceText days={varianceDays(t)} /> · ball in court:{" "}
                         <span className="text-foreground">
@@ -226,7 +227,7 @@ export default async function MyWorkPage({ searchParams }: Props) {
                       </Link>
                       <div className="text-muted-foreground text-xs">
                         {projects.get(pr.project_id)?.name ?? pr.project_id} · PR ·{" "}
-                        {pr.status}
+                        {statusLabel(pr.status)}
                       </div>
                     </div>
                   </li>
@@ -308,7 +309,7 @@ export default async function MyWorkPage({ searchParams }: Props) {
                     </Link>
                     <div className="text-muted-foreground text-xs">
                       {projects.get(p.project_id)?.name ?? p.project_id} · punch ·{" "}
-                      {p.status}
+                      {statusLabel(p.status)}
                       {p.location ? ` · ${p.location}` : ""}
                     </div>
                   </li>

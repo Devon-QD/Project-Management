@@ -32,15 +32,9 @@ const PUBLIC_PREFIXES = [
   "/api/v1",
   // Loopback + x-backup-token in route; not unauthenticated unlock.
   "/api/dev/unlock",
-  // Token-guarded (data-dir secret file); used by `npm run db:backup`.
-  "/api/internal/db-backup",
-  // Token-guarded the same way; local fallback for the daily digest cron.
-  "/api/internal/overdue-digest",
-  // Same backup token as db-backup; local contract-clock tick (boot.ts).
-  "/api/internal/contract-clock",
-  // Same backup token; first Admin on a new customer install
-  // (scripts/ops/new-customer-admin.mjs).
-  "/api/internal/setup-admin",
+  // Local timer, db:backup and first-Admin setup. Every route under here
+  // checks the per-boot secret in the data dir (internal-routes.test.ts).
+  "/api/internal",
   // Development server only (404 in production) + backup token: e2e reads
   // the email outbox.
   "/api/dev/outbox",

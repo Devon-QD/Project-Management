@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { dismissLinkedNotices } from "@/modules/notifications/dismiss";
 
 import { DEMO_ORG_ID } from "@/lib/permissions";
-import { persistentArray } from "@/lib/persistence/state";
+import { persistentArray, touch } from "@/lib/persistence/state";
 
 export type CompanyType =
   | "client"
@@ -145,6 +145,7 @@ export function createCompany(input: {
     version: 1,
   };
   companies.push(row);
+  touch("companies");
   return row;
 }
 
@@ -166,6 +167,7 @@ export function updateCompany(
   if (patch.phone !== undefined) row.phone = patch.phone;
   if (patch.city !== undefined) row.city = patch.city;
   row.version += 1;
+  touch("companies");
   return row;
 }
 
@@ -181,7 +183,12 @@ export function getContact(id: string, opts?: { includeDeleted?: boolean }) {
   );
 }
 
+function touchRow(row: Company | Contact) {
+  touch("full_name" in row ? "contacts" : "companies");
+}
+
 function markDeleted<T extends Company | Contact>(row: T, by: string | null) {
+  touchRow(row);
   row.deleted_at = new Date().toISOString();
   row.deleted_by = by;
   row.version += 1;
@@ -189,6 +196,7 @@ function markDeleted<T extends Company | Contact>(row: T, by: string | null) {
 }
 
 function markRestored<T extends Company | Contact>(row: T) {
+  touchRow(row);
   row.deleted_at = null;
   row.deleted_by = null;
   row.version += 1;
@@ -263,6 +271,7 @@ export function createContact(input: {
     version: 1,
   };
   contacts.push(row);
+  touch("contacts");
   return row;
 }
 
@@ -282,6 +291,7 @@ export function updateContact(
   if (patch.phone !== undefined) row.phone = patch.phone;
   if (patch.job_title !== undefined) row.job_title = patch.job_title;
   row.version += 1;
+  touch("contacts");
   return row;
 }
 

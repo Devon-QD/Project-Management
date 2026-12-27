@@ -9,6 +9,13 @@ import { pushNotification } from "@/modules/notifications/store";
 import type { Task } from "@/modules/tasks/store";
 import { listProjectMembers } from "@/modules/projects/store";
 import { projectRoleLabel } from "@/modules/projects/team-roles";
+import { escapeHtml } from "@/lib/html/escape";
+import { publicAppUrl } from "@/lib/install/config";
+
+/** Email readers have no page to resolve "/projects/…" against. */
+function absoluteLink(href: string) {
+  return escapeHtml(/^https?:/.test(href) ? href : `${publicAppUrl()}${href}`);
+}
 
 type MemberChangeUser = { id: string; email: string; full_name: string };
 
@@ -86,7 +93,7 @@ export async function notifyProjectMemberChange(input: {
         to_email: user.email,
         to_name: user.full_name,
         subject: `[EdgeProjects] ${title}`,
-        html: `<p>${body}</p><p><a href="${href}">Open</a></p>`,
+        html: `<p>${escapeHtml(body)}</p><p><a href="${absoluteLink(href)}">Open</a></p>`,
         template_key: input.event_key.replace(/\./g, "_"),
         meta: { project_id: input.project_id },
       });
@@ -136,7 +143,7 @@ export async function notifyTaskUpdated(input: {
         to_email: user.email,
         to_name: user.full_name,
         subject: `[EdgeProjects] Task updated: ${input.task.title}`,
-        html: `<p><strong>${input.actor.full_name}</strong> updated <em>${input.task.title}</em> to <strong>${input.task.status}</strong>.</p>`,
+        html: `<p><strong>${escapeHtml(input.actor.full_name)}</strong> updated <em>${escapeHtml(input.task.title)}</em> to <strong>${escapeHtml(input.task.status.replace(/_/g, " "))}</strong>.</p><p><a href="${absoluteLink(href)}">Open the task</a></p>`,
         template_key: "task_updated",
         meta: { task_id: input.task.id },
       });
@@ -183,7 +190,7 @@ export async function notifyProjectCompleted(input: {
         to_email: user.email,
         to_name: user.full_name,
         subject: `[EdgeProjects] ${title}`,
-        html: `<p><strong>${input.actor.full_name}</strong> marked <em>${input.code} · ${input.name}</em> complete.</p><p><a href="${href}">Open project</a></p>`,
+        html: `<p><strong>${escapeHtml(input.actor.full_name)}</strong> marked <em>${escapeHtml(`${input.code} · ${input.name}`)}</em> complete.</p><p><a href="${absoluteLink(href)}">Open project</a></p>`,
         template_key: "project_completed",
         meta: { project_id: input.project_id },
       });
@@ -231,7 +238,7 @@ export async function notifyFieldRecipients(input: {
         to_email: user.email,
         to_name: user.full_name,
         subject: `[EdgeProjects] ${input.title}`,
-        html: `<p>${input.body}</p><p><a href="${input.href}">Open</a></p>`,
+        html: `<p>${escapeHtml(input.body)}</p><p><a href="${absoluteLink(input.href)}">Open</a></p>`,
         template_key: input.event_key.replace(/\./g, "_"),
         meta: { entity_id: input.entity_id },
       });

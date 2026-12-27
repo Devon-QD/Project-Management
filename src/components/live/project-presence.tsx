@@ -257,7 +257,7 @@ export function ProjectPresenceAvatars({
                   <button
                     type="button"
                     aria-label={rest.map(describeViewer).join(". ")}
-                    className="pm-presence-avatar bg-muted text-muted-foreground focus-visible:ring-ring relative inline-flex size-6 items-center justify-center rounded-md text-[10px] font-semibold ring-1 ring-black/10 outline-none ring-inset focus-visible:ring-2 dark:ring-white/15"
+                    className="pm-presence-avatar bg-muted text-muted-foreground focus-visible:ring-ring relative inline-flex size-6 items-center justify-center rounded-md text-xs font-semibold ring-1 ring-black/10 outline-none ring-inset focus-visible:ring-2 dark:ring-white/15"
                   />
                 }
               >

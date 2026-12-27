@@ -14,7 +14,9 @@ import { useVirtualRows } from "@/hooks/use-virtual-rows";
 import { micaLaneClass } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { usePendingAction } from "@/hooks/use-pending-action";
+import { formatDateRange } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { useProjectAcl } from "@/modules/projects/project-acl-context";
 import { isStaleBuildError } from "@/components/update/stale-build";
 import { updateTaskAction } from "@/modules/tasks/actions";
 import { BallInCourtText } from "@/modules/tasks/ball-in-court";
@@ -100,6 +102,9 @@ function TaskBoardInner({
   const [selected, setSelected] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [over, setOver] = useState<TaskStatus | null>(null);
+  const { canWrite } = useProjectAcl();
   const [editingDates, setEditingDates] = useState<string | null>(null);
   const [pending, start] = usePendingAction();
   const [held, setHeld] = useState<{ taskId: string; status: TaskStatus; message: string } | null>(null);
@@ -177,7 +182,9 @@ function TaskBoardInner({
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-muted-foreground text-xs">Project {projectId}</p>
+        <p className="text-muted-foreground hidden text-xs md:block">
+          Drag a card to another column to change its status.
+        </p>
         <div className="flex flex-wrap items-center gap-2">
           <TaskUndoControls />
         <Can permission="tasks.create" role={role}>
@@ -205,29 +212,71 @@ function TaskBoardInner({
           onCancel={() => setAdding(false)}
         />
       ) : null}
-      {message ? <p className="text-sm">{message}</p> : null}
+      {message ? <p className="text-sm" role="status">{message}</p> : null}
       <input
         type="search"
         aria-label="Find a task"
         placeholder="Find a task (name or WBS)"
         value={find}
         onChange={(e) => setFind(e.target.value)}
-        className="border-input bg-background h-7 w-56 self-end rounded-md border px-2 text-xs"
+        className="border-input bg-background h-7 w-full self-end sm:w-56 rounded-md border px-2 text-xs"
       />
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {COLUMNS.map((col) => (
-          <div key={col.key} className={cn(micaLaneClass, "min-h-48 p-3")}>
-            <h3 className="mb-3 text-sm font-semibold">{col.label}</h3>
+          <section
+            key={col.key}
+            aria-label={col.label}
+            data-column={col.key}
+            className={cn(
+              micaLaneClass,
+              "min-h-48 p-3",
+              over === col.key && "ring-ring ring-2 ring-inset"
+            )}
+            onDragOver={(e) => {
+              if (!dragging || boardColumn(byId.get(dragging)?.status) === col.key) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+              if (over !== col.key) setOver(col.key);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              const task = dragging ? byId.get(dragging) : null;
+              setOver(null);
+              setDragging(null);
+              if (task && boardColumn(task.status) !== col.key) move(task, col.key);
+            }}
+          >
+            <h3 className="mb-3 flex items-center justify-between text-sm font-semibold">
+              {col.label}
+              <span className="text-muted-foreground font-normal tabular-nums">
+                {byStatus[col.key]?.length ?? 0}
+              </span>
+            </h3>
             <BoardColumnList
               items={byStatus[col.key] ?? []}
               render={(task, measure) => {
                 const due = dueInfo(task, today);
                 const late = due.state === "overdue" || due.state === "seriously_overdue";
+                const mayMove =
+                  canWrite && !pending && canEditTaskAs(role, actorId, task);
                 return (
                 <li
                   key={task.id}
                   ref={measure}
-                  className="pb-2"
+                  className={cn("pb-2", dragging === task.id && "opacity-50")}
+                  draggable={mayMove && editingDates !== task.id}
+                  onDragStart={(e) => {
+                    e.dataTransfer.effectAllowed = "move";
+                    e.dataTransfer.setData("text/plain", task.title);
+                    setDragging(task.id);
+                  }}
+                  onDragEnd={() => {
+                    setDragging(null);
+                    setOver(null);
+                  }}
                   data-due-state={due.state}
                   data-at-risk={isAtRisk(task) ? "1" : undefined}
                 >
@@ -260,13 +309,13 @@ function TaskBoardInner({
                       </div>
                     ) : null}
                     <div className="text-muted-foreground text-xs">
-                      {task.start_date ?? "—"} → {task.end_date ?? "—"}
+                      {formatDateRange(task.start_date, task.end_date)}
                     </div>
                     <div className="text-muted-foreground text-xs">
                       Ball in court: <BallInCourtText task={task} />
                     </div>
                     <div className="text-muted-foreground text-xs">
-                      {task.progress}% · v{task.version}
+                      {task.progress}%
                     </div>
                     <WaitingOnLine text={waitingOnLabel(task, byId, today)} className="mt-1 block" />
                   </button>
@@ -306,34 +355,36 @@ function TaskBoardInner({
                         />
                       </div>
                     ) : null}
-                    <div className="mt-1 flex flex-wrap gap-1">
+                    <div className="mt-1 flex flex-wrap items-center gap-2">
+                      <select
+                        aria-label={`Status of ${task.title}`}
+                        disabled={pending}
+                        value={boardColumn(task.status)}
+                        onChange={(e) => move(task, e.target.value as TaskStatus)}
+                        className="border-input bg-card h-7 rounded-md border px-1.5 text-xs"
+                      >
+                        {COLUMNS.map((c) => (
+                          <option key={c.key} value={c.key}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
                       {!task.date_locked && editingDates !== task.id ? (
                         <button
                           type="button"
-                          className="text-muted-foreground hover:text-foreground text-[10px] underline"
+                          className="pm-tap text-muted-foreground hover:text-foreground text-xs underline"
                           onClick={() => setEditingDates(task.id)}
                         >
                           Edit dates
                         </button>
                       ) : null}
-                      {COLUMNS.filter((c) => c.key !== task.status).map((c) => (
-                        <button
-                          key={c.key}
-                          type="button"
-                          disabled={pending}
-                          className="text-muted-foreground hover:text-foreground text-[10px] underline"
-                          onClick={() => move(task, c.key)}
-                        >
-                          → {c.label}
-                        </button>
-                      ))}
                     </div>
                   </Can>
                 </li>
                 );
               }}
             />
-          </div>
+          </section>
         ))}
       </div>
       {selected ? (

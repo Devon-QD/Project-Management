@@ -10,19 +10,40 @@ import { MentionTextarea } from "@/components/mentions/mention-textarea";
 import { floatSurfaceClass, densePadClass } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { formatDayMonth } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
   createDailyLogAction,
   deleteDailyLogAction,
   fetchDiaryWeatherAction,
 } from "@/modules/field/actions";
+import { tzDateIso } from "@/lib/schedule/progress";
 import type { DailyLog } from "@/modules/field/daily-logs";
 import { photosForDiaryDay } from "@/modules/field/photo-day";
 import { PhotosClient } from "@/modules/field/photos-client";
 import type { SitePhoto } from "@/modules/field/photos";
 
-function todayIso() {
-  return new Date().toISOString().slice(0, 10);
+/** Today on site: the UTC date is already tomorrow after 8 pm. */
+const todayIso = () => tzDateIso();
+
+/** An unfinished entry is kept on this phone until it is saved. */
+const draftKey = (projectId: string, date: string) => `pm-tu:diary:${projectId}:${date}`;
+
+function readDraft(projectId: string, date: string): string | null {
+  try {
+    return window.localStorage.getItem(draftKey(projectId, date));
+  } catch {
+    return null;
+  }
+}
+
+function writeDraft(projectId: string, date: string, text: string | null) {
+  try {
+    if (text) window.localStorage.setItem(draftKey(projectId, date), text);
+    else window.localStorage.removeItem(draftKey(projectId, date));
+  } catch {
+    // Private browsing: the entry still saves normally.
+  }
 }
 
 export function DailyLogsClient({
@@ -44,13 +65,14 @@ export function DailyLogsClient({
   const [date, setDate] = useState(todayIso());
   const [pending, start] = useTransition();
   const [weatherError, setWeatherError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [weather, setWeather] = useState("Fair");
   const [temp, setTemp] = useState("");
   const [wind, setWind] = useState("");
   const [source, setSource] = useState("manual");
   const [summary, setSummary] = useState("");
-  const [workforce, setWorkforce] = useState("12");
+  const [workforce, setWorkforce] = useState("");
 
   useEffect(() => {
     setLogs(initial);
@@ -63,6 +85,21 @@ export function DailyLogsClient({
     () => logs.find((l) => l.log_date === date) ?? null,
     [logs, date]
   );
+  /** The last diary before this day, to copy from. */
+  const previous = useMemo(
+    () =>
+      logs
+        .filter((l) => l.log_date < date)
+        .sort((a, b) => b.log_date.localeCompare(a.log_date))[0] ?? null,
+    [logs, date]
+  );
+  // Bring back what was typed here before the page closed.
+  useEffect(() => {
+    const draft = readDraft(projectId, date);
+    if (draft) setSummary(draft);
+    // Only when the page opens; loadRow does it for every later date.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const dayPhotos = useMemo(
     () => photosForDiaryDay(photos, current?.id ?? null, date),
     [photos, current?.id, date]
@@ -74,8 +111,9 @@ export function DailyLogsClient({
     setTemp(row?.temperature_c != null ? String(row.temperature_c) : "");
     setWind(row?.wind_kmh != null ? String(row.wind_kmh) : "");
     setSource(row?.weather_source ?? "manual");
-    setSummary(row?.summary ?? "");
-    setWorkforce(String(row?.workforce ?? 12));
+    setSummary(readDraft(projectId, nextDate) ?? row?.summary ?? "");
+    setSaveError(null);
+    setWorkforce(row ? String(row.workforce) : "");
   }
 
   const big = siteMode ? "h-12 text-base" : undefined;
@@ -93,8 +131,7 @@ export function DailyLogsClient({
         }}
       />
       <p className="text-muted-foreground text-sm">
-        One diary per day — weather from the site pin, photos from Field. This is
-        not a task list.
+        One diary for each day: the weather, the work done and who was on site.
       </p>
 
       <div className={cn(floatSurfaceClass, densePadClass, "grid max-w-xl gap-3")}>
@@ -129,11 +166,22 @@ export function DailyLogsClient({
                 if (current?.updated_at) {
                   fd.set("expected_updated_at", current.updated_at);
                 }
-                const res = await createDailyLogAction(fd);
-                if (!res.ok) {
-                  if (isConflictResult(res)) setConflictOpen(true);
+                setSaveError(null);
+                let res: Awaited<ReturnType<typeof createDailyLogAction>>;
+                try {
+                  res = await createDailyLogAction(fd);
+                } catch {
+                  setSaveError(
+                    "Not saved. Your notes are kept on this phone; press Save again when the signal is back."
+                  );
                   return;
                 }
+                if (!res.ok) {
+                  if (isConflictResult(res)) setConflictOpen(true);
+                  else setSaveError(res.error);
+                  return;
+                }
+                writeDraft(projectId, date, null);
                 if (res.ok) {
                   setLogs((list) => {
                     const rest = list.filter((l) => l.id !== res.log.id);
@@ -225,25 +273,47 @@ export function DailyLogsClient({
               projectId={projectId}
               rows={siteMode ? 4 : 3}
               aria-label="Diary notes"
-              placeholder="Work completed, delays, visitors — not tasks. Type @ to mention."
+              placeholder="Work done, delays, visitors. Type @ to mention someone."
               value={summary}
-              onValueChange={setSummary}
+              onValueChange={(text) => {
+                setSummary(text);
+                writeDraft(projectId, date, text);
+              }}
               required
             />
             <label className="grid max-w-40 gap-1 text-sm">
-              <span className="font-medium">Workforce</span>
+              <span className="font-medium">People on site</span>
               <Input
                 value={workforce}
                 onChange={(e) => setWorkforce(e.target.value)}
                 type="number"
+                inputMode="numeric"
                 min={0}
+                required
                 className={cn("rounded-md", big)}
               />
             </label>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" name="copy_yesterday" />
-              Copy from yesterday
-            </label>
+            {previous ? (
+              <Button
+                type="button"
+                variant="outline"
+                className="w-fit"
+                onClick={() => {
+                  // Added below what is typed; nothing is replaced.
+                  const text = [summary.trim(), previous.summary].filter(Boolean).join("\n");
+                  setSummary(text);
+                  setWorkforce(String(previous.workforce));
+                  writeDraft(projectId, date, text);
+                }}
+              >
+                Copy notes from {formatDayMonth(previous.log_date, false)}
+              </Button>
+            ) : null}
+            {saveError ? (
+              <p role="alert" className="text-destructive text-sm">
+                {saveError}
+              </p>
+            ) : null}
             <div className="flex flex-wrap items-center gap-2">
               <Button type="submit" disabled={pending} className={cn("rounded-md", big)}>
                 {current ? "Update diary" : "Save diary"}
@@ -269,7 +339,7 @@ export function DailyLogsClient({
               <MentionText text={current.summary} />
             </p>
             <p className="text-muted-foreground text-xs">
-              Workforce {current.workforce} · {current.created_by}
+              People on site: {current.workforce} · {current.created_by}
             </p>
           </div>
         ) : (
@@ -279,7 +349,7 @@ export function DailyLogsClient({
 
       <section className="space-y-3" data-testid="diary-photos">
         <h2 className="text-sm font-semibold">
-          Photos for {date}
+          Photos for {formatDayMonth(date)}
           {dayPhotos.length ? ` · ${dayPhotos.length}` : ""}
         </h2>
         <PhotosClient
@@ -308,14 +378,14 @@ export function DailyLogsClient({
                   className="font-medium hover:underline"
                   onClick={() => loadRow(l, l.log_date)}
                 >
-                  {l.log_date} · {l.weather}
+                  {formatDayMonth(l.log_date)} · {l.weather}
                   {l.temperature_c != null ? ` · ${l.temperature_c}°C` : ""}
                 </button>
                 <p className="text-muted-foreground mt-1">
                   <MentionText text={l.summary} />
                 </p>
                 <p className="text-muted-foreground text-xs">
-                  Workforce {l.workforce} · {l.created_by}
+                  People on site: {l.workforce} · {l.created_by}
                 </p>
               </li>
             ))

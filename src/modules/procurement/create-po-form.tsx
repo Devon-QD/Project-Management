@@ -18,6 +18,12 @@ import { Select } from "@/components/ui/select";
 import { formFieldClass } from "@/lib/control-styles";
 import { createPOAction, submitPOAction } from "@/modules/procurement/actions";
 import type { PurchaseOrderRow } from "@/modules/procurement/list-types";
+import {
+  LineItemsEditor,
+  blankLine,
+  linesPayload,
+  type DraftLine,
+} from "@/modules/procurement/line-items-editor";
 import { TaskPicker } from "@/modules/tasks/task-picker";
 
 type Props = {
@@ -26,6 +32,7 @@ type Props = {
   tasks: { id: string; title: string; project_id: string }[];
   projects: { id: string; name: string; code: string }[];
   defaultProjectId: string;
+  usdRate: number;
   onCreated?: (row: PurchaseOrderRow) => void;
 };
 
@@ -53,6 +60,7 @@ export function AddPODialog({
   tasks,
   projects,
   defaultProjectId,
+  usdRate,
   onCreated,
   open,
   onOpenChange,
@@ -61,12 +69,10 @@ export function AddPODialog({
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [projectId, setProjectId] = useState(defaultProjectId);
-  const [supplierId, setSupplierId] = useState(suppliers[0]?.id ?? "");
-  const [currency, setCurrency] = useState<"USD" | "TTD">("USD");
-  const [description, setDescription] = useState("");
-  const [qty, setQty] = useState("1");
-  const [unitPrice, setUnitPrice] = useState("100");
-  const [costCodeId, setCostCodeId] = useState("");
+  const [supplierId, setSupplierId] = useState("");
+  const [currency, setCurrency] = useState<"USD" | "TTD">("TTD");
+  const [fxRate, setFxRate] = useState(String(usdRate));
+  const [lines, setLines] = useState<DraftLine[]>(() => [blankLine()]);
   const [taskId, setTaskId] = useState("");
   const [expectedDelivery, setExpectedDelivery] = useState("");
   const projectTasks = tasks.filter((t) => t.project_id === projectId);
@@ -74,12 +80,10 @@ export function AddPODialog({
   function reset() {
     setError(null);
     setProjectId(defaultProjectId);
-    setSupplierId(suppliers[0]?.id ?? "");
-    setCurrency("USD");
-    setDescription("");
-    setQty("1");
-    setUnitPrice("100");
-    setCostCodeId("");
+    setSupplierId("");
+    setCurrency("TTD");
+    setFxRate(String(usdRate));
+    setLines([blankLine()]);
     setTaskId("");
     setExpectedDelivery("");
   }
@@ -91,10 +95,8 @@ export function AddPODialog({
     fd.set("project_id", projectId);
     fd.set("supplier_id", supplierId);
     fd.set("currency", currency);
-    fd.set("description", description);
-    fd.set("qty", qty);
-    fd.set("unit_price", unitPrice);
-    fd.set("cost_code_id", costCodeId);
+    fd.set("fx_rate", currency === "USD" ? fxRate : "1");
+    fd.set("lines", linesPayload(lines));
     fd.set("task_id", taskId);
     fd.set("expected_delivery", expectedDelivery);
     start(async () => {
@@ -105,10 +107,6 @@ export function AddPODialog({
       }
       const submitted = await submitPOAction(res.po.id);
       const po = submitted.ok ? submitted.po : res.po;
-      const qtyN = Number(qty);
-      const priceN = Number(unitPrice);
-      const fx = po.fx_rate;
-      const amount = qtyN * priceN;
       onCreated?.({
         id: po.id,
         number: po.number,
@@ -123,19 +121,7 @@ export function AddPODialog({
         expected_delivery: po.expected_delivery,
         task_ids: po.task_ids,
         pr_id: po.pr_id,
-        lines: po.lines?.length
-          ? po.lines
-          : [
-              {
-                id: "new",
-                description,
-                qty: qtyN,
-                unit_price: priceN,
-                cost_code_id: costCodeId,
-                amount,
-                amount_base: amount * fx,
-              },
-            ],
+        lines: po.lines,
         deleteBlock: null,
         updateBlock: null,
         updated_at: po.updated_at ?? null,
@@ -154,14 +140,14 @@ export function AddPODialog({
       }}
     >
       <DialogContent
-        className="gap-4 rounded-md p-4 sm:max-w-lg"
+        className="max-h-[90dvh] gap-4 overflow-y-auto rounded-md p-4 sm:max-w-lg"
         showCloseButton
         data-testid="add-po-dialog"
       >
         <DialogHeader>
           <DialogTitle>New purchase order</DialogTitle>
           <DialogDescription>
-            Creates a PO and submits it for approval. Committed POs cannot be deleted.
+            It goes for approval as soon as you create it. The people who can approve it are told.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -212,6 +198,9 @@ export function AddPODialog({
                 disabled={pending}
                 className="rounded-md"
               >
+                <option value="" disabled>
+                  Choose a supplier
+                </option>
                 {suppliers.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}
@@ -229,79 +218,35 @@ export function AddPODialog({
                 disabled={pending}
                 className="rounded-md"
               >
-                <option value="USD">USD (FX 6.8)</option>
-                <option value="TTD">TTD</option>
+                <option value="TTD">TT$</option>
+                <option value="USD">US$</option>
               </Select>
             </div>
           </div>
-          <div className={formFieldClass}>
-            <Label htmlFor={`${formId}-description`}>Line description</Label>
-            <Input
-              id={`${formId}-description`}
-              name="description"
-              required
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              disabled={pending}
-              className="rounded-md"
-              data-testid="po-description"
-            />
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2">
+          {currency === "USD" ? (
             <div className={formFieldClass}>
-              <Label htmlFor={`${formId}-qty`}>Qty</Label>
+              <Label htmlFor={`${formId}-fx`}>TT$ for one US$</Label>
               <Input
-                id={`${formId}-qty`}
-                name="qty"
+                id={`${formId}-fx`}
                 type="number"
                 min="0"
                 step="any"
-                value={qty}
-                onChange={(e) => setQty(e.target.value)}
+                required
+                value={fxRate}
+                onChange={(e) => setFxRate(e.target.value)}
                 disabled={pending}
                 className="rounded-md"
-                aria-label="Quantity"
               />
             </div>
-            <div className={formFieldClass}>
-              <Label htmlFor={`${formId}-price`}>Unit price</Label>
-              <Input
-                id={`${formId}-price`}
-                name="unit_price"
-                type="number"
-                min="0"
-                step="any"
-                value={unitPrice}
-                onChange={(e) => setUnitPrice(e.target.value)}
-                disabled={pending}
-                className="rounded-md"
-                aria-label="Unit price"
-              />
-            </div>
-          </div>
-          <div className={formFieldClass}>
-            <Label htmlFor={`${formId}-code`}>Cost code</Label>
-            <Select
-              id={`${formId}-code`}
-              name="cost_code_id"
-              required
-              value={costCodeId}
-              onChange={(e) => setCostCodeId(e.target.value)}
-              disabled={pending}
-              className="rounded-md"
-              aria-label="Cost code"
-              data-testid="po-cost-code"
-            >
-              <option value="" disabled>
-                Cost code
-              </option>
-              {codes.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.code} · {c.name}
-                </option>
-              ))}
-            </Select>
-          </div>
+          ) : null}
+          <LineItemsEditor
+            lines={lines}
+            onChange={setLines}
+            codes={codes}
+            disabled={pending}
+            currency={currency === "USD" ? "US$" : "TT$"}
+            testPrefix="po"
+          />
           <div className="grid gap-4 sm:grid-cols-2">
             <div className={formFieldClass}>
               <Label htmlFor={`${formId}-task`}>Linked task</Label>
@@ -345,7 +290,7 @@ export function AddPODialog({
             disabled={pending}
             data-testid="add-po-submit"
           >
-            {pending ? "Creating…" : "Create & submit"}
+            {pending ? "Creating…" : "Create and send for approval"}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -204,7 +204,8 @@ Behaviour:
 - Writes custom-format dump: `/var/backups/pm-tu/pmtu-YYYYMMDDTHHMMSSZ.dump`
 - Verifies with `pg_restore -l` (does not restore into the live DB)
 - Retention: **14 days** (`PM_TU_BACKUP_RETENTION_DAYS`)
-- Optional uploads volume tar: set `PM_TU_BACKUP_UPLOADS=1` (volume `pm-tu-data` → `pm-tu-data-*.tar.gz`)
+- Uploads volume tar, on by default (`PM_TU_BACKUP_UPLOADS=0` skips): `pm-tu-data` → `pm-tu-data-*.tar.gz`
+- Writes the result to `backup-status.json` in the `pm-tu-data` volume. The app shows it on Settings → Updates and tells the Admins each morning while backups fail or are more than 30 hours old (1.55.0). The installed copy must be refreshed (below) for this to work.
 - Log: `/var/log/pm-tu-backup.log`
 
 One-shot / manual:

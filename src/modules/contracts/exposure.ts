@@ -69,9 +69,13 @@ function exposureFor(contract: ProjectContract): ContractExposure {
 
   const claims = listClaims(contract.project_id, contract.id);
   const openClaims = claims.filter(
-    (c) => c.status !== "withdrawn" && c.status !== "time_barred" && c.status !== "lapsed"
+    (c) => c.status !== "withdrawn" && c.status !== "rejected" && c.status !== "time_barred" && c.status !== "lapsed"
   );
-  const claimsWorst = openClaims.reduce((s, c) => s + (c.claimed_amount_base ?? 0), 0);
+  // An agreed claim is worth what was agreed, whatever was asked for.
+  const claimsWorst = openClaims.reduce(
+    (s, c) => s + (c.agreed_amount_base ?? c.claimed_amount_base ?? 0),
+    0
+  );
   const claimsBest = openClaims.reduce((s, c) => s + (c.agreed_amount_base ?? 0), 0);
   const claimsLikely = openClaims.reduce((s, c) => {
     const agreed = c.agreed_amount_base;

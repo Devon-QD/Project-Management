@@ -225,8 +225,10 @@ export function SuppliersClient({
                         {s.city ?? "—"}
                       </div>
                     </td>
-                    <td className={dataTableTdClass}>{s.rating.toFixed(1)}</td>
-                    <td className={dataTableTdClass}>{s.on_time_pct}%</td>
+                    <td className={dataTableTdClass}>{s.rating > 0 ? s.rating.toFixed(1) : "—"}</td>
+                    <td className={dataTableTdClass}>
+                      {s.on_time_pct == null ? "—" : `${s.on_time_pct}%`}
+                    </td>
                     <td className={dataTableTdClass}>
                       {formatMoney(s.spend_base, "TTD")}
                     </td>
@@ -286,7 +288,8 @@ export function SuppliersClient({
                   {selected.name}
                 </h2>
                 <p className="text-muted-foreground mt-0.5 text-xs">
-                  {selected.rating.toFixed(1)} · {selected.on_time_pct}% on-time
+                  {selected.rating > 0 ? `Rated ${selected.rating.toFixed(1)}` : "Not rated"}
+                  {selected.on_time_pct == null ? "" : ` · ${selected.on_time_pct}% on time`}
                   {selected.city ? ` · ${selected.city}` : ""}
                 </p>
               </div>

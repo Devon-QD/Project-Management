@@ -4,22 +4,14 @@ import { ensureDemoSeed } from "@/lib/demo/seed";
 import { requirePermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { bundleProjectForSession, projectForSession } from "@/modules/projects/resolve";
+import { flushPersistence } from "@/lib/persistence/sync";
 import { logAudit } from "@/lib/audit/log";
 import {
   hashPassword,
   getLocalUser,
   saveLocalUser,
 } from "@/lib/auth/local-users";
-import {
-  approveAiSummary,
-  extendBundle,
-  generateAiSummary,
-  invitePortalUser,
-  NATIVE_APP_NOTE,
-  sendTestAlert,
-  toggleAlertChannel,
-  touchPortalLogin,
-} from "@/modules/extend/store";
+import { extendBundle, invitePortalUser } from "@/modules/extend/store";
 
 function boot() {
   ensureDemoSeed();
@@ -31,15 +23,7 @@ export async function extendBundleAction(projectId?: string) {
   await requirePermission(session, "projects.view");
   const project = bundleProjectForSession(session, projectId);
   if (!project) {
-    return {
-      projectId: "",
-      portals: [],
-      channels: [],
-      deliveries: [],
-      biViews: [],
-      summaries: [],
-      nativeAppNote: NATIVE_APP_NOTE,
-    };
+    return { projectId: "", portals: [] };
   }
   return { ...extendBundle(project.id), projectId: project.id };
 }
@@ -54,10 +38,10 @@ export async function invitePortalUserAction(formData: FormData) {
   const project_id = String(formData.get("project_id") ?? "").trim();
   const password = String(formData.get("password") ?? "");
   if (!email || !display_name || !project_id || password.length < 8) {
-    return { ok: false as const, error: "email, name, project and password (8+) required" };
+    return { ok: false as const, error: "Fill in the email, name, project and a password of at least 8 characters." };
   }
   const project = projectForSession(session, project_id);
-  if (!project) return { ok: false as const, error: "unknown_project" };
+  if (!project) return { ok: false as const, error: "Choose a valid project." };
 
   let user = getLocalUser(email);
   if (!user) {
@@ -95,71 +79,7 @@ export async function invitePortalUserAction(formData: FormData) {
     entity_id: row.id,
     entity_label: row.email,
   });
+  await flushPersistence(null);
   return { ok: true as const, row };
 }
 
-export async function simulatePortalLoginAction(id: string) {
-  const session = await requireSession();
-  await requirePermission(session, "projects.edit");
-  const row = touchPortalLogin(id);
-  if (!row) return { ok: false as const, error: "not_found" };
-  await logAudit({
-    session,
-    org_id: session.org_id,
-    action: "login",
-    entity_type: "portal_user",
-    entity_id: row.id,
-    entity_label: row.email,
-  });
-  return { ok: true as const, row };
-}
-
-export async function toggleAlertChannelAction(id: string) {
-  const session = await requireSession();
-  await requirePermission(session, "integrations.manage");
-  const row = toggleAlertChannel(id);
-  if (!row) return { ok: false as const, error: "not_found" };
-  return { ok: true as const, row };
-}
-
-export async function sendTestAlertAction(id: string, body: string) {
-  const session = await requireSession();
-  await requirePermission(session, "integrations.manage");
-  const delivery = sendTestAlert(id, body || "EdgeProjects test alert");
-  if (!delivery) return { ok: false as const, error: "disabled_or_missing" };
-  return { ok: true as const, delivery };
-}
-
-export async function generateAiSummaryAction(
-  kind: "weekly" | "portfolio" | "risk",
-  projectId: string
-) {
-  const session = await requireSession();
-  await requirePermission(session, "reports.export");
-  boot();
-  const project = projectForSession(session, projectId);
-  if (!project) return { ok: false as const, error: "Choose a valid project." };
-  const row = generateAiSummary({
-    org_id: session.org_id,
-    project_id: project.id,
-    kind,
-    projectName: project.name,
-  });
-  return { ok: true as const, row };
-}
-
-export async function approveAiSummaryAction(id: string) {
-  const session = await requireSession();
-  await requirePermission(session, "reports.export");
-  const row = approveAiSummary(id, session.email);
-  if (!row) return { ok: false as const, error: "not_found" };
-  await logAudit({
-    session,
-    org_id: session.org_id,
-    action: "approve",
-    entity_type: "ai_summary",
-    entity_id: row.id,
-    entity_label: row.kind,
-  });
-  return { ok: true as const, row };
-}

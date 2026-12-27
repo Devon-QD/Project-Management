@@ -1,6 +1,6 @@
 {
   "name": "pm-tu",
-  "version": "1.54.0",
+  "version": "1.55.0",
   "private": true,
   "engines": {
     "node": "^18.18.0 || ^19.8.0 || >=20.0.0"
@@ -67,7 +67,7 @@
     "@playwright/test": "^1.65.1",
     "@tailwindcss/postcss": "^4",
     "@types/leaflet": "^1.9.23",
-    "@types/node": "^20",
+    "@types/node": "^22",
     "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
     "@types/react": "^19",

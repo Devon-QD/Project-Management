@@ -6,19 +6,21 @@ import {
   listCompanies,
   type Company,
 } from "@/modules/directory/store";
+import { deliveryWasLate, listDeliveries, listPOs } from "@/modules/procurement/store";
 import {
   markSeeded,
   persistentArray,
   persistentMap,
-  skipDemoSeed,
-} from "@/lib/persistence/state";
+  skipDemoSeed, touch } from "@/lib/persistence/state";
 
 export type SupplierScorecard = {
   id: string;
   org_id: string;
   company_id: string;
+  /** 0 = nobody has rated them yet. */
   rating: number;
-  on_time_pct: number;
+  /** null until a delivery has arrived or run late. */
+  on_time_pct: number | null;
   spend_base: number;
   open_pos: number;
   late_deliveries: number;
@@ -53,7 +55,7 @@ function emptyScorecard(company: Company): SupplierScorecard {
     org_id: company.org_id,
     company_id: company.id,
     rating: 0,
-    on_time_pct: 0,
+    on_time_pct: null,
     spend_base: 0,
     open_pos: 0,
     late_deliveries: 0,
@@ -62,8 +64,43 @@ function emptyScorecard(company: Company): SupplierScorecard {
   };
 }
 
-function scorecardFor(company: Company): SupplierScorecard {
-  return scorecards.get(company.id) ?? emptyScorecard(company);
+/** Everything but the rating is worked out from this supplier's own orders. */
+function scorecardFor(company: Company, facts = supplierFacts()): SupplierScorecard {
+  const f = facts.get(company.id);
+  return {
+    ...(scorecards.get(company.id) ?? emptyScorecard(company)),
+    on_time_pct: f && f.due > 0 ? Math.round(((f.due - f.late) / f.due) * 100) : null,
+    spend_base: f?.ordered ?? 0,
+    open_pos: f?.open ?? 0,
+    late_deliveries: f?.late ?? 0,
+  };
+}
+
+function supplierFacts() {
+  const out = new Map<string, { ordered: number; open: number; due: number; late: number }>();
+  const supplierOf = new Map<string, string>();
+  const of = (id: string) => {
+    let row = out.get(id);
+    if (!row) out.set(id, (row = { ordered: 0, open: 0, due: 0, late: 0 }));
+    return row;
+  };
+  for (const po of listPOs()) {
+    supplierOf.set(po.id, po.supplier_id);
+    if (!["approved", "sent", "partially_received", "received"].includes(po.status)) continue;
+    const row = of(po.supplier_id);
+    row.ordered += po.total_base;
+    if (po.status !== "received") row.open += 1;
+  }
+  for (const d of listDeliveries()) {
+    const supplier = supplierOf.get(d.po_id);
+    if (!supplier) continue;
+    const late = deliveryWasLate(d);
+    if (d.received_date == null && !late) continue;
+    const row = of(supplier);
+    row.due += 1;
+    if (late) row.late += 1;
+  }
+  return out;
 }
 
 function ensureSupplierSeed() {
@@ -93,11 +130,11 @@ function ensureSupplierSeed() {
         id: randomUUID(),
         org_id: DEMO_ORG_ID,
         company_id: s.id,
-        rating: s.name.includes("Steel") ? 4.2 : 3.6,
-        on_time_pct: s.name.includes("Steel") ? 92 : 78,
-        spend_base: s.name.includes("Steel") ? 485_000 : 210_500,
-        open_pos: s.name.includes("Steel") ? 2 : 1,
-        late_deliveries: s.name.includes("Steel") ? 0 : 2,
+        rating: 0,
+        on_time_pct: null,
+        spend_base: 0,
+        open_pos: 0,
+        late_deliveries: 0,
         notes: null,
         computed_at: new Date().toISOString(),
       });
@@ -128,9 +165,10 @@ function ensureSupplierSeed() {
 
 export function listSuppliers(): (Company & { scorecard: SupplierScorecard })[] {
   ensureSupplierSeed();
+  const facts = supplierFacts();
   return listCompanies({ type: "supplier" }).map((c) => ({
     ...c,
-    scorecard: scorecardFor(c),
+    scorecard: scorecardFor(c, facts),
   }));
 }
 
@@ -150,26 +188,12 @@ export function updateScorecard(
   patch: Partial<Pick<SupplierScorecard, "rating" | "notes">>
 ) {
   ensureSupplierSeed();
-  const row = scorecards.get(companyId);
-  if (!row) return null;
+  const company = listCompanies({ type: "supplier" }).find((c) => c.id === companyId);
+  if (!company) return null;
+  const row = scorecards.get(companyId) ?? { ...emptyScorecard(company), id: randomUUID() };
+  scorecards.set(companyId, row);
   Object.assign(row, patch, { computed_at: new Date().toISOString() });
-  return row;
-}
-
-/** Called by deliveries/POs later to refresh metrics. */
-export function applySupplierMetrics(
-  companyId: string,
-  metrics: Partial<
-    Pick<
-      SupplierScorecard,
-      "on_time_pct" | "spend_base" | "open_pos" | "late_deliveries"
-    >
-  >
-) {
-  ensureSupplierSeed();
-  const row = scorecards.get(companyId);
-  if (!row) return null;
-  Object.assign(row, metrics, { computed_at: new Date().toISOString() });
+  touch("supplier_scorecards");
   return row;
 }
 
@@ -184,5 +208,6 @@ export function addComplianceDoc(input: Omit<ComplianceDoc, "id" | "org_id"> & {
     status: input.status,
   };
   compliance.push(row);
+  touch("supplier_compliance_docs");
   return row;
 }

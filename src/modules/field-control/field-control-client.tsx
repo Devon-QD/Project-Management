@@ -17,7 +17,6 @@ import {
   answerRfiAction,
   assignRfiAction,
   assignSubmittalAction,
-  createAutomationAction,
   createChangeOrderAction,
   createInspectionAction,
   createMeetingAction,
@@ -29,12 +28,9 @@ import {
   decideSubmittalAction,
   fieldControlTabAction,
   type FieldControlBundle,
-  installRecipeAction,
   restoreTrashAction,
-  runAutomationAction,
   setChangeOrderCostCodeAction,
   softDeleteAction,
-  toggleAutomationAction,
   updatePunchFieldsAction,
 } from "@/modules/field-control/actions";
 import {
@@ -43,6 +39,9 @@ import {
 } from "@/modules/field-control/tabs";
 import { useMentionDirectory } from "@/components/mentions/mention-directory";
 import { roleHasPermission } from "@/lib/permissions/matrix";
+import { formatIsoDate } from "@/lib/format";
+import { PUNCH_NEXT_STEP } from "@/modules/field-control/punch-steps";
+import { statusLabel } from "@/lib/status-label";
 
 const EMPTY_BUNDLE: FieldControlBundle = {
   rfis: [],
@@ -52,9 +51,6 @@ const EMPTY_BUNDLE: FieldControlBundle = {
   punch: [],
   inspections: [],
   meetings: [],
-  automations: [],
-  automationRuns: [],
-  recipes: [],
   pins: [],
   drawings: [],
   templates: [],
@@ -82,7 +78,6 @@ function controlCanEdit(tab: FieldControlTab, role: string): boolean {
     punch: ["punch.create", "punch.edit"],
     inspections: ["field.create", "field.edit"],
     meetings: ["meetings.create", "meetings.edit"],
-    automations: ["automations.create", "automations.edit"],
     markups: ["documents.edit", "field.edit"],
     trash: ["projects.edit"],
   };
@@ -111,6 +106,8 @@ export function FieldControlClient({
     () => new Set([initialTab])
   );
   const [pending, start] = useTransition();
+  /** Why the last change order decision was refused. */
+  const [notice, setNotice] = useState<string | null>(null);
   const [conflictOpen, setConflictOpen] = useState(false);
   const canEdit = controlCanEdit(tab, role);
 
@@ -199,7 +196,7 @@ export function FieldControlClient({
             {data.rfis.map((r) => (
               <li key={r.id} id={`rfi-${r.id}`} className="rounded-md border p-3">
                 <div className="font-medium">
-                  {r.number} · {r.subject} · {r.status}
+                  {r.number} · {r.subject} · {statusLabel(r.status)}
                 </div>
                 <p className="text-muted-foreground text-xs">
                   Ball in court: {r.ball_in_court_name ?? "Unassigned"}
@@ -279,7 +276,7 @@ export function FieldControlClient({
                     disabled={pending}
                     onClick={() =>
                       start(async () => {
-                        await softDeleteAction("rfi", r.id, projectId);
+                        await softDeleteAction("rfi", r.id);
                         refresh({
                           rfis: data.rfis.filter((x) => x.id !== r.id),
                         });
@@ -322,7 +319,7 @@ export function FieldControlClient({
             {data.submittals.map((s) => (
               <li key={s.id} className="flex flex-wrap items-center gap-2 border-b py-2">
                 <span>
-                  {s.number} · {s.title} · §{s.spec_section} · {s.status}
+                  {s.number} · {s.title} · §{s.spec_section} · {statusLabel(s.status)}
                   <span className="text-muted-foreground">
                     {" "}
                     · {s.ball_in_court_name ?? "Unassigned"}
@@ -427,6 +424,11 @@ export function FieldControlClient({
 
       {tab === "changes" ? (
         <Section title={`${changeOrderNoun}s`}>
+          {notice ? (
+            <p role="alert" className="text-destructive text-sm">
+              {notice}
+            </p>
+          ) : null}
           <p className="text-muted-foreground text-xs">
             Approving a coded {changeOrderNoun.toLowerCase()} is the only way to raise revised
             budget. Assign a cost code before Approve.
@@ -491,7 +493,7 @@ export function FieldControlClient({
               <li key={c.id} className="flex flex-wrap items-center gap-2 border-b py-2">
                 <span>
                   {c.number} · {c.title} · {c.amount_base} TT$ · +
-                  {c.schedule_impact_days}d · {c.status}
+                  {c.schedule_impact_days}d · {statusLabel(c.status)}
                   {" · "}
                   {c.cost_code_id
                     ? (data.costCodes.find((x) => x.id === c.cost_code_id)?.code ??
@@ -513,6 +515,7 @@ export function FieldControlClient({
                             c.id,
                             e.target.value || null
                           );
+                          setNotice(res.ok ? null : res.error);
                           if (res.ok)
                             refresh({
                               changeOrders: data.changeOrders.map((x) =>
@@ -544,6 +547,7 @@ export function FieldControlClient({
                             c.id,
                             "approved"
                           );
+                          setNotice(res.ok ? null : res.error);
                           if (res.ok)
                             refresh({
                               changeOrders: data.changeOrders.map((x) =>
@@ -566,6 +570,7 @@ export function FieldControlClient({
                             c.id,
                             "rejected"
                           );
+                          setNotice(res.ok ? null : res.error);
                           if (res.ok)
                             refresh({
                               changeOrders: data.changeOrders.map((x) =>
@@ -743,124 +748,6 @@ export function FieldControlClient({
         </Section>
       ) : null}
 
-      {tab === "automations" ? (
-        <Section title="Automations">
-          <div className="mb-4 space-y-2">
-            <h3 className="text-sm font-medium">Recipes</h3>
-            <ul className="space-y-1 text-sm">
-              {data.recipes.map((r) => (
-                <li key={r.id} className="flex flex-wrap items-center gap-2">
-                  <span>
-                    {r.name} · {r.trigger} → {r.action}
-                  </span>
-                  {canEdit ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={pending}
-                      onClick={() =>
-                        start(async () => {
-                          const res = await installRecipeAction(r.id);
-                          if (res.ok)
-                            refresh({
-                              automations: [res.row, ...data.automations],
-                            });
-                        })
-                      }
-                    >
-                      Install
-                    </Button>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          </div>
-          {canEdit ? (
-            <form
-              className="mb-4 grid max-w-lg gap-2"
-              action={(fd) =>
-                start(async () => {
-                  const res = await createAutomationAction(fd);
-                  if (res.ok)
-                    refresh({
-                      automations: [res.row, ...data.automations],
-                    });
-                })
-              }
-            >
-              <Input name="name" placeholder="When → Then name" required />
-              <Input name="trigger" placeholder="When (trigger)" required />
-              <Input name="action" placeholder="Then (action)" required />
-              <Button type="submit" disabled={pending}>
-                Add custom rule
-              </Button>
-            </form>
-          ) : null}
-          <ul className="space-y-2 text-sm">
-            {data.automations.map((a) => (
-              <li key={a.id} className="flex flex-wrap items-center gap-2 border-b py-2">
-                <span>
-                  {a.name} · {a.trigger} → {a.action} ·{" "}
-                  {a.enabled ? "on" : "off"}
-                </span>
-                {canEdit ? (
-                  <>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={pending}
-                      onClick={() =>
-                        start(async () => {
-                          const res = await toggleAutomationAction(a.id);
-                          if (res.ok)
-                            refresh({
-                              automations: data.automations.map((x) =>
-                                x.id === a.id ? res.row : x
-                              ),
-                            });
-                        })
-                      }
-                    >
-                      Toggle
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={pending || !a.enabled}
-                      onClick={() =>
-                        start(async () => {
-                          const res = await runAutomationAction(a.id);
-                          if (res.ok)
-                            refresh({ automationRuns: res.runs });
-                        })
-                      }
-                    >
-                      Run once
-                    </Button>
-                  </>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-          <div className="mt-4">
-            <h3 className="text-sm font-medium">Run history</h3>
-            <ul className="text-muted-foreground mt-1 space-y-1 text-xs">
-              {data.automationRuns.length === 0 ? (
-                <li>No runs yet.</li>
-              ) : (
-                data.automationRuns.map((r) => (
-                  <li key={r.id}>
-                    {r.ran_at}: {r.result}
-                  </li>
-                ))
-              )}
-            </ul>
-          </div>
-        </Section>
-      ) : null}
-
       {tab === "markups" ? (
         <MarkupsPanel
           projectId={projectId}
@@ -871,7 +758,7 @@ export function FieldControlClient({
           onAdd={(row) => refresh({ pins: [row, ...data.pins] })}
           onTrash={(id) =>
             start(async () => {
-              await softDeleteAction("pin", id, projectId);
+              await softDeleteAction("pin", id);
               refresh({ pins: data.pins.filter((p) => p.id !== id) });
               if (loadedTabs.has("trash")) reloadTab("trash");
             })
@@ -1029,7 +916,10 @@ function PunchList({
                 </form>
               ) : (
                 <span className="flex-1">
-                  {p.title} · {p.location} · {p.status}
+                  {p.title} · {p.location}
+                  {p.assignee_name ? ` · ${p.assignee_name}` : ""}
+                  {p.due_date ? ` · fix by ${formatIsoDate(p.due_date)}` : ""} ·{" "}
+                  {statusLabel(p.status)}
                 </span>
               )}
               {canEdit && p.status !== "closed" && !editing ? (
@@ -1039,7 +929,7 @@ function PunchList({
                   disabled={pending}
                   onClick={() => onAdvance(p.id, p.updated_at)}
                 >
-                  Advance
+                  {PUNCH_NEXT_STEP[p.status]}
                 </Button>
               ) : null}
               {canEdit && userCreated ? (
@@ -1075,7 +965,7 @@ function PunchList({
           if (!confirmRow) return;
           const id = confirmRow.id;
           start(async () => {
-            const res = await deletePunchAction(id, projectId);
+            const res = await deletePunchAction(id);
             if (!res.ok) {
               setConfirmId(null);
               setBlockReason(res.error);
@@ -1254,7 +1144,7 @@ function MarkupsPanel({
         {pins.map((p) => (
           <div
             key={p.id}
-            className="bg-primary text-primary-foreground absolute z-10 flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full text-[10px]"
+            className="bg-primary text-primary-foreground absolute z-10 flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full text-xs"
             style={{ left: `${p.x}%`, top: `${p.y}%` }}
             title={mentionsToPlain(p.note)}
           >

@@ -17,6 +17,7 @@ import {
   referDisputeAction,
 } from "@/modules/contracts/actions";
 import type { ContractDispute, ProjectContract } from "@/modules/contracts/store";
+import { statusLabel } from "@/lib/status-label";
 
 export function DisputesClient({
   projectId,
@@ -66,7 +67,7 @@ export function DisputesClient({
               <li key={d.id} className="flex flex-wrap items-center gap-2 border-b py-2">
                 <span>
                   {d.number} · {d.kind.toUpperCase()} Cl. {d.clause_ref} · {d.subject} ·{" "}
-                  {d.status} · decision due {d.decision_due_at}
+                  {statusLabel(d.status)} · decision due {d.decision_due_at}
                 </span>
                 {d.status === "referred" ? (
                   <Button

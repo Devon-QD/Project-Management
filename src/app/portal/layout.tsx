@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
+import { portalHomeForEmail } from "@/lib/auth/portal-home";
 import { APP_NAME } from "@/lib/constants";
 import { orgDisplayName } from "@/lib/org/settings-store";
 import { ensureSqlSotHydrated } from "@/lib/persistence/request";
@@ -28,12 +29,20 @@ export default async function PortalLayout({
             </p>
           </div>
           <nav className="flex flex-wrap items-center gap-3 text-sm">
-            <Link className="underline" href="/portal/client">
-              Client
-            </Link>
-            <Link className="underline" href="/portal/sub">
-              Subcontractor
-            </Link>
+            {/* A portal account has one portal; only staff switch between them. */}
+            {portalHomeForEmail(session.email) ? null : (
+              <>
+                <Link className="underline" href="/portal/client">
+                  Client
+                </Link>
+                <Link className="underline" href="/portal/sub">
+                  Subcontractor
+                </Link>
+                <Link className="underline" href="/projects">
+                  Back to projects
+                </Link>
+              </>
+            )}
             <span className="text-muted-foreground text-xs">{session.email}</span>
             <form action={logoutAction}>
               <Button type="submit" size="sm" variant="outline">

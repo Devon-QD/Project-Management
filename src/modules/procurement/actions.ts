@@ -7,7 +7,7 @@ import { logAudit } from "@/lib/audit/log";
 import { emitEvent } from "@/lib/events/emit";
 import { queueEmail } from "@/lib/email/send";
 import { ensureDemoSeed } from "@/lib/demo/seed";
-import { requirePermission } from "@/lib/permissions/check";
+import { hasPermission, requirePermission } from "@/lib/permissions/check";
 import {
   filterVisibleByProjectId,
   filterVisibleProjects,
@@ -16,13 +16,19 @@ import {
 import { requireSession } from "@/modules/auth/actions";
 import { flushPersistence, preparePgRequest } from "@/lib/persistence/sync";
 import { getCostCode, listCostCodes } from "@/modules/budget/store";
-import { listLocalUsers } from "@/lib/auth/local-users";
-import { pushNotification } from "@/modules/notifications/store";
-import { lateDeliveryRecipientIds } from "@/modules/procurement/late-delivery";
-import { listProjectMembers, listProjects } from "@/modules/projects/store";
+import { getProject, listProjects } from "@/modules/projects/store";
 import { projectForSession } from "@/modules/projects/resolve";
 import { getTask, listTasks } from "@/modules/tasks/store";
-import { companyDisplayName } from "@/modules/directory/store";
+import { parseLines, type LineInput } from "@/modules/procurement/line-input";
+import {
+  notifyDeliveryLate,
+  notifyPoDecided,
+  notifyPoSubmitted,
+  notifyPrDecided,
+  notifyPrSubmitted,
+} from "@/modules/procurement/notify";
+import { orgDisplayName } from "@/lib/org/settings-store";
+import { companyDisplayName, getCompany } from "@/modules/directory/store";
 import { listSuppliers } from "@/modules/procurement/suppliers/store";
 import {
   convertPRToPO,
@@ -32,7 +38,8 @@ import {
   deletePO,
   deletePR,
   ensureProcurementDemoSeed,
-  escalateOverdueApprovals,
+  decidePR,
+  prTotal,
   getDefaultFx,
   getPO,
   getPRWithItems,
@@ -74,6 +81,24 @@ async function reloadSoT() {
   await preparePgRequest(null, { forceReload: true });
 }
 
+const LINES_ERROR = "Give every line a description, a quantity, a price and a cost code.";
+
+const prItem = (l: LineInput) => ({
+  id: randomUUID(),
+  description: l.description,
+  qty: l.qty,
+  unit: l.unit,
+  cost_code_id: l.cost_code_id,
+  est_unit_price_base: l.price,
+});
+
+const poLine = (l: LineInput) => ({
+  description: l.description,
+  qty: l.qty,
+  unit_price: l.price,
+  cost_code_id: l.cost_code_id,
+});
+
 export async function listPRsAction() {
   const session = await requireSession();
   await requirePermission(session, "procurement.view");
@@ -89,41 +114,17 @@ export async function createPRAction(formData: FormData) {
   await reloadSoT();
   const project = projectForSession(session, formData.get("project_id"));
   if (!project) return { ok: false as const, error: "Choose a valid project." };
-  const parsed = z
-    .object({
-      title: z.string().trim().min(1),
-      description: z.string().trim().min(1),
-      qty: z.coerce.number().positive(),
-      unit: z.string().trim().min(1).max(20),
-      est_price: z.coerce.number().nonnegative(),
-      cost_code_id: z.string().min(1),
-    })
-    .safeParse({
-      title: String(formData.get("title") ?? ""),
-      description: String(formData.get("description") ?? ""),
-      qty: formData.get("qty") ?? 1,
-      unit: String(formData.get("unit") ?? "ea") || "ea",
-      est_price: formData.get("est_price") ?? 0,
-      cost_code_id: String(formData.get("cost_code_id") ?? ""),
-    });
-  if (!parsed.success) return { ok: false as const, error: "Fill in every field." };
-  if (!getCostCode(parsed.data.cost_code_id))
+  const title = String(formData.get("title") ?? "").trim();
+  const lines = parseLines(formData.get("lines"));
+  if (!title || !lines) return { ok: false as const, error: LINES_ERROR };
+  if (lines.some((l) => !getCostCode(l.cost_code_id)))
     return { ok: false as const, error: "Choose a valid cost code." };
   const pr = createPR({
     org_id: session.org_id,
     project_id: project.id,
-    title: parsed.data.title,
+    title,
     requested_by: session.sub,
-    items: [
-      {
-        id: randomUUID(),
-        description: parsed.data.description,
-        qty: parsed.data.qty,
-        unit: parsed.data.unit,
-        cost_code_id: parsed.data.cost_code_id,
-        est_unit_price_base: parsed.data.est_price,
-      },
-    ],
+    items: lines.map(prItem),
   });
   await logAudit({
     session,
@@ -140,9 +141,16 @@ export async function createPRAction(formData: FormData) {
 
 export async function submitPRAction(id: string) {
   const session = await requireSession();
-  await requirePermission(session, "procurement.create");
-  const pr = submitPR(id);
-  if (!pr) return { ok: false as const, error: "not_found" };
+  boot();
+  // Fresh rows first: the permission and status checks read them.
+  await reloadSoT();
+  await requirePermission(session, "procurement.create", { projectId: getPRWithItems(id)?.project_id });
+  const current = getPRWithItems(id);
+  if (!current) return { ok: false as const, error: "Purchase request not found." };
+  if (current.status !== "draft" && current.status !== "rejected") {
+    return { ok: false as const, error: "This request has already been submitted." };
+  }
+  const pr = submitPR(id)!;
   await emitEvent({
     session,
     org_id: session.org_id,
@@ -151,6 +159,41 @@ export async function submitPRAction(id: string) {
     entity_id: pr.id,
     project_id: pr.project_id,
   });
+  await notifyPrSubmitted(getPRWithItems(id)!);
+  await flushPersistence(null);
+  return { ok: true as const, pr };
+}
+
+export async function decidePRAction(id: string, decision: "approved" | "rejected") {
+  const session = await requireSession();
+  boot();
+  await reloadSoT();
+  const current = getPRWithItems(id);
+  if (!current) return { ok: false as const, error: "Purchase request not found." };
+  if (
+    !hasPermission(session, "procurement.approve", {
+      projectId: current.project_id,
+      amount: prTotal(current),
+    })
+  ) {
+    return {
+      ok: false as const,
+      error: "This is above your approval limit, or you don't approve on this project.",
+    };
+  }
+  const pr = decidePR(id, decision);
+  if (!pr) return { ok: false as const, error: "This request is not waiting for a decision." };
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: decision === "approved" ? "approve" : "reject",
+    entity_type: "purchase_request",
+    entity_id: pr.id,
+    entity_label: pr.title,
+    project_id: pr.project_id,
+  });
+  await notifyPrDecided(pr, decision, session.sub);
+  revalidatePR(pr.project_id);
   await flushPersistence(null);
   return { ok: true as const, pr };
 }
@@ -170,69 +213,52 @@ function revalidatePO(projectId: string, poId?: string) {
   if (poId) revalidatePath(`/procurement/orders/${poId}`);
 }
 
+function deliveryProject(deliveryId: string) {
+  return listDeliveries().find((d) => d.id === deliveryId)?.project_id;
+}
+
 async function requirePrMutate(
-  session: Awaited<ReturnType<typeof requireSession>>
+  session: Awaited<ReturnType<typeof requireSession>>,
+  projectId?: string
 ) {
   try {
-    await requirePermission(session, "procurement.delete");
+    await requirePermission(session, "procurement.delete", { projectId });
   } catch {
-    await requirePermission(session, "procurement.create");
+    await requirePermission(session, "procurement.create", { projectId });
   }
 }
 
 export async function updatePRAction(formData: FormData) {
   const session = await requireSession();
-  try {
-    await requirePermission(session, "procurement.edit");
-  } catch {
-    await requirePermission(session, "procurement.create");
-  }
   boot();
   await reloadSoT();
-  const parsed = z
-    .object({
-      id: z.string().min(1),
-      title: z.string().trim().min(1),
-      description: z.string().trim().min(1),
-      qty: z.coerce.number().positive(),
-      unit: z.string().trim().min(1).max(20),
-      est_price: z.coerce.number().nonnegative(),
-      cost_code_id: z.string().min(1),
-    })
-    .safeParse({
-      id: String(formData.get("id") ?? ""),
-      title: String(formData.get("title") ?? ""),
-      description: String(formData.get("description") ?? ""),
-      qty: formData.get("qty") ?? 1,
-      unit: String(formData.get("unit") ?? "ea") || "ea",
-      est_price: formData.get("est_price") ?? 0,
-      cost_code_id: String(formData.get("cost_code_id") ?? ""),
-    });
-  if (!parsed.success) return { ok: false as const, error: "Fill in every field." };
-  if (!getCostCode(parsed.data.cost_code_id))
+  const projectId = getPRWithItems(String(formData.get("id") ?? ""))?.project_id;
+  try {
+    await requirePermission(session, "procurement.edit", { projectId });
+  } catch {
+    await requirePermission(session, "procurement.create", { projectId });
+  }
+  const id = String(formData.get("id") ?? "");
+  const title = String(formData.get("title") ?? "").trim();
+  const lines = parseLines(formData.get("lines"));
+  if (!title || !lines) return { ok: false as const, error: LINES_ERROR };
+  if (lines.some((l) => !getCostCode(l.cost_code_id)))
     return { ok: false as const, error: "Choose a valid cost code." };
-  const existing = getPRWithItems(parsed.data.id);
+  const existing = getPRWithItems(id);
   if (!existing) return { ok: false as const, error: "Purchase request not found." };
   if (isStaleStamp(existing.updated_at, expectedStampFromForm(formData))) {
     return conflictResult({ pr: existing });
   }
   const blocked = prUpdateBlockReason(existing.id);
   if (blocked) return { ok: false as const, error: blocked };
-  const item = existing.items[0];
-  const pr = updatePR(existing.id, {
-    title: parsed.data.title,
-    items: [
-      {
-        id: item?.id ?? randomUUID(),
-        description: parsed.data.description,
-        qty: parsed.data.qty,
-        unit: parsed.data.unit,
-        cost_code_id: parsed.data.cost_code_id,
-        est_unit_price_base: parsed.data.est_price,
-      },
-    ],
-  });
+  const pr = updatePR(existing.id, { title, items: lines.map(prItem) });
   if (!pr) return { ok: false as const, error: "Purchase request not found." };
+  // What was approved has changed, so it needs approving again.
+  const askAgain = pr.status === "approved";
+  if (askAgain) {
+    submitPR(pr.id);
+    await notifyPrSubmitted(pr);
+  }
   await logAudit({
     session,
     org_id: session.org_id,
@@ -250,16 +276,16 @@ export async function updatePRAction(formData: FormData) {
 
 export async function deletePRAction(id: string) {
   const session = await requireSession();
+  boot();
+  await reloadSoT();
   try {
-    await requirePrMutate(session);
+    await requirePrMutate(session, getPRWithItems(id)?.project_id);
   } catch {
     return {
       ok: false as const,
       error: "You don't have permission to delete purchase requests.",
     };
   }
-  boot();
-  await reloadSoT();
   const existing = getPRWithItems(id);
   if (!existing) return { ok: false as const, error: "Purchase request not found." };
   const blocked = prDeleteBlockReason(id);
@@ -281,23 +307,30 @@ export async function deletePRAction(id: string) {
   return { ok: true as const, id: deleted.id };
 }
 
-export async function convertPRAction(prId: string) {
+export async function convertPRAction(
+  prId: string,
+  input: { supplier_id: string; expected_delivery?: string | null }
+) {
   const session = await requireSession();
-  await requirePermission(session, "procurement.create");
   boot();
+  // Fresh rows first: the permission and status checks read them.
   await reloadSoT();
+  await requirePermission(session, "procurement.create", { projectId: getPRWithItems(prId)?.project_id });
   const pr = getPRWithItems(prId);
   if (!pr) return { ok: false as const, error: "Purchase request not found." };
   const blocked = prDeleteBlockReason(prId);
   if (blocked)
     return { ok: false as const, error: blocked };
-  const supplier = listSuppliers()[0];
-  if (!supplier) return { ok: false as const, error: "Add a supplier first." };
+  if (pr.status !== "approved")
+    return { ok: false as const, error: "This request must be approved before it becomes an order." };
+  const supplier = listSuppliers().find((s) => s.id === input.supplier_id);
+  if (!supplier) return { ok: false as const, error: "Choose a supplier." };
   const po = convertPRToPO({
     pr_id: pr.id,
     supplier_id: supplier.id,
     currency: "TTD",
     fx_rate: 1,
+    expected_delivery: input.expected_delivery || null,
   });
   await logAudit({
     session,
@@ -336,46 +369,38 @@ export async function createPOAction(formData: FormData) {
     .object({
       supplier_id: z.string().min(1),
       currency: z.enum(["TTD", "USD"]),
-      description: z.string().min(1),
-      qty: z.coerce.number().positive(),
-      unit_price: z.coerce.number().nonnegative(),
-      cost_code_id: z.string().min(1),
+      fx_rate: z.coerce.number().positive().max(1000),
       task_id: z.string().optional(),
-      expected_delivery: z.string().optional(),
+      expected_delivery: z.union([z.literal(""), z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]),
     })
     .safeParse({
       supplier_id: String(formData.get("supplier_id") ?? ""),
-      currency: String(formData.get("currency") ?? "USD"),
-      description: String(formData.get("description") ?? ""),
-      qty: formData.get("qty"),
-      unit_price: formData.get("unit_price"),
-      cost_code_id: String(formData.get("cost_code_id") ?? ""),
+      currency: String(formData.get("currency") ?? "TTD"),
+      fx_rate: formData.get("fx_rate") || 1,
       task_id: String(formData.get("task_id") ?? ""),
       expected_delivery: String(formData.get("expected_delivery") ?? ""),
     });
-  if (!parsed.success) return { ok: false as const, error: "Invalid" };
+  const lines = parseLines(formData.get("lines"));
+  if (!lines) return { ok: false as const, error: LINES_ERROR };
+  if (!parsed.success)
+    return { ok: false as const, error: "Choose a supplier, and check the exchange rate and date." };
   const project = projectForSession(session, formData.get("project_id"));
   if (!project) return { ok: false as const, error: "Choose a valid project." };
-  if (!getCostCode(parsed.data.cost_code_id))
+  if (lines.some((l) => !getCostCode(l.cost_code_id)))
     return { ok: false as const, error: "Choose a valid cost code." };
   const linkedTask = parsed.data.task_id ? getTask(parsed.data.task_id) : null;
   if (parsed.data.task_id && linkedTask?.project_id !== project.id)
     return { ok: false as const, error: "Linked task belongs to another project." };
-  const fx = getDefaultFx(parsed.data.currency);
+  if (!listSuppliers().some((s) => s.id === parsed.data.supplier_id))
+    return { ok: false as const, error: "Choose a supplier." };
+  const fx = parsed.data.currency === "TTD" ? 1 : parsed.data.fx_rate;
   const po = createPO({
     org_id: session.org_id,
     project_id: project.id,
     supplier_id: parsed.data.supplier_id,
     currency: parsed.data.currency,
     fx_rate: fx,
-    lines: [
-      {
-        description: parsed.data.description,
-        qty: parsed.data.qty,
-        unit_price: parsed.data.unit_price,
-        cost_code_id: parsed.data.cost_code_id,
-      },
-    ],
+    lines: lines.map(poLine),
     task_ids: parsed.data.task_id ? [parsed.data.task_id] : [],
     expected_delivery: parsed.data.expected_delivery || null,
   });
@@ -395,47 +420,42 @@ export async function createPOAction(formData: FormData) {
 }
 
 async function requirePoMutate(
-  session: Awaited<ReturnType<typeof requireSession>>
+  session: Awaited<ReturnType<typeof requireSession>>,
+  projectId?: string
 ) {
   try {
-    await requirePermission(session, "procurement.delete");
+    await requirePermission(session, "procurement.delete", { projectId });
   } catch {
-    await requirePermission(session, "procurement.create");
+    await requirePermission(session, "procurement.create", { projectId });
   }
 }
 
 export async function updatePOAction(formData: FormData) {
   const session = await requireSession();
-  try {
-    await requirePermission(session, "procurement.edit");
-  } catch {
-    await requirePermission(session, "procurement.create");
-  }
   boot();
   await reloadSoT();
+  const projectId = getPO(String(formData.get("id") ?? ""))?.project_id;
+  try {
+    await requirePermission(session, "procurement.edit", { projectId });
+  } catch {
+    await requirePermission(session, "procurement.create", { projectId });
+  }
   const parsed = z
     .object({
       id: z.string().min(1),
       supplier_id: z.string().min(1),
-      description: z.string().trim().min(1),
-      qty: z.coerce.number().positive(),
-      unit_price: z.coerce.number().nonnegative(),
-      cost_code_id: z.string().min(1),
       task_id: z.string().optional(),
       expected_delivery: z.string().optional(),
     })
     .safeParse({
       id: String(formData.get("id") ?? ""),
       supplier_id: String(formData.get("supplier_id") ?? ""),
-      description: String(formData.get("description") ?? ""),
-      qty: formData.get("qty"),
-      unit_price: formData.get("unit_price"),
-      cost_code_id: String(formData.get("cost_code_id") ?? ""),
       task_id: String(formData.get("task_id") ?? ""),
       expected_delivery: String(formData.get("expected_delivery") ?? ""),
     });
-  if (!parsed.success) return { ok: false as const, error: "Fill in every field." };
-  if (!getCostCode(parsed.data.cost_code_id))
+  const lines = parseLines(formData.get("lines"));
+  if (!parsed.success || !lines) return { ok: false as const, error: LINES_ERROR };
+  if (lines.some((l) => !getCostCode(l.cost_code_id)))
     return { ok: false as const, error: "Choose a valid cost code." };
   const existing = getPO(parsed.data.id);
   if (!existing) return { ok: false as const, error: "Purchase order not found." };
@@ -450,15 +470,12 @@ export async function updatePOAction(formData: FormData) {
   const po = updatePO(existing.id, {
     supplier_id: parsed.data.supplier_id,
     expected_delivery: parsed.data.expected_delivery || null,
-    lines: [
-      {
-        description: parsed.data.description,
-        qty: parsed.data.qty,
-        unit_price: parsed.data.unit_price,
-        cost_code_id: parsed.data.cost_code_id,
-      },
+    lines: lines.map(poLine),
+    // The form edits the first linked task; any others stay linked.
+    task_ids: [
+      ...(parsed.data.task_id ? [parsed.data.task_id] : []),
+      ...existing.task_ids.slice(1),
     ],
-    task_ids: parsed.data.task_id ? [parsed.data.task_id] : [],
   });
   if (!po) return { ok: false as const, error: "Purchase order not found." };
   await logAudit({
@@ -478,16 +495,16 @@ export async function updatePOAction(formData: FormData) {
 
 export async function deletePOAction(id: string) {
   const session = await requireSession();
+  boot();
+  await reloadSoT();
   try {
-    await requirePoMutate(session);
+    await requirePoMutate(session, getPO(id)?.project_id);
   } catch {
     return {
       ok: false as const,
       error: "You don't have permission to delete purchase orders.",
     };
   }
-  boot();
-  await reloadSoT();
   const existing = getPO(id);
   if (!existing) return { ok: false as const, error: "Purchase order not found." };
   const blocked = poDeleteBlockReason(id);
@@ -511,10 +528,16 @@ export async function deletePOAction(id: string) {
 
 export async function submitPOAction(poId: string) {
   const session = await requireSession();
-  await requirePermission(session, "procurement.create");
   boot();
+  // Fresh rows first: the permission and status checks read them.
   await reloadSoT();
-  const result = submitPOForApproval(poId);
+  await requirePermission(session, "procurement.create", { projectId: getPO(poId)?.project_id });
+  const current = getPO(poId);
+  if (!current) return { ok: false as const, error: "not_found" };
+  if (current.status !== "draft" && current.status !== "rejected") {
+    return { ok: false as const, error: `${current.number} has already been submitted.` };
+  }
+  const result = submitPOForApproval(poId, session.sub);
   if (!result) return { ok: false as const, error: "not_found" };
   const { addInRecordAlert } = await import("@/modules/announcements/store");
   addInRecordAlert({
@@ -533,17 +556,18 @@ export async function submitPOAction(poId: string) {
     project_id: result.po.project_id,
     payload: { amount_base: result.po.total_base },
   });
+  const told = await notifyPoSubmitted(result.po);
   revalidatePO(result.po.project_id, poId);
   await flushPersistence(null);
-  return { ok: true as const, ...result };
+  return { ok: true as const, ...result, told };
 }
 
 export async function getPOPdfAction(poId: string) {
   const session = await requireSession();
-  await requirePermission(session, "procurement.view");
+  await requirePermission(session, "procurement.view", { projectId: getPO(poId)?.project_id });
   const po = getPO(poId);
   if (!po) return null;
-  return { html: renderPoPdfHtml(po), number: po.number };
+  return { html: renderPoPdfHtml(po, orgDisplayName(session.org_id)), number: po.number };
 }
 
 export async function listApprovalsAction() {
@@ -551,9 +575,22 @@ export async function listApprovalsAction() {
   await requirePermission(session, "procurement.approve");
   boot();
   return {
-    approvals: listApprovals().filter((a) => {
+    approvals: listApprovals().flatMap((a) => {
       const po = getPO(a.entity_id);
-      return po != null && isProjectVisibleTo(session, po.project_id);
+      if (!po || !isProjectVisibleTo(session, po.project_id)) return [];
+      const allowed = hasPermission(session, "procurement.approve", {
+        amount: a.amount_base,
+        projectId: po.project_id,
+      });
+      return [
+        {
+          ...a,
+          po_number: po.number,
+          project_name: getProject(po.project_id)?.name ?? "",
+          supplier_name: companyDisplayName(po.supplier_id) ?? "Supplier",
+          can_decide: allowed,
+        },
+      ];
     }),
     rules: listApprovalRules(),
   };
@@ -565,14 +602,29 @@ export async function decideApprovalAction(
   comment?: string
 ) {
   const session = await requireSession();
-  await requirePermission(session, "procurement.approve", {
-    amount: listApprovals().find((a) => a.id === approvalId)?.amount_base,
-  });
+  boot();
+  await reloadSoT();
+  const approval = listApprovals().find((a) => a.id === approvalId);
+  if (!approval) return { ok: false as const, error: "not_found" };
+  try {
+    await requirePermission(session, "procurement.approve", {
+      amount: approval.amount_base,
+      projectId: getPO(approval.entity_id)?.project_id,
+    });
+  } catch {
+    return {
+      ok: false as const,
+      error: "This is above your approval limit, or you don't approve on this project.",
+    };
+  }
+  if (approval.status !== "pending" && approval.status !== "escalated") {
+    return { ok: false as const, error: `Already ${approval.status}.` };
+  }
   const result = decideApproval({
     approvalId,
     decision,
     actor_id: session.sub,
-    comment,
+    comment: comment?.trim().slice(0, 500) || undefined,
   });
   if (!result) return { ok: false as const, error: "not_found" };
   await emitEvent({
@@ -583,22 +635,42 @@ export async function decideApprovalAction(
     entity_id: result.po?.id ?? approvalId,
     project_id: result.po?.project_id,
   });
+  if (result.po) await notifyPoDecided(result.po, decision, session.sub, comment);
+  revalidatePO(result.po?.project_id ?? "", result.po?.id);
+  await flushPersistence(null);
   return { ok: true as const, ...result };
 }
 
-export async function escalateApprovalsAction() {
+export async function sendPOAction(
+  poId: string,
+  input: { expected_delivery?: string | null; email?: boolean } = {}
+) {
   const session = await requireSession();
-  await requirePermission(session, "procurement.manage");
-  // Force escalate as if 48h passed
-  const escalated = escalateOverdueApprovals(Date.now() + 49 * 3600_000);
-  return { ok: true as const, escalated };
-}
-
-export async function sendPOAction(poId: string) {
-  const session = await requireSession();
-  await requirePermission(session, "procurement.edit");
-  const po = sendPO(poId);
-  if (!po) return { ok: false as const, error: "not_ready" };
+  boot();
+  // Fresh rows first: the permission and status checks read them.
+  await reloadSoT();
+  await requirePermission(session, "procurement.edit", { projectId: getPO(poId)?.project_id });
+  const current = getPO(poId);
+  if (!current || current.status !== "approved")
+    return { ok: false as const, error: "Only an approved order can be sent." };
+  const date = input.expected_delivery || current.expected_delivery;
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date))
+    return { ok: false as const, error: "Enter the expected delivery date first." };
+  const to = getCompany(current.supplier_id)?.email?.trim();
+  if (input.email && !to)
+    return { ok: false as const, error: "This supplier has no email address in the directory." };
+  const po = sendPO(poId, date)!;
+  if (input.email && to) {
+    const from = orgDisplayName(session.org_id);
+    await queueEmail({
+      org_id: session.org_id,
+      to_email: to,
+      to_name: companyDisplayName(po.supplier_id) ?? to,
+      subject: `Purchase order ${po.number} from ${from}`,
+      html: renderPoPdfHtml(po, from),
+      template_key: "po_to_supplier",
+    });
+  }
   await emitEvent({
     session,
     org_id: session.org_id,
@@ -607,59 +679,45 @@ export async function sendPOAction(poId: string) {
     entity_id: po.id,
     project_id: po.project_id,
   });
-  return { ok: true as const, po };
+  revalidatePO(po.project_id, po.id);
+  await flushPersistence(null);
+  return { ok: true as const, po, emailed: input.email ? (to ?? null) : null };
 }
 
 export async function listDeliveriesAction() {
   const session = await requireSession();
   await requirePermission(session, "procurement.view");
   boot();
-  return filterVisibleByProjectId(session, listDeliveries()).map((d) => ({
-    ...d,
-    po: getPO(d.po_id),
-  }));
+  return filterVisibleByProjectId(session, listDeliveries()).map((d) => {
+    const po = getPO(d.po_id);
+    return {
+      id: d.id,
+      po_id: d.po_id,
+      po_number: po?.number ?? "Order",
+      supplier_name: (po && companyDisplayName(po.supplier_id)) ?? "Supplier",
+      project_name: getProject(d.project_id)?.name ?? "",
+      status: d.status,
+      expected_date: d.expected_date,
+      received_date: d.received_date,
+      notes: d.notes,
+      task_count: d.task_ids.length,
+      can_edit: hasPermission(session, "procurement.edit", { projectId: d.project_id }),
+    };
+  });
 }
 
 export async function markLateAction(deliveryId: string) {
   const session = await requireSession();
-  await requirePermission(session, "procurement.edit");
-  const delivery = markDeliveryLate(deliveryId);
-  if (!delivery) return { ok: false as const, error: "not_found" };
-  await flushPersistence();
+  boot();
+  // Fresh rows first: the permission and status checks read them.
+  await reloadSoT();
+  await requirePermission(session, "procurement.edit", { projectId: deliveryProject(deliveryId) });
+  const current = listDeliveries().find((d) => d.id === deliveryId);
+  if (current?.status !== "scheduled")
+    return { ok: false as const, error: "Only a scheduled delivery can be marked late." };
+  const delivery = markDeliveryLate(deliveryId)!;
 
-  const members = listProjectMembers(delivery.project_id);
-  const users = listLocalUsers();
-  const linked = delivery.task_ids.map((id) => getTask(id)).filter(Boolean);
-  const recipientIds = lateDeliveryRecipientIds({
-    members,
-    users,
-    assigneeIds: linked.map((t) => t?.assignee_id),
-  });
-  const href = `/projects/${delivery.project_id}/schedule`;
-  for (const userId of recipientIds) {
-    const u = users.find((x) => x.id === userId);
-    if (!u) continue;
-    pushNotification({
-      org_id: session.org_id,
-      user_id: u.id,
-      title: "Late delivery — tasks at risk",
-      body: `Linked tasks marked at-risk. Dates and % unchanged.`,
-      event_key: "delivery.late",
-      project_id: delivery.project_id,
-      entity_type: "delivery",
-      entity_id: delivery.id,
-      href,
-      channels: ["in_app", "toast", "email"],
-    });
-    await queueEmail({
-      org_id: session.org_id,
-      to_email: u.email,
-      to_name: u.full_name,
-      subject: "[EdgeProjects] Late delivery — tasks at risk",
-      html: `<p>A delivery is late. Linked schedule tasks are marked at-risk. Dates and percent complete were not changed.</p>`,
-      template_key: "delivery_late",
-    });
-  }
+  await notifyDeliveryLate(delivery);
   await emitEvent({
     session,
     org_id: session.org_id,
@@ -668,14 +726,42 @@ export async function markLateAction(deliveryId: string) {
     entity_id: delivery.id,
     project_id: delivery.project_id,
   });
+  revalidatePO(delivery.project_id, delivery.po_id);
+  await flushPersistence(null);
   return { ok: true as const, delivery };
 }
 
-export async function receiveDeliveryAction(deliveryId: string) {
+export async function receiveDeliveryAction(
+  deliveryId: string,
+  input: { received_date?: string; rest_expected?: string | null; notes?: string } = {}
+) {
   const session = await requireSession();
-  await requirePermission(session, "procurement.edit");
-  const delivery = receiveDelivery(deliveryId);
-  if (!delivery) return { ok: false as const, error: "not_found" };
+  boot();
+  // Fresh rows first: the permission and status checks read them.
+  await reloadSoT();
+  await requirePermission(session, "procurement.edit", { projectId: deliveryProject(deliveryId) });
+  const day = /^\d{4}-\d{2}-\d{2}$/;
+  if (input.received_date && !day.test(input.received_date))
+    return { ok: false as const, error: "Enter the date it arrived." };
+  if (input.rest_expected && !day.test(input.rest_expected))
+    return { ok: false as const, error: "Enter the date the rest is expected." };
+  const delivery = receiveDelivery(deliveryId, {
+    ...input,
+    notes: input.notes?.trim().slice(0, 1000),
+  });
+  if (!delivery) return { ok: false as const, error: "This delivery has already been recorded." };
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "update",
+    entity_type: "delivery",
+    entity_id: delivery.id,
+    entity_label: getPO(delivery.po_id)?.number ?? "Delivery",
+    project_id: delivery.project_id,
+    after_data: { status: delivery.status, received_date: delivery.received_date },
+  });
+  revalidatePO(delivery.project_id, delivery.po_id);
+  await flushPersistence(null);
   return { ok: true as const, delivery };
 }
 
@@ -690,6 +776,7 @@ export async function procurementMetaAction() {
   return {
     suppliers: listSuppliers(),
     codes: listCostCodes(),
+    usdRate: getDefaultFx("USD"),
     projects,
     defaultProjectId: projects[0]?.id ?? "",
     tasks: projects.flatMap((p) =>

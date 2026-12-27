@@ -29,8 +29,16 @@ import {
   updatePOAction,
 } from "@/modules/procurement/actions";
 import { AddPOButton } from "@/modules/procurement/create-po-form";
+import {
+  LineItemsEditor,
+  blankLine,
+  linesPayload,
+  type DraftLine,
+} from "@/modules/procurement/line-items-editor";
 import type { PurchaseOrderRow } from "@/modules/procurement/list-types";
 import { TaskPicker } from "@/modules/tasks/task-picker";
+import { StatusChip } from "@/components/status-chip";
+import { statusLabel } from "@/lib/status-label";
 
 export type { PurchaseOrderRow };
 
@@ -41,10 +49,19 @@ type Props = {
   tasks: { id: string; title: string; project_id: string }[];
   projects: { id: string; name: string; code: string }[];
   defaultProjectId: string;
+  usdRate: number;
   canCreate: boolean;
   canEdit: boolean;
   canDelete: boolean;
 };
+
+const draftLines = (po: PurchaseOrderRow): DraftLine[] =>
+  po.lines.map((l) => ({
+    ...blankLine(l.cost_code_id),
+    description: l.description,
+    qty: String(l.qty),
+    price: String(l.unit_price),
+  }));
 
 export function PurchaseOrdersClient({
   initialOrders,
@@ -53,6 +70,7 @@ export function PurchaseOrdersClient({
   tasks,
   projects,
   defaultProjectId,
+  usdRate,
   canCreate,
   canEdit,
   canDelete,
@@ -68,10 +86,7 @@ export function PurchaseOrdersClient({
   const [blockReason, setBlockReason] = useState<string | null>(null);
 
   const [supplierId, setSupplierId] = useState("");
-  const [description, setDescription] = useState("");
-  const [qty, setQty] = useState("1");
-  const [unitPrice, setUnitPrice] = useState("0");
-  const [costCodeId, setCostCodeId] = useState("");
+  const [lines, setLines] = useState<DraftLine[]>([]);
   const [taskId, setTaskId] = useState("");
   const [expectedDelivery, setExpectedDelivery] = useState("");
 
@@ -98,12 +113,8 @@ export function PurchaseOrdersClient({
   }, [orders, query, projects]);
 
   function fillForm(po: PurchaseOrderRow) {
-    const line = po.lines[0];
     setSupplierId(po.supplier_id);
-    setDescription(line?.description ?? "");
-    setQty(String(line?.qty ?? 1));
-    setUnitPrice(String(line?.unit_price ?? 0));
-    setCostCodeId(line?.cost_code_id ?? codes[0]?.id ?? "");
+    setLines(draftLines(po));
     setTaskId(po.task_ids[0] ?? "");
     setExpectedDelivery(po.expected_delivery ?? "");
   }
@@ -120,14 +131,10 @@ export function PurchaseOrdersClient({
     }
   }, [orders, selectedId]);
 
-  const line = selected?.lines[0];
   const dirty =
     selected != null &&
     (supplierId !== selected.supplier_id ||
-      description !== (line?.description ?? "") ||
-      Number(qty) !== (line?.qty ?? 1) ||
-      Number(unitPrice) !== (line?.unit_price ?? 0) ||
-      costCodeId !== (line?.cost_code_id ?? "") ||
+      linesPayload(lines) !== linesPayload(draftLines(selected)) ||
       taskId !== (selected.task_ids[0] ?? "") ||
       expectedDelivery !== (selected.expected_delivery ?? ""));
 
@@ -138,10 +145,7 @@ export function PurchaseOrdersClient({
     const fd = new FormData();
     fd.set("id", selected.id);
     fd.set("supplier_id", supplierId);
-    fd.set("description", description);
-    fd.set("qty", qty);
-    fd.set("unit_price", unitPrice);
-    fd.set("cost_code_id", costCodeId);
+    fd.set("lines", linesPayload(lines));
     fd.set("task_id", taskId);
     fd.set("expected_delivery", expectedDelivery);
     if (selected.updated_at) fd.set("expected_updated_at", selected.updated_at);
@@ -209,6 +213,7 @@ export function PurchaseOrdersClient({
               tasks={tasks}
               projects={projects}
               defaultProjectId={defaultProjectId}
+              usdRate={usdRate}
               onCreated={(row) => {
                 setOrders((list) => [row, ...list.filter((p) => p.id !== row.id)]);
                 selectPO(row);
@@ -291,7 +296,7 @@ export function PurchaseOrdersClient({
                     </td>
                     <td className={dataTableTdClass}>{po.supplier_name}</td>
                     <td className={dataTableTdClass}>
-                      {po.status}
+                      <StatusChip status={po.status} />
                       {po.closeOut ? (
                         <span
                           className="text-muted-foreground"
@@ -303,7 +308,9 @@ export function PurchaseOrdersClient({
                       ) : null}
                     </td>
                     <td className={dataTableTdClass}>
-                      {po.currency} {po.total.toFixed(2)} @ {po.fx_rate}
+                      {po.currency === "USD"
+                        ? `US$${po.total.toLocaleString("en-US", { minimumFractionDigits: 2 })} at ${po.fx_rate}`
+                        : "TT$"}
                     </td>
                     <td className={dataTableTdClass}>
                       {formatMoney(po.total_base)}
@@ -360,7 +367,7 @@ export function PurchaseOrdersClient({
                   {selected.number}
                 </h2>
                 <p className="text-muted-foreground mt-0.5 text-xs">
-                  {selected.supplier_name} · {selected.status}
+                  {selected.supplier_name} · {statusLabel(selected.status)}
                   {selected.closeOut ? " · close-out" : ""}
                 </p>
               </div>
@@ -402,64 +409,14 @@ export function PurchaseOrdersClient({
                     ))}
                   </Select>
                 </div>
-                <div className={formFieldClass}>
-                  <Label htmlFor={`${formId}-description`}>Line description</Label>
-                  <Input
-                    id={`${formId}-description`}
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    disabled={pending || Boolean(updateBlocked)}
-                    className="rounded-md"
-                    aria-label={`Edit description for ${selected.number}`}
-                  />
-                </div>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className={formFieldClass}>
-                    <Label htmlFor={`${formId}-qty`}>Qty</Label>
-                    <Input
-                      id={`${formId}-qty`}
-                      type="number"
-                      min="0"
-                      step="any"
-                      value={qty}
-                      onChange={(e) => setQty(e.target.value)}
-                      disabled={pending || Boolean(updateBlocked)}
-                      className="rounded-md"
-                      aria-label="Quantity"
-                    />
-                  </div>
-                  <div className={formFieldClass}>
-                    <Label htmlFor={`${formId}-price`}>Unit price</Label>
-                    <Input
-                      id={`${formId}-price`}
-                      type="number"
-                      min="0"
-                      step="any"
-                      value={unitPrice}
-                      onChange={(e) => setUnitPrice(e.target.value)}
-                      disabled={pending || Boolean(updateBlocked)}
-                      className="rounded-md"
-                      aria-label="Unit price"
-                    />
-                  </div>
-                </div>
-                <div className={formFieldClass}>
-                  <Label htmlFor={`${formId}-code`}>Cost code</Label>
-                  <Select
-                    id={`${formId}-code`}
-                    value={costCodeId}
-                    onChange={(e) => setCostCodeId(e.target.value)}
-                    disabled={pending || Boolean(updateBlocked)}
-                    className="rounded-md"
-                    aria-label="Cost code"
-                  >
-                    {codes.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.code} · {c.name}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
+                <LineItemsEditor
+                  lines={lines}
+                  onChange={setLines}
+                  codes={codes}
+                  disabled={pending || Boolean(updateBlocked)}
+                  currency={selected.currency === "USD" ? "US$" : "TT$"}
+                  testPrefix="po-edit"
+                />
                 <div className={formFieldClass}>
                   <Label htmlFor={`${formId}-task`}>Linked task</Label>
                   <TaskPicker
@@ -487,12 +444,12 @@ export function PurchaseOrdersClient({
                   <Button
                     type="submit"
                     disabled={
-                      pending || !description.trim() || !dirty || Boolean(updateBlocked)
+                      pending || !dirty || Boolean(updateBlocked)
                     }
                   >
                     {pending ? "Saving…" : "Save"}
                   </Button>
-                  {selected.status === "draft" ? (
+                  {selected.status === "draft" || selected.status === "rejected" ? (
                     <Button
                       type="button"
                       variant="outline"
@@ -528,13 +485,13 @@ export function PurchaseOrdersClient({
               </>
             ) : (
               <p className="text-muted-foreground text-sm">
-                You can view this purchase order. Editing needs procurement.edit.
+                You can view this purchase order. You do not have permission to change it.
               </p>
             )}
           </form>
         ) : (
           <div className="text-muted-foreground flex flex-col items-start gap-3 py-8">
-            <p className="text-sm">Select a purchase order to edit it.</p>
+            <p className="text-sm">Choose an order to see its details.</p>
           </div>
         )}
       </section>

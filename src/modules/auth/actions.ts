@@ -1,5 +1,6 @@
 "use server";
 
+import { recordPortalLogin } from "@/modules/extend/store";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
@@ -158,6 +159,7 @@ export async function loginAction(formData: FormData): Promise<AuthResult> {
   if (result.mfaRequired) {
     return { ok: true, mfaRequired: true, next: result.next };
   }
+  recordPortalLogin(result.payload.org_id, result.payload.email);
   return { ok: true, next: result.next };
 }
 

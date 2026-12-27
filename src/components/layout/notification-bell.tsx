@@ -295,7 +295,7 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
         {unread > 0 ? (
           <span
             data-testid="notification-badge"
-            className="bg-primary text-primary-foreground ring-card absolute -top-0.5 -right-0.5 inline-flex h-4 min-w-4 items-center justify-center px-1 text-[10px] leading-none font-semibold tabular-nums ring-2"
+            className="bg-primary text-primary-foreground ring-card absolute -top-0.5 -right-0.5 inline-flex h-4 min-w-4 items-center justify-center px-1 text-xs leading-none font-semibold tabular-nums ring-2"
           >
             {unread > 99 ? "99+" : unread}
           </span>
@@ -374,7 +374,7 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
                             className="text-muted-foreground mt-0.5 line-clamp-2 block text-xs"
                           />
                         ) : null}
-                        <span className="text-muted-foreground mt-1 block text-[11px]">
+                        <span className="text-muted-foreground mt-1 block text-xs">
                           {relativeTime(n.created_at)}
                         </span>
                       </span>

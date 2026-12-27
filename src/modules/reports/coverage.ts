@@ -439,6 +439,11 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.55.0",
+    blocks: ["cost", "contract.claims"],
+    shows: "Costs posted from approved timesheets are in the cost figures, and the contract block's claims list shows the amounts and days claimed and agreed, which can now be entered. The other changes are to saving, access, purchasing screens and page layout.",
+  },
+  {
     version: "1.54.0",
     notReported: "Notifications only: task change notices to the project team, Since your last visit, and the digest email. No task data changes, so the report shows the same as before.",
   },

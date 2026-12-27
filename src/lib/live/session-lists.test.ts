@@ -43,6 +43,6 @@ describe("session list SQL reload", () => {
     expect(mocks.connection).toHaveBeenCalled();
     expect(mocks.ensureSqlSotHydrated).toHaveBeenCalled();
     expect(mocks.reloadSqlCollections).toHaveBeenCalledWith(expect.any(Set));
-    expect(mocks.reloadSqlCollections.mock.calls[0][1]?.force).toBeUndefined();
+    expect(mocks.reloadSqlCollections.mock.calls[0]![1]?.force).toBeUndefined();
   });
 });

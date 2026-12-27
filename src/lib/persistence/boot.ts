@@ -65,53 +65,53 @@ function astHour(now = new Date()) {
 }
 
 /**
- * Local stand-in for Inngest daily crons: overdue digest and At risk /
- * Blocked reminders from 07:00 AST, contract clock from 06:00 AST.
- * Idempotent per day / per threshold.
+ * Local stand-in for Inngest: daily digests, reminders and the contract
+ * clock, Monday's reports, and the email outbox every minute.
  * Off with PM_TU_LOCAL_CRON=off.
  */
 function startLocalDigestTimer(tokenDir: string) {
   if (process.env.PM_TU_LOCAL_CRON === "off") return;
   const port = process.env.PORT ?? "3000";
-  const tick = async () => {
-    const hour = astHour();
+  /** Jobs run once a day from their hour (Trinidad time); each route checks. */
+  const jobs: { path: string; from: number; mondayOnly?: boolean }[] = [
+    { path: "contract-clock", from: 6 },
+    { path: "backup-check", from: 7 },
+    { path: "procurement-daily", from: 6 },
+    { path: "overdue-digest", from: 7 },
+    { path: "episode-reminders", from: 7 },
+    { path: "notification-digest", from: 7 },
+    { path: "weekly-reports", from: 7, mondayOnly: true },
+  ];
+  const call = async (job: string) => {
     try {
       const token = fs.readFileSync(path.join(tokenDir, "backup.token"), "utf8");
-      const headers = { "x-backup-token": token };
-      if (hour >= 7) {
-        const res = await fetch(`http://127.0.0.1:${port}/api/internal/overdue-digest`, {
-          method: "POST",
-          headers,
-        });
-        if (!res.ok) console.warn(`[digest] local tick failed: ${res.status}`);
-      }
-      if (hour >= 6) {
-        const res = await fetch(`http://127.0.0.1:${port}/api/internal/contract-clock`, {
-          method: "POST",
-          headers,
-        });
-        if (!res.ok) console.warn(`[contract-clock] local tick failed: ${res.status}`);
-      }
-      if (hour >= 7) {
-        // At risk / Blocked past their back-on-track date (1.46.0).
-        const res = await fetch(`http://127.0.0.1:${port}/api/internal/episode-reminders`, {
-          method: "POST",
-          headers,
-        });
-        if (!res.ok) console.warn(`[episode-reminders] local tick failed: ${res.status}`);
-      }
-      if (hour >= 7) {
-        // Notification digest email (1.54.0), once per person per day.
-        const res = await fetch(`http://127.0.0.1:${port}/api/internal/notification-digest`, {
-          method: "POST",
-          headers,
-        });
-        if (!res.ok) console.warn(`[notification-digest] local tick failed: ${res.status}`);
-      }
+      const res = await fetch(`http://127.0.0.1:${port}/api/internal/${job}`, {
+        method: "POST",
+        headers: { "x-backup-token": token },
+        // A login redirect must count as a failure, not a success.
+        redirect: "manual",
+      });
+      if (!res.ok) console.warn(`[${job}] local tick failed: ${res.status}`);
     } catch {
       // server not listening yet — next tick retries
     }
   };
+  const tick = async () => {
+    const hour = astHour();
+    const monday = new Date(Date.now() - 4 * 3_600_000).getUTCDay() === 1;
+    for (const job of jobs) {
+      if (hour < job.from || (job.mondayOnly && !monday)) continue;
+      await call(job.path);
+    }
+  };
+  let sending = false;
+  const sendEmail = async () => {
+    if (sending) return;
+    sending = true;
+    await call("email-queue");
+    sending = false;
+  };
+  setInterval(() => void sendEmail(), 60_000).unref();
   setTimeout(() => void tick(), 45_000).unref();
   setInterval(() => void tick(), 15 * 60_000).unref();
 }
@@ -276,7 +276,7 @@ export async function startPersistence() {
     closing = true;
     try {
       await stopLiveListener();
-      await flushPersistence(null);
+      await flushPersistence(null, { all: true, strict: false });
       await persistenceDb()?.close();
     } catch (err) {
       console.error("[persistence] shutdown flush failed:", err);

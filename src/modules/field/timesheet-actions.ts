@@ -8,6 +8,12 @@ import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
 import { hasPermission, requirePermission } from "@/lib/permissions/check";
 import { canViewProject, canWriteProject } from "@/lib/permissions/project-acl";
 import { requireSession } from "@/modules/auth/actions";
+import { getCostCode, listCostCodes } from "@/modules/budget/store";
+import {
+  lastTimesheetCostCode,
+  postTimesheetCosts,
+  removeTimesheetCosts,
+} from "@/modules/budget/timesheet-costs";
 import {
   addDays,
   addTimesheetEntry,
@@ -23,6 +29,7 @@ import {
 import { listTasks } from "@/modules/tasks/store";
 
 const KEYS = new Set(["timesheet_entries"]);
+const COST_KEYS = new Set(["timesheet_entries", "cost_entries", "budget_lines", "cost_codes"]);
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
 const entrySchema = z.object({
@@ -82,6 +89,10 @@ export async function timesheetWeekAction(projectId: string, anyDayIso: string) 
     totals: timesheetTotals(rows),
     canCreate: canWriteProject(session, projectId) && hasPermission(session, "field.create", { projectId }),
     canApprove: canApprove(session, projectId),
+    costCodes: canApprove(session, projectId)
+      ? listCostCodes().map((c) => ({ id: c.id, label: `${c.code} · ${c.name}` }))
+      : [],
+    lastCostCode: canApprove(session, projectId) ? lastTimesheetCostCode(projectId) : "",
     tasks: listTasks(projectId)
       .filter((t) => !t.deleted_at)
       .map((t) => ({ id: t.id, title: t.title, wbs: t.wbs_code ?? null })),
@@ -151,11 +162,13 @@ export async function deleteTimesheetEntryAction(id: string) {
 export async function setTimesheetStatusAction(
   projectId: string,
   ids: string[],
-  action: "submit" | "approve" | "reject" | "reopen"
+  action: "submit" | "approve" | "reject" | "reopen",
+  /** Approving: add the cost of the hours to this cost code. */
+  costCodeId?: string | null
 ) {
   const session = await requireSession();
   await requirePermission(session, "field.view", { projectId });
-  await reloadSqlCollections(KEYS, { force: true });
+  await reloadSqlCollections(COST_KEYS, { force: true });
   const rows = ids.map(getTimesheetEntry).filter((r): r is TimesheetEntry => !!r && r.project_id === projectId);
   let target: TimesheetEntry["status"];
   let allowed: TimesheetEntry[];
@@ -169,7 +182,12 @@ export async function setTimesheetStatusAction(
       action === "reopen" ? r.status === "approved" : r.status === "submitted" || (action === "approve" && r.status === "draft")
     );
   }
+  const code = action === "approve" ? costCodeId || null : null;
+  if (code && !getCostCode(code)) return { ok: false as const, error: "Choose a valid cost code." };
   const changed = setTimesheetStatus(allowed.map((r) => r.id), target, session.full_name);
+  let cost = { posted: 0, unpriced: 0 };
+  if (code) cost = postTimesheetCosts(changed, code);
+  if (action === "reopen") removeTimesheetCosts(changed);
   if (changed.length) {
     await flushPersistence(null);
     await emitEvent({
@@ -182,5 +200,5 @@ export async function setTimesheetStatusAction(
       payload: { count: changed.length },
     });
   }
-  return { ok: true as const, rows: view(session, changed), skipped: ids.length - changed.length };
+  return { ok: true as const, rows: view(session, changed), skipped: ids.length - changed.length, cost };
 }

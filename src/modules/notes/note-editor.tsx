@@ -496,7 +496,7 @@ export function NoteEditor({
       {recovered !== null ? (
         <div className={cn(styles.recovery, "mx-3 mt-3 space-y-2 p-3 text-xs")} data-testid="note-recovery">
           <p className="font-medium">Your text from before you reloaded (not saved)</p>
-          <pre className="max-h-32 overflow-auto font-mono text-[11px] whitespace-pre-wrap">{recovered}</pre>
+          <pre className="max-h-32 overflow-auto font-mono text-xs whitespace-pre-wrap">{recovered}</pre>
           <div className="flex flex-wrap gap-2">
             {editable ? (
               <Button
@@ -553,7 +553,7 @@ export function NoteEditor({
               </button>
             ))}
           </div>
-          <span className="text-muted-foreground ml-auto hidden text-[11px] sm:inline">
+          <span className="text-muted-foreground ml-auto hidden text-xs sm:inline">
             Markdown · <code>- [ ]</code> for action items
           </span>
         </div>
@@ -667,7 +667,7 @@ export function NoteEditor({
                 <ListChecks data-icon="inline-start" />
                 {liveSelected.size > 1 ? `Convert ${liveSelected.size} to tasks` : "Convert to task"}
               </Button>
-              <span className="text-muted-foreground text-[11px] leading-tight">
+              <span className="text-muted-foreground text-xs leading-tight">
                 {convertCount
                   ? liveSelected.size
                     ? "Ticked action items"

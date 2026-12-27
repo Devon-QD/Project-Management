@@ -33,6 +33,8 @@ export function formatDate(
   options?: { withTime?: boolean }
 ): string {
   if (!value) return "—";
+  // A calendar date has no time, so it must not move to another day.
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) return formatIsoDate(value);
   const date = typeof value === "string" ? new Date(value) : value;
   if (Number.isNaN(date.getTime())) return "—";
 

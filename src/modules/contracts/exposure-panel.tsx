@@ -29,7 +29,7 @@ export function ContractExposurePanel({
           label="Claims likely (best–worst)"
           value={formatMoney(exposure.claimsLikely, ccy)}
           comparison={
-            <span className="text-muted-foreground text-[10px]">
+            <span className="text-muted-foreground text-xs">
               {formatMoney(exposure.claimsBest, ccy)} –{" "}
               {formatMoney(exposure.claimsWorst, ccy)}
             </span>

@@ -12,6 +12,9 @@ import {
 } from "@/modules/schedule/master-store";
 import { listAllTasks } from "@/modules/tasks/store";
 import { listLocalUsers } from "@/lib/auth/local-users";
+import { portalHomeForEmail } from "@/lib/auth/portal-home";
+import type { SessionPayload } from "@/lib/auth/session";
+import { hasPermission } from "@/lib/permissions/check";
 import type { ProjectAclSession } from "@/lib/permissions/project-acl";
 import {
   filterVisibleProjects,
@@ -47,7 +50,7 @@ function masterVisibleTo(session: ProjectAclSession, masterId: string) {
 export function globalSearch(
   q: string,
   limit = 20,
-  session?: ProjectAclSession
+  session?: SessionPayload
 ): SearchHit[] {
   const query = q.trim().toLowerCase();
   if (!query || !session) return [];
@@ -86,7 +89,13 @@ export function globalSearch(
     }
   }
 
-  const dir = searchDirectory(query);
+  // People and companies need the same permission as their own pages, and a
+  // portal guest never sees them.
+  const outsider = portalHomeForEmail(session.email) != null;
+  const dir =
+    !outsider && hasPermission(session, "directory.view")
+      ? searchDirectory(query)
+      : { companies: [], contacts: [] };
   for (const c of dir.companies) {
     hits.push({
       type: "company",
@@ -117,12 +126,13 @@ export function globalSearch(
         id: t.id,
         label: t.title,
         subtitle: t.at_risk ? `${t.status} · at risk` : t.status,
-        href: `/projects/${t.project_id}/tasks`,
+        href: `/projects/${t.project_id}/tasks?task=${t.id}`,
       });
     }
   }
 
-  for (const u of listLocalUsers()) {
+  const seesUsers = !outsider && hasPermission(session, "users.view");
+  for (const u of seesUsers ? listLocalUsers() : []) {
     if (
       u.full_name.toLowerCase().includes(query) ||
       u.email.toLowerCase().includes(query)

@@ -34,6 +34,7 @@ import type { CustomFieldDef } from "@/lib/formula/fields";
 import type { WireValue } from "@/lib/formula/indicators";
 import { fieldCellView } from "@/modules/custom-fields/display";
 import { FieldCell } from "@/modules/custom-fields/indicator-icon";
+import { StatusChip } from "@/components/status-chip";
 
 export type ProjectsListRow = {
   id: string;
@@ -361,9 +362,7 @@ export function ProjectsList({
                   <td
                     className={`${dataTableTdClass} capitalize`}
                     data-testid="projects-row-status"
-                  >
-                    {p.status.replace("_", " ")}
-                  </td>
+                  ><StatusChip status={p.status} /></td>
                   <td className={dataTableTdClass}>
                     <HealthBadge health={p.health} />
                   </td>

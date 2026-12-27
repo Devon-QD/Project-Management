@@ -17,6 +17,12 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { formFieldClass } from "@/lib/control-styles";
 import { createPRAction, submitPRAction } from "@/modules/procurement/actions";
+import {
+  LineItemsEditor,
+  blankLine,
+  linesPayload,
+  type DraftLine,
+} from "@/modules/procurement/line-items-editor";
 import type { PurchaseRequestRow } from "@/modules/procurement/list-types";
 
 type Props = {
@@ -57,21 +63,13 @@ export function AddPRDialog({
   const [error, setError] = useState<string | null>(null);
   const [projectId, setProjectId] = useState(defaultProjectId);
   const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [qty, setQty] = useState("1");
-  const [unit, setUnit] = useState("ea");
-  const [estPrice, setEstPrice] = useState("1000");
-  const [costCodeId, setCostCodeId] = useState("");
+  const [lines, setLines] = useState<DraftLine[]>(() => [blankLine()]);
 
   function reset() {
     setError(null);
     setProjectId(defaultProjectId);
     setTitle("");
-    setDescription("");
-    setQty("1");
-    setUnit("ea");
-    setEstPrice("1000");
-    setCostCodeId("");
+    setLines([blankLine()]);
   }
 
   function submit(e: FormEvent) {
@@ -80,23 +78,19 @@ export function AddPRDialog({
     const fd = new FormData();
     fd.set("project_id", projectId);
     fd.set("title", title);
-    fd.set("description", description);
-    fd.set("qty", qty);
-    fd.set("unit", unit);
-    fd.set("est_price", estPrice);
-    fd.set("cost_code_id", costCodeId);
+    fd.set("lines", linesPayload(lines));
     start(async () => {
       const res = await createPRAction(fd);
       if (!res.ok) {
         setError(res.error);
         return;
       }
-      await submitPRAction(res.pr.id);
+      const sent = await submitPRAction(res.pr.id);
       onCreated?.({
         id: res.pr.id,
         title: res.pr.title,
         project_id: res.pr.project_id,
-        status: "submitted",
+        status: sent.ok ? "submitted" : res.pr.status,
         items: res.pr.items,
         deleteBlock: null,
         updated_at: res.pr.updated_at ?? null,
@@ -115,14 +109,14 @@ export function AddPRDialog({
       }}
     >
       <DialogContent
-        className="gap-4 rounded-md p-4 sm:max-w-lg"
+        className="max-h-[90dvh] gap-4 overflow-y-auto rounded-md p-4 sm:max-w-lg"
         showCloseButton
         data-testid="add-pr-dialog"
       >
         <DialogHeader>
           <DialogTitle>New purchase request</DialogTitle>
           <DialogDescription>
-            Request materials before converting to a PO.
+            Once it is approved it can become a purchase order. Prices are your best estimate.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -171,86 +165,14 @@ export function AddPRDialog({
               data-testid="pr-title"
             />
           </div>
-          <div className={formFieldClass}>
-            <Label htmlFor={`${formId}-description`}>Line description</Label>
-            <Input
-              id={`${formId}-description`}
-              name="description"
-              required
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              disabled={pending}
-              className="rounded-md"
-              data-testid="pr-description"
-            />
-          </div>
-          <div className="grid gap-4 sm:grid-cols-3">
-            <div className={formFieldClass}>
-              <Label htmlFor={`${formId}-qty`}>Qty</Label>
-              <Input
-                id={`${formId}-qty`}
-                name="qty"
-                type="number"
-                min="0"
-                step="any"
-                value={qty}
-                onChange={(e) => setQty(e.target.value)}
-                disabled={pending}
-                className="rounded-md"
-                aria-label="Quantity"
-              />
-            </div>
-            <div className={formFieldClass}>
-              <Label htmlFor={`${formId}-unit`}>Unit</Label>
-              <Input
-                id={`${formId}-unit`}
-                name="unit"
-                value={unit}
-                onChange={(e) => setUnit(e.target.value)}
-                disabled={pending}
-                className="rounded-md"
-                aria-label="Unit"
-              />
-            </div>
-            <div className={formFieldClass}>
-              <Label htmlFor={`${formId}-price`}>Est. unit TT$</Label>
-              <Input
-                id={`${formId}-price`}
-                name="est_price"
-                type="number"
-                min="0"
-                step="any"
-                value={estPrice}
-                onChange={(e) => setEstPrice(e.target.value)}
-                disabled={pending}
-                className="rounded-md"
-                aria-label="Estimated unit price TT$"
-              />
-            </div>
-          </div>
-          <div className={formFieldClass}>
-            <Label htmlFor={`${formId}-code`}>Cost code</Label>
-            <Select
-              id={`${formId}-code`}
-              name="cost_code_id"
-              required
-              value={costCodeId}
-              onChange={(e) => setCostCodeId(e.target.value)}
-              disabled={pending}
-              className="rounded-md"
-              aria-label="Cost code"
-              data-testid="pr-cost-code"
-            >
-              <option value="" disabled>
-                Cost code
-              </option>
-              {codes.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.code} · {c.name}
-                </option>
-              ))}
-            </Select>
-          </div>
+          <LineItemsEditor
+            lines={lines}
+            onChange={setLines}
+            codes={codes}
+            disabled={pending}
+            withUnit
+            testPrefix="pr"
+          />
         </form>
         <DialogFooter className="rounded-md">
           <Button
@@ -267,7 +189,7 @@ export function AddPRDialog({
             disabled={pending}
             data-testid="pr-submit"
           >
-            {pending ? "Submitting…" : "Submit PR"}
+            {pending ? "Submitting…" : "Send for approval"}
           </Button>
         </DialogFooter>
       </DialogContent>

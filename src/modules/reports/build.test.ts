@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { DEMO_PROJECT_ID, ensureDemoFidicContract, ensureDemoSeed } from "@/lib/demo/seed";
 import { DEMO_ORG_ID } from "@/lib/permissions";
@@ -25,6 +25,14 @@ const period = { from: "2026-11-16", to: "2026-11-22" };
 const now = new Date("2026-11-25T12:00:00Z");
 
 describe("project report", () => {
+  // The demo project is dated from today, so "today" must match the report's day.
+  beforeAll(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now });
+  });
+  afterAll(() => {
+    vi.useRealTimers();
+  });
+
   it("builds from live stores: % complete matches the S-curve, cost matches the ledger", () => {
     ensureDemoSeed();
     ensureDemoFidicContract();

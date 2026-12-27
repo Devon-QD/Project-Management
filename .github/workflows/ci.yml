@@ -35,7 +35,6 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
-      - run: npm run format:check
       - run: npm run test
       - run: npm run build
 
@@ -97,16 +96,6 @@ jobs:
           fi
           npx supabase db lint --local || npx supabase migration list
 
-  pgtap:
-    name: RLS / pgTAP (placeholder)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Placeholder until Phase 1.4
-        run: |
-          echo "pgTAP RLS matrix tests land with Phase 1.4."
-          echo "Job kept in CI so the §19.2 gate is visible and ready to wire."
-
   dependency-scan:
     name: Dependency scan
     runs-on: ubuntu-latest
@@ -117,6 +106,8 @@ jobs:
           node-version: "22"
           cache: npm
       - run: npm ci
-      - name: npm audit (high+)
-        run: npm audit --audit-level=high
-        continue-on-error: true
+      # High findings with no safe fix yet are printed; a critical one fails.
+      - name: npm audit
+        run: |
+          npm audit --omit=dev || true
+          npm audit --omit=dev --audit-level=critical

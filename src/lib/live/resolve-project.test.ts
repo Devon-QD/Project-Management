@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
   getMaster: vi.fn(),
   reloadSqlCollections: vi.fn(),
   flushPersistence: vi.fn(async () => undefined),
-  persistenceDb: vi.fn(() => null),
+  persistenceDb: vi.fn((): unknown => null),
   notFound: vi.fn(() => {
     throw new Error("NEXT_NOT_FOUND");
   }),

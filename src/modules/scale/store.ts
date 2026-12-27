@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import { DEMO_ORG_ID } from "@/lib/permissions";
-import { nextSequence, persistentArray, persistentRecord } from "@/lib/persistence/state";
+import { nextSequence, persistentArray, persistentRecord, touch } from "@/lib/persistence/state";
 import type { ImportKind, ParsedImport } from "@/modules/scale/import-parse";
 
 export type OfflineDraft = {
@@ -260,6 +260,7 @@ export function syncOfflineDrafts(
     d.sync_error = null;
     created += 1;
   }
+  touch("offline_drafts");
   return { created, failed };
 }
 
@@ -273,6 +274,7 @@ export function addCompliance(input: Omit<ComplianceDoc, "id" | "status">) {
     days < 0 ? "expired" : days < 60 ? "expiring" : "valid";
   const row: ComplianceDoc = { ...input, id: randomUUID(), status };
   compliance.push(row);
+  touch("company_compliance_docs");
   return row;
 }
 
@@ -339,34 +341,27 @@ export function submitPayApp(id: string, submittedAt?: string) {
   p.status = "submitted";
   p.submitted_at = submittedAt ?? new Date().toISOString().slice(0, 10);
   p.received_at = p.received_at ?? p.submitted_at;
+  touch("payment_applications");
   return p;
 }
 export function markPayAppCertified(id: string) {
   const p = payApps.find((x) => x.id === id);
   if (!p) return null;
   p.status = "certified";
+  touch("payment_applications");
   return p;
 }
 export function markPayAppPaid(id: string) {
   const p = payApps.find((x) => x.id === id);
   if (!p) return null;
   p.status = "paid";
+  touch("payment_applications");
   return p;
 }
 
 export function listRates() {
   return rates;
 }
-export function refreshRates() {
-  const now = new Date().toISOString();
-  for (const r of rates) {
-    r.as_of = now;
-    r.source = "stub_feed";
-    if (r.quote === "USD") r.rate = 6.8;
-  }
-  return rates;
-}
-
 export function listApiKeys() {
   return apiKeys.map(({ hash, ...rest }) => {
     void hash;
@@ -388,6 +383,7 @@ export function createApiKey(input: { org_id: string; name: string; scopes: stri
     revoked_at: null,
   };
   apiKeys.push(row);
+  touch("api_keys");
   return { key: row, secret };
 }
 export function verifyApiKey(secret: string) {
@@ -456,6 +452,7 @@ export async function deliverWebhook(webhookId: string, event_key: string) {
     last_error,
   };
   deliveries.unshift(d);
+  touch("webhook_deliveries");
   return d;
 }
 export function listDeliveries() {
@@ -514,6 +511,7 @@ export function markImportApplied(id: string, created: number, projectLabel: str
   job.applied_at = new Date().toISOString();
   job.created_count = created;
   job.summary = `${job.summary} · ${created} task${created === 1 ? "" : "s"} created in ${projectLabel}`;
+  touch("import_jobs");
   return job;
 }
 
@@ -523,6 +521,7 @@ export function listCustomReports() {
 export function saveCustomReport(input: Omit<CustomReportDef, "id">) {
   const row: CustomReportDef = { ...input, id: randomUUID() };
   customReports.push(row);
+  touch("custom_report_defs");
   return row;
 }
 

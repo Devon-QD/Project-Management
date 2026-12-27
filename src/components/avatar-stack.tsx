@@ -33,7 +33,7 @@ export function AvatarStack({
 }: AvatarStackProps) {
   const visible = people.slice(0, max);
   const overflow = people.length - visible.length;
-  const dim = size === "sm" ? "size-7 text-[10px]" : "size-8 text-xs";
+  const dim = size === "sm" ? "size-7 text-xs" : "size-8 text-xs";
 
   return (
     <div className={cn("flex items-center -space-x-2", className)} role="list">

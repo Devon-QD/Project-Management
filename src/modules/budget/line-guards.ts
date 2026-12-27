@@ -57,6 +57,9 @@ export function budgetLineDeleteBlockById(id: string): string | null {
 }
 
 export function costEntryDeleteBlock(entry: CostEntry): string | null {
+  if (entry.timesheet_id) {
+    return "This cost comes from an approved timesheet. Reopen the timesheet to change it.";
+  }
   if (entry.po_id) {
     const po = getPO(entry.po_id);
     return `This cost entry is linked to purchase order ${po?.number ?? entry.po_id}.`;

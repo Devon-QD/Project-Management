@@ -30,8 +30,9 @@ export default async function ScaleSettingsPage({ searchParams }: Props) {
   return (
     <PageShell>
       <PageHeader
-        title="Scale & integrate"
-        description="PWA, imports, calendar, accounting, custom reports, compliance, safety, payment apps, FX feed, API & webhooks."
+        title="Data and records"
+        description="Schedule import, subcontractor documents, safety incidents, payment applications and the API."
+        backHref="/settings"
       />
       <ScaleClient
         key={data.projectId}

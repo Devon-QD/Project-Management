@@ -84,6 +84,11 @@ export type PunchItem = {
   deleted_at: string | null;
   created_by?: string | null;
   updated_at?: string | null;
+  assignee_id?: string | null;
+  assignee_name?: string | null;
+  /** YYYY-MM-DD the fix is due. */
+  due_date?: string | null;
+  photo_url?: string | null;
 };
 
 export type InspectionTemplate = {
@@ -156,39 +161,6 @@ export type AutomationRun = {
   result: string;
 };
 
-export const AUTOMATION_RECIPES = [
-  {
-    id: "po_delivered_ready",
-    name: "PO delivered → task ready",
-    trigger: "delivery.received",
-    action: "task.set_ready",
-  },
-  {
-    id: "task_overdue_alert",
-    name: "Task overdue 3 days → notify PM",
-    trigger: "task.overdue_3d",
-    action: "notify.project_managers",
-  },
-  {
-    id: "rfi_answered_reopen",
-    name: "RFI answered → notify + reopen task",
-    trigger: "rfi.answered",
-    action: "task.reopen_linked",
-  },
-  {
-    id: "daily_log_missing",
-    name: "Daily log missing 18:00 → remind site",
-    trigger: "daily_log.missing",
-    action: "notify.site_supervisor",
-  },
-  {
-    id: "co_approved_budget",
-    name: "CO approved → update budget + notify",
-    trigger: "change_order.approved",
-    action: "budget.apply_and_notify",
-  },
-] as const;
-
 export type DrawingPin = {
   id: string;
   org_id: string;
@@ -206,27 +178,9 @@ const changes: ChangeOrder[] = persistentArray<ChangeOrder>("change_orders", () 
 const punch: PunchItem[] = persistentArray<PunchItem>("punch_items", () => []);
 const inspections: Inspection[] = persistentArray<Inspection>("inspections", () => []);
 const meetings: Meeting[] = persistentArray<Meeting>("meetings", () => []);
-const automations: Automation[] = persistentArray<Automation>("automations", () => [
-  {
-    id: randomUUID(),
-    org_id: DEMO_ORG_ID,
-    name: "Late delivery → notify PM",
-    trigger: "delivery.late",
-    action: "notify.project_managers",
-    enabled: true,
-    recipe: "late_delivery_alert",
-  },
-  {
-    id: randomUUID(),
-    org_id: DEMO_ORG_ID,
-    name: "RFI unanswered 5 days → escalate",
-    trigger: "rfi.open_aging",
-    action: "notify.admins",
-    enabled: true,
-    recipe: "rfi_aging",
-  },
-]);
-const automationRuns: AutomationRun[] = persistentArray<AutomationRun>("automation_runs", () => []);
+// Automations only ever wrote a log line; the rows stay, no screen uses them.
+persistentArray<Automation>("automations", () => []);
+persistentArray<AutomationRun>("automation_runs", () => []);
 const pins: DrawingPin[] = persistentArray<DrawingPin>("drawing_pins", () => []);
 
 
@@ -287,6 +241,7 @@ export function answerRfi(id: string, answer: string) {
   if (!r) return null;
   r.answer = answer;
   r.status = "answered";
+  touch("rfis");
   return r;
 }
 
@@ -347,6 +302,7 @@ export function decideSubmittal(
   const s = submittals.find((x) => x.id === id);
   if (!s) return null;
   s.status = status;
+  touch("submittals");
   return s;
 }
 
@@ -399,6 +355,7 @@ export function setChangeOrderCostCode(id: string, costCodeId: string | null) {
   const c = changes.find((x) => x.id === id);
   if (!c) return null;
   c.cost_code_id = costCodeId;
+  touch("change_orders");
   return c;
 }
 export function decideChangeOrder(
@@ -408,6 +365,7 @@ export function decideChangeOrder(
   const c = changes.find((x) => x.id === id);
   if (!c) return null;
   c.status = status;
+  touch("change_orders");
   return c;
 }
 
@@ -428,6 +386,10 @@ export function createPunch(input: {
   title: string;
   location: string;
   created_by?: string | null;
+  assignee_id?: string | null;
+  assignee_name?: string | null;
+  due_date?: string | null;
+  photo_url?: string | null;
 }) {
   const row: PunchItem = {
     id: randomUUID(),
@@ -584,52 +546,6 @@ export function createMeeting(input: {
   return row;
 }
 
-export function listAutomations() {
-  return automations;
-}
-export function toggleAutomation(id: string) {
-  const a = automations.find((x) => x.id === id);
-  if (!a) return null;
-  a.enabled = !a.enabled;
-  return a;
-}
-export function createAutomation(input: Omit<Automation, "id">) {
-  const row: Automation = { ...input, id: randomUUID() };
-  automations.push(row);
-  kickField("automations");
-  return row;
-}
-
-export function listAutomationRuns() {
-  return [...automationRuns].sort((a, b) => b.ran_at.localeCompare(a.ran_at));
-}
-
-export function runAutomation(id: string) {
-  const a = automations.find((x) => x.id === id);
-  if (!a || !a.enabled) return null;
-  const run: AutomationRun = {
-    id: randomUUID(),
-    automation_id: a.id,
-    ran_at: new Date().toISOString(),
-    result: `Automation: ${a.name} as system actor`,
-  };
-  automationRuns.unshift(run);
-  return { automation: a, run };
-}
-
-export function installRecipe(orgId: string, recipeId: string) {
-  const recipe = AUTOMATION_RECIPES.find((r) => r.id === recipeId);
-  if (!recipe) return null;
-  return createAutomation({
-    org_id: orgId,
-    name: recipe.name,
-    trigger: recipe.trigger,
-    action: recipe.action,
-    enabled: true,
-    recipe: recipe.id,
-  });
-}
-
 export function listPins(projectId: string) {
   return pins.filter((p) => p.project_id === projectId && !p.deleted_at);
 }
@@ -694,6 +610,17 @@ export function listTrash(projectId: string) {
   ];
 }
 
+const TRASH_COLLECTION: Record<TrashKind, string> = {
+  rfi: "rfis",
+  submittal: "submittals",
+  change_order: "change_orders",
+  punch: "punch_items",
+  inspection: "inspections",
+  meeting: "meetings",
+  document: "documents",
+  pin: "drawing_pins",
+};
+
 export function restoreTrash(kind: TrashKind, id: string) {
   const collections: Record<string, { id: string; deleted_at: string | null }[]> = {
     rfi: rfis,
@@ -707,6 +634,7 @@ export function restoreTrash(kind: TrashKind, id: string) {
   const row = collections[kind]?.find((x) => x.id === id);
   if (!row) return null;
   row.deleted_at = null;
+  touch(TRASH_COLLECTION[kind]);
   return row;
 }
 

@@ -34,7 +34,7 @@ export function AwaitingActionList({
             className={cn(floatSurfaceClass, densePadClass, floatHoverClass, "p-2.5")}
           >
             <p className="text-xs font-medium">{humanizeRuleKey(d.rule_key)}</p>
-            <p className="text-muted-foreground mt-1 text-[10px] tabular-nums">
+            <p className="text-muted-foreground mt-1 text-xs tabular-nums">
               Due {d.due_date} · {left < 0 ? "missed" : `${left}d`}
               {d.consequence && d.consequence !== "none" ? ` · ${d.consequence.replace(/_/g, " ")}` : ""}
             </p>

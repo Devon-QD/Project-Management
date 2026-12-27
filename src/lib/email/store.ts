@@ -6,7 +6,7 @@ import type {
   EmailSettings,
   SendEmailInput,
 } from "@/lib/email/types";
-import { persistentArray, persistentMap } from "@/lib/persistence/state";
+import { persistentArray, persistentMap, touch } from "@/lib/persistence/state";
 import {
   deleteOrgSecret,
   getOrgSecret,
@@ -112,6 +112,7 @@ export function updateEmailSettings(
   else if (resend_api_key)
     setOrgSecret(orgId, "resend_api_key", resend_api_key, updatedBy);
   settingsByOrg.set(orgId, { ...current, ...fields, org_id: orgId });
+  touch("email_settings");
   return getEmailSettings(orgId);
 }
 
@@ -137,6 +138,7 @@ export function enqueueEmail(input: SendEmailInput): EmailMessage {
     created_at: new Date().toISOString(),
   };
   messages.push(row);
+  touch("email_messages");
   return row;
 }
 
@@ -151,16 +153,17 @@ export function getEmailMessage(id: string) {
   return messages.find((m) => m.id === id) ?? null;
 }
 
-export function listQueuedEmails(limit = 20) {
+export function listQueuedEmails(limit = 20, now = Date.now()) {
   return messages
-    .filter((m) => m.status === "queued" || m.status === "failed")
-    .filter((m) => m.attempts < m.max_attempts)
+    .filter((m) => m.status === "queued" && m.attempts < m.max_attempts)
+    .filter((m) => Date.parse(m.scheduled_at) <= now)
     .slice(0, limit);
 }
 
 export function saveEmailMessage(row: EmailMessage) {
   const idx = messages.findIndex((m) => m.id === row.id);
   if (idx >= 0) messages[idx] = row;
+  touch("email_messages");
 }
 
 function stripHtml(html: string) {

@@ -87,7 +87,7 @@ export function ProjectWizard({ templates, fieldDefs, clients }: Props) {
             return;
           }
           // Hard navigation so / and /projects cannot keep a stale RSC/SW shell.
-          window.location.assign(`/projects/${res.project.id}/dashboard`);
+          window.location.assign(`/projects/${res.project.id}`);
         })
       }
     >

@@ -744,7 +744,7 @@ export async function completeAllPackageStepsAction(
 export async function archiveProcurementHubAction(projectId: string) {
   const session = await requireSession();
   try {
-    await requirePermission(session, "projects.edit");
+    await requirePermission(session, "projects.edit", { projectId: projectId });
   } catch {
     return {
       ok: false as const,
@@ -789,7 +789,7 @@ export async function archiveProcurementHubAction(projectId: string) {
 export async function unarchiveProcurementHubAction(projectId: string) {
   const session = await requireSession();
   try {
-    await requirePermission(session, "projects.edit");
+    await requirePermission(session, "projects.edit", { projectId: projectId });
   } catch {
     return {
       ok: false as const,

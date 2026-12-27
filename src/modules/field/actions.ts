@@ -17,6 +17,7 @@ import { emitEvent } from "@/lib/events/emit";
 import {
   copyFromYesterday,
   deleteDailyLog,
+  getDailyLog,
   getDailyLogByDate,
   listDailyLogs,
   upsertDailyLog,
@@ -35,7 +36,7 @@ import { resolveSitePin } from "@/modules/projects/site-pin";
 
 export async function listDailyLogsAction(projectId?: string) {
   const session = await requireSession();
-  await requirePermission(session, "field.view");
+  await requirePermission(session, "field.view", { projectId: projectId });
   ensureDemoSeed();
   if (!projectId) return [];
   return listDailyLogs(projectId);
@@ -43,10 +44,10 @@ export async function listDailyLogsAction(projectId?: string) {
 
 export async function createDailyLogAction(formData: FormData) {
   const session = await requireSession();
-  await requirePermission(session, "field.create");
   ensureDemoSeed();
-  const projectId = String(formData.get("project_id") ?? "").trim();
+  const projectId = projectForSession(session, formData.get("project_id"))?.id;
   if (!projectId) return { ok: false as const, error: "Choose a valid project." };
+  await requirePermission(session, "field.create", { projectId: projectId });
   const copy = formData.get("copy_yesterday") === "on";
   const today = String(formData.get("log_date") ?? new Date().toISOString().slice(0, 10));
   await reloadSqlCollections(new Set(["daily_logs"]), { force: true });
@@ -131,7 +132,7 @@ export async function createDailyLogAction(formData: FormData) {
 
 export async function fetchDiaryWeatherAction(projectId: string, logDate: string) {
   const session = await requireSession();
-  await requirePermission(session, "field.view");
+  await requirePermission(session, "field.view", { projectId: projectId });
   ensureDemoSeed();
   const project = getProject(projectId);
   if (!project) return { ok: false as const, error: "Project not found." };
@@ -148,9 +149,9 @@ export async function fetchDiaryWeatherAction(projectId: string, logDate: string
 
 export async function deleteDailyLogAction(formData: FormData) {
   const session = await requireSession();
-  await requirePermission(session, "field.edit");
   ensureDemoSeed();
   const id = String(formData.get("id") ?? "").trim();
+  await requirePermission(session, "field.edit", { projectId: getDailyLog(id)?.project_id });
   const row = deleteDailyLog(id);
   if (!row) return { ok: false as const, error: "Diary entry not found." };
   unlinkPhotosForLog(row.id);
@@ -159,7 +160,7 @@ export async function deleteDailyLogAction(formData: FormData) {
 
 export async function listPhotosAction(projectId?: string) {
   const session = await requireSession();
-  await requirePermission(session, "field.view");
+  await requirePermission(session, "field.view", { projectId: projectId });
   ensureDemoSeed();
   if (!projectId) return [];
   return listPhotos(projectId);
@@ -200,7 +201,8 @@ export async function addPhotoAction(formData: FormData) {
   const takenAt = Number.isFinite(takenMs)
     ? new Date(takenMs).toISOString()
     : new Date().toISOString();
-  const explicitLog = String(formData.get("daily_log_id") ?? "").trim();
+  const askedLog = String(formData.get("daily_log_id") ?? "").trim();
+  const explicitLog = getDailyLog(askedLog)?.project_id === project.id ? askedLog : "";
   const diary = explicitLog
     ? null
     : getDailyLogByDate(project.id, tzDateIso(takenAt));

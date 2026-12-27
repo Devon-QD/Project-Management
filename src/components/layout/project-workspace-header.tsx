@@ -9,15 +9,14 @@ import { ProjectPresence } from "@/components/live/project-presence";
 import {
   activeProjectSection,
   isGanttPopoutPath,
+  type ProjectNavGroup,
 } from "@/components/layout/project-section";
-import {
-  ProjectSubNav,
-  type ProjectSubNavItem,
-} from "@/components/layout/project-sub-nav";
+import { ProjectSubNav } from "@/components/layout/project-sub-nav";
 import { PageBreadcrumbs } from "@/components/page-breadcrumbs";
 import { pageShellHeaderPadClass } from "@/components/page-shell";
 import type { HealthKey } from "@/lib/design-tokens";
 import { presenceViewLabel } from "@/lib/live/presence-types";
+import { statusLabel } from "@/lib/status-label";
 import { cn } from "@/lib/utils";
 import { ProjectViewSwitcher } from "@/modules/tasks/project-view-switcher";
 import {
@@ -25,14 +24,12 @@ import {
   type ProjectViewAvailability,
 } from "@/modules/tasks/project-views";
 
-export type { ProjectSubNavItem };
-
 type ProjectWorkspaceHeaderProps = {
   code: string;
   name: string;
   status: string;
   healthKey: HealthKey;
-  tabs: ProjectSubNavItem[];
+  groups: readonly ProjectNavGroup[];
   overviewHref: string;
   projectId: string;
   viewAvailability?: ProjectViewAvailability;
@@ -51,7 +48,7 @@ export function ProjectWorkspaceHeader({
   name,
   status,
   healthKey,
-  tabs,
+  groups,
   overviewHref,
   projectId,
   viewAvailability = {},
@@ -61,7 +58,11 @@ export function ProjectWorkspaceHeader({
 }: ProjectWorkspaceHeaderProps) {
   const pathname = usePathname();
   const popout = isGanttPopoutPath(pathname);
-  const section = activeProjectSection(pathname, tabs, overviewHref);
+  const section = activeProjectSection(
+    pathname,
+    groups.flatMap((g) => g.items),
+    overviewHref
+  );
   // Live presence (1.13.0): which tab of the project this person is on.
   const presenceView = popout
     ? "Gantt (pop-out)"
@@ -99,7 +100,7 @@ export function ProjectWorkspaceHeader({
                 <h1 className="text-foreground flex min-w-0 items-center gap-2.5 text-base font-semibold tracking-tight sm:text-lg">
                   <span
                     data-slot="project-code"
-                    className="text-muted-foreground font-mono text-[11px] font-medium sm:text-xs"
+                    className="text-muted-foreground font-mono text-xs font-medium sm:text-xs"
                   >
                     {code}
                   </span>
@@ -125,9 +126,7 @@ export function ProjectWorkspaceHeader({
                 <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
                   <ProjectPresence projectId={projectId} view={presenceView} />
                   <p className="text-muted-foreground flex shrink-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-sm">
-                    <span className="capitalize">
-                      {status.replace("_", " ")}
-                    </span>
+                    <span>{statusLabel(status)}</span>
                     <span aria-hidden className="text-muted-foreground/60">
                       ·
                     </span>
@@ -152,7 +151,7 @@ export function ProjectWorkspaceHeader({
             </div>
             {popout ? null : (
               <>
-                <ProjectSubNav items={tabs} overviewHref={overviewHref} />
+                <ProjectSubNav groups={groups} overviewHref={overviewHref} />
                 <Suspense fallback={null}>
                   <ProjectViewSwitcher
                     projectId={projectId}

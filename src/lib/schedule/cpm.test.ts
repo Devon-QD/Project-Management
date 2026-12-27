@@ -31,7 +31,7 @@ describe("computeCpm", () => {
     const b = result.find((r) => r.id === "b")!;
     const c = result.find((r) => r.id === "c")!;
     expect(b.slack).toBeGreaterThan(0);
-    expect(c.critical).toBe(true);
+    expect(c!.critical).toBe(true);
   });
 
   it("reports free float less than total slack when a successor is not on the driving path", () => {
@@ -113,9 +113,9 @@ describe("computeCpm milestones", () => {
       { id: "m", duration_days: 1, milestone: true, links: [{ id: "a" }] },
       { id: "c", duration_days: 5, links: [{ id: "m" }] },
     ]);
-    expect([m.es, m.ef]).toEqual([5, 5]);
-    expect(c.es).toBe(5);
-    expect(c.critical).toBe(true);
+    expect([m!.es, m!.ef]).toEqual([5, 5]);
+    expect(c!.es).toBe(5);
+    expect(c!.critical).toBe(true);
   });
 });
 

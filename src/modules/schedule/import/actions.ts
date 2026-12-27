@@ -879,7 +879,7 @@ export async function exportScheduleXmlAction(projectId: string) {
 /** MSPDI via Node, then MPXJ UniversalProjectWriter → XER (one extra export path). */
 export async function exportScheduleXerAction(projectId: string) {
   const session = await requireSession();
-  await requirePermission(session, "schedule.view");
+  await requirePermission(session, "schedule.view", { projectId: projectId });
   const project = getProject(projectId);
   if (!project || project.org_id !== session.org_id) {
     return { ok: false as const, error: "Project not found." };
@@ -903,7 +903,7 @@ export async function exportScheduleXerAction(projectId: string) {
 
 export async function scheduleImportStateAction(projectId: string) {
   const session = await requireSession();
-  await requirePermission(session, "schedule.view");
+  await requirePermission(session, "schedule.view", { projectId: projectId });
   const last = lastImportBatch(projectId);
   return {
     lastImport: last
@@ -953,7 +953,7 @@ export async function updateScheduleCalendarAction(input: {
   exceptions?: { date: string; name: string; working: boolean }[];
 }) {
   const session = await requireSession();
-  await requirePermission(session, "schedule.manage");
+  await requirePermission(session, "schedule.manage", { projectId: getCalendar(input.calendarId)?.project_id });
   // Automatic tasks keep their working days across a change of working days (1.25).
   const calBefore = getCalendar(input.calendarId);
   const kept =

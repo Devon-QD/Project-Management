@@ -233,6 +233,7 @@ export function unlockLocalUser(email: string) {
   user.locked_until = null;
   if (user.status === "locked") user.status = "active";
   runtimeUsers.set(user.email.toLowerCase(), user);
+  touch("users");
   return user;
 }
 
@@ -243,6 +244,7 @@ export function unlockAllLocalUsers() {
     user.locked_until = null;
     if (user.status === "locked") user.status = "active";
   }
+  touch("users");
   return listLocalUsers().length;
 }
 

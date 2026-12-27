@@ -63,7 +63,7 @@ export async function getWhatIfAction(input: {
   masterId?: string;
 }) {
   const session = await requireSession();
-  await requirePermission(session, "schedule.view");
+  await requirePermission(session, "schedule.view", { projectId: input.projectId });
   await hydrate();
   const parsed = scopeSchema.safeParse(input);
   if (!parsed.success) return { scenario: null, overlay: [] };
@@ -81,7 +81,7 @@ export async function ensureWhatIfAction(input: {
   masterId?: string;
 }) {
   const session = await requireSession();
-  await requirePermission(session, "schedule.manage");
+  await requirePermission(session, "schedule.manage", { projectId: input.projectId });
   await hydrate();
   const parsed = scopeSchema.safeParse(input);
   if (!parsed.success) return { ok: false as const, error: "invalid" };
@@ -106,9 +106,9 @@ export async function setWhatIfDateAction(input: {
   end_date: string | null;
 }) {
   const session = await requireSession();
-  await requirePermission(session, "schedule.manage");
   await hydrate();
   const task = getTask(input.taskId);
+  await requirePermission(session, "schedule.manage", { projectId: task?.project_id });
   if (!task) return { ok: false as const, error: "not_found" };
   if (task.date_locked) return { ok: false as const, error: "date_locked" };
   const rows = setScenarioDate({
@@ -130,9 +130,9 @@ export async function setWhatIfDateAction(input: {
 
 export async function discardWhatIfAction(scenarioId: string) {
   const session = await requireSession();
-  await requirePermission(session, "schedule.manage");
   await hydrate();
   const view = scenarioView(scenarioId);
+  await requirePermission(session, "schedule.manage", { projectId: view?.scenario.project_id });
   const ok = discardScenario(scenarioId);
   if (view?.scenario.project_id) {
     revalidatePath(`/projects/${view.scenario.project_id}/schedule`);

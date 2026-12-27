@@ -402,17 +402,17 @@ function DiffRow({
       </td>
       <td className="p-1">
         <span
-          className={`inline-block border px-1.5 py-0.5 text-[10px] font-medium tracking-wide uppercase ${KIND_CLASS[row.kind]}`}
+          className={`inline-block border px-1.5 py-0.5 text-xs font-medium tracking-wide uppercase ${KIND_CLASS[row.kind]}`}
         >
           {KIND_LABEL[row.kind]}
         </span>
         {row.kind === "removed" ? (
-          <span className="text-destructive ml-1 text-[10px] font-medium">
+          <span className="text-destructive ml-1 text-xs font-medium">
             removal
           </span>
         ) : null}
         {row.skipScheduleUpdate || row.blockRemoval ? (
-          <span className="text-health-at-risk ml-1 text-[10px]">
+          <span className="text-health-at-risk ml-1 text-xs">
             protected
           </span>
         ) : null}
@@ -421,22 +421,22 @@ function DiffRow({
       <td className="p-1">
         <div>{row.name}</div>
         {row.protection.length ? (
-          <p className="text-muted-foreground mt-0.5 text-[10px]">
+          <p className="text-muted-foreground mt-0.5 text-xs">
             {row.protection.map(protectionLabel).join(" · ")}
           </p>
         ) : null}
         {row.matchKey ? (
-          <p className="text-muted-foreground text-[10px]">
+          <p className="text-muted-foreground text-xs">
             matched by {row.matchKey === "import_uid" ? "task ID" : "WBS"}
           </p>
         ) : null}
         {row.checkSame ? (
-          <p className="text-[10px] text-amber-700 dark:text-amber-400" data-diff-check-same>
+          <p className="text-xs text-amber-700 dark:text-amber-400" data-diff-check-same>
             Paired by WBS and renamed: check it is the same task before ticking.
           </p>
         ) : null}
         {row.appCreated ? (
-          <p className="text-muted-foreground text-[10px]" data-diff-app-created>
+          <p className="text-muted-foreground text-xs" data-diff-app-created>
             Made in this app: kept unless you tick it.
           </p>
         ) : null}

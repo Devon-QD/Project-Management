@@ -110,7 +110,7 @@ describe("interface links overlay + cycles", () => {
         [a, b],
         [{ pred_task_id: a.id, succ_task_id: b.id, type, lag_days: 3 }]
       );
-      const dep = grafted.find((t) => t.id === b.id)!.dependencies[0];
+      const dep = grafted.find((t) => t.id === b.id)!.dependencies[0]!;
       expect(dep.type).toBe(type);
       expect(dep.lag_days).toBe(3);
     }

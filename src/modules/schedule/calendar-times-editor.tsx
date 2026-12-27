@@ -111,7 +111,7 @@ function Pieces({
       {!disabled && pieces.length < 6 ? (
         <button
           type="button"
-          className="text-muted-foreground hover:text-foreground inline-flex items-center gap-0.5 text-[11px] underline-offset-2 hover:underline"
+          className="text-muted-foreground hover:text-foreground inline-flex items-center gap-0.5 text-xs underline-offset-2 hover:underline"
           aria-label={`Add a shift on ${label}`}
           onClick={() => {
             const last = pieces[pieces.length - 1];
@@ -274,7 +274,7 @@ export function CalendarTimesEditor({
                   data-testid={`calendar-day-hours-${d}`}
                 >
                   {minutes ? fmtH(minutes) : "Day off"}
-                  {short ? <span className="block text-[10px] font-normal">short day</span> : null}
+                  {short ? <span className="block text-xs font-normal">short day</span> : null}
                 </td>
               </tr>
             );

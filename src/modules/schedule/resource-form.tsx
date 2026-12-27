@@ -53,7 +53,7 @@ function Field({
     <label className="grid gap-1 text-xs">
       <span className="text-muted-foreground font-medium">{label}</span>
       {children}
-      {hint ? <span className="text-muted-foreground text-[11px]">{hint}</span> : null}
+      {hint ? <span className="text-muted-foreground text-xs">{hint}</span> : null}
     </label>
   );
 }
@@ -159,7 +159,7 @@ function RateTable({
                   />
                 )}
                 {i === inForceIdx ? (
-                  <span className="text-primary block text-[11px] font-medium">In force today</span>
+                  <span className="text-primary block text-xs font-medium">In force today</span>
                 ) : null}
               </td>
               <td className="py-0.5 pr-2">
@@ -226,7 +226,7 @@ function RateTable({
           Add a rate change
         </Button>
       </div>
-      <span className="text-muted-foreground text-[11px]">
+      <span className="text-muted-foreground text-xs">
         A new rate applies from its date{today ? ` (today is ${formatIsoDate(today)})` : ""}. Schedule cost uses the rate in force on each working day.
         {showOvertime ? " Overtime hours cost the overtime rate in force that day; with none set, 1.5 × the standard rate." : ""}
       </span>
@@ -360,7 +360,7 @@ function AvailabilityTable({
           Add a period
         </Button>
       </div>
-      <span className="text-muted-foreground text-[11px]">
+      <span className="text-muted-foreground text-xs">
         {drafts.length
           ? "Days outside every period have none of this resource. Levelling and over-allocation use the units of each day."
           : "None: Available (%) applies for all time. Add periods for plant on hire from a date, or a gang that grows."}
@@ -679,7 +679,7 @@ export function ResourceForm({
               />
             )}
             {table !== "A" ? (
-              <span className="text-muted-foreground text-[11px]">
+              <span className="text-muted-foreground text-xs">
                 Assignments set to table {table} on the task cost these rates. With no rates here they cost table A.
               </span>
             ) : null}
@@ -716,7 +716,7 @@ export function ResourceForm({
           ))}
         </select>
       </Field>
-      <p className="text-muted-foreground text-[11px] sm:col-span-2">
+      <p className="text-muted-foreground text-xs sm:col-span-2">
         Rates, cost per use and the cost code drive schedule cost: the budget&apos;s Schedule cost
         column, earned value and the cash-flow curve.
       </p>

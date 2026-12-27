@@ -33,6 +33,7 @@ import {
 import { setProjectProcurementOnScheduleAction } from "@/modules/projects/actions";
 import { cn } from "@/lib/utils";
 import { TaskPickerField } from "@/modules/tasks/task-picker";
+import { statusLabel } from "@/lib/status-label";
 
 type PackageRow = {
   id: string;
@@ -388,7 +389,7 @@ export function ProjectProcurementClient({
           className="panel-float panel-dense space-y-2"
         >
           <div className="flex flex-wrap items-end justify-between gap-2">
-            <p className="text-[11px] font-semibold tracking-wide uppercase text-muted-foreground">
+            <p className="text-xs font-semibold tracking-wide uppercase text-muted-foreground">
               {selected ? selected.title : "Packages"}
             </p>
             {canEdit ? (
@@ -501,7 +502,7 @@ export function ProjectProcurementClient({
       <div className="grid gap-3 lg:grid-cols-[240px_1fr]">
         <aside className="panel-float panel-dense space-y-2 self-start">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
+            <p className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">
               Packages
             </p>
             {canCreate && !creating ? (
@@ -541,8 +542,8 @@ export function ProjectProcurementClient({
                   )}
                 >
                   <span className="font-medium">{p.title}</span>
-                  <span className="text-muted-foreground mt-0.5 block text-[11px]">
-                    {p.method} · {p.status}
+                  <span className="text-muted-foreground mt-0.5 block text-xs">
+                    {p.method} · {statusLabel(p.status)}
                   </span>
                 </button>
               ))
@@ -665,7 +666,7 @@ export function ProjectProcurementClient({
                       <span className="font-heading text-xs font-bold">
                         {phase.id}
                       </span>
-                      <span className="text-muted-foreground ml-1 text-[10px] tabular-nums">
+                      <span className="text-muted-foreground ml-1 text-xs tabular-nums">
                         {summary.status === "na" ? "N/A" : `${pct}%`}
                       </span>
                     </button>
@@ -866,13 +867,13 @@ function CreatePackageForm({
           className="border-border col-span-full space-y-3 border p-3"
           data-testid="create-advanced-dates"
         >
-          <p className="text-muted-foreground text-[11px]">
+          <p className="text-muted-foreground text-xs">
             Defaults chain from the start date in calendar days. Edit any step
             before creating.
           </p>
           {PROCUREMENT_PHASES.map((phase) => (
             <div key={phase.id} className="space-y-1">
-              <p className="text-[11px] font-semibold">
+              <p className="text-xs font-semibold">
                 Phase {phase.id} · {phase.name}
               </p>
               <ul className="grid gap-x-6 gap-y-1.5 md:grid-cols-2">
@@ -890,7 +891,7 @@ function CreatePackageForm({
                   return (
                     <li
                       key={def.key}
-                      className="grid grid-cols-[minmax(9.5rem,max-content)_auto_auto_auto] items-center gap-x-2 text-[11px]"
+                      className="grid grid-cols-[minmax(9.5rem,max-content)_auto_auto_auto] items-center gap-x-2 text-xs"
                     >
                       <span className="font-medium leading-snug">
                         {def.label}
@@ -1068,20 +1069,20 @@ function PhasePanel({
           className="min-w-0 flex-1 text-left"
         >
           <h4 className="text-sm font-semibold">
-            <span className="text-muted-foreground mr-1.5 inline-block w-3 text-[11px]" aria-hidden>
+            <span className="text-muted-foreground mr-1.5 inline-block w-3 text-xs" aria-hidden>
               {open ? "▾" : "▸"}
             </span>
             Phase {phaseId} · {name}
             {phaseComplete ? (
               <span
-                className="text-emerald-700 dark:text-emerald-400 ml-2 text-[11px] font-semibold tracking-wide uppercase"
+                className="text-emerald-700 dark:text-emerald-400 ml-2 text-xs font-semibold tracking-wide uppercase"
                 data-testid={`phase-complete-badge-${phaseId}`}
               >
                 COMPLETE
               </span>
             ) : null}
           </h4>
-          <p className="text-muted-foreground text-[11px]">{summary}</p>
+          <p className="text-muted-foreground text-xs">{summary}</p>
         </button>
         {canEdit && open ? (
           phaseComplete ? (
@@ -1162,14 +1163,14 @@ function PhasePanel({
                   {def?.label ?? step.key}
                   {savedDone ? (
                     <span
-                      className="text-emerald-700 dark:text-emerald-400 ml-2 text-[11px] font-semibold tracking-wide uppercase"
+                      className="text-emerald-700 dark:text-emerald-400 ml-2 text-xs font-semibold tracking-wide uppercase"
                       data-testid={`step-done-badge-${step.key}`}
                     >
                       Completed
                     </span>
                   ) : savedNa ? (
                     <span
-                      className="text-muted-foreground ml-2 text-[11px] font-semibold tracking-wide uppercase"
+                      className="text-muted-foreground ml-2 text-xs font-semibold tracking-wide uppercase"
                       data-testid={`step-na-badge-${step.key}`}
                     >
                       N/A
@@ -1178,7 +1179,7 @@ function PhasePanel({
                 </p>
                 {showDates && canEdit ? (
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <label className="flex items-center gap-1.5 text-[11px]">
+                    <label className="flex items-center gap-1.5 text-xs">
                       <span className="text-muted-foreground font-medium">
                         Start
                       </span>
@@ -1212,7 +1213,7 @@ function PhasePanel({
                         className="border-input bg-background h-8 rounded-md border px-2 text-xs"
                       />
                     </label>
-                    <label className="flex items-center gap-1.5 text-[11px]">
+                    <label className="flex items-center gap-1.5 text-xs">
                       <span className="text-muted-foreground font-medium">
                         Finish
                       </span>
@@ -1236,7 +1237,7 @@ function PhasePanel({
                       />
                     </label>
                     <p
-                      className="text-muted-foreground text-[11px] tabular-nums whitespace-nowrap"
+                      className="text-muted-foreground text-xs tabular-nums whitespace-nowrap"
                       data-testid={`step-calendar-days-${step.key}`}
                     >
                       {calendarDays === 0
@@ -1245,7 +1246,7 @@ function PhasePanel({
                     </p>
                   </div>
                 ) : showDates ? (
-                  <p className="text-muted-foreground text-[11px] tabular-nums">
+                  <p className="text-muted-foreground text-xs tabular-nums">
                     {step.planned_start && step.planned_end
                       ? `${isoDay(step.planned_start)} → ${isoDay(step.planned_end)} · ${stepCalendarDays(step.planned_start, step.planned_end)} calendar day${stepCalendarDays(step.planned_start, step.planned_end) === 1 ? "" : "s"}`
                       : "No dates set"}
@@ -1296,12 +1297,12 @@ function PhasePanel({
                 )}
               </div>
               {inverted ? (
-                <p className="text-destructive text-[11px]" role="alert">
+                <p className="text-destructive text-xs" role="alert">
                   Finish must be on or after start.
                 </p>
               ) : null}
               {step.notes || def?.notes ? (
-                <p className="text-muted-foreground text-[11px]">
+                <p className="text-muted-foreground text-xs">
                   {step.notes || def?.notes}
                 </p>
               ) : null}

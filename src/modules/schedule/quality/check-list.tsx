@@ -28,7 +28,7 @@ export function CheckStatusChip({ status, className }: { status: CheckStatus; cl
   return (
     <span
       className={cn(
-        "inline-flex min-w-11 justify-center rounded-sm px-1.5 py-0.5 text-[11px] font-semibold",
+        "inline-flex min-w-11 justify-center rounded-sm px-1.5 py-0.5 text-xs font-semibold",
         status === "pass" && "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300",
         status === "fail" && "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300",
         status === "na" && "bg-muted text-muted-foreground",
@@ -86,7 +86,7 @@ function CheckRow({
         <span className="text-muted-foreground hidden text-xs @xl:block">{c.target}</span>
         <span className="flex shrink-0 items-center gap-1">
           {changed ? (
-            <span className="text-muted-foreground text-[11px]" title={`Before the update: ${before!.result}`}>
+            <span className="text-muted-foreground text-xs" title={`Before the update: ${before!.result}`}>
               <CheckStatusChip status={before!.status} className="opacity-60" /> →
             </span>
           ) : null}
@@ -165,7 +165,7 @@ export function CheckList({
         </div>
       ) : null}
       <ul className="rounded-md border">
-        <li className="text-muted-foreground hidden grid-cols-[1.5rem_1fr_9rem_7rem_auto] gap-2 px-2 py-1 text-[11px] @xl:grid">
+        <li className="text-muted-foreground hidden grid-cols-[1.5rem_1fr_9rem_7rem_auto] gap-2 px-2 py-1 text-xs @xl:grid">
           <span>#</span>
           <span>Check</span>
           <span>Result</span>

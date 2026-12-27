@@ -63,6 +63,12 @@ export function AppShell({
   return (
     <SearchPaletteProvider>
       <div className="bg-canvas flex h-dvh overflow-hidden">
+        <a
+          href="#main-content"
+          className="bg-card text-foreground sr-only rounded-md border px-4 py-2 text-sm focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50"
+        >
+          Skip to the page
+        </a>
         <Suspense fallback={null}>
           <NavProgress />
         </Suspense>
@@ -100,6 +106,7 @@ export function AppShell({
           <main
             className={cn("pm-page-slot flex-1 overflow-y-auto", className)}
             id="main-content"
+            tabIndex={-1}
           >
             {children}
           </main>

@@ -123,7 +123,7 @@ export function DocumentsClient({
                           SUPERSEDED
                         </span>
                       ) : (
-                        <span className="text-muted-foreground mb-1 block text-[10px] font-bold tracking-wider uppercase">
+                        <span className="text-muted-foreground mb-1 block text-xs font-bold tracking-wider uppercase">
                           Current
                         </span>
                       )}

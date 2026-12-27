@@ -59,7 +59,7 @@ function Avatar({ name, small }: { name: string; small?: boolean }) {
       aria-hidden
       className={cn(
         "bg-accent-tint text-foreground inline-flex shrink-0 items-center justify-center rounded-full font-semibold",
-        small ? "size-5 text-[9px]" : "size-6 text-[10px]"
+        small ? "size-5 text-xs" : "size-6 text-xs"
       )}
     >
       {initials(name)}
@@ -104,7 +104,7 @@ export function PulsePill({
     </>
   );
   const cls = cn(
-    "pm-pulse pm-pulse-enter inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] leading-none font-semibold whitespace-nowrap",
+    "pm-pulse pm-pulse-enter inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs leading-none font-semibold whitespace-nowrap",
     className
   );
   return onClick ? (
@@ -151,7 +151,7 @@ export function KeyDecisions({
       data-testid="key-decisions"
       className="bg-accent-tint/40 border-b px-4 py-2"
     >
-      <h3 className="text-muted-foreground flex items-center gap-1.5 text-[11px] font-semibold tracking-wide uppercase">
+      <h3 className="text-muted-foreground flex items-center gap-1.5 text-xs font-semibold tracking-wide uppercase">
         <Pin aria-hidden className="size-3.5" />
         Key decisions
         <span className="tabular-nums">({pins.length})</span>
@@ -517,7 +517,7 @@ function CommentBlock({
           <Meta at={comment.created_at} />
           {pinned ? (
             <span
-              className="pm-activity-enter bg-accent-tint text-foreground inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold"
+              className="pm-activity-enter bg-accent-tint text-foreground inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-xs font-semibold"
               title={comment.pinned_by_name ? `Pinned by ${comment.pinned_by_name}` : "Key decision"}
             >
               <Pin aria-hidden className="size-3" />

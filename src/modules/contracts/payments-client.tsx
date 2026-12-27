@@ -33,6 +33,8 @@ import type { ChangeOrder } from "@/modules/field-control/store";
 import type { PaymentApplication } from "@/modules/scale/store";
 import { SECURITY_KINDS, VARIATION_KINDS } from "@/modules/contracts/vocabulary";
 import type { ContractExposure } from "@/modules/contracts/exposure";
+import { StatusChip } from "@/components/status-chip";
+import { statusLabel } from "@/lib/status-label";
 
 export function PaymentsClient({
   projectId,
@@ -125,14 +127,14 @@ export function PaymentsClient({
                 key={s.id}
                 className={cn(floatSurfaceClass, densePadClass, floatHoverClass, "p-2.5")}
               >
-                <div className="flex justify-between font-mono text-[10px] font-semibold">
+                <div className="flex justify-between font-mono text-xs font-semibold">
                   <span>{s.number}</span>
-                  <span className="capitalize">{s.status}</span>
+                  <StatusChip status={s.status} />
                 </div>
                 <p className="mt-1 text-xs font-medium">
                   {formatMoney(s.amount_base, currency)} · ret {formatMoney(s.retention_base, currency)}
                 </p>
-                <p className="text-muted-foreground mt-1 text-[10px] tabular-nums">
+                <p className="text-muted-foreground mt-1 text-xs tabular-nums">
                   {s.period} · {s.submitted_at ?? "draft"}
                 </p>
               </article>
@@ -166,25 +168,25 @@ export function PaymentsClient({
                     <span className="font-mono text-xs font-semibold">
                       {c.number} · {c.kind}
                     </span>
-                    <span className="text-muted-foreground text-[10px] capitalize">{c.status}</span>
+                    <span className="text-muted-foreground text-xs capitalize">{statusLabel(c.status)}</span>
                   </div>
                   <p className="mt-1 text-sm">
                     Certified {formatMoney(c.amount_certified_base, c.currency)} · net{" "}
                     {formatMoney(certificateNetDue(c), c.currency)}
                   </p>
-                  <p className="text-muted-foreground mt-1 text-[10px]">
+                  <p className="text-muted-foreground mt-1 text-xs">
                     Retention {formatMoney(c.retention_base, c.currency)} · advance recovery{" "}
                     {formatMoney(c.advance_recovery_base, c.currency)} · delay damages{" "}
                     {formatMoney(c.delay_damages_base, c.currency)}
                   </p>
                   {ipcDue ? (
-                    <p className="mt-1 text-[10px]">
+                    <p className="mt-1 text-xs">
                       Certify due {ipcDue.due_date}
                       {ipcDue.is_ours ? " · Ours" : " · Theirs"}
                     </p>
                   ) : null}
                   {payDue ? (
-                    <p className="mt-1 text-[10px]">
+                    <p className="mt-1 text-xs">
                       Pay due {payDue.due_date}
                       {payDue.is_ours ? " · Ours" : " · Theirs (waiting on)"}
                     </p>
@@ -344,7 +346,7 @@ export function PaymentsClient({
                 <p className="mt-1 text-xs">
                   {s.issuer_name} · {formatMoney(s.amount, s.currency)}
                 </p>
-                <p className="text-muted-foreground mt-1 text-[10px] tabular-nums">
+                <p className="text-muted-foreground mt-1 text-xs tabular-nums">
                   Expires {s.expires_at ?? "—"}
                 </p>
               </article>
@@ -454,7 +456,7 @@ function VariationsPanel({
           {variations.map((v) => (
             <li key={v.id} className="border-b py-2">
               {v.number} · {v.title} · {formatMoney(v.amount_base, currency)} · +
-              {v.schedule_impact_days}d · {v.status}
+              {v.schedule_impact_days}d · {statusLabel(v.status)}
               {v.variation_kind ? ` · ${v.variation_kind.replace(/_/g, " ")}` : ""}
             </li>
           ))}
@@ -483,7 +485,7 @@ function ExposureStrip({
     <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6" data-slot="fidic-exposure">
       {cells.map(([label, value]) => (
         <div key={label} className={cn(floatSurfaceClass, densePadClass, "p-2.5")}>
-          <dt className="text-muted-foreground text-[10px] font-bold tracking-wide uppercase">
+          <dt className="text-muted-foreground text-xs font-bold tracking-wide uppercase">
             {label}
           </dt>
           <dd className="mt-1 text-sm font-semibold tabular-nums">{value}</dd>

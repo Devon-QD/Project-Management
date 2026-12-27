@@ -9,7 +9,7 @@ import {
 } from "@/modules/schedule/import/csv-schedule";
 import { lagFromMspdi, lagFromText } from "@/modules/schedule/import/lag";
 
-const byName = (tasks: { name: string }[], n: string) =>
+const byName = <T extends { name: string }>(tasks: T[], n: string) =>
   tasks.find((t) => t.name === n)!;
 
 describe("CSV dates", () => {

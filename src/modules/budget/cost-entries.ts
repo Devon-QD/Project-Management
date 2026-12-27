@@ -14,6 +14,8 @@ export type CostEntry = {
   description: string;
   entry_date: string;
   po_id: string | null;
+  /** The approved timesheet row this cost came from. */
+  timesheet_id?: string | null;
   updated_at?: string | null;
 };
 

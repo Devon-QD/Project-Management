@@ -1,4 +1,4 @@
-import { persistentArray } from "@/lib/persistence/state";
+import { persistentArray, touch } from "@/lib/persistence/state";
 import { rollUp, weekStart, type CostLoadingResult } from "@/lib/schedule/cost-loading";
 import type { Baseline, BaselineCosts, BaselineTask } from "@/modules/schedule/baselines-shared";
 import type { Task } from "@/modules/tasks/store";
@@ -76,6 +76,7 @@ export function createBaseline(
     tasks: tasks.map((t) => extra?.entry?.(t) ?? taskEntry(t, extra?.figures)),
   };
   baselines.push(row);
+  touch("schedule_baselines");
   return row;
 }
 
@@ -152,6 +153,7 @@ export function removeBaselines(ids: string[]) {
   for (let i = baselines.length - 1; i >= 0; i--) {
     if (set.has(baselines[i]!.id)) baselines.splice(i, 1);
   }
+  touch("schedule_baselines");
 }
 
 /** A baseline's kept cost as cost-loading figures (what earned value reads); null before 1.38. */

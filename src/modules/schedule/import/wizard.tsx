@@ -800,7 +800,7 @@ export function ScheduleImportBar({
                   <DropdownMenuItem className="rounded-md" onClick={openWizard}>
                     <Upload className="size-3.5" />
                     Import schedule…
-                    <span className="text-muted-foreground ml-auto pl-3 text-[10px]">MSP · P6 · Excel</span>
+                    <span className="text-muted-foreground ml-auto pl-3 text-xs">MSP · P6 · Excel</span>
                   </DropdownMenuItem>
                   {last ? (
                     <DropdownMenuItem className="rounded-md" data-msp-undo onClick={undoLast}>
@@ -873,7 +873,7 @@ export function ScheduleImportBar({
               ) : null}
               {overloadedCount ? (
                 <span
-                  className="bg-red-500 px-1 text-[10px] font-semibold text-white tabular-nums"
+                  className="bg-red-500 px-1 text-xs font-semibold text-white tabular-nums"
                   title={`${overloadedCount} overloaded`}
                 >
                   {overloadedCount}

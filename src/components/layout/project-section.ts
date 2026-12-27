@@ -5,6 +5,28 @@ export type ProjectSectionItem = {
   label: string;
 };
 
+/** One tab on the project's first row, holding one or more pages. */
+export type ProjectNavGroup = {
+  label: string;
+  items: ProjectSectionItem[];
+  /** Pages of this group reached another way (the view switcher). */
+  also?: string[];
+};
+
+export function activeProjectGroup(
+  pathname: string,
+  groups: readonly ProjectNavGroup[],
+  overviewHref: string
+): ProjectNavGroup | null {
+  return (
+    groups.find((g) =>
+      [...g.items.map((i) => i.href), ...(g.also ?? [])].some((href) =>
+        isTabActive(pathname, href, overviewHref)
+      )
+    ) ?? null
+  );
+}
+
 export function isTabActive(
   pathname: string,
   href: string,

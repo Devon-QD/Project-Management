@@ -1,4 +1,4 @@
-import { persistentArray } from "@/lib/persistence/state";
+import { persistentArray, touch } from "@/lib/persistence/state";
 
 export type ContractOurSide = "contractor" | "employer" | "engineer";
 
@@ -486,6 +486,7 @@ export function upsertContract(row: ProjectContract) {
   const i = rows.findIndex((c) => c.id === row.id);
   if (i >= 0) rows[i] = row;
   else rows.push(row);
+  touch("project_contracts");
   return row;
 }
 
@@ -494,6 +495,7 @@ export function upsertParameter(row: ProjectContractParameter) {
   const i = rows.findIndex((p) => p.id === row.id);
   if (i >= 0) rows[i] = row;
   else rows.push(row);
+  touch("project_contract_parameters");
   return row;
 }
 
@@ -502,6 +504,7 @@ export function upsertParty(row: ProjectContractParty) {
   const i = rows.findIndex((p) => p.id === row.id);
   if (i >= 0) rows[i] = row;
   else rows.push(row);
+  touch("project_contract_parties");
   return row;
 }
 
@@ -510,6 +513,7 @@ export function upsertClaim(row: ContractClaim) {
   const i = rows.findIndex((c) => c.id === row.id);
   if (i >= 0) rows[i] = row;
   else rows.push(row);
+  touch("contract_claims");
   return row;
 }
 
@@ -518,6 +522,7 @@ export function upsertNotice(row: ContractNotice) {
   const i = rows.findIndex((n) => n.id === row.id);
   if (i >= 0) rows[i] = row;
   else rows.push(row);
+  touch("contract_notices");
   return row;
 }
 
@@ -526,6 +531,7 @@ export function upsertDeadline(row: ContractDeadline) {
   const i = rows.findIndex((d) => d.id === row.id);
   if (i >= 0) rows[i] = row;
   else rows.push(row);
+  touch("contract_deadlines");
   return row;
 }
 
@@ -534,6 +540,7 @@ export function upsertTaskLink(row: TaskContractLink) {
   const i = rows.findIndex((l) => l.id === row.id);
   if (i >= 0) rows[i] = row;
   else rows.push(row);
+  touch("task_contract_links");
   return row;
 }
 
@@ -564,6 +571,7 @@ export function upsertCompletionDate(row: ContractCompletionDate) {
   const i = rows.findIndex((r) => r.id === row.id);
   if (i >= 0) rows[i] = row;
   else rows.push(row);
+  touch("contract_completion_dates");
   return row;
 }
 
@@ -583,6 +591,7 @@ export function upsertCertificate(row: ContractPaymentCertificate) {
   const i = rows.findIndex((c) => c.id === row.id);
   if (i >= 0) rows[i] = row;
   else rows.push(row);
+  touch("contract_payment_certificates");
   return row;
 }
 
@@ -598,6 +607,7 @@ export function upsertSecurity(row: ContractSecurity) {
   const i = rows.findIndex((s) => s.id === row.id);
   if (i >= 0) rows[i] = row;
   else rows.push(row);
+  touch("contract_securities");
   return row;
 }
 
@@ -622,6 +632,7 @@ export function upsertCompletionEvent(row: ContractCompletionEvent) {
   const i = rows.findIndex((r) => r.id === row.id);
   if (i >= 0) rows[i] = row;
   else rows.push(row);
+  touch("contract_completion_events");
   return row;
 }
 
@@ -637,6 +648,7 @@ export function upsertDnp(row: ContractDnp) {
   const i = rows.findIndex((r) => r.id === row.id);
   if (i >= 0) rows[i] = row;
   else rows.push(row);
+  touch("contract_dnps");
   return row;
 }
 
@@ -652,5 +664,6 @@ export function upsertDispute(row: ContractDispute) {
   const i = rows.findIndex((r) => r.id === row.id);
   if (i >= 0) rows[i] = row;
   else rows.push(row);
+  touch("contract_disputes");
   return row;
 }

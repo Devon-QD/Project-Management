@@ -127,6 +127,7 @@ import { TaskDateEditor } from "@/modules/tasks/task-date-editor";
 import { TaskResourcesEditor } from "@/modules/tasks/task-resources-editor";
 import { TaskSplitEditor } from "@/modules/tasks/task-split-editor";
 import { TaskFieldsSection } from "@/modules/custom-fields/task-fields-section";
+import { statusLabel } from "@/lib/status-label";
 
 /*
  * Sections that redraw only when their own props change (1.46.0). The panel
@@ -899,7 +900,7 @@ export function TaskDrawer({
             ) : null}
             <OpenRequestsPill requests={inputRequests} onJump={jumpToRequest} />
             <p className="text-muted-foreground text-xs tabular-nums">
-              v{task.version} · {task.status}
+              {statusLabel(task.status)}
               {task.wbs_code ? ` · WBS ${task.wbs_code}` : ""}
             </p>
           </div>

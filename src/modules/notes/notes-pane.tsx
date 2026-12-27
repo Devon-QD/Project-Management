@@ -333,14 +333,14 @@ function NotesList({
                 <button type="button" className={styles.noteCard} onClick={() => onOpen(n.id)} data-testid="notes-list-item">
                   <span className="flex items-baseline justify-between gap-2">
                     <span className="truncate text-sm font-medium">{n.title}</span>
-                    <span className="text-muted-foreground shrink-0 text-[11px] tabular-nums">
+                    <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
                       {formatDayMonth(n.meeting_date)}
                     </span>
                   </span>
                   {excerpt ? (
                     <span className="text-muted-foreground mt-0.5 line-clamp-2 block text-xs">{excerpt}</span>
                   ) : null}
-                  <span className="text-muted-foreground mt-1 flex flex-wrap gap-x-3 text-[11px]">
+                  <span className="text-muted-foreground mt-1 flex flex-wrap gap-x-3 text-xs">
                     {people.length ? (
                       <span title={people.join(", ")}>
                         {people.length === 1 ? people[0] : `${people.length} attendees`}

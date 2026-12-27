@@ -10,6 +10,7 @@ import {
 import { sendViaProvider } from "@/lib/email/providers";
 import type { EmailMessage, SendEmailInput } from "@/lib/email/types";
 import { inngest } from "@/inngest/client";
+import { flushPersistence, persistenceDb } from "@/lib/persistence/sync";
 
 /**
  * Put an email in the outbox and hand it to Inngest. Without Inngest keys it
@@ -87,11 +88,43 @@ export async function processEmailMessage(id: string) {
   return { ok: result.ok, message };
 }
 
-export async function drainEmailQueue(limit = 10) {
-  const batch = listQueuedEmails(limit);
+/** Older than this and never tried: the news is stale, so it is not sent. */
+const STALE_AFTER_MS = 24 * 3_600_000;
+
+/** Only one worker sends a message: it flips the stored row to "sending". */
+async function claim(id: string) {
+  const db = persistenceDb();
+  if (!db) return true;
+  const { rows } = await db.query(
+    "UPDATE email_messages SET status = 'sending' WHERE id = $1 AND status = 'queued' RETURNING id",
+    [id]
+  );
+  return rows.length > 0;
+}
+
+/** True once an Admin has set up SMTP or Resend and switched email on. */
+function canDeliver(orgId: string) {
+  const settings = getEmailSettings(orgId);
+  return settings.enabled && settings.provider !== "stub";
+}
+
+export async function drainEmailQueue(limit = 10, now = Date.now()) {
   const results = [];
-  for (const m of batch) {
+  for (const m of listQueuedEmails(Infinity, now)) {
+    if (results.length >= limit) break;
+    if (m.attempts === 0 && now - Date.parse(m.created_at) > STALE_AFTER_MS) {
+      m.status = "failed";
+      m.last_error = "Not sent: it waited more than a day.";
+      saveEmailMessage(m);
+      continue;
+    }
+    // Without a mail server the message waits; it is never marked sent.
+    if (!canDeliver(m.org_id)) continue;
+    // Its row must exist before it can be claimed.
+    await flushPersistence(null, { live: false });
+    if (!(await claim(m.id))) continue;
     results.push(await processEmailMessage(m.id));
+    await flushPersistence(null, { live: false });
   }
   return results;
 }

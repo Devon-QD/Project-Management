@@ -323,6 +323,7 @@ function dropInterfaceLinksForProject(masterId: string, projectId: string) {
       interfaceLinks.splice(i, 1);
     }
   }
+  touch("master_interface_links");
 }
 
 function memberProjectIds(masterId: string) {

@@ -470,7 +470,7 @@ export function RolesAdminClient({ initialRoles, canEdit, canManage }: Props) {
                                 />
                                 <span className="min-w-0">
                                   <span className="block">{k.label}</span>
-                                  <span className="text-muted-foreground font-mono text-[10px]">
+                                  <span className="text-muted-foreground font-mono text-xs">
                                     {k.key}
                                   </span>
                                 </span>

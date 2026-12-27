@@ -17,6 +17,7 @@ import {
   sendTestEmailAction,
   type EmailSecretStatus,
 } from "@/modules/email/actions";
+import { StatusChip } from "@/components/status-chip";
 
 type Props = {
   initial: EmailSettings;
@@ -271,7 +272,7 @@ export function EmailSettingsForm({
                   <tr key={m.id} className="border-b">
                     <td className="py-2 pr-3">{m.to_email}</td>
                     <td className="py-2 pr-3">{m.subject}</td>
-                    <td className="py-2 pr-3">{m.status}</td>
+                    <td className="py-2 pr-3"><StatusChip status={m.status} /></td>
                     <td className="py-2 pr-3">{m.provider ?? "—"}</td>
                   </tr>
                 ))

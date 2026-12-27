@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { requireProjectOrNotFound } from "@/lib/live/resolve-project";
 
 import { PageShell } from "@/components/page-shell";
+import { hasPermission } from "@/lib/permissions/check";
 import { ClaimDetailClient } from "@/modules/contracts/claim-detail-client";
 import {
   getClaim,
@@ -28,7 +29,11 @@ export default async function ProjectClaimDetailPage({ params }: Props) {
   return (
     <PageShell>
       <h2 className="text-lg font-semibold">Claim detail</h2>
-      <ClaimDetailClient projectId={id} claim={claim} deadlines={deadlines} />
+      <ClaimDetailClient projectId={id} claim={claim}
+        deadlines={deadlines}
+        canEdit={hasPermission(session, "claims.edit", { projectId: id })}
+        canSettle={hasPermission(session, "claims.manage", { projectId: id })}
+      />
     </PageShell>
   );
 }

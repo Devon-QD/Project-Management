@@ -24,11 +24,21 @@ import { formatMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
   convertPRAction,
+  decidePRAction,
   deletePRAction,
+  submitPRAction,
   updatePRAction,
 } from "@/modules/procurement/actions";
 import { AddPRButton } from "@/modules/procurement/create-pr-form";
+import {
+  LineItemsEditor,
+  blankLine,
+  linesPayload,
+  type DraftLine,
+} from "@/modules/procurement/line-items-editor";
 import type { PurchaseRequestRow } from "@/modules/procurement/list-types";
+import { StatusChip } from "@/components/status-chip";
+import { statusLabel } from "@/lib/status-label";
 
 export type { PurchaseRequestRow };
 
@@ -36,6 +46,7 @@ type Props = {
   initialPrs: PurchaseRequestRow[];
   projects: { id: string; name: string; code: string }[];
   codes: { id: string; code: string; name: string }[];
+  suppliers: { id: string; name: string }[];
   defaultProjectId: string;
   canCreate: boolean;
   canEdit: boolean;
@@ -46,10 +57,20 @@ function estTotal(pr: PurchaseRequestRow) {
   return pr.items.reduce((s, i) => s + i.qty * i.est_unit_price_base, 0);
 }
 
+const draftLines = (pr: PurchaseRequestRow): DraftLine[] =>
+  pr.items.map((i) => ({
+    ...blankLine(i.cost_code_id),
+    description: i.description,
+    qty: String(i.qty),
+    unit: i.unit,
+    price: String(i.est_unit_price_base),
+  }));
+
 export function PurchaseRequestsClient({
   initialPrs,
   projects,
   codes,
+  suppliers,
   defaultProjectId,
   canCreate,
   canEdit,
@@ -66,11 +87,9 @@ export function PurchaseRequestsClient({
   const [blockReason, setBlockReason] = useState<string | null>(null);
 
   const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [qty, setQty] = useState("1");
-  const [unit, setUnit] = useState("ea");
-  const [estPrice, setEstPrice] = useState("0");
-  const [costCodeId, setCostCodeId] = useState("");
+  const [lines, setLines] = useState<DraftLine[]>([]);
+  const [supplierId, setSupplierId] = useState("");
+  const [deliverBy, setDeliverBy] = useState("");
 
   const selected = prs.find((p) => p.id === selectedId) ?? null;
 
@@ -90,13 +109,10 @@ export function PurchaseRequestsClient({
   }, [prs, query, projects]);
 
   function fillForm(pr: PurchaseRequestRow) {
-    const item = pr.items[0];
     setTitle(pr.title);
-    setDescription(item?.description ?? "");
-    setQty(String(item?.qty ?? 1));
-    setUnit(item?.unit ?? "ea");
-    setEstPrice(String(item?.est_unit_price_base ?? 0));
-    setCostCodeId(item?.cost_code_id ?? codes[0]?.id ?? "");
+    setLines(draftLines(pr));
+    setSupplierId("");
+    setDeliverBy("");
   }
 
   function selectPR(pr: PurchaseRequestRow) {
@@ -111,15 +127,10 @@ export function PurchaseRequestsClient({
     }
   }, [prs, selectedId]);
 
-  const item = selected?.items[0];
   const dirty =
     selected != null &&
     (title.trim() !== selected.title ||
-      description !== (item?.description ?? "") ||
-      Number(qty) !== (item?.qty ?? 1) ||
-      unit !== (item?.unit ?? "ea") ||
-      Number(estPrice) !== (item?.est_unit_price_base ?? 0) ||
-      costCodeId !== (item?.cost_code_id ?? ""));
+      linesPayload(lines) !== linesPayload(draftLines(selected)));
 
   const blocked = selected?.deleteBlock ?? null;
 
@@ -128,11 +139,7 @@ export function PurchaseRequestsClient({
     const fd = new FormData();
     fd.set("id", selected.id);
     fd.set("title", title);
-    fd.set("description", description);
-    fd.set("qty", qty);
-    fd.set("unit", unit);
-    fd.set("est_price", estPrice);
-    fd.set("cost_code_id", costCodeId);
+    fd.set("lines", linesPayload(lines));
     if (selected.updated_at) fd.set("expected_updated_at", selected.updated_at);
     start(async () => {
       const res = await updatePRAction(fd);
@@ -151,7 +158,42 @@ export function PurchaseRequestsClient({
       };
       setPrs((list) => list.map((p) => (p.id === row.id ? row : p)));
       fillForm(row);
-      setMessage("Saved.");
+      setMessage(
+        selected.status === "approved"
+          ? "Saved. It has gone back for approval because it changed."
+          : "Saved."
+      );
+    });
+  }
+
+  function setStatus(id: string, status: string, patch: Partial<PurchaseRequestRow> = {}) {
+    setPrs((list) => list.map((p) => (p.id === id ? { ...p, status, ...patch } : p)));
+  }
+
+  function decide(decision: "approved" | "rejected") {
+    if (!selected) return;
+    const id = selected.id;
+    start(async () => {
+      const res = await decidePRAction(id, decision);
+      if (!res.ok) return setMessage(res.error);
+      setStatus(id, decision, { updated_at: res.pr.updated_at ?? null });
+      setMessage(decision === "approved" ? "Approved." : "Rejected.");
+    });
+  }
+
+  function convert() {
+    if (!selected) return;
+    const id = selected.id;
+    start(async () => {
+      const res = await convertPRAction(id, {
+        supplier_id: supplierId,
+        expected_delivery: deliverBy || null,
+      });
+      if (!res.ok) return setMessage(res.error);
+      setStatus(id, res.pr?.status ?? "converted", {
+        deleteBlock: `This purchase request is linked to purchase order ${res.po.number}.`,
+      });
+      setMessage(`${res.po.number} was created as a draft. Submit it for approval on Purchase orders.`);
     });
   }
 
@@ -261,7 +303,7 @@ export function PurchaseRequestsClient({
                     <td className={dataTableTdClass}>
                       {projects.find((p) => p.id === pr.project_id)?.code ?? "—"}
                     </td>
-                    <td className={dataTableTdClass}>{pr.status}</td>
+                    <td className={dataTableTdClass}><StatusChip status={pr.status} /></td>
                     <td className={dataTableTdClass}>{pr.items.length}</td>
                     <td className={dataTableTdClass}>{formatMoney(estTotal(pr))}</td>
                     <td className={`${dataTableTdClass} text-right`} data-row-action>
@@ -317,7 +359,7 @@ export function PurchaseRequestsClient({
                 </h2>
                 <p className="text-muted-foreground mt-0.5 text-xs">
                   {projects.find((p) => p.id === selected.project_id)?.code ?? "—"} ·{" "}
-                  {selected.status}
+                  {statusLabel(selected.status)}
                 </p>
               </div>
               <LineItemMenu
@@ -353,75 +395,14 @@ export function PurchaseRequestsClient({
                     aria-label="Title"
                   />
                 </div>
-                <div className={formFieldClass}>
-                  <Label htmlFor={`${formId}-description`}>Line description</Label>
-                  <Input
-                    id={`${formId}-description`}
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    disabled={pending || Boolean(blocked)}
-                    className="rounded-md"
-                    aria-label="Line description"
-                  />
-                </div>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className={formFieldClass}>
-                    <Label htmlFor={`${formId}-qty`}>Qty</Label>
-                    <Input
-                      id={`${formId}-qty`}
-                      type="number"
-                      min="0"
-                      step="any"
-                      value={qty}
-                      onChange={(e) => setQty(e.target.value)}
-                      disabled={pending || Boolean(blocked)}
-                      className="rounded-md"
-                      aria-label="Quantity"
-                    />
-                  </div>
-                  <div className={formFieldClass}>
-                    <Label htmlFor={`${formId}-unit`}>Unit</Label>
-                    <Input
-                      id={`${formId}-unit`}
-                      value={unit}
-                      onChange={(e) => setUnit(e.target.value)}
-                      disabled={pending || Boolean(blocked)}
-                      className="rounded-md"
-                      aria-label="Unit"
-                    />
-                  </div>
-                </div>
-                <div className={formFieldClass}>
-                  <Label htmlFor={`${formId}-price`}>Est. unit TT$</Label>
-                  <Input
-                    id={`${formId}-price`}
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={estPrice}
-                    onChange={(e) => setEstPrice(e.target.value)}
-                    disabled={pending || Boolean(blocked)}
-                    className="rounded-md"
-                    aria-label="Estimated unit price TT$"
-                  />
-                </div>
-                <div className={formFieldClass}>
-                  <Label htmlFor={`${formId}-code`}>Cost code</Label>
-                  <Select
-                    id={`${formId}-code`}
-                    value={costCodeId}
-                    onChange={(e) => setCostCodeId(e.target.value)}
-                    disabled={pending || Boolean(blocked)}
-                    className="rounded-md"
-                    aria-label="Cost code"
-                  >
-                    {codes.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.code} · {c.name}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
+                <LineItemsEditor
+                  lines={lines}
+                  onChange={setLines}
+                  codes={codes}
+                  disabled={pending || Boolean(blocked)}
+                  withUnit
+                  testPrefix="pr-edit"
+                />
                 <CardFooter>
                   <Button
                     type="submit"
@@ -429,47 +410,97 @@ export function PurchaseRequestsClient({
                   >
                     {pending ? "Saving…" : "Save"}
                   </Button>
-                  {!blocked ? (
+                  {selected.status === "draft" || selected.status === "rejected" ? (
                     <Button
                       type="button"
                       variant="outline"
-                      disabled={pending}
-                      data-testid="pr-convert"
+                      disabled={pending || dirty}
                       onClick={() =>
                         start(async () => {
-                          const res = await convertPRAction(selected.id);
-                          if (!res.ok) {
-                            setMessage(res.error);
-                            return;
-                          }
-                          const row: PurchaseRequestRow = {
-                            ...selected,
-                            status: res.pr?.status ?? "converted",
-                            deleteBlock: res.po
-                              ? `This purchase request is linked to purchase order ${res.po.number}.`
-                              : selected.deleteBlock,
-                          };
-                          setPrs((list) =>
-                            list.map((p) => (p.id === row.id ? row : p))
-                          );
-                          setMessage(`Converted to ${res.po.number}.`);
+                          const res = await submitPRAction(selected.id);
+                          if (!res.ok) return setMessage(res.error);
+                          setStatus(selected.id, "submitted");
+                          setMessage("Sent for approval.");
                         })
                       }
                     >
-                      Convert to PO
+                      Send for approval
                     </Button>
                   ) : null}
                 </CardFooter>
               </>
             ) : (
               <p className="text-muted-foreground text-sm">
-                You can view this request. Editing needs procurement.edit.
+                You can view this request. You do not have permission to change it.
               </p>
             )}
+
+            {selected.status === "submitted" && selected.canApprove ? (
+              <div className="flex flex-wrap gap-2 border-t pt-4">
+                <Button type="button" disabled={pending || dirty} onClick={() => decide("approved")}>
+                  Approve
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={pending || dirty}
+                  onClick={() => decide("rejected")}
+                >
+                  Reject
+                </Button>
+              </div>
+            ) : null}
+            {selected.status === "submitted" && !selected.canApprove ? (
+              <p className="text-muted-foreground border-t pt-4 text-sm">
+                Waiting for approval. It can become a purchase order after that.
+              </p>
+            ) : null}
+
+            {selected.status === "approved" && canEdit && !blocked ? (
+              <div className="space-y-3 border-t pt-4">
+                <h3 className="text-sm font-semibold">Make a purchase order</h3>
+                <div className={formFieldClass}>
+                  <Label htmlFor={`${formId}-supplier`}>Supplier</Label>
+                  <Select
+                    id={`${formId}-supplier`}
+                    value={supplierId}
+                    onChange={(e) => setSupplierId(e.target.value)}
+                    disabled={pending}
+                  >
+                    <option value="" disabled>
+                      Choose a supplier
+                    </option>
+                    {suppliers.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+                <div className={formFieldClass}>
+                  <Label htmlFor={`${formId}-deliver`}>Expected delivery</Label>
+                  <Input
+                    id={`${formId}-deliver`}
+                    type="date"
+                    value={deliverBy}
+                    onChange={(e) => setDeliverBy(e.target.value)}
+                    disabled={pending}
+                  />
+                </div>
+                <Button
+                  type="button"
+                  disabled={pending || dirty || !supplierId}
+                  data-testid="pr-convert"
+                  onClick={convert}
+                >
+                  Make purchase order
+                </Button>
+              </div>
+            ) : null}
           </form>
         ) : (
           <div className="text-muted-foreground flex flex-col items-start gap-3 py-8">
-            <p className="text-sm">Select a purchase request to edit it.</p>
+            <p className="text-sm">Choose a request to see its details.</p>
           </div>
         )}
       </section>

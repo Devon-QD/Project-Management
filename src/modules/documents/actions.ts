@@ -21,7 +21,7 @@ import { getTask, listTasks } from "@/modules/tasks/store";
 
 export async function listDocumentsAction(projectId?: string) {
   const session = await requireSession();
-  await requirePermission(session, "documents.view");
+  await requirePermission(session, "documents.view", { projectId: projectId });
   ensureDemoSeed();
   if (!projectId) return [];
   return listDocuments(projectId);
@@ -82,9 +82,9 @@ export async function createDocumentAction(formData: FormData) {
 
 export async function addRevisionAction(formData: FormData) {
   const session = await requireSession();
-  await requirePermission(session, "documents.edit");
   const id = String(formData.get("document_id") ?? "");
   const existing = getDocument(id);
+  await requirePermission(session, "documents.edit", { projectId: existing?.project_id });
   if (!existing || existing.org_id !== session.org_id)
     return { ok: false as const, error: "not_found" };
   const upload = formData.get("file");
@@ -121,13 +121,13 @@ export async function addRevisionAction(formData: FormData) {
 
 export async function getDocumentAction(id: string) {
   const session = await requireSession();
-  await requirePermission(session, "documents.view");
+  await requirePermission(session, "documents.view", { projectId: getDocument(id)?.project_id });
   return getDocument(id);
 }
 
 export async function listDocumentLinksAction(projectId: string) {
   const session = await requireSession();
-  await requirePermission(session, "documents.view");
+  await requirePermission(session, "documents.view", { projectId: projectId });
   ensureDemoSeed();
   const docs = listDocuments(projectId);
   const tasks = listTasks(projectId).map((t) => ({
@@ -146,8 +146,8 @@ export async function listDocumentLinksAction(projectId: string) {
 
 export async function linkDrawingTaskAction(formData: FormData) {
   const session = await requireSession();
-  await requirePermission(session, "documents.edit");
   const documentId = String(formData.get("document_id") ?? "").trim();
+  await requirePermission(session, "documents.edit", { projectId: getDocument(documentId)?.project_id });
   const taskId = String(formData.get("task_id") ?? "").trim();
   const doc = getDocument(documentId);
   const task = getTask(taskId);
@@ -160,8 +160,8 @@ export async function linkDrawingTaskAction(formData: FormData) {
 
 export async function unlinkDrawingTaskAction(formData: FormData) {
   const session = await requireSession();
-  await requirePermission(session, "documents.edit");
   const documentId = String(formData.get("document_id") ?? "").trim();
+  await requirePermission(session, "documents.edit", { projectId: getDocument(documentId)?.project_id });
   const taskId = String(formData.get("task_id") ?? "").trim();
   unlinkDocumentTask(documentId, taskId);
   return { ok: true as const };

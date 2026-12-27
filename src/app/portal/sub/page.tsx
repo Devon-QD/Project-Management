@@ -13,6 +13,7 @@ import {
 } from "@/modules/extend/portal-access";
 import { listPunch, listSubmittals } from "@/modules/field-control/store";
 import { getProject } from "@/modules/projects/store";
+import { statusLabel } from "@/lib/status-label";
 
 type Props = { searchParams: Promise<{ project?: string }> };
 
@@ -49,7 +50,7 @@ export default async function SubPortalPage({ searchParams }: Props) {
           <ul className="space-y-1 text-sm">
             {punch.map((p) => (
               <li key={p.id}>
-                {p.title} · {p.status}
+                {p.title} · {statusLabel(p.status)}
               </li>
             ))}
           </ul>
@@ -63,7 +64,7 @@ export default async function SubPortalPage({ searchParams }: Props) {
           <ul className="space-y-1 text-sm">
             {subs.map((s) => (
               <li key={s.id}>
-                {s.number} · {s.title} · {s.status}
+                {s.number} · {s.title} · {statusLabel(s.status)}
               </li>
             ))}
           </ul>

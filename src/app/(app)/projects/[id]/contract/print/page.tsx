@@ -16,6 +16,7 @@ import {
 } from "@/modules/contracts/store";
 import { listChangeOrders } from "@/modules/field-control/store";
 import { formatMoney } from "@/lib/format";
+import { statusLabel } from "@/lib/status-label";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -70,7 +71,7 @@ export default async function ContractPrintPage({ params }: Props) {
                   <td>{c.number}</td>
                   <td>{c.event_summary}</td>
                   <td>{c.aware_date}</td>
-                  <td>{c.status}</td>
+                  <td>{statusLabel(c.status)}</td>
                   <td>{dl ? `${dl.rule_key} ${dl.due_date}` : "—"}</td>
                 </tr>
               );
@@ -120,7 +121,7 @@ export default async function ContractPrintPage({ params }: Props) {
                 <td>{v.title}</td>
                 <td>{formatMoney(v.amount_base, ccy)}</td>
                 <td>{v.schedule_impact_days}</td>
-                <td>{v.status}</td>
+                <td>{statusLabel(v.status)}</td>
               </tr>
             ))}
           </tbody>
@@ -145,7 +146,7 @@ export default async function ContractPrintPage({ params }: Props) {
                 <td>{c.kind}</td>
                 <td>{formatMoney(certificateNetDue(c), c.currency)}</td>
                 <td>{c.pay_due_at}</td>
-                <td>{c.status}</td>
+                <td>{statusLabel(c.status)}</td>
               </tr>
             ))}
           </tbody>

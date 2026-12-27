@@ -7,7 +7,7 @@ export type SupplierListRow = {
   phone: string | null;
   city: string | null;
   rating: number;
-  on_time_pct: number;
+  on_time_pct: number | null;
   spend_base: number;
   open_pos: number;
   late_deliveries: number;
@@ -26,6 +26,8 @@ export type PurchaseRequestRow = {
     cost_code_id: string;
     est_unit_price_base: number;
   }[];
+  /** This person may approve or reject it. */
+  canApprove?: boolean;
   deleteBlock: string | null;
   updated_at?: string | null;
 };

@@ -27,19 +27,21 @@ describe("local lockout", () => {
 describe("session cookie Secure flag", () => {
   const keys = ["PM_TU_TLS", "NEXT_PUBLIC_APP_URL", "AUTH_MODE", "NODE_ENV"] as const;
 
+  // Next types NODE_ENV as read-only; tests set it.
+  const procEnv = process.env as Record<string, string | undefined>;
   function withEnv(env: Record<string, string | undefined>, fn: () => void) {
     const prev: Record<string, string | undefined> = {};
     for (const k of keys) prev[k] = process.env[k];
     for (const [k, v] of Object.entries(env)) {
-      if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
+      if (v === undefined) delete procEnv[k];
+      else procEnv[k] = v;
     }
     try {
       fn();
     } finally {
       for (const k of keys) {
-        if (prev[k] === undefined) delete process.env[k];
-        else process.env[k] = prev[k];
+        if (prev[k] === undefined) delete procEnv[k];
+        else procEnv[k] = prev[k];
       }
     }
   }

@@ -1,4 +1,5 @@
 import {
+  deliveryWasLate,
   getPO,
   listDeliveries,
   listPOs,
@@ -26,21 +27,20 @@ export function procurementKpis(allowedProjectIds?: Set<string> | null) {
       p.status
     )
   );
-  const spendMonth = orders
-    .filter((p) => p.status !== "cancelled" && p.status !== "rejected")
+  // Committed value: drafts and orders still waiting for approval are not spend.
+  const ordered = orders
+    .filter((p) => ["approved", "sent", "partially_received", "received"].includes(p.status))
     .reduce((s, p) => s + p.total_base, 0);
-  const onTime =
-    deliveries.length === 0
-      ? 100
-      : Math.round(((deliveries.length - late) / deliveries.length) * 100);
+  const due = deliveries.filter((d) => d.received_date != null || d.status === "late");
+  const wasLate = due.filter(deliveryWasLate).length;
 
   return {
     openPoCount: openPos.length,
     openPoValue: openPos.reduce((s, p) => s + p.total_base, 0),
     pendingApprovals: pending,
     lateDeliveries: late,
-    onTimePct: onTime,
-    spendMonth,
+    onTimePct: due.length ? Math.round(((due.length - wasLate) / due.length) * 100) : null,
+    ordered,
     bySupplier: listSuppliers().map((s) => ({
       name: s.name,
       spend: s.scorecard.spend_base,

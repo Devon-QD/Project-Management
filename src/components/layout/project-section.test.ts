@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  activeProjectGroup,
   activeProjectSection,
   isGanttPopoutPath,
   isTabActive,
@@ -46,6 +47,32 @@ describe("activeProjectSection", () => {
     expect(
       activeProjectSection(`${overview}/insights`, tabs, overview)
     ).toBe("Forecast");
+  });
+});
+
+describe("activeProjectGroup", () => {
+  const groups = [
+    { label: "Overview", items: [{ href: overview, label: "Overview" }] },
+    {
+      label: "Schedule",
+      items: [{ href: `${overview}/schedule`, label: "Schedule" }],
+      also: [`${overview}/roadmap`],
+    },
+    {
+      label: "Money",
+      items: [
+        { href: `${overview}/budget`, label: "Budget" },
+        { href: `${overview}/cost`, label: "Cost" },
+      ],
+    },
+  ];
+  const at = (path: string) => activeProjectGroup(path, groups, overview)?.label;
+
+  it("lights the group that holds the page", () => {
+    expect(at(overview)).toBe("Overview");
+    expect(at(`${overview}/cost`)).toBe("Money");
+    expect(at(`${overview}/roadmap`)).toBe("Schedule");
+    expect(at(`${overview}/unknown`)).toBeUndefined();
   });
 });
 

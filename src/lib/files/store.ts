@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { dataDir } from "@/lib/persistence/db";
-import { isPersistenceActive, persistentArray } from "@/lib/persistence/state";
+import { isPersistenceActive, persistentArray, touch } from "@/lib/persistence/state";
 
 /**
  * Uploaded binaries. Metadata lives in `file_objects`; bytes live on disk at
@@ -88,6 +88,7 @@ export async function saveUpload(
     uploaded_at: new Date().toISOString(),
   };
   files.push(row);
+  touch("file_objects");
   return row;
 }
 
@@ -126,6 +127,7 @@ export function saveBuffer(
     uploaded_at: new Date().toISOString(),
   };
   files.push(row);
+  touch("file_objects");
   return row;
 }
 

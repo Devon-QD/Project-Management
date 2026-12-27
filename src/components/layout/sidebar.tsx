@@ -220,7 +220,7 @@ export function Sidebar({
             />
             <TooltipContent side="right" sideOffset={8}>
               {collapsed ? "Expand sidebar" : "Collapse sidebar"}
-              <kbd className="text-muted-foreground ml-1.5 rounded-md border px-1 text-[10px]">
+              <kbd className="text-muted-foreground ml-1.5 rounded-md border px-1 text-xs">
                 Ctrl+[
               </kbd>
             </TooltipContent>
@@ -233,7 +233,7 @@ export function Sidebar({
         aria-label="Main"
       >
         <div className="pm-sidebar-fade pm-sidebar-section">
-          <p className="pm-sidebar-section-label px-3.5 pb-1 text-[10px] font-semibold whitespace-nowrap uppercase">
+          <p className="pm-sidebar-section-label px-3.5 pb-1 text-xs font-semibold whitespace-nowrap uppercase">
             Workspace
           </p>
         </div>
@@ -257,7 +257,7 @@ export function Sidebar({
         {/* Scale / Extend live on /settings cards — one hub link only. */}
         <div className="border-sidebar-border mt-auto flex flex-col gap-1.5 border-t pt-4">
           <div className="pm-sidebar-fade pm-sidebar-section">
-            <p className="pm-sidebar-section-label px-3.5 pt-3 pb-1 text-[10px] font-semibold whitespace-nowrap uppercase">
+            <p className="pm-sidebar-section-label px-3.5 pt-3 pb-1 text-xs font-semibold whitespace-nowrap uppercase">
               System
             </p>
           </div>
@@ -285,7 +285,7 @@ export function Sidebar({
       </nav>
 
       <div
-        className="pm-sidebar-footer border-sidebar-border text-sidebar-foreground/65 relative h-16 shrink-0 border-t text-center text-[11px] leading-relaxed"
+        className="pm-sidebar-footer border-sidebar-border text-sidebar-foreground/65 relative h-16 shrink-0 border-t text-center text-xs leading-relaxed"
         data-testid="sidebar-footer"
       >
         <div className="pm-sidebar-fade pm-sidebar-footer__layer">

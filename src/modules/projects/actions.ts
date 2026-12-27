@@ -13,6 +13,7 @@ import {
   requirePermission,
 } from "@/lib/permissions/check";
 import type { SessionPayload } from "@/lib/auth/session";
+import { portalHomeForEmail } from "@/lib/auth/portal-home";
 import { requireSession } from "@/modules/auth/actions";
 import { listLocalUsers } from "@/lib/auth/local-users";
 import { canDeleteProject } from "@/modules/projects/can-delete";
@@ -825,6 +826,8 @@ export async function setProjectProcurementOnScheduleAction(
 export async function listOrgUsersForProjectAction() {
   const session = await requireSession();
   await requirePermission(session, "projects.view");
+  // A portal guest never needs the staff list.
+  if (portalHomeForEmail(session.email)) return [];
   return listLocalUsers()
     .filter((u) => u.status === "active")
     .map((u) => ({

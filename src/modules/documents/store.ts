@@ -3,7 +3,7 @@ import { dismissLinkedNotices } from "@/modules/notifications/dismiss";
 
 import { DEMO_ORG_ID } from "@/lib/permissions";
 import { DEMO_PROJECT_ID } from "@/lib/demo/seed";
-import { persistGlobal, persistentArray } from "@/lib/persistence/state";
+import { persistGlobal, persistentArray, touch } from "@/lib/persistence/state";
 
 export type DocumentRevision = {
   id: string;
@@ -146,6 +146,7 @@ export function restoreDocument(id: string) {
   const doc = docs.find((d) => d.id === id);
   if (!doc) return null;
   doc.deleted_at = null;
+  touch("documents");
   return doc;
 }
 

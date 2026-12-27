@@ -8,20 +8,18 @@ import {
   expectedStampFromForm,
   isStaleStamp,
 } from "@/lib/live/conflict";
-import { reloadSqlCollections } from "@/lib/persistence/sync";
+import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
 import { logAudit } from "@/lib/audit/log";
 import { emitEvent } from "@/lib/events/emit";
 import { requirePermission } from "@/lib/permissions/check";
 import { fieldEditScopeNeeded } from "@/lib/permissions/scope";
 import { requireSession } from "@/modules/auth/actions";
 import {
-  AUTOMATION_RECIPES,
   INSPECTION_TEMPLATES,
   addPin,
   answerRfi,
   assignRfi,
   assignSubmittal,
-  createAutomation,
   createChangeOrder,
   createInspection,
   createMeeting,
@@ -31,12 +29,10 @@ import {
   decideChangeOrder,
   decideSubmittal,
   getChangeOrder,
+  getFieldRecord,
   getPunch,
   punchDeleteBlock,
   ensureFieldControlSeed,
-  installRecipe,
-  listAutomationRuns,
-  listAutomations,
   listChangeOrders,
   listInspections,
   listMeetings,
@@ -47,9 +43,7 @@ import {
   listTrash,
   restoreTrash,
   setChangeOrderCostCode,
-  runAutomation,
   softDelete,
-  toggleAutomation,
   advancePunchStatus,
   updatePunch,
   updatePunchStatus,
@@ -67,7 +61,14 @@ import {
   restoreDocument,
   softDeleteDocument,
 } from "@/modules/documents/store";
-import { fileUrl, getFileObject, isImageMime } from "@/lib/files/store";
+import {
+  fileUrl,
+  getFileObject,
+  isImageMime,
+  isUpload,
+  saveUpload,
+} from "@/lib/files/store";
+import { formatDayMonth } from "@/lib/format";
 import { bundleProjectForSession, projectForSession } from "@/modules/projects/resolve";
 import { createTask } from "@/modules/tasks/store";
 import { listLocalUsers } from "@/lib/auth/local-users";
@@ -82,6 +83,11 @@ import {
 function boot() {
   ensureDemoSeed();
   ensureFieldControlSeed();
+}
+
+/** Draft and pending can be decided; anything else already was. */
+function isOpenChangeOrder(row: { status: string }) {
+  return row.status === "draft" || row.status === "pending";
 }
 
 function resolveProjectId(
@@ -145,12 +151,6 @@ function loadFieldControlTabSlice(
       };
     case "meetings":
       return { meetings: listMeetings(pid) };
-    case "automations":
-      return {
-        automations: listAutomations(),
-        automationRuns: listAutomationRuns(),
-        recipes: AUTOMATION_RECIPES.map((r) => ({ ...r })),
-      };
     case "markups":
       return { pins: listPins(pid), drawings: drawingSummaries(pid) };
     case "trash":
@@ -166,9 +166,6 @@ export type FieldControlBundle = {
   punch: ReturnType<typeof listPunch>;
   inspections: ReturnType<typeof listInspections>;
   meetings: ReturnType<typeof listMeetings>;
-  automations: ReturnType<typeof listAutomations>;
-  automationRuns: ReturnType<typeof listAutomationRuns>;
-  recipes: { id: string; name: string; trigger: string; action: string }[];
   pins: ReturnType<typeof listPins>;
   drawings: ReturnType<typeof drawingSummaries>;
   templates: typeof INSPECTION_TEMPLATES;
@@ -263,8 +260,8 @@ export async function createRfiAction(formData: FormData) {
 
 export async function assignRfiAction(formData: FormData) {
   const session = await requireSession();
-  await requirePermission(session, "rfis.edit");
   const id = String(formData.get("id") ?? "").trim();
+  await requirePermission(session, "rfis.edit", { projectId: getFieldRecord("rfi", id)?.project_id });
   const due_date = String(formData.get("due_date") ?? "").trim() || null;
   const bicId = String(formData.get("ball_in_court_id") ?? "").trim() || null;
   const bic = bicId ? listLocalUsers().find((u) => u.id === bicId) : null;
@@ -293,7 +290,7 @@ export async function assignRfiAction(formData: FormData) {
 
 export async function answerRfiAction(id: string, answer: string) {
   const session = await requireSession();
-  await requirePermission(session, "rfis.edit");
+  await requirePermission(session, "rfis.edit", { projectId: getFieldRecord("rfi", id)?.project_id });
   const rfi = answerRfi(id, answer);
   if (!rfi) return { ok: false as const, error: "not_found" };
   await emitEvent({
@@ -364,8 +361,8 @@ export async function createSubmittalAction(formData: FormData) {
 
 export async function assignSubmittalAction(formData: FormData) {
   const session = await requireSession();
-  await requirePermission(session, "submittals.approve");
   const id = String(formData.get("id") ?? "").trim();
+  await requirePermission(session, "submittals.approve", { projectId: getFieldRecord("submittal", id)?.project_id });
   const due_date = String(formData.get("due_date") ?? "").trim() || null;
   const bicId = String(formData.get("ball_in_court_id") ?? "").trim() || null;
   const bic = bicId ? listLocalUsers().find((u) => u.id === bicId) : null;
@@ -397,7 +394,7 @@ export async function decideSubmittalAction(
   status: "approved" | "approved_as_noted" | "revise_resubmit" | "rejected"
 ) {
   const session = await requireSession();
-  await requirePermission(session, "submittals.approve");
+  await requirePermission(session, "submittals.approve", { projectId: getFieldRecord("submittal", id)?.project_id });
   const row = decideSubmittal(id, status);
   if (!row) return { ok: false as const, error: "not_found" };
   await emitEvent({
@@ -485,7 +482,7 @@ export async function setChangeOrderCostCodeAction(
   costCodeId: string | null
 ) {
   const session = await requireSession();
-  await requirePermission(session, "change_orders.create");
+  await requirePermission(session, "change_orders.create", { projectId: getChangeOrder(id)?.project_id });
   boot();
   if (costCodeId && !getCostCode(costCodeId))
     return { ok: false as const, error: "Invalid cost code" };
@@ -499,9 +496,29 @@ export async function decideChangeOrderAction(
   status: "approved" | "rejected"
 ) {
   const session = await requireSession();
-  await requirePermission(session, "change_orders.approve");
+  // Fresh from the database: another person may have decided it already.
+  await reloadSqlCollections(new Set(["change_orders", "budget_lines"]), { force: true });
   const current = getChangeOrder(id);
   if (!current) return { ok: false as const, error: "not_found" };
+  try {
+    await requirePermission(session, "change_orders.approve", {
+      projectId: current.project_id,
+      amount: current.amount_base,
+      entityType: "change_order",
+      entityId: id,
+    });
+  } catch {
+    return {
+      ok: false as const,
+      error: `You can't decide ${current.number}: it is above your approval limit, or you don't approve on this project.`,
+    };
+  }
+  if (!isOpenChangeOrder(current)) {
+    return {
+      ok: false as const,
+      error: `${current.number} was already ${current.status === "rejected" ? "rejected" : "approved"}.`,
+    };
+  }
   if (status === "approved") {
     if (!current.cost_code_id || !getCostCode(current.cost_code_id)) {
       return {
@@ -527,6 +544,7 @@ export async function decideChangeOrderAction(
     project_id: row.project_id,
     payload: { amount_base: row.amount_base, status: row.status },
   });
+  await flushPersistence(null);
   return { ok: true as const, row };
 }
 
@@ -538,12 +556,40 @@ export async function createPunchAction(formData: FormData) {
   const title = String(formData.get("title") ?? "").trim();
   const location = String(formData.get("location") ?? "").trim();
   if (!project_id || !title) return { ok: false as const, error: "Invalid" };
+  const assigneeId = String(formData.get("assignee_id") ?? "").trim();
+  const assignee = assigneeId ? listLocalUsers().find((u) => u.id === assigneeId) : null;
+  const due = String(formData.get("due_date") ?? "").trim();
+  if (due && !/^\d{4}-\d{2}-\d{2}$/.test(due)) {
+    return { ok: false as const, error: "Choose a valid date." };
+  }
+  const upload = formData.get("file");
+  let photoUrl: string | null = null;
+  if (isUpload(upload)) {
+    if (!isImageMime(upload.type) || upload.type.includes("svg")) {
+      return { ok: false as const, error: "The photo must be a picture." };
+    }
+    try {
+      const file = await saveUpload(upload, {
+        org_id: session.org_id,
+        project_id,
+        purpose: "site_photo",
+        uploaded_by: session.sub,
+      });
+      photoUrl = fileUrl(file.id);
+    } catch (err) {
+      return { ok: false as const, error: (err as Error).message };
+    }
+  }
   const row = createPunch({
     org_id: session.org_id,
     project_id,
     title,
     location: location || "Site",
     created_by: session.sub,
+    assignee_id: assignee?.id ?? null,
+    assignee_name: assignee?.full_name ?? null,
+    due_date: due || null,
+    photo_url: photoUrl,
   });
   await emitEvent({
     session,
@@ -553,6 +599,22 @@ export async function createPunchAction(formData: FormData) {
     entity_id: row.id,
     project_id: row.project_id,
   });
+  if (assignee) {
+    await notifyFieldRecipients({
+      org_id: session.org_id,
+      project_id: row.project_id,
+      event_key: "punch.assigned",
+      entity_type: "punch",
+      entity_id: row.id,
+      title: `Punch item for you: ${row.title}`,
+      body: [row.location, row.due_date ? `Fix by ${formatDayMonth(row.due_date)}` : ""]
+        .filter(Boolean)
+        .join(". "),
+      href: `/projects/${row.project_id}/field/punch`,
+      actor: session,
+      userIds: [assignee.id],
+    });
+  }
   return { ok: true as const, row };
 }
 
@@ -565,6 +627,7 @@ export async function updatePunchAction(
   await reloadSqlCollections(new Set(["punch_items"]), { force: true });
   const existing = getPunch(id);
   await requirePermission(session, "punch.edit", {
+    projectId: existing?.project_id,
     scopeNeeded: fieldEditScopeNeeded(session, existing?.created_by),
     entityType: "punch",
     entityId: id,
@@ -599,6 +662,7 @@ export async function updatePunchFieldsAction(formData: FormData) {
   const existing = getPunch(id);
   if (!existing) return { ok: false as const, error: "not_found" };
   await requirePermission(session, "punch.edit", {
+    projectId: existing.project_id,
     scopeNeeded: fieldEditScopeNeeded(session, existing.created_by),
     entityType: "punch",
     entityId: id,
@@ -626,18 +690,20 @@ export async function updatePunchFieldsAction(formData: FormData) {
   return { ok: true as const, row };
 }
 
-export async function deletePunchAction(id: string, projectId: string) {
+export async function deletePunchAction(id: string) {
   const session = await requireSession();
   const existing = getPunch(id);
   if (!existing) return { ok: false as const, error: "not_found" };
   try {
     await requirePermission(session, "punch.delete", {
+      projectId: existing.project_id,
       scopeNeeded: fieldEditScopeNeeded(session, existing.created_by),
       entityType: "punch",
       entityId: id,
     });
   } catch {
     await requirePermission(session, "punch.edit", {
+      projectId: existing.project_id,
       scopeNeeded: fieldEditScopeNeeded(session, existing.created_by),
       entityType: "punch",
       entityId: id,
@@ -653,7 +719,7 @@ export async function deletePunchAction(id: string, projectId: string) {
     entity_type: "punch",
     entity_id: id,
     entity_label: existing.title,
-    project_id: projectId,
+    project_id: existing.project_id,
   });
   return { ok: true as const };
 }
@@ -666,6 +732,7 @@ export async function advancePunchAction(
   await reloadSqlCollections(new Set(["punch_items"]), { force: true });
   const existing = getPunch(id);
   await requirePermission(session, "punch.edit", {
+    projectId: existing?.project_id,
     scopeNeeded: fieldEditScopeNeeded(session, existing?.created_by),
     entityType: "punch",
     entityId: id,
@@ -804,74 +871,6 @@ export async function createMeetingAction(formData: FormData) {
   return { ok: true as const, row };
 }
 
-export async function toggleAutomationAction(id: string) {
-  const session = await requireSession();
-  await requirePermission(session, "automations.edit");
-  const row = toggleAutomation(id);
-  if (!row) return { ok: false as const, error: "not_found" };
-  await logAudit({
-    session,
-    org_id: session.org_id,
-    action: "update",
-    entity_type: "automation",
-    entity_id: row.id,
-    entity_label: row.name,
-    after_data: { enabled: row.enabled },
-  });
-  return { ok: true as const, row };
-}
-
-export async function createAutomationAction(formData: FormData) {
-  const session = await requireSession();
-  await requirePermission(session, "automations.create");
-  const name = String(formData.get("name") ?? "").trim();
-  const trigger = String(formData.get("trigger") ?? "").trim();
-  const action = String(formData.get("action") ?? "").trim();
-  if (!name || !trigger || !action) return { ok: false as const, error: "Invalid" };
-  const row = createAutomation({
-    org_id: session.org_id,
-    name,
-    trigger,
-    action,
-    enabled: true,
-    recipe: "custom",
-  });
-  return { ok: true as const, row };
-}
-
-export async function installRecipeAction(recipeId: string) {
-  const session = await requireSession();
-  await requirePermission(session, "automations.create");
-  const row = installRecipe(session.org_id, recipeId);
-  if (!row) return { ok: false as const, error: "not_found" };
-  await logAudit({
-    session,
-    org_id: session.org_id,
-    action: "create",
-    entity_type: "automation",
-    entity_id: row.id,
-    entity_label: row.name,
-    after_data: { recipe: row.recipe, actor: `Automation: ${row.name}` },
-  });
-  return { ok: true as const, row };
-}
-
-export async function runAutomationAction(id: string) {
-  const session = await requireSession();
-  await requirePermission(session, "automations.edit");
-  const result = runAutomation(id);
-  if (!result) return { ok: false as const, error: "disabled_or_missing" };
-  await logAudit({
-    session,
-    org_id: session.org_id,
-    action: "update",
-    entity_type: "automation_run",
-    entity_id: result.run.id,
-    entity_label: result.run.result,
-  });
-  return { ok: true as const, ...result, runs: listAutomationRuns() };
-}
-
 export async function addPinAction(formData: FormData) {
   const session = await requireSession();
   await requirePermission(session, "documents.edit");
@@ -919,11 +918,12 @@ export async function softDeleteAction(
     | "meeting"
     | "document"
     | "pin",
-  id: string,
-  projectId?: string
+  id: string
 ) {
   const session = await requireSession();
-  await requirePermission(session, "projects.edit");
+  const row = kind === "document" ? getDocument(id) : getFieldRecord(kind, id);
+  if (!row) return { ok: false as const, error: "not_found" };
+  await requirePermission(session, "projects.edit", { projectId: row.project_id });
   if (kind === "document") {
     softDeleteDocument(id);
   } else {
@@ -935,7 +935,7 @@ export async function softDeleteAction(
     action: "delete",
     entity_type: kind,
     entity_id: id,
-    project_id: projectId ?? null,
+    project_id: row.project_id,
   });
   return { ok: true as const };
 }
@@ -953,7 +953,9 @@ export async function restoreTrashAction(
   id: string
 ) {
   const session = await requireSession();
-  await requirePermission(session, "projects.edit");
+  const row = kind === "document" ? getDocument(id) : getFieldRecord(kind, id);
+  if (!row) return { ok: false as const, error: "not_found" };
+  await requirePermission(session, "projects.edit", { projectId: row.project_id });
   if (kind === "document") restoreDocument(id);
   else restoreTrash(kind, id);
   return { ok: true as const };

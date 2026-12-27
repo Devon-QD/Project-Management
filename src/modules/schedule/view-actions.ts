@@ -95,7 +95,7 @@ export async function listScheduleViewsAction(projectId: string): Promise<
   | Fail
 > {
   const session = await requireSession();
-  await requirePermission(session, "schedule.view");
+  await requirePermission(session, "schedule.view", { projectId: projectId });
   if (!projectInOrg(session, projectId)) return { ok: false, error: "Project not found." };
   await reloadSqlCollections(SOT);
   const canShare = canEditShared(session, projectId);

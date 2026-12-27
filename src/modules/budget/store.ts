@@ -119,6 +119,7 @@ export function createCostCode(input: {
     category: input.category ?? "general",
   };
   costCodes.push(row);
+  touch("cost_codes");
   return row;
 }
 
@@ -174,6 +175,7 @@ export function adjustCommitted(projectId: string, costCodeId: string, delta: nu
     (b) => b.project_id === projectId && b.cost_code_id === costCodeId
   );
   if (line) line.committed_base += delta;
+  touch("budget_lines");
   return line;
 }
 
@@ -182,6 +184,7 @@ export function adjustActual(projectId: string, costCodeId: string, delta: numbe
     (b) => b.project_id === projectId && b.cost_code_id === costCodeId
   );
   if (line) line.actual_base += delta;
+  touch("budget_lines");
   return line;
 }
 
@@ -230,6 +233,7 @@ export function applyApprovedChangeOrder(
     });
   }
   line.revised_amount_base += amountBase;
+  touch("budget_lines");
   return line;
 }
 

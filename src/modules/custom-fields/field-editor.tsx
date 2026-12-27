@@ -423,7 +423,7 @@ function FormulaStatus({ formula, check }: { formula: string; check: ReturnType<
       <div className="text-destructive text-xs" role="status" data-testid="formula-check">
         <p>{check.error}</p>
         {check.pos != null ? (
-          <pre className="text-muted-foreground mt-1 overflow-x-auto font-mono text-[11px] leading-tight">
+          <pre className="text-muted-foreground mt-1 overflow-x-auto font-mono text-xs leading-tight">
             {formula.replace(/\s/g, " ")}
             {"\n"}
             {" ".repeat(Math.min(check.pos, formula.length))}^

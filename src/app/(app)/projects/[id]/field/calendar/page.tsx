@@ -4,11 +4,14 @@ import { requireProjectOrNotFound } from "@/lib/live/resolve-project";
 import { PageHeader } from "@/components/page-header";
 import { PageShell } from "@/components/page-shell";
 import { tzDateIso } from "@/lib/schedule/progress";
+import { formatDateRange, formatDayMonth } from "@/lib/format";
 import { ensureDemoSeed } from "@/lib/demo/seed";
 import { requireSession } from "@/modules/auth/actions";
+import { FieldSiteNav } from "@/modules/field/field-site-nav";
 import { lookAhead, projectCalendar } from "@/modules/field/calendar";
 import { lookaheadWindow } from "@/modules/schedule/lookahead";
 import { AtRiskBadge } from "@/modules/tasks/at-risk-badge";
+import { statusLabel } from "@/lib/status-label";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -30,13 +33,13 @@ export default async function FieldCalendarPage({ params }: Props) {
   return (
     <PageShell>
       <PageHeader
-        title="Calendar & look-ahead"
-        description="Task dates, daily logs, and 3-week look-ahead."
+        title="Next 3 weeks"
+        description="Work coming up, then every dated task and diary."
       />
       <section className="space-y-2">
         <h2 className="text-lg font-semibold">3-week look-ahead</h2>
         <p className="text-muted-foreground text-sm" data-testid="field-lookahead-window">
-          {window.from} – {window.to}
+          {formatDateRange(window.from, window.to)}
         </p>
         <ul
           className="divide-y rounded-lg border text-sm"
@@ -57,7 +60,7 @@ export default async function FieldCalendarPage({ params }: Props) {
                   {e.at_risk ? <AtRiskBadge compact /> : null}
                 </span>
                 <span className="text-muted-foreground">
-                  {e.date} · {e.status}
+                  {formatDayMonth(e.date)} · {statusLabel(e.status)}
                 </span>
               </li>
             ))
@@ -71,12 +74,13 @@ export default async function FieldCalendarPage({ params }: Props) {
             <li key={e.id} className="flex justify-between p-3">
               <span>{e.title}</span>
               <span className="text-muted-foreground text-xs">
-                {e.date} · {e.kind}
+                {formatDayMonth(e.date)} · {e.kind}
               </span>
             </li>
           ))}
         </ul>
       </section>
+      <FieldSiteNav projectId={id} active="calendar" />
     </PageShell>
   );
 }

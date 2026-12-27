@@ -45,7 +45,7 @@ export default async function FieldControlPage({ params, searchParams }: Props) 
     <PageShell>
       <PageHeader
         title="Field control"
-        description={`RFIs, submittals, ${changeNoun}s, punch, QA, meetings, automations, markups, trash.`}
+        description={`RFIs, submittals, ${changeNoun}s, punch, QA, meetings, markups, trash.`}
       />
       <FieldControlClient
         projectId={id}

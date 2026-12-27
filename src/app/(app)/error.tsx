@@ -4,6 +4,11 @@ import { useEffect } from "react";
 
 import { ErrorState } from "@/components/error-state";
 import { isStaleBuildError } from "@/components/update/stale-build";
+import {
+  NOT_SAVED_TEXT,
+  NOT_SAVED_TITLE,
+  isNotSavedError,
+} from "@/lib/persistence/not-saved";
 import { reportError } from "@/lib/report-error";
 
 /**
@@ -30,6 +35,18 @@ export default function AppSegmentError({
           description="This page was opened before the last update. Refresh to carry on."
           onRetry={() => window.location.reload()}
           retryLabel="Refresh"
+        />
+      </div>
+    );
+  }
+
+  if (isNotSavedError(error)) {
+    return (
+      <div className="p-6">
+        <ErrorState
+          title={NOT_SAVED_TITLE}
+          description={NOT_SAVED_TEXT}
+          onRetry={reset}
         />
       </div>
     );

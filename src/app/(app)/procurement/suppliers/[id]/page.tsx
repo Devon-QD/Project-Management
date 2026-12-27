@@ -12,6 +12,7 @@ import { DirectoryEntryMenu } from "@/modules/directory/directory-entry-menu";
 import { getSupplierAction } from "@/modules/procurement/suppliers/actions";
 import { RateSupplierForm } from "@/modules/procurement/suppliers/rate-supplier-form";
 import { AddComplianceForm } from "@/modules/procurement/suppliers/add-compliance-form";
+import { statusLabel } from "@/lib/status-label";
 
 type Props = { params: Promise<{ id: string }> };
 
@@ -40,10 +41,10 @@ export default async function SupplierDetailPage({ params }: Props) {
         }
       />
       <div className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiTile label="Rating" value={scorecard.rating.toFixed(1)} />
-        <KpiTile label="On-time" value={`${scorecard.on_time_pct}%`} />
+        <KpiTile label="Rating" value={scorecard.rating > 0 ? `${scorecard.rating.toFixed(1)} / 5` : "Not rated"} />
+        <KpiTile label="Delivered on time" value={scorecard.on_time_pct == null ? "—" : `${scorecard.on_time_pct}%`} />
         <KpiTile
-          label="Spend"
+          label="Ordered to date"
           value={formatMoney(scorecard.spend_base, "TTD")}
         />
         <KpiTile
@@ -64,7 +65,7 @@ export default async function SupplierDetailPage({ params }: Props) {
               <span className="font-medium">{c.title}</span>
               <span className="text-muted-foreground">
                 {" "}
-                · {c.doc_type} · {c.status}
+                · {c.doc_type} · {statusLabel(c.status)}
                 {c.expiry_date ? ` · expires ${c.expiry_date}` : ""}
               </span>
             </li>

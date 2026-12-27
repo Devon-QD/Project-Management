@@ -142,12 +142,12 @@ function RateTablePick({
   onChange: (t: RateTable) => void;
 }) {
   return (
-    <label className="text-muted-foreground mt-0.5 flex items-center gap-1 text-[11px]">
+    <label className="text-muted-foreground mt-0.5 flex items-center gap-1 text-xs">
       Rates
       <select
         aria-label={`Rate table for ${name}`}
         data-testid={`assignment-rate-table-${resourceId}`}
-        className="border-input bg-background h-6 rounded-md border px-1 text-[11px]"
+        className="border-input bg-background h-6 rounded-md border px-1 text-xs"
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(rateTableOf(e.target.value))}

@@ -64,6 +64,11 @@ type PersistGlobal = {
   pendingAudit: PendingAudit[];
   /** Collection keys this process mutated since the last successful flush. */
   touched: Set<string>;
+  /**
+   * Counts every mark, so a flush clears only the marks it read: an edit
+   * made while a save is being written keeps its mark for the next pass.
+   */
+  touchSeq: Map<string, number>;
   /** Fires the sync engine soon after a write; set by sync.ts at boot. */
   kick: (() => void) | null;
   /**
@@ -98,6 +103,7 @@ export function persistGlobal(): PersistGlobal {
       containers: new Map(),
       pendingAudit: [],
       touched: new Set(),
+      touchSeq: new Map(),
       kick: null,
       demoSeedMode: "unset",
       hydrationPending: false,
@@ -107,6 +113,7 @@ export function persistGlobal(): PersistGlobal {
   }
   const cur = g[GLOBAL_KEY]!;
   if (!cur.touched) cur.touched = new Set();
+  if (!cur.touchSeq) cur.touchSeq = new Map();
   if (!cur.hydrated) cur.hydrated = new Set();
   if (!cur.sotEvicted) cur.sotEvicted = new Set();
   return cur;
@@ -116,6 +123,7 @@ export function persistGlobal(): PersistGlobal {
 export function touch(key: string) {
   const g = persistGlobal();
   g.touched.add(key);
+  g.touchSeq.set(key, (g.touchSeq.get(key) ?? 0) + 1);
   touchKick = true;
   try {
     g.kick?.();

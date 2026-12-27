@@ -5,10 +5,17 @@ import { toast } from "sonner";
 
 import { APP_NAME, APP_VERSION } from "@/lib/constants";
 
+import {
+  NOT_SAVED_TEXT,
+  NOT_SAVED_TITLE,
+  isNotSavedError,
+} from "@/lib/persistence/not-saved";
+
 import { isStaleBuildError } from "./stale-build";
 
 const CHECK_EVERY_MS = 5 * 60_000;
 const TOAST_ID = "app-update";
+const NOT_SAVED_TOAST_ID = "not-saved";
 
 /**
  * After a deploy, tabs opened on the old build can no longer save (their
@@ -49,6 +56,13 @@ export function UpdateNotice() {
 
     function onRejection(e: PromiseRejectionEvent) {
       if (isStaleBuildError(e.reason)) void check(true);
+      if (isNotSavedError(e.reason)) {
+        toast.error(NOT_SAVED_TITLE, {
+          id: NOT_SAVED_TOAST_ID,
+          description: NOT_SAVED_TEXT,
+          duration: Infinity,
+        });
+      }
     }
 
     const timer = window.setInterval(() => void check(), CHECK_EVERY_MS);

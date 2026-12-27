@@ -53,7 +53,7 @@ export async function createAnnouncementAction(formData: FormData) {
 
 export async function sendProcurementDigestAction() {
   const session = await requireSession();
-  await requirePermission(session, "procurement.view");
+  await requirePermission(session, "procurement.approve");
   ensureDemoSeed();
   ensureProcurementDemoSeed();
   const kpis = procurementKpis();

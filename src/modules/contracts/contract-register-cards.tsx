@@ -12,6 +12,7 @@ import type {
   ContractDeadline,
   ContractNotice,
 } from "@/modules/contracts/store";
+import { StatusChip } from "@/components/status-chip";
 
 export function humanizeRuleKey(ruleKey: string) {
   return ruleKey
@@ -50,7 +51,7 @@ export function ClaimCard({
         )}
       >
         <div className="flex items-start justify-between gap-2">
-          <span className="font-mono text-[10px] font-semibold tracking-wide">
+          <span className="font-mono text-xs font-semibold tracking-wide">
             {claim.number}
           </span>
           {deadline ? (
@@ -60,15 +61,15 @@ export function ClaimCard({
               consequence={deadline.consequence}
             />
           ) : (
-            <span className="text-muted-foreground text-[10px]">—</span>
+            <span className="text-muted-foreground text-xs">—</span>
           )}
         </div>
         <p className="mt-1 line-clamp-2 text-xs leading-snug font-medium">
           {claim.event_summary}
         </p>
-        <div className="text-muted-foreground mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px]">
+        <div className="text-muted-foreground mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs">
           <span className="tabular-nums">Aware {claim.aware_date}</span>
-          <span className="capitalize">{claim.status.replace(/_/g, " ")}</span>
+          <StatusChip status={claim.status} />
         </div>
       </article>
     </Link>
@@ -104,17 +105,17 @@ export function NoticeCard({
         )}
       >
         <div className="flex items-start justify-between gap-2">
-          <span className="font-mono text-[10px] font-semibold tracking-wide">
+          <span className="font-mono text-xs font-semibold tracking-wide">
             {notice.number}
           </span>
-          <span className="text-muted-foreground text-[10px] capitalize">
+          <span className="text-muted-foreground text-xs capitalize">
             {notice.direction}
           </span>
         </div>
         <p className="mt-1 line-clamp-2 text-xs leading-snug font-medium">{body}</p>
-        <div className="text-muted-foreground mt-1.5 flex justify-between text-[10px]">
+        <div className="text-muted-foreground mt-1.5 flex justify-between text-xs">
           <span className="tabular-nums">{when}</span>
-          <span className="capitalize">{notice.status.replace(/_/g, " ")}</span>
+          <StatusChip status={notice.status} />
         </div>
       </article>
     </Link>
@@ -138,7 +139,7 @@ export function DeadlineChip({
         ? "text-amber-700 dark:text-amber-400"
         : "text-emerald-700 dark:text-emerald-400";
   return (
-    <span className={cn("shrink-0 text-[10px] tabular-nums", className)}>
+    <span className={cn("shrink-0 text-xs tabular-nums", className)}>
       {label}
       {ours && consequence === "time_bar" ? " · bar" : ""}
     </span>

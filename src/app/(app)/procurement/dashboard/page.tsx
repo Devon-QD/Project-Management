@@ -13,6 +13,7 @@ import { ensureProcurementDemoSeed } from "@/modules/procurement/store";
 import { procurementKpis } from "@/modules/procurement/kpis";
 import { projectLedger } from "@/modules/budget/ledger";
 import { listProjects } from "@/modules/projects/store";
+import { statusLabel } from "@/lib/status-label";
 
 export default async function ProcurementDashboardPage() {
   ensureDemoSeed();
@@ -47,7 +48,8 @@ export default async function ProcurementDashboardPage() {
     <PageShell>
       <PageHeader
         title="Procurement dashboard"
-        description="Cost/supply KPIs and budget alerts."
+        description="Open orders, late deliveries and projects over budget."
+        backHref="/procurement"
       />
       <div
         data-testid="procurement-dashboard-kpis"
@@ -60,13 +62,16 @@ export default async function ProcurementDashboardPage() {
           value={String(kpis.pendingApprovals)}
         />
         <KpiTile label="Late deliveries" value={String(kpis.lateDeliveries)} />
-        <KpiTile label="On-time %" value={`${kpis.onTimePct}%`} />
-        <KpiTile label="Spend" value={formatMoney(kpis.spendMonth)} />
+        <KpiTile
+          label="Delivered on time"
+          value={kpis.onTimePct == null ? "—" : `${kpis.onTimePct}%`}
+        />
+        <KpiTile label="Ordered to date" value={formatMoney(kpis.ordered)} />
       </div>
 
       {overBudget ? (
         <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
-          🟠 Budget alert on {budgetAlerts.length} project
+          Over budget on {budgetAlerts.length} project
           {budgetAlerts.length === 1 ? "" : "s"}:
           <ul className="mt-2 list-inside list-disc">
             {budgetAlerts.map(({ project, totals }) => (
@@ -79,7 +84,7 @@ export default async function ProcurementDashboardPage() {
         </div>
       ) : (
         <div className="text-muted-foreground text-sm">
-          Budget on track across org — forecast {formatMoney(rollup.forecast)}{" "}
+          No project is forecast over budget. Forecast {formatMoney(rollup.forecast)}{" "}
           vs revised {formatMoney(rollup.revised)}.
         </div>
       )}
@@ -90,14 +95,14 @@ export default async function ProcurementDashboardPage() {
           <ul className="space-y-1 text-sm">
             {kpis.byStatus.map((r) => (
               <li key={r.status} className="flex justify-between border-b py-1">
-                <span>{r.status}</span>
+                <span>{statusLabel(r.status)}</span>
                 <span>{r.count}</span>
               </li>
             ))}
           </ul>
         </section>
         <section>
-          <h2 className="mb-2 font-semibold">Spend by supplier</h2>
+          <h2 className="mb-2 font-semibold">Ordered by supplier</h2>
           <ul className="space-y-1 text-sm">
             {kpis.bySupplier.map((r) => (
               <li key={r.name} className="flex justify-between border-b py-1">

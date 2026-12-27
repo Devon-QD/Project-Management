@@ -50,7 +50,7 @@ export function RequestStatusPill({
       data-status={request.status}
       data-tone={tone}
       className={cn(
-        "pm-request-pill inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] leading-none font-semibold whitespace-nowrap",
+        "pm-request-pill inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs leading-none font-semibold whitespace-nowrap",
         className
       )}
     >
@@ -110,7 +110,7 @@ export function OpenRequestsPill({
       data-tone={blocking ? "blocked" : "waiting"}
       onClick={() => onJump(first.id)}
       title="Show in the activity"
-      className="pm-request-pill pm-pulse-enter inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] leading-none font-semibold whitespace-nowrap hover:brightness-95 focus-visible:outline-2"
+      className="pm-request-pill pm-pulse-enter inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs leading-none font-semibold whitespace-nowrap hover:brightness-95 focus-visible:outline-2"
     >
       <span aria-hidden className="pm-request-dot size-1.5 rounded-full" />
       {open.length === 1 ? `Waiting on ${first.to_name}` : `${open.length} open requests`}
@@ -259,7 +259,7 @@ export function RequestInputForm({
         />
         <span
           aria-live="polite"
-          className={cn("justify-self-end text-[11px] font-normal tabular-nums", left < 40 ? "text-health-at-risk" : "text-muted-foreground")}
+          className={cn("justify-self-end text-xs font-normal tabular-nums", left < 40 ? "text-health-at-risk" : "text-muted-foreground")}
         >
           {left} characters left
         </span>

@@ -199,7 +199,7 @@ export function TaskUndoControls({ className }: { className?: string }) {
       >
         {ctx.pending ? "Undoing…" : ctx.lastLabel ? `Undo · ${ctx.lastLabel}` : "Undo"}
       </Button>
-      <span className="text-muted-foreground text-[10px] font-semibold tracking-wide uppercase">
+      <span className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">
         {shortcut}
       </span>
       {ctx.canRedo || ctx.redoLabel ? (

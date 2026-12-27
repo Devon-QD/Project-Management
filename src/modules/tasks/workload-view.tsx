@@ -313,9 +313,9 @@ function WorkloadViewInner({
         <p className="text-muted-foreground max-w-lg text-xs">
           People × {grainMeta.label.toLowerCase()} on the same tasks (not the
           MSP resource overallocation heatmap). Load ={" "}
-          <code className="text-[10px]">estimate_hours</code>, or duration ×{" "}
+          <code className="text-xs">estimate_hours</code>, or duration ×{" "}
           {hoursPerDay}h/day when estimate is empty. Capacity from{" "}
-          <code className="text-[10px]">weekly_capacity_hours</code> (default
+          <code className="text-xs">weekly_capacity_hours</code> (default
           40).
         </p>
       </div>
@@ -383,7 +383,7 @@ function WorkloadViewInner({
             →
           </Button>
         </div>
-        <div className="text-muted-foreground ml-auto flex flex-wrap gap-3 text-[11px]">
+        <div className="text-muted-foreground ml-auto flex flex-wrap gap-3 text-xs">
           <span className="inline-flex items-center gap-1">
             <span className={cn("size-2.5 border", BAND_CLASS.under)} />
             &lt;70%
@@ -484,11 +484,11 @@ function WorkloadViewInner({
                       <div className="flex flex-col gap-0.5">
                         <span className="font-medium">{person.name}</span>
                         {person.id !== UNASSIGNED_PERSON_ID ? (
-                          <span className="text-muted-foreground text-[10px] tabular-nums">
+                          <span className="text-muted-foreground text-xs tabular-nums">
                             {person.weekly_capacity_hours ?? 40}h / week
                           </span>
                         ) : (
-                          <span className="text-muted-foreground text-[10px]">
+                          <span className="text-muted-foreground text-xs">
                             No capacity
                           </span>
                         )}

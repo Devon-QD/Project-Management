@@ -9,6 +9,7 @@ import { kpiHealthToKey } from "@/components/progress-fill";
 import { projectKpis } from "@/lib/dashboard/kpis";
 import { ensureDemoSeed } from "@/lib/demo/seed";
 import { reloadLiveSessionLists } from "@/lib/live/session-lists";
+import { hasPermission } from "@/lib/permissions/check";
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { projectRowDates, tzDateIso } from "@/lib/schedule/progress";
 import { cn } from "@/lib/utils";
@@ -67,11 +68,18 @@ export default async function ProjectsPage({ searchParams }: Props) {
         title="Projects"
         description="Your projects. Health cards filter the list."
         actions={
-          <Can permission="projects.create" role={session.role_name}>
-            <Link href="/projects/new" className={buttonVariants()}>
-              New project
-            </Link>
-          </Can>
+          <>
+            {hasPermission(session, "budget.view") ? (
+              <Link href="/portfolio" className={buttonVariants({ variant: "outline" })}>
+                Portfolio
+              </Link>
+            ) : null}
+            <Can permission="projects.create" role={session.role_name}>
+              <Link href="/projects/new" className={buttonVariants()}>
+                New project
+              </Link>
+            </Can>
+          </>
         }
       />
 

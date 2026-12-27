@@ -2,10 +2,8 @@ import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
-import {
-  ProjectWorkspaceHeader,
-  type ProjectSubNavItem,
-} from "@/components/layout/project-workspace-header";
+import type { ProjectNavGroup } from "@/components/layout/project-section";
+import { ProjectWorkspaceHeader } from "@/components/layout/project-workspace-header";
 import { kpiHealthToKey } from "@/components/progress-fill";
 import { projectKpis } from "@/lib/dashboard/kpis";
 import { hasPermission } from "@/lib/permissions/check";
@@ -53,32 +51,54 @@ export default async function ProjectWorkspaceLayout({
   const showProcurement = procurementEnabled(project);
   ensureContractLibrary();
   const hasContract = Boolean(getPrimaryContract(id));
-  const tabs: ProjectSubNavItem[] = [
-    { href: overviewHref, label: "Overview" },
-    { href: `/projects/${id}/dashboard`, label: "Dashboard" },
-    { href: `/projects/${id}/tasks`, label: "Tasks" },
-    { href: `/projects/${id}/schedule`, label: "Schedule" },
-    { href: `/projects/${id}/roadmap`, label: "Roadmap" },
-    { href: `/projects/${id}/team`, label: "Team" },
+  const page = (path: string, label: string) => ({
+    href: `${overviewHref}/${path}`,
+    label,
+  });
+  const groups: ProjectNavGroup[] = [
+    { label: "Overview", items: [{ href: overviewHref, label: "Overview" }] },
+    { label: "Tasks", items: [page("tasks", "Tasks")] },
+    {
+      label: "Schedule",
+      items: [page("schedule", "Schedule")],
+      // Shown in the view switcher under the tabs.
+      also: [`${overviewHref}/roadmap`, `${overviewHref}/insights`],
+    },
+    {
+      label: "Site",
+      items: [
+        page("field", "Field"),
+        page("control", "Control"),
+        page("documents", "Documents"),
+      ],
+    },
+    {
+      label: "Money",
+      items: [
+        page("budget", "Budget"),
+        page("cost", "Cost"),
+        ...(showProcurement ? [page("procurement", "Procurement")] : []),
+      ],
+    },
     ...(hasContract
       ? [
-          { href: `/projects/${id}/contract`, label: "Contract" },
-          { href: `/projects/${id}/claims`, label: "Claims" },
-          { href: `/projects/${id}/payments`, label: "Payments" },
-          { href: `/projects/${id}/taking-over`, label: "Taking-over" },
-          { href: `/projects/${id}/disputes`, label: "Disputes" },
+          {
+            label: "Contract",
+            items: [
+              page("contract", "Contract"),
+              page("claims", "Claims"),
+              page("payments", "Payments"),
+              page("taking-over", "Taking-over"),
+              page("disputes", "Disputes"),
+            ],
+          },
         ]
       : []),
-    { href: `/projects/${id}/budget`, label: "Budget" },
-    { href: `/projects/${id}/cost`, label: "Cost" },
-    ...(showProcurement
-      ? [{ href: `/projects/${id}/procurement`, label: "Procurement" }]
-      : []),
-    { href: `/projects/${id}/documents`, label: "Documents" },
-    { href: `/projects/${id}/field`, label: "Field" },
-    { href: `/projects/${id}/control`, label: "Control" },
-    { href: `/projects/${id}/reports`, label: "Reports" },
-    { href: `/projects/${id}/settings`, label: "Settings" },
+    { label: "Reports", items: [page("reports", "Reports")] },
+    {
+      label: "Setup",
+      items: [page("settings", "Settings"), page("team", "Team")],
+    },
   ];
 
   return (
@@ -88,7 +108,7 @@ export default async function ProjectWorkspaceLayout({
         name={project.name}
         status={project.status}
         healthKey={healthKey}
-        tabs={tabs}
+        groups={groups}
         overviewHref={overviewHref}
         projectId={id}
         viewAvailability={viewAvailability}

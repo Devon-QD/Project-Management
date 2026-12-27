@@ -33,7 +33,7 @@ export function FilePreview({ file, onClose }: { file: PreviewFile; onClose?: ()
           <p className="truncate text-sm font-medium" title={file.filename}>
             {file.filename}
           </p>
-          <p className="text-muted-foreground text-[11px]">{sizeText(file.size_bytes)}</p>
+          <p className="text-muted-foreground text-xs">{sizeText(file.size_bytes)}</p>
         </div>
         <a
           href={src}

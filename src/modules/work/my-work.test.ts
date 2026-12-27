@@ -125,6 +125,9 @@ describe("procurement / field / notifications ownership", () => {
       { id: "c", status: "approved", assignee_role: "Admin" },
     ] as Approval[];
     expect(selectMyApprovals(approvals, "Admin").map((a) => a.id)).toEqual(["a"]);
+    // Passed to an Admin because nobody decided: still waiting for one.
+    const late = [{ ...approvals[0]!, id: "late", status: "escalated" as const, assignee_role: "Admin" }];
+    expect(selectMyApprovals(late, "Admin").map((a) => a.id)).toEqual(["late"]);
   });
 
   it("matches field owners by user id or display name", () => {
@@ -137,6 +140,10 @@ describe("procurement / field / notifications ownership", () => {
       { id: "p3", created_by: "u-other", status: "open", deleted_at: null },
     ] as PunchItem[];
     expect(selectMyPunch(punch, me).map((p) => p.id)).toEqual(["p1"]);
+    const given = [
+      { id: "p4", created_by: "u-other", assignee_id: "u-me", status: "open", deleted_at: null },
+    ] as PunchItem[];
+    expect(selectMyPunch(given, me).map((p) => p.id)).toEqual(["p4"]);
     const inspections = [
       { id: "i1", created_by: "u-me", result: "pending", deleted_at: null },
       { id: "i2", created_by: "u-me", result: "pass", deleted_at: null },

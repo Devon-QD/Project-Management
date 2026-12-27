@@ -23,7 +23,7 @@ export function AtRiskBadge({
           : "At risk — flagged by a late delivery or a status pulse; dates unchanged"
       }
       className={cn(
-        "inline-flex items-center gap-1 rounded-full border border-health-at-risk bg-health-at-risk/10 px-2 py-0.5 text-[11px] leading-none font-bold whitespace-nowrap text-health-at-risk",
+        "inline-flex items-center gap-1 rounded-full border border-health-at-risk bg-health-at-risk/10 px-2 py-0.5 text-xs leading-none font-bold whitespace-nowrap text-health-at-risk",
         className
       )}
     >

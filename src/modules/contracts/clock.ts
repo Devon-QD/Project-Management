@@ -1,4 +1,4 @@
-import { persistentArray } from "@/lib/persistence/state";
+import { persistentArray, touch } from "@/lib/persistence/state";
 import { listLocalUsers } from "@/lib/auth/local-users";
 import { DEFAULT_RULES } from "@/modules/notifications/rules";
 import { calendarDaysBetween, todayIsoAst } from "@/modules/contracts/calendar";
@@ -40,6 +40,7 @@ function alertedSet(d: ContractDeadline) {
 function markAlerted(d: ContractDeadline, key: string) {
   const list = alertedList(d);
   if (!list.includes(key)) list.push(key);
+  touch("contract_deadlines");
 }
 
 function recipients(projectId: string, contractId: string) {
@@ -69,6 +70,7 @@ export async function runContractClock() {
 
     if (d.status === "open" && daysLeft < 0) {
       d.status = "missed";
+      touch("contract_deadlines");
       missed += 1;
       const eventKey = d.is_ours
         ? "contract.deadline.missed"

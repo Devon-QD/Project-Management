@@ -126,7 +126,7 @@ function DayChips({
               )
             }
             className={cn(
-              "size-6 border text-[11px] font-semibold tabular-nums transition-colors",
+              "size-6 border text-xs font-semibold tabular-nums transition-colors",
               on
                 ? "bg-primary text-primary-foreground border-primary"
                 : "bg-background text-muted-foreground",

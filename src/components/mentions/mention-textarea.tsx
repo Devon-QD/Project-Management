@@ -436,7 +436,7 @@ export function MentionTextarea({
                     </span>
                   </span>
                   {u.member ? (
-                    <span className="text-primary shrink-0 text-[10px] font-semibold tracking-wide uppercase">
+                    <span className="text-primary shrink-0 text-xs font-semibold tracking-wide uppercase">
                       Team
                     </span>
                   ) : null}

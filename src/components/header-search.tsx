@@ -35,7 +35,7 @@ export function HeaderSearch() {
       <span className="hidden min-w-0 flex-1 truncate md:inline">
         Search or jump…
       </span>
-      <kbd className="border-border bg-muted/60 text-muted-foreground ml-2 hidden rounded-md border px-1.5 py-0.5 font-sans text-[10px] font-medium md:inline">
+      <kbd className="border-border bg-muted/60 text-muted-foreground ml-2 hidden rounded-md border px-1.5 py-0.5 font-sans text-xs font-medium md:inline">
         Ctrl+K
       </kbd>
     </button>

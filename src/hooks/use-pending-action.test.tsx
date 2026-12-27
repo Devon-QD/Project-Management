@@ -170,11 +170,11 @@ describe("usePendingAction", () => {
       { children: ReactNode },
       { error: string | null }
     > {
-      state = { error: null as string | null };
+      override state = { error: null as string | null };
       static getDerivedStateFromError(err: unknown) {
         return { error: err instanceof Error ? err.message : String(err) };
       }
-      render() {
+      override render() {
         return this.state.error ? (
           <p role="alert">{this.state.error}</p>
         ) : (

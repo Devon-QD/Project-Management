@@ -55,7 +55,6 @@ test.describe("Phase 1 Done when (local)", () => {
     await login(page, "pm@pm-tu.local");
     await page.goto("/projects");
     await page.getByRole("link", { name: /Chaguaramas Jetty/i }).click();
-    await page.getByRole("link", { name: "Dashboard" }).click();
     await expect(page.getByText(/S-curve/i)).toBeVisible();
   });
 });

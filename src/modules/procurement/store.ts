@@ -6,9 +6,10 @@ import { DEMO_PROJECT_ID } from "@/lib/demo/seed";
 import { adjustCommitted, listCostCodes, requireCostCode } from "@/modules/budget/store";
 import { companyDisplayName } from "@/modules/directory/store";
 import { listSuppliers } from "@/modules/procurement/suppliers/store";
-import { applySupplierMetrics } from "@/modules/procurement/suppliers/store";
+import { tzDateIso } from "@/lib/schedule/progress";
 import { isComplete } from "@/modules/tasks/overdue";
 import { flagAtRiskEpisode, getTask, listTasks, updateTask } from "@/modules/tasks/store";
+import { formatDate } from "@/lib/format";
 import { emitDomainEvent } from "@/lib/events/store";
 import { memoryRepo } from "@/lib/persistence/repo";
 import {
@@ -78,6 +79,8 @@ export type PurchaseOrder = {
   total_base: number;
   created_at: string;
   submitted_at: string | null;
+  /** Who asked for approval; told of the decision. */
+  submitted_by?: string | null;
   approved_at: string | null;
   updated_at?: string | null;
 };
@@ -322,8 +325,22 @@ export function submitPR(id: string) {
   const pr = prs.find((p) => p.id === id);
   if (!pr) return null;
   pr.status = "submitted";
-  persistGlobal().kick?.();
+  touch("purchase_requests");
   return pr;
+}
+
+/** Estimated value of a request in TT$; decides who may approve it. */
+export function prTotal(pr: Pick<PurchaseRequest, "items">) {
+  return pr.items.reduce((s, i) => s + i.qty * i.est_unit_price_base, 0);
+}
+
+export function decidePR(id: string, decision: "approved" | "rejected") {
+  const pr = prs.find((p) => p.id === id);
+  if (!pr || pr.status !== "submitted") return null;
+  pr.status = decision;
+  pr.updated_at = new Date().toISOString();
+  touch("purchase_requests");
+  return getPRWithItems(id);
 }
 
 export function updatePR(
@@ -492,7 +509,12 @@ export function updatePO(
         a.entity_id === id &&
         (a.status === "pending" || a.status === "escalated")
     );
-    if (pending) pending.amount_base = next.total_base;
+    if (pending) {
+      pending.amount_base = next.total_base;
+      if (pending.status === "pending") {
+        pending.assignee_role = approvalRuleFor(next.total_base).approver_role;
+      }
+    }
   }
   persistGlobal().kick?.();
   return next;
@@ -522,7 +544,7 @@ export function deletePO(id: string) {
   if (po.pr_id) {
     const pr = prRepo.get(po.pr_id);
     if (pr && pr.status === "converted") {
-      prRepo.update(pr.id, { status: "submitted" });
+      prRepo.update(pr.id, { status: "approved" });
     }
   }
   poRepo.remove(id);
@@ -556,9 +578,10 @@ export function convertPRToPO(input: {
     currency: input.currency,
     fx_rate: input.fx_rate,
     lines: pr.items.map((i) => ({
-      description: i.description,
+      // PO lines have no unit of their own.
+      description: i.unit && i.unit !== "ea" ? `${i.description} (${i.unit})` : i.description,
       qty: i.qty,
-      unit_price: i.est_unit_price_base,
+      unit_price: i.est_unit_price_base / (input.fx_rate || 1),
       cost_code_id: i.cost_code_id,
     })),
     task_ids: input.task_ids ?? [],
@@ -571,17 +594,23 @@ export function listApprovalRules() {
   return rules;
 }
 
-export function submitPOForApproval(poId: string) {
+function approvalRuleFor(total: number) {
+  return (
+    rules.find(
+      (r) =>
+        total >= r.min_amount_base &&
+        (r.max_amount_base == null || total <= r.max_amount_base)
+    ) ?? rules[0]!
+  );
+}
+
+export function submitPOForApproval(poId: string, submittedBy: string | null = null) {
   const po = getPO(poId);
   if (!po) return null;
   po.status = "pending_approval";
   po.submitted_at = new Date().toISOString();
-  const rule =
-    rules.find(
-      (r) =>
-        po.total_base >= r.min_amount_base &&
-        (r.max_amount_base == null || po.total_base <= r.max_amount_base)
-    ) ?? rules[0]!;
+  po.submitted_by = submittedBy;
+  const rule = approvalRuleFor(po.total_base);
   const approval: Approval = {
     id: randomUUID(),
     org_id: po.org_id,
@@ -598,7 +627,8 @@ export function submitPOForApproval(poId: string) {
     comment: null,
   };
   approvals.push(approval);
-  persistGlobal().kick?.();
+  touch("approvals");
+  touch("purchase_orders");
   return { po, approval, rule };
 }
 
@@ -618,6 +648,8 @@ export function decideApproval(input: {
   approval.decided_at = new Date().toISOString();
   approval.decided_by = input.actor_id;
   approval.comment = input.comment ?? null;
+  touch("approvals");
+  touch("purchase_orders");
   const po = getPO(approval.entity_id);
   if (!po) return { approval, po: null };
   if (input.decision === "approved") {
@@ -626,23 +658,13 @@ export function decideApproval(input: {
     for (const line of po.lines) {
       adjustCommitted(po.project_id, line.cost_code_id, line.amount_base);
     }
-    applySupplierMetrics(po.supplier_id, {
-      open_pos: (listPOs().filter(
-        (p) =>
-          p.supplier_id === po.supplier_id &&
-          ["approved", "sent", "partially_received"].includes(p.status)
-      ).length || 0) + 1,
-      spend_base:
-        (listSuppliers().find((s) => s.id === po.supplier_id)?.scorecard
-          .spend_base ?? 0) + po.total_base,
-    });
   } else {
     po.status = "rejected";
   }
   return { approval, po };
 }
 
-/** Escalate pending approvals past due_at (simulates 48h job). */
+/** Pass approvals nobody decided in time to an Admin. Run by the daily job. */
 export function escalateOverdueApprovals(now = Date.now()) {
   const escalated: Approval[] = [];
   for (const a of approvals) {
@@ -652,27 +674,37 @@ export function escalateOverdueApprovals(now = Date.now()) {
       escalated.push(a);
     }
   }
+  if (escalated.length) touch("approvals");
   return escalated;
 }
 
-export function sendPO(poId: string) {
+export function sendPO(poId: string, expected?: string | null) {
   const po = getPO(poId);
   if (!po || po.status !== "approved") return null;
+  if (expected) po.expected_delivery = expected;
+  // Without a date there is nothing to receive against, so nothing is sent.
+  if (!po.expected_delivery) return null;
   po.status = "sent";
-  if (po.expected_delivery) {
-    deliveries.push({
-      id: randomUUID(),
-      org_id: po.org_id,
-      po_id: po.id,
-      project_id: po.project_id,
-      status: "scheduled",
-      expected_date: po.expected_delivery,
-      received_date: null,
-      notes: "",
-      task_ids: [...po.task_ids],
-    });
-  }
+  scheduleDelivery(po, po.expected_delivery);
+  touch("purchase_orders");
   return po;
+}
+
+function scheduleDelivery(po: PurchaseOrder, expected_date: string) {
+  const row: Delivery = {
+    id: randomUUID(),
+    org_id: po.org_id,
+    po_id: po.id,
+    project_id: po.project_id,
+    status: "scheduled",
+    expected_date,
+    received_date: null,
+    notes: "",
+    task_ids: [...po.task_ids],
+  };
+  deliveries.push(row);
+  touch("deliveries");
+  return row;
 }
 
 export function listDeliveries(projectId?: string) {
@@ -703,50 +735,78 @@ export function markDeliveryLate(deliveryId: string) {
       note: `Late delivery${po?.number ? ` on ${po.number}` : ""}.`,
     });
   }
-  const po = getPO(d.po_id);
-  if (po) {
-    const supplier = listSuppliers().find((s) => s.id === po.supplier_id);
-    applySupplierMetrics(po.supplier_id, {
-      late_deliveries: (supplier?.scorecard.late_deliveries ?? 0) + 1,
-      on_time_pct: Math.max(50, (supplier?.scorecard.on_time_pct ?? 90) - 5),
-    });
-  }
+  touch("deliveries");
   persistGlobal().kick?.();
   return d;
 }
 
-export function receiveDelivery(deliveryId: string) {
+/** Deliveries whose date has passed and nobody has recorded. */
+export function overdueDeliveries(today = tzDateIso(new Date())) {
+  return deliveries.filter((d) => d.status === "scheduled" && d.expected_date < today);
+}
+
+/** Came after its date, whether or not anyone marked it late at the time. */
+export function deliveryWasLate(d: Delivery) {
+  return d.status === "late" || (d.received_date != null && d.received_date > d.expected_date);
+}
+
+/**
+ * Record what arrived. `rest_expected` = only part of it came: the rest is
+ * scheduled as a new delivery and the order stays open.
+ */
+export function receiveDelivery(
+  deliveryId: string,
+  input: { received_date?: string; rest_expected?: string | null; notes?: string } = {}
+) {
   const d = deliveries.find((x) => x.id === deliveryId);
-  if (!d) return null;
-  d.status = "received";
-  d.received_date = new Date().toISOString().slice(0, 10);
+  if (!d || (d.status !== "scheduled" && d.status !== "late")) return null;
+  const part = Boolean(input.rest_expected);
+  d.status = part ? "partial" : "received";
+  d.received_date = input.received_date || tzDateIso(new Date());
+  if (input.notes) d.notes = input.notes;
   const po = getPO(d.po_id);
-  if (po) po.status = "received";
+  if (po) {
+    if (input.rest_expected) scheduleDelivery(po, input.rest_expected);
+    const open = deliveries.some(
+      (x) => x.po_id === po.id && (x.status === "scheduled" || x.status === "late")
+    );
+    po.status = open ? "partially_received" : "received";
+  }
+  touch("deliveries");
+  touch("purchase_orders");
   return d;
 }
 
-export function renderPoPdfHtml(po: PurchaseOrder) {
-  const supplier = listSuppliers().find((s) => s.id === po.supplier_id);
-  const codes = listCostCodes();
-  return `<!DOCTYPE html><html><head><title>${po.number}</title>
-  <style>body{font-family:Georgia,serif;padding:32px}table{width:100%;border-collapse:collapse}
-  th,td{border:1px solid #ccc;padding:8px;text-align:left}</style></head><body>
-  <h1>EdgeProjects · ${po.number}</h1>
-  <p>Supplier: ${supplier?.name ?? companyDisplayName(po.supplier_id) ?? po.supplier_id}<br/>
-  Currency: ${po.currency} @ FX ${po.fx_rate}<br/>
-  Expected: ${po.expected_delivery ?? "—"}</p>
-  <table><thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Code</th><th>Amount</th></tr></thead>
+function esc(v: string | number) {
+  return String(v).replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!
+  );
+}
+
+const money = (n: number) =>
+  n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** The order as the supplier sees it: preview, print and email. */
+export function renderPoPdfHtml(po: PurchaseOrder, from = "EdgeProjects") {
+  const supplier = companyDisplayName(po.supplier_id) ?? "Supplier";
+  const cell = "border:1px solid #ccc;padding:8px;text-align:left";
+  const num = "border:1px solid #ccc;padding:8px;text-align:right";
+  return `<!DOCTYPE html><html><head><title>${esc(po.number)}</title></head>
+  <body style="font-family:Arial,sans-serif;padding:32px;color:#111">
+  <p style="margin:0;color:#555">${esc(from)}</p>
+  <h1 style="margin:4px 0 16px">Purchase order ${esc(po.number)}</h1>
+  <p>Supplier: ${esc(supplier)}<br/>
+  Deliver by: ${po.expected_delivery ? esc(formatDate(po.expected_delivery)) : "to be agreed"}</p>
+  <table style="width:100%;border-collapse:collapse"><thead><tr>
+  <th style="${cell}">Item</th><th style="${num}">Quantity</th><th style="${num}">Unit price</th><th style="${num}">Amount</th></tr></thead>
   <tbody>${po.lines
     .map(
       (l) =>
-        `<tr><td>${l.description}</td><td>${l.qty}</td><td>${l.unit_price}</td><td>${
-          codes.find((c) => c.id === l.cost_code_id)?.code ?? ""
-        }</td><td>${l.amount.toFixed(2)}</td></tr>`
+        `<tr><td style="${cell}">${esc(l.description)}</td><td style="${num}">${esc(l.qty)}</td><td style="${num}">${money(l.unit_price)}</td><td style="${num}">${money(l.amount)}</td></tr>`
     )
     .join("")}</tbody></table>
-  <p><strong>Total ${po.currency}: ${po.total.toFixed(2)}</strong>
-  · TT$ ${po.total_base.toFixed(2)}</p>
-  <p>Linked tasks: ${po.task_ids.join(", ") || "none"}</p>
+  <p style="text-align:right"><strong>Total ${esc(po.currency)} ${money(po.total)}</strong></p>
   </body></html>`;
 }
 
@@ -783,6 +843,12 @@ export function ensureProcurementDemoSeed() {
   return po;
 }
 
+/** The rate used on the latest US$ order, so it follows what people enter. */
 export function getDefaultFx(currency: "TTD" | "USD") {
-  return currency === "TTD" ? 1 : 6.8;
+  if (currency === "TTD") return 1;
+  let latest: PurchaseOrder | null = null;
+  for (const po of pos) {
+    if (po.currency === "USD" && po.fx_rate > 1 && (!latest || po.created_at > latest.created_at)) latest = po;
+  }
+  return latest?.fx_rate ?? 6.8;
 }

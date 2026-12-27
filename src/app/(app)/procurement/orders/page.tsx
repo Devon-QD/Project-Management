@@ -58,7 +58,7 @@ export default async function PurchaseOrdersPage() {
     <PageShell>
       <PageHeader
         title="Purchase orders"
-        description="Approved, sent, and received PO lines are the only source of committed on the budget. Select a row to edit. Committed POs cannot be deleted."
+        description="An order counts against the budget once it is approved. After that it can no longer be edited or deleted."
       />
       <PurchaseOrdersClient
         initialOrders={rows}
@@ -71,6 +71,7 @@ export default async function PurchaseOrdersPage() {
         tasks={meta.tasks}
         projects={meta.projects}
         defaultProjectId={meta.defaultProjectId}
+        usdRate={meta.usdRate}
         canCreate={canCreate}
         canEdit={canEdit}
         canDelete={canDelete}

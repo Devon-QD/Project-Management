@@ -12,6 +12,7 @@ import {
 import { AtRiskBadge } from "@/modules/tasks/at-risk-badge";
 import { cn } from "@/lib/utils";
 import type { RoadmapItem } from "@/modules/roadmap/items";
+import { statusLabel } from "@/lib/status-label";
 
 type Props = {
   item: RoadmapItem;
@@ -102,7 +103,7 @@ export function RoadmapCard({
         ) : null}
         {!stakeholder && item.status ? (
           <span className="text-muted-foreground capitalize">
-            {item.status.replace(/_/g, " ")}
+            {statusLabel(item.status)}
           </span>
         ) : null}
       </div>

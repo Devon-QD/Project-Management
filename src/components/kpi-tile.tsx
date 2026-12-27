@@ -64,7 +64,7 @@ export function KpiTile({
     <>
       <p
         title={label}
-        className="text-muted-foreground flex items-start gap-2 text-[11px] font-bold tracking-[0.08em] break-words uppercase"
+        className="text-muted-foreground flex items-start gap-2 text-xs font-bold tracking-[0.08em] break-words uppercase"
       >
         <span
           aria-hidden

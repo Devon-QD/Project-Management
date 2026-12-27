@@ -31,6 +31,7 @@ import {
   type PersistedContainer,
   type Row,
 } from "@/lib/persistence/state";
+import { NotSavedError } from "@/lib/persistence/not-saved";
 
 const PG_TYPE: Record<ColType, string> = {
   text: "text",
@@ -1292,6 +1293,13 @@ export type FlushPersistenceOpts = {
    * Default true: explicit action flushes notify other sessions.
    */
   live?: boolean;
+  /**
+   * Throw NotSavedError when a change could not be written. Default: on for
+   * user saves, off for background flushes (`live: false`).
+   */
+  strict?: boolean;
+  /** Compare every loaded collection, marked or not (shutdown). */
+  all?: boolean;
 };
 
 type SyncState = {
@@ -1314,6 +1322,10 @@ type SyncState = {
   publishLive: boolean;
   /** kick() without touch() — persist the whole RAM diff once, not on idle ticks. */
   diffAll: boolean;
+  /** Counts bare kicks, so a kick during a write survives that write. */
+  diffAllSeq: number;
+  /** The row JSON behind each entry in `failures`: tells a new loss from an old one. */
+  failedJson: Map<string, string>;
   /**
    * collection_generations value (per entity spec key) this worker's RAM
    * matches. A reload is skipped when Postgres still has the same value.
@@ -1347,6 +1359,8 @@ function syncState(): SyncState {
       lastActiveAt: 0,
       publishLive: false,
       diffAll: false,
+      diffAllSeq: 0,
+      failedJson: new Map(),
       loadedGen: new Map(),
       loadedProjectGen: new Map(),
     };
@@ -1504,7 +1518,7 @@ function quarantineFkPoison(op: Op, msg: string): boolean {
   const st = syncState();
   const map = st.synced.get(op.spec.key);
   map?.delete(op.id);
-  st.failures.delete(`${op.spec.key}:${op.id}`);
+  clearFailure(st, op);
   console.warn(
     `[persistence] quarantined FK poison ${op.spec.key}:${op.id} — ${msg}`
   );
@@ -1538,6 +1552,22 @@ function pick(row: Row, fields: string[]) {
 
 // ---------------------------------------------------------------- writes
 
+/**
+ * Columns an UPDATE writes. A changed row writes only what changed, so two
+ * workers saving different fields of one record both keep their edit; a new
+ * row (`fields` null) writes everything.
+ */
+function updateColumns(spec: EntitySpec, fields: string[] | null): string[] {
+  const cols = Object.keys(spec.columns).filter((c) => c !== spec.pk);
+  if (!fields) return [...cols, "sort_order", "extra"];
+  const known = knownFields(spec);
+  return [
+    ...cols.filter((c) => fields.includes(c)),
+    "sort_order",
+    ...(fields.some((f) => !known.has(f)) ? ["extra"] : []),
+  ];
+}
+
 async function upsertRow(
   tx: Queryable,
   spec: EntitySpec,
@@ -1551,9 +1581,9 @@ async function upsertRow(
   values.push(pos, extraOf(row, known));
   const allCols = [...cols, "sort_order", "extra"];
   const placeholders = allCols.map((_, i) => `$${i + 1}`);
-  const updates = allCols
-    .filter((c) => c !== spec.pk)
-    .map((c) => `${q(c)} = EXCLUDED.${q(c)}`);
+  const updates = updateColumns(spec, fields).map(
+    (c) => `${q(c)} = EXCLUDED.${q(c)}`
+  );
   await tx.query(
     `INSERT INTO ${q(spec.table)} (${allCols.map(q).join(", ")}) VALUES (${placeholders.join(", ")}) ON CONFLICT (${q(spec.pk)}) DO UPDATE SET ${updates.join(", ")}`,
     values
@@ -1795,21 +1825,30 @@ async function upsertMany(
   const cols = Object.keys(spec.columns);
   const known = knownFields(spec);
   const allCols = [...cols, "sort_order", "extra"];
-  const updates = allCols
-    .filter((c) => c !== spec.pk)
-    .map((c) => `${q(c)} = EXCLUDED.${q(c)}`);
-  await insertMany(
-    tx,
-    spec.table,
-    allCols,
-    ops.map((op) => [
-      ...cols.map((c) => encode(spec.columns[c]!, op.row[c])),
-      op.pos,
-      extraOf(op.row, known),
-    ]),
-    ` ON CONFLICT (${q(spec.pk)}) DO UPDATE SET ${updates.join(", ")}`,
-    step
-  );
+  // New rows first (parents before children), then one statement per set of
+  // changed columns.
+  const groups = new Map<string, { cols: string[]; ops: typeof ops }>();
+  for (const op of [...ops.filter((o) => !o.fields), ...ops.filter((o) => o.fields)]) {
+    const set = updateColumns(spec, op.fields);
+    const id = `${op.fields ? "u" : "n"}:${set.join(",")}`;
+    const group = groups.get(id);
+    if (group) group.ops.push(op);
+    else groups.set(id, { cols: set, ops: [op] });
+  }
+  for (const group of groups.values()) {
+    await insertMany(
+      tx,
+      spec.table,
+      allCols,
+      group.ops.map((op) => [
+        ...cols.map((c) => encode(spec.columns[c]!, op.row[c])),
+        op.pos,
+        extraOf(op.row, known),
+      ]),
+      ` ON CONFLICT (${q(spec.pk)}) DO UPDATE SET ${group.cols.map((c) => `${q(c)} = EXCLUDED.${q(c)}`).join(", ")}`,
+      step
+    );
+  }
   for (const child of spec.children ?? []) {
     const mine = ops.filter((op) => !op.fields || op.fields.includes(child.field));
     if (!mine.length) continue;
@@ -2203,9 +2242,15 @@ async function markInitialized(
   return claimed;
 }
 
-function clearFlushedTouched(keys: Iterable<string>) {
+/** Clear marks this flush has written; a mark made since `seen` stays. */
+function clearFlushedTouched(
+  keys: Iterable<string>,
+  seen: ReadonlyMap<string, number>
+) {
   const g = persistGlobal();
-  for (const key of keys) g.touched.delete(key);
+  for (const key of keys) {
+    if (g.touchSeq.get(key) === seen.get(key)) g.touched.delete(key);
+  }
 }
 
 let fkRankCache: Map<string, number> | null = null;
@@ -2250,10 +2295,13 @@ export function orderOpsForForeignKeys(ops: Op[]): Op[] {
   return [...writes, ...deletes];
 }
 
-async function runSync(actor: RequestActor | null) {
+/** Changes one pass could not write, for the person who made them. */
+type SyncResult = { notSaved: string[] };
+
+async function runSync(actor: RequestActor | null): Promise<SyncResult> {
   const st = syncState();
   const db = st.db;
-  if (!db) return;
+  if (!db) return { notSaved: [] };
   // Conversation pushes queued so far have their rows in RAM now, so this
   // diff writes them; send them the moment those rows are committed (1.20.0).
   const talk = takeQueuedTalk();
@@ -2264,10 +2312,22 @@ async function runSync(actor: RequestActor | null) {
     await publishTalk(talk);
   };
   try {
-    await runSyncInner(actor, st, db, sendTalk);
+    return await runSyncInner(actor, st, db, sendTalk);
   } finally {
     await sendTalk();
   }
+}
+
+function clearFailure(st: SyncState, op: Op) {
+  const k = `${op.spec.key}:${op.id}`;
+  st.failures.delete(k);
+  st.failedJson.delete(k);
+}
+
+/** Postgres is unreachable or shutting down, rather than refusing this row. */
+function isConnectionError(err: unknown) {
+  const code = String((err as { code?: unknown } | null)?.code ?? "");
+  return !/^[0-9A-Z]{5}$/.test(code) || /^(08|53|57)/.test(code);
 }
 
 async function runSyncInner(
@@ -2275,21 +2335,26 @@ async function runSyncInner(
   st: ReturnType<typeof syncState>,
   db: Db,
   sendTalk: () => Promise<void>
-) {
+): Promise<SyncResult> {
   const g = persistGlobal();
   const touchedSnapshot = [...g.touched];
+  const seenTouches = new Map(g.touchSeq);
+  const seenKick = st.diffAllSeq;
+  /** Everything is written, unless something changed during this pass. */
+  const settle = () => {
+    if (g.touched.size || g.pendingAudit.length || st.diffAllSeq !== seenKick) return;
+    st.dirtySince = null;
+    st.diffAll = false;
+  };
   // Drop RAM orphans before diffing so FK poison never enters the batch.
   pruneOrphanTaskChildren();
   const { ops: rawOps, seeded } = computeOps();
   const ops = orderOpsForForeignKeys(rawOps);
   const annotations = g.pendingAudit.splice(0, g.pendingAudit.length);
   if (!ops.length && !annotations.length && !seeded.length) {
-    clearFlushedTouched(touchedSnapshot);
-    if (!g.touched.size && !g.pendingAudit.length) {
-      st.dirtySince = null;
-      st.diffAll = false;
-    }
-    return;
+    clearFlushedTouched(touchedSnapshot, seenTouches);
+    settle();
+    return { notSaved: [] };
   }
   const audit = buildAuditRows(ops, annotations, actor);
   try {
@@ -2304,13 +2369,14 @@ async function runSyncInner(
     noteOwnWrite(bumped);
     for (const op of ops) {
       markSynced(op);
-      st.failures.delete(`${op.spec.key}:${op.id}`);
+      clearFailure(st, op);
     }
-    clearFlushedTouched([...ops.map((o) => o.spec.key), ...seeded]);
-    if (!g.touched.size && !g.pendingAudit.length) {
-      st.dirtySince = null;
-      st.diffAll = false;
-    }
+    // Touched but unchanged collections are settled as well.
+    clearFlushedTouched(
+      [...touchedSnapshot, ...ops.map((o) => o.spec.key), ...seeded],
+      seenTouches
+    );
+    settle();
     st.lastOkAt = Date.now();
     // Before live_events: that path takes a cluster lock and may coalesce.
     await sendTalk();
@@ -2319,8 +2385,10 @@ async function runSyncInner(
         console.warn("[live] publish failed:", (pubErr as Error).message)
       );
     }
+    return { notSaved: [] };
   } catch (err) {
     st.lastErrorAt = Date.now();
+    const notSaved: string[] = [];
     console.warn(
       "[persistence] batch write failed, retrying row by row:",
       (err as Error).message
@@ -2350,7 +2418,7 @@ async function runSyncInner(
           markSynced(op);
           resolvedIds.add(op.id);
           writtenIds.add(op.id);
-          st.failures.delete(`${op.spec.key}:${op.id}`);
+          clearFailure(st, op);
         } catch (rowErr) {
           const k = `${op.spec.key}:${op.id}`;
           const msg = (rowErr as Error).message;
@@ -2362,6 +2430,12 @@ async function runSyncInner(
             console.error(`[persistence] ${op.kind} ${k} failed:`, msg);
             st.failures.set(k, msg);
           }
+          // A row that kept failing before this save is not this person's.
+          const json = op.kind === "delete" ? "" : jsonText(op.json);
+          if (st.failedJson.get(k) !== json || isConnectionError(rowErr)) {
+            notSaved.push(op.spec.key);
+          }
+          st.failedJson.set(k, json);
         }
       }
       const progressed = fkRetry.length < pending.length;
@@ -2374,6 +2448,7 @@ async function runSyncInner(
         if (quarantineFkPoison(op, msg)) {
           quarantined += 1;
           resolvedIds.add(op.id); // resolved — do not keep dirty for this id
+          notSaved.push(op.spec.key);
         }
       }
       break;
@@ -2409,30 +2484,30 @@ async function runSyncInner(
     }
     const stillFailing = ops.some((o) => !resolvedIds.has(o.id));
     if (stillFailing) st.dirtySince = Date.now();
-    else if (!g.touched.size && !g.pendingAudit.length) {
-      st.dirtySince = null;
-      st.diffAll = false;
-    }
     await sendTalk();
     const writtenOps = ops.filter((o) => writtenIds.has(o.id));
-    clearFlushedTouched([
-      ...writtenOps.map((o) => o.spec.key),
-      ...ops
-        .filter((o) => resolvedIds.has(o.id) && !writtenIds.has(o.id))
-        .map((o) => o.spec.key),
-    ]);
+    // A collection with a row still to write keeps its mark, so the timer
+    // tries that row again.
+    clearFlushedTouched(
+      ops.map((o) => o.spec.key).filter((k) => !failedKeys.has(k)),
+      seenTouches
+    );
     // Re-clear child touches resolved by quarantine.
-    for (const key of TASK_CHILD_KEYS) {
-      if (![...st.failures.keys()].some((k) => k.startsWith(`${key}:`))) {
-        g.touched.delete(key);
-      }
-    }
+    clearFlushedTouched(
+      [...TASK_CHILD_KEYS].filter(
+        (key) => ![...st.failures.keys()].some((k) => k.startsWith(`${key}:`))
+      ),
+      seenTouches
+    );
+    if (stillFailing) for (const key of failedKeys) g.touched.add(key);
+    else settle();
     if (liveOpsShouldNotify(writtenOps, st.publishLive)) {
       await publishLiveFromOps(writtenOps, actor?.actor_id ?? null).catch(
         (pubErr) =>
           console.warn("[live] publish failed:", (pubErr as Error).message)
       );
     }
+    return { notSaved };
   }
 }
 
@@ -2449,24 +2524,33 @@ export async function flushPersistence(
   const st = syncState();
   if (!st.db) return;
   if (liveFlushShouldPublish(opts)) st.publishLive = true;
+  const strict = opts?.strict ?? liveFlushShouldPublish(opts);
   if (st.running) st.again = true;
   const prev = st.running ?? Promise.resolve();
   const mine = prev
     .catch(() => undefined)
     .then(async () => {
+      if (opts?.all) st.diffAll = true;
+      let result: SyncResult;
       do {
         st.again = false;
-        await runSync(actor);
+        result = await runSync(actor);
       } while (st.again);
       st.publishLive = false;
+      if (strict && result.notSaved.length) {
+        throw new NotSavedError([...new Set(result.notSaved)]);
+      }
     })
     .catch((err) => {
       st.lastErrorAt = Date.now();
       throw err;
     });
-  const wrapped = mine.finally(() => {
-    if (st.running === wrapped) st.running = null;
-  });
+  // The caller gets the error from `mine`; the chain itself never rejects.
+  const wrapped = mine
+    .catch(() => undefined)
+    .finally(() => {
+      if (st.running === wrapped) st.running = null;
+    });
   st.running = wrapped;
   await mine;
 }
@@ -2647,7 +2731,7 @@ export async function commitRamChange<T>(
         noteOwnWrite(bumped);
         for (const op of ops) {
           markSynced(op);
-          st.failures.delete(`${op.spec.key}:${op.id}`);
+          clearFailure(st, op);
         }
         st.lastOkAt = Date.now();
         if (ops.length) {
@@ -3092,7 +3176,10 @@ export async function bootPersistence(opts?: {
       // Mark dirty only. Persist ticks must not flush+NOTIFY; the user save
       // (flushPersistence default live:true) writes SQL and notifies others.
       st.dirtySince ??= Date.now();
-      if (!isTouchKick() || persistGlobal().touched.size === 0) st.diffAll = true;
+      if (!isTouchKick() || persistGlobal().touched.size === 0) {
+        st.diffAll = true;
+        st.diffAllSeq += 1;
+      }
     };
     await opts?.onHydrated?.();
     attachPromotedChildren();

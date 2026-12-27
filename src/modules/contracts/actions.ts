@@ -4,14 +4,18 @@ import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
+import { logAudit } from "@/lib/audit/log";
+import { flushPersistence } from "@/lib/persistence/sync";
 import { requirePermission } from "@/lib/permissions/check";
 import { nextSequence } from "@/lib/persistence/state";
 import { requireSession } from "@/modules/auth/actions";
 import { ensureContractLibrary, CONTRACT_LIBRARY_IDS } from "@/modules/contracts/library";
-import { markDeadlineMet } from "@/modules/contracts/deadlines";
+import { markDeadlineMet, openDeadlinesForClaim } from "@/modules/contracts/deadlines";
 import { onClaimAware, onNoticeIssued } from "@/modules/contracts/task-generator";
 import {
   getCertificate,
+  getClaim,
+  getContract,
   getPrimaryContract,
   listCertificates,
   listClaims,
@@ -30,6 +34,7 @@ import {
   upsertNotice,
   upsertParameter,
   upsertParty,
+  type ContractClaim,
   type ContractOurSide,
   type ProjectContract,
 } from "@/modules/contracts/store";
@@ -159,7 +164,9 @@ export async function saveParameterOverrideAction(
   formData: FormData
 ) {
   const session = await requireSession();
-  await requirePermission(session, "contracts.manage");
+  const contract = getContract(contractId);
+  if (!contract) return { ok: false as const, error: "no_contract" };
+  await requirePermission(session, "contracts.manage", { projectId: contract.project_id });
 
   const parsed = z
     .object({
@@ -249,6 +256,95 @@ export async function recordClaimAction(projectId: string, formData: FormData) {
   return { ok: true as const, claimId: claim.id };
 }
 
+const CLOSED_CLAIM = new Set(["agreed", "rejected", "withdrawn", "time_barred", "lapsed"]);
+
+const optionalNumber = (v: FormDataEntryValue | null) => {
+  const raw = String(v ?? "").trim();
+  return raw === "" ? null : Number(raw);
+};
+
+const claimFigures = z.object({
+  amount: z.number().nonnegative().finite().nullable(),
+  days: z.number().int().nonnegative().max(10_000).nullable(),
+});
+
+/** What is being claimed: the money, the days and when the detail went in. */
+export async function saveClaimValueAction(projectId: string, claimId: string, formData: FormData) {
+  const session = await requireSession();
+  await requirePermission(session, "claims.edit", { projectId });
+  const claim = getClaim(claimId);
+  if (!claim || claim.project_id !== projectId) return { ok: false as const, error: "Claim not found." };
+  if (CLOSED_CLAIM.has(claim.status)) return { ok: false as const, error: "This claim is closed." };
+  const figures = claimFigures.safeParse({
+    amount: optionalNumber(formData.get("amount")),
+    days: optionalNumber(formData.get("days")),
+  });
+  const submitted = String(formData.get("detailed_submitted_at") ?? "").trim();
+  if (!figures.success || (submitted && !/^\d{4}-\d{2}-\d{2}$/.test(submitted)))
+    return { ok: false as const, error: "Check the amount, the whole number of days and the date." };
+  const next = {
+    ...claim,
+    claimed_amount_base: figures.data.amount,
+    claimed_days: figures.data.days,
+    detailed_submitted_at: submitted || null,
+    status: submitted && (claim.status === "open" || claim.status === "notice_issued") ? "submitted" : claim.status,
+  };
+  upsertClaim(next);
+  await logClaim(session, claim, next, "Claim value");
+  return { ok: true as const };
+}
+
+/** Close a claim: agreed for an amount and days, rejected, or withdrawn. */
+export async function settleClaimAction(projectId: string, claimId: string, formData: FormData) {
+  const session = await requireSession();
+  await requirePermission(session, "claims.manage", { projectId });
+  const claim = getClaim(claimId);
+  if (!claim || claim.project_id !== projectId) return { ok: false as const, error: "Claim not found." };
+  if (CLOSED_CLAIM.has(claim.status)) return { ok: false as const, error: "This claim is already closed." };
+  const outcome = String(formData.get("outcome") ?? "");
+  if (outcome !== "agreed" && outcome !== "rejected" && outcome !== "withdrawn")
+    return { ok: false as const, error: "Choose how the claim ended." };
+  const figures = claimFigures.safeParse({
+    amount: outcome === "agreed" ? optionalNumber(formData.get("amount")) : null,
+    days: outcome === "agreed" ? optionalNumber(formData.get("days")) : null,
+  });
+  if (!figures.success) return { ok: false as const, error: "Check the amount and the whole number of days." };
+  if (outcome === "agreed" && figures.data.amount == null && figures.data.days == null)
+    return { ok: false as const, error: "Enter the agreed amount, the agreed days, or both." };
+  const next = {
+    ...claim,
+    status: outcome,
+    agreed_amount_base: figures.data.amount,
+    agreed_days: figures.data.days,
+  };
+  upsertClaim(next);
+  for (const d of openDeadlinesForClaim(claim.contract_id, claim.id)) markDeadlineMet(d.id);
+  await logClaim(session, claim, next, "Claim closed");
+  return { ok: true as const };
+}
+
+async function logClaim(
+  session: Awaited<ReturnType<typeof requireSession>>,
+  before: ContractClaim,
+  after: ContractClaim,
+  what: string
+) {
+  await logAudit({
+    session,
+    org_id: session.org_id,
+    action: "update",
+    entity_type: "contract_claim",
+    entity_id: after.id,
+    entity_label: `${what}: ${after.number}`,
+    project_id: after.project_id,
+    before_data: { ...before },
+    after_data: { ...after },
+  });
+  revalidatePath(`/projects/${after.project_id}/claims`);
+  revalidatePath(`/projects/${after.project_id}/claims/${after.id}`);
+  await flushPersistence(null);
+}
+
 export async function recordNoticeIssuedAction(
   projectId: string,
   formData: FormData
@@ -296,10 +392,9 @@ export async function recordNoticeIssuedAction(
     status: "issued",
   });
 
-  const { getClaim, upsertClaim: saveClaim } = await import("@/modules/contracts/store");
   const claim = getClaim(parsed.data.claim_id);
   if (claim) {
-    saveClaim({ ...claim, notice_id: noticeId, status: "notice_issued" });
+    upsertClaim({ ...claim, notice_id: noticeId, status: "notice_issued" });
     onNoticeIssued({
       contractId: contract.id,
       claimId: claim.id,
@@ -307,10 +402,7 @@ export async function recordNoticeIssuedAction(
       orgId: session.org_id,
       issuedDate: parsed.data.issued_at,
     });
-    for (const d of (await import("@/modules/contracts/deadlines")).openDeadlinesForClaim(
-      contract.id,
-      claim.id
-    )) {
+    for (const d of openDeadlinesForClaim(contract.id, claim.id)) {
       if (d.rule_key.startsWith("claim.notice") && d.status === "open") {
         markDeadlineMet(d.id);
       }
@@ -320,35 +412,6 @@ export async function recordNoticeIssuedAction(
   revalidatePath(`/projects/${projectId}/claims`);
   revalidatePath(`/projects/${projectId}/tasks`);
   return { ok: true as const };
-}
-
-export async function ensureDemoContractAction(projectId: string) {
-  ensureContractLibrary();
-  const existing = getPrimaryContract(projectId);
-  if (existing) return existing.id;
-
-  const session = await requireSession();
-  const row: ProjectContract = {
-    id: randomUUID(),
-    org_id: session.org_id,
-    project_id: projectId,
-    edition_id: CONTRACT_LIBRARY_IDS.red2017,
-    our_side: "contractor",
-    default_view_key: "claims",
-    reference: "MC-01",
-    title: "Main contract (FIDIC Red 2017)",
-    loa_date: "2026-01-02",
-    commencement_date: "2026-01-06",
-    time_for_completion_days: 120,
-    accepted_contract_amount: 2_500_000,
-    currency: "TTD",
-    is_primary: true,
-    status: "active",
-    locked_at: null,
-    locked_by: null,
-  };
-  upsertContract(row);
-  return row.id;
 }
 
 function revalidateContract(projectId: string) {

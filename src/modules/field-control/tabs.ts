@@ -5,7 +5,6 @@ export const FIELD_CONTROL_TABS = [
   "punch",
   "inspections",
   "meetings",
-  "automations",
   "markups",
   "trash",
 ] as const;

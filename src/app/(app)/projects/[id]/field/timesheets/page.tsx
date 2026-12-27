@@ -4,6 +4,7 @@ import { requireProjectOrNotFound } from "@/lib/live/resolve-project";
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { tzDateIso } from "@/lib/schedule/progress";
 import { requireSession } from "@/modules/auth/actions";
+import { FieldSiteNav } from "@/modules/field/field-site-nav";
 import { timesheetWeekAction } from "@/modules/field/timesheet-actions";
 import { TimesheetsClient } from "@/modules/field/timesheets-client";
 
@@ -41,7 +42,10 @@ export default async function TimesheetsPage({ params, searchParams }: Props) {
         tasks={data.tasks}
         canCreate={data.canCreate}
         canApprove={data.canApprove}
+        costCodes={data.costCodes}
+        lastCostCode={data.lastCostCode}
       />
+      <FieldSiteNav projectId={id} active="hours" />
     </PageShell>
   );
 }

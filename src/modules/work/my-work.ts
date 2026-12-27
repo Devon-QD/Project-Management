@@ -116,7 +116,7 @@ export function selectMyApprovals(
     (Array.isArray(roleName) ? roleName : [roleName]).filter(Boolean)
   );
   return approvals.filter(
-    (a) => a.status === "pending" && roles.has(a.assignee_role)
+    (a) => (a.status === "pending" || a.status === "escalated") && roles.has(a.assignee_role)
   );
 }
 
@@ -154,7 +154,10 @@ export function selectMySubmittals(
 
 export function selectMyPunch(items: PunchItem[], me: Pick<MyWorkActor, "id" | "full_name">) {
   return items.filter(
-    (p) => !p.deleted_at && p.status !== "closed" && isOwnedByMe(p.created_by, me)
+    (p) =>
+      !p.deleted_at &&
+      p.status !== "closed" &&
+      (p.assignee_id === me.id || isOwnedByMe(p.created_by, me))
   );
 }
 
@@ -239,7 +242,7 @@ export function loadMyWork(
     live.has(pr.project_id)
   );
   const approvals = selectMyApprovals(
-    listApprovals("pending"),
+    listApprovals(),
     actor.role_names?.length ? actor.role_names : actor.role_name
   )
     .map((approval) => ({ approval, po: getPO(approval.entity_id) }))

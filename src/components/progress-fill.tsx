@@ -87,7 +87,7 @@ export function ProgressFill({
       className={cn(
         "text-foreground shrink-0 whitespace-nowrap tabular-nums",
         compact
-          ? "text-[11px] font-bold leading-none"
+          ? "text-xs font-bold leading-none"
           : PROGRESS_LABEL
       )}
     >

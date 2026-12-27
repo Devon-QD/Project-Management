@@ -65,7 +65,7 @@ function DuePill({ item }: { item: NeedsInputItem }) {
       data-testid="needs-input-due"
       data-tone={item.due}
       title={item.deadline ? formatDate(item.deadline, { withTime: item.kind === "approval" }) : undefined}
-      className="pm-request-pill inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] leading-none font-semibold whitespace-nowrap tabular-nums"
+      className="pm-request-pill inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs leading-none font-semibold whitespace-nowrap tabular-nums"
     >
       <span aria-hidden className="pm-request-dot size-1.5 rounded-full" />
       {item.dueLabel}
@@ -143,14 +143,14 @@ function ItemRow({
       )}
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="text-muted-foreground inline-flex items-center gap-1 text-[11px] font-semibold tracking-wide uppercase">
+          <span className="text-muted-foreground inline-flex items-center gap-1 text-xs font-semibold tracking-wide uppercase">
             <Icon aria-hidden className="size-3.5" />
             {NEEDS_INPUT_KIND_LABEL[item.kind]}
           </span>
           {item.blocking ? (
             <span
               data-tone="blocked"
-              className="pm-request-pill inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] leading-none font-semibold"
+              className="pm-request-pill inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs leading-none font-semibold"
             >
               <OctagonAlert aria-hidden className="size-3" />
               Blocking

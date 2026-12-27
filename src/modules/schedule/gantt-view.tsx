@@ -347,6 +347,8 @@ import {
   useRecordTaskUndo,
 } from "@/modules/tasks/task-undo";
 import type { DependencyType, Task, TaskPriority } from "@/modules/tasks/store";
+import { StatusChip } from "@/components/status-chip";
+import { statusLabel } from "@/lib/status-label";
 
 /** Loaded when first opened: most visits never make a recurring task. */
 const NewRecurringTaskDialog = dynamic(
@@ -4005,7 +4007,7 @@ function GanttViewInner({
               ? `${formatDay(s.span.start)} → ${formatDay(s.span.end)}`
               : "Not scheduled"}
             {" · "}
-            <span className="capitalize">{pkg.status}</span>
+            <StatusChip status={pkg.status} />
           </p>
           <div className="grid grid-cols-8 gap-1">
             {pkg.phases.map((p) => (
@@ -4037,7 +4039,7 @@ function GanttViewInner({
         </div>
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
           <dt className="text-muted-foreground">Status</dt>
-          <dd className="capitalize">{phase.status.replace("_", " ")}</dd>
+          <dd className="capitalize">{statusLabel(phase.status)}</dd>
           <dt className="text-muted-foreground">Planned</dt>
           <dd>
             {span ? `${formatDay(span.start)} → ${formatDay(span.end)}` : "—"}
@@ -5386,7 +5388,7 @@ function GanttViewInner({
         {
           status: (
             <span className="text-muted-foreground capitalize">
-              {line.pkg.status}
+              {statusLabel(line.pkg.status)}
             </span>
           ),
           progress: (
@@ -5431,7 +5433,7 @@ function GanttViewInner({
         {
           status: (
             <span className="text-muted-foreground capitalize">
-              {line.phase.status.replace("_", " ")}
+              {statusLabel(line.phase.status)}
             </span>
           ),
           progress: (
