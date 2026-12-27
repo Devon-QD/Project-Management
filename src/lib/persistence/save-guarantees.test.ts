@@ -4,6 +4,8 @@ import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+vi.mock("server-only", () => ({}));
+
 import { isNotSavedError } from "@/lib/persistence/not-saved";
 
 /**
@@ -62,6 +64,31 @@ afterAll(async () => {
   await (globals[Symbol.for("pm-tu.db")] as Promise<TestDb> | undefined)?.then((d) => d.close());
   fs.rmSync(dir, { recursive: true, force: true });
   vi.resetModules();
+});
+
+describe("the email outbox", () => {
+  it("records each try before sending, so one that was cut off is sent later", async () => {
+    const providers = await import("@/lib/email/providers");
+    const store = await import("@/lib/email/store");
+    const { drainEmailQueue } = await import("@/lib/email/send");
+    store.updateEmailSettings(org, { provider: "smtp", enabled: true, smtp_host: "mail.test" });
+    const m = store.enqueueEmail({ org_id: org, to_email: "a@example.com", subject: "Hi", html: "Hi" });
+    const stored = () => sql("SELECT status, attempts FROM email_messages WHERE id = $1", [m.id]);
+    let during: unknown;
+    const send = vi.spyOn(providers, "sendViaProvider").mockImplementationOnce(async () => {
+      during = await stored();
+      throw new Error("stopped");
+    });
+    await expect(drainEmailQueue()).rejects.toThrow("stopped");
+    expect(during).toEqual([{ status: "sending", attempts: 1 }]);
+    await drainEmailQueue();
+    expect(send).toHaveBeenCalledTimes(1);
+
+    send.mockResolvedValueOnce({ ok: true, provider: "smtp", messageId: "m1" });
+    await drainEmailQueue(10, Date.now() + 16 * 60_000);
+    expect(await stored()).toEqual([{ status: "sent", attempts: 2 }]);
+    send.mockRestore();
+  });
 });
 
 describe("every store marks what it changes", () => {

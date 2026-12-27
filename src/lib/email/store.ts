@@ -153,9 +153,12 @@ export function getEmailMessage(id: string) {
   return messages.find((m) => m.id === id) ?? null;
 }
 
+/** Due messages: waiting ones, and ones whose sending was cut off (their time ran out). */
 export function listQueuedEmails(limit = 20, now = Date.now()) {
   return messages
-    .filter((m) => m.status === "queued" && m.attempts < m.max_attempts)
+    .filter(
+      (m) => (m.status === "queued" && m.attempts < m.max_attempts) || m.status === "sending"
+    )
     .filter((m) => Date.parse(m.scheduled_at) <= now)
     .slice(0, limit);
 }

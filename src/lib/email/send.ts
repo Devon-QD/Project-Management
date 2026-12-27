@@ -66,6 +66,8 @@ export async function processEmailMessage(id: string) {
   const settings = getEmailSettings(message.org_id);
   message.status = "sending";
   message.attempts += 1;
+  // If the app stops before this finishes, the message is due again then.
+  message.scheduled_at = new Date(Date.now() + SENDING_MS).toISOString();
   saveEmailMessage(message);
 
   const result = await sendViaProvider(settings, message);
@@ -88,16 +90,25 @@ export async function processEmailMessage(id: string) {
   return { ok: result.ok, message };
 }
 
+/** Longer than any mail server takes to answer or time out. */
+const SENDING_MS = 15 * 60_000;
+
 /** Older than this and never tried: the news is stale, so it is not sent. */
 const STALE_AFTER_MS = 24 * 3_600_000;
 
-/** Only one worker sends a message: it flips the stored row to "sending". */
-async function claim(id: string) {
+/**
+ * Only one worker sends a message: it flips the stored row to "sending" for
+ * SENDING_MS. The try is counted here, so one that is cut off still counts.
+ */
+async function claim(id: string, now: number) {
   const db = persistenceDb();
   if (!db) return true;
   const { rows } = await db.query(
-    "UPDATE email_messages SET status = 'sending' WHERE id = $1 AND status = 'queued' RETURNING id",
-    [id]
+    `UPDATE email_messages
+        SET status = 'sending', attempts = attempts + 1, scheduled_at = $2::timestamptz
+      WHERE id = $1 AND status IN ('queued', 'sending') AND scheduled_at <= $3::timestamptz
+      RETURNING id`,
+    [id, new Date(now + SENDING_MS).toISOString(), new Date(now).toISOString()]
   );
   return rows.length > 0;
 }
@@ -112,7 +123,13 @@ export async function drainEmailQueue(limit = 10, now = Date.now()) {
   const results = [];
   for (const m of listQueuedEmails(Infinity, now)) {
     if (results.length >= limit) break;
-    if (m.attempts === 0 && now - Date.parse(m.created_at) > STALE_AFTER_MS) {
+    if (m.status === "sending" && m.attempts >= m.max_attempts) {
+      m.status = "failed";
+      m.last_error = "Sending was interrupted too many times.";
+      saveEmailMessage(m);
+      continue;
+    }
+    if ((m.attempts === 0 || m.status === "sending") && now - Date.parse(m.created_at) > STALE_AFTER_MS) {
       m.status = "failed";
       m.last_error = "Not sent: it waited more than a day.";
       saveEmailMessage(m);
@@ -122,7 +139,7 @@ export async function drainEmailQueue(limit = 10, now = Date.now()) {
     if (!canDeliver(m.org_id)) continue;
     // Its row must exist before it can be claimed.
     await flushPersistence(null, { live: false });
-    if (!(await claim(m.id))) continue;
+    if (!(await claim(m.id, now))) continue;
     results.push(await processEmailMessage(m.id));
     await flushPersistence(null, { live: false });
   }

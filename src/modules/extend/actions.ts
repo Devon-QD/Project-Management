@@ -82,4 +82,3 @@ export async function invitePortalUserAction(formData: FormData) {
   await flushPersistence(null);
   return { ok: true as const, row };
 }
-

@@ -40,6 +40,27 @@ describe("drainEmailQueue", () => {
     expect(getEmailMessage(m.id)!.status).toBe("failed");
   });
 
+  it("sends a message again when the app stopped while sending it, but not while it is being sent", async () => {
+    updateEmailSettings("org-a", { provider: "smtp", enabled: true, smtp_host: "mail.test" });
+    const m = mail("org-a");
+    sendViaProvider.mockRejectedValueOnce(new Error("stopped"));
+    await expect(drainEmailQueue()).rejects.toThrow("stopped");
+    expect(getEmailMessage(m.id)!.status).toBe("sending");
+    await drainEmailQueue();
+    expect(sendViaProvider).toHaveBeenCalledTimes(1);
+    await drainEmailQueue(10, Date.now() + 16 * 60_000);
+    expect(getEmailMessage(m.id)!.status).toBe("sent");
+  });
+
+  it("gives up on a message whose last try was cut off", async () => {
+    const m = mail("org-a");
+    m.status = "sending";
+    m.attempts = m.max_attempts;
+    await drainEmailQueue();
+    expect(sendViaProvider).not.toHaveBeenCalled();
+    expect(getEmailMessage(m.id)!.status).toBe("failed");
+  });
+
   it("tries a failed message again only after its wait", async () => {
     updateEmailSettings("org-a", { provider: "smtp", enabled: true, smtp_host: "mail.test" });
     sendViaProvider.mockResolvedValueOnce({ ok: false, provider: "smtp", error: "busy" } as never);
