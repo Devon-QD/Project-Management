@@ -110,7 +110,9 @@ test("big lists draw only nearby rows; Find, parent picker and live updates stay
   const option = form.getByRole("option", { name: new RegExp(`^${wbs.replace(/\./g, "\\.")} · `) }).first();
   await expect(option).toBeVisible({ timeout: 10_000 });
   // Never more than 50 choices drawn.
-  expect(await form.getByRole("option").count()).toBeLessThanOrEqual(50);
+  expect(await form.getByRole("listbox").getByRole("option").count()).toBeLessThanOrEqual(50);
+  const parentTitle = ((await option.textContent()) ?? "").split(" · ").slice(1).join(" · ").trim();
+  expect(parentTitle).not.toBe("");
   await option.click();
   await expect(parent).toHaveValue(new RegExp(`^${wbs.replace(/\./g, "\\.")} · `));
   await form.getByRole("button", { name: "Add task" }).click();
@@ -118,7 +120,9 @@ test("big lists draw only nearby rows; Find, parent picker and live updates stay
   await find.fill(`${stamp} picker`);
   const child = page.locator("tbody tr").filter({ hasText: `${stamp} picker child` });
   await expect(child).toHaveCount(1);
-  await expect(child.getByRole("link").first()).toContainText("↳");
+  // It went under the parent picked: its own panel names it.
+  await child.getByRole("link").first().click();
+  await expect(page.getByRole("dialog", { name: `${stamp} picker child` })).toContainText(parentTitle, { timeout: 30_000 });
 
   // ---- Board: each column draws only the cards near the screen.
   const b0 = Date.now();

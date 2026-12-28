@@ -65,5 +65,25 @@ export function latestLiveEventPerTopic(events: LiveEvent[]): LiveEvent[] {
     const prev = byTopic.get(event.topic);
     if (!prev || event.seq >= prev.seq) byTopic.set(event.topic, event);
   }
-  return [...byTopic.values()];
+  // Oldest first: a topic keeps its first place in the map when a newer event
+  // replaces it, and a browser that got the newer one first dropped the other
+  // as old, so a save next to a sign-in never reached open lists (1.57.0).
+  return [...byTopic.values()].sort((a, b) => a.seq - b.seq);
+}
+
+/**
+ * Whether a browser has yet to act on this event; notes it as seen. `floor` is
+ * where the page's data starts. Counted per topic and project, because two
+ * server workers can deliver events for different things out of order: a
+ * sign-in must not hide a save numbered just before it (1.57.0).
+ */
+export function takeLiveEvent(
+  seen: Map<string, number>,
+  floor: number,
+  event: Pick<LiveEvent, "seq" | "topic" | "projectId">
+): boolean {
+  const key = `${event.topic}:${event.projectId ?? ""}`;
+  if (event.seq <= Math.max(floor, seen.get(key) ?? 0)) return false;
+  seen.set(key, event.seq);
+  return true;
 }

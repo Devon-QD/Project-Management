@@ -8,6 +8,7 @@ import {
   LIVE_MAX_EVENTS_PER_FLUSH,
   LIVE_MAX_EVENTS_PER_SEC,
   LIVE_PUBLISH_COALESCE_MS,
+  takeLiveEvent,
 } from "@/lib/live/coalesce";
 import {
   liveFlushShouldPublish,
@@ -17,6 +18,7 @@ import {
 import { persistGlobal, touch } from "@/lib/persistence/state";
 import { eventsFromOps } from "@/lib/live/publish";
 import {
+  type LiveEvent,
   parseLiveEvent,
   projectIdFromRow,
   topicFromCollection,
@@ -167,6 +169,25 @@ describe("live topics", () => {
     expect(keysForLiveEvents(batch).has("mentions")).toBe(true);
     expect(keysForLiveEvents(batch).has("notifications")).toBe(true);
     expect(keysForLiveEvents(batch).has("task_comments")).toBe(true);
+  });
+
+  it("sends a save that lands beside a sign-in before the later event", () => {
+    const at = (seq: number, topic: LiveEvent["topic"], projectId: string | null) => ({
+      seq, orgId: "o", projectId, topic, entityType: "task", entityId: "t", actorId: null,
+    });
+    // Sign-in (my-work), then a task save (schedule + my-work) in one batch.
+    const sent = latestLiveEventPerTopic([at(5, "my-work", null), at(6, "schedule", "p"), at(7, "my-work", "p")]);
+    expect(sent.map((e) => e.seq)).toEqual([6, 7]);
+  });
+
+  it("acts on a save that arrives after a newer event for something else, once", () => {
+    const seen = new Map<string, number>();
+    const save = { seq: 6, topic: "schedule", projectId: "p" } as const;
+    expect(takeLiveEvent(seen, 4, { seq: 7, topic: "my-work", projectId: null })).toBe(true);
+    expect(takeLiveEvent(seen, 4, save)).toBe(true);
+    expect(takeLiveEvent(seen, 4, save)).toBe(false);
+    // Already in the page when the stream opened.
+    expect(takeLiveEvent(seen, 9, { ...save, seq: 9 })).toBe(false);
   });
 
   it("caps notify volume so a schedule tick storm cannot run unbounded", () => {

@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 
 import { liveLastSeq, subscribeLive } from "@/components/live/live-connection";
 import { installOfflineRefreshGuard } from "@/components/live/offline-refresh-guard";
-import { LIVE_CLIENT_REFRESH_DEBOUNCE_MS } from "@/lib/live/coalesce";
+import { LIVE_CLIENT_REFRESH_DEBOUNCE_MS, takeLiveEvent } from "@/lib/live/coalesce";
 import { liveEventConcernsPath } from "@/lib/live/relevance";
 import {
   LIVE_TOPICS,
@@ -106,7 +106,9 @@ export function useLiveRefresh(opts?: {
   const topics = opts?.topics ?? topicsForPath(pathname);
   const topicsKey = topics.join(",");
   const enabled = opts?.enabled !== false;
+  /** Events up to here were already in the page when the stream opened. */
   const lastSeq = useRef(0);
+  const seen = useRef(new Map<string, number>());
   const onEventRef = useRef(opts?.onEvent);
   onEventRef.current = opts?.onEvent;
   const skipRef = useRef(opts?.skipRefresh);
@@ -139,8 +141,7 @@ export function useLiveRefresh(opts?: {
 
   const apply = useCallback(
     (event: LiveEvent) => {
-      if (event.seq <= lastSeq.current) return;
-      lastSeq.current = event.seq;
+      if (!takeLiveEvent(seen.current, lastSeq.current, event)) return;
       if (!eventMatches(event, projectId, topicsKey ? (topicsKey.split(",") as LiveTopic[]) : [])) {
         return;
       }

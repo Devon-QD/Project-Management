@@ -1129,6 +1129,31 @@ export async function refreshStaleCollections(): Promise<number> {
   }
 }
 
+const TASK_LIST_KEYS: ReadonlySet<string> = new Set([
+  "tasks",
+  "task_dependencies",
+  "task_checklist_items",
+  "task_status_updates",
+  "task_risk_episodes",
+]);
+
+/**
+ * Bring this worker's tasks up to date before a page draws them (1.57.0).
+ * refreshStaleCollections skips its check for STALE_CHECK_MIN_MS after the
+ * last one, so a page opened right after a save on another worker could be
+ * drawn without it, and the list then lost the task just added. One small
+ * query when nothing changed; unsaved edits here are left alone.
+ */
+export async function refreshTasksNow(): Promise<void> {
+  const db = syncState().db;
+  if (!db || db.kind !== "pg") return;
+  try {
+    await reloadChanged(db, new Set(TASK_LIST_KEYS));
+  } catch (err) {
+    console.warn("[persistence] task refresh failed:", (err as Error).message);
+  }
+}
+
 /**
  * RAM rows of one spec from its SQL rows: parent rows with their children
  * attached, the promoted child collections' rows, and (for collections that

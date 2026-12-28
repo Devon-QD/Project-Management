@@ -25,6 +25,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       "Look at the Gantt, in Recover the finish, Level resources and Switch to automatic, now goes to the first task that would change.",
       "Only tasks marked as milestones show as milestones. A one-day task now shows as a one-day bar.",
       "Link labels show lags in hours and elapsed time, and work given to nobody no longer counts as anyone's load.",
+      "A task you just added stays on the list when you open it straight away, and someone else's change no longer goes missing from an open list when another person signs in at the same moment.",
     ],
   },
   {

@@ -1,5 +1,6 @@
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { requireProjectOrNotFound } from "@/lib/live/resolve-project";
+import { refreshTasksNow } from "@/lib/persistence/sync";
 
 import { PageShell } from "@/components/page-shell";
 import { tzDateIso } from "@/lib/schedule/progress";
@@ -19,6 +20,7 @@ export default async function TaskBoardPage({ params }: Props) {
   await requirePermissionOrRedirect(session, "tasks.view");
   const { id } = await params;
   await requireProjectOrNotFound(id);
+  await refreshTasksNow();
   const tasks = listTasks(id);
 
   return (
