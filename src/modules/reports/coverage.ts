@@ -440,7 +440,7 @@ export type ReleaseReporting =
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
     version: "1.55.1",
-    notReported: "Installation only: a new install's administrator gets a random first password. Nothing in a project changes, so the report shows the same as before.",
+    notReported: "Installation and opening the app only: a new install's administrator gets a random first password, and the plain address goes straight to Projects. Nothing in a project changes, so the report shows the same as before.",
   },
   {
     version: "1.55.0",

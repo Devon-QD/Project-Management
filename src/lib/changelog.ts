@@ -21,6 +21,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     highlights: [
       "A new install no longer starts with the same administrator password everywhere. The installer makes a random one and shows it once at the end; you choose your own when you first sign in. If it is lost, the installer's README shows how to get a one-time setup link.",
       "Nothing changes on installs that already have people: everyone signs in as before.",
+      "Opening the app's plain address while signed in goes straight to Projects. It used to show \"Application error\" for about a second first, also right after choosing a first password.",
     ],
   },
   {

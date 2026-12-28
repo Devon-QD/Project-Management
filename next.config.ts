@@ -39,8 +39,24 @@ const nextConfig: NextConfig = {
   // `localhost`, which drops host-only session cookies (and can land on a
   // different server bound to ::1).
   skipMiddlewareUrlNormalize: true,
+  // Fixed redirects belong here, not in a page: under a loading.tsx a page's
+  // redirect() arrives after the response has started, and the browser shows
+  // "Application error" for a second first (fixed-redirects.test.ts).
   async redirects() {
     return [
+      { source: "/", destination: "/projects", permanent: false },
+      { source: "/admin", destination: "/settings", permanent: false },
+      { source: "/admin/audit", destination: "/settings/audit", permanent: false },
+      {
+        source: "/projects/:id/dashboard",
+        destination: "/projects/:id",
+        permanent: false,
+      },
+      {
+        source: "/projects/:id/tasks/forecast",
+        destination: "/projects/:id/insights",
+        permanent: false,
+      },
       {
         source: "/import-export",
         destination: "/settings/import-export",
