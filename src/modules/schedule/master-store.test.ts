@@ -102,7 +102,7 @@ describe("master schedule membership", () => {
       name: "Empty programme",
       created_by: "u1",
     });
-    const kpis = projectKpis(tasksForMaster(master.id));
+    const kpis = projectKpis(tasksForMaster(master.id), null);
     expect(kpis.health).toBe("na");
     expect(kpis.taskCount).toBe(0);
     expect(kpis.pctComplete).toBe(0);

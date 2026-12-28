@@ -1,6 +1,7 @@
 import type { HealthKeyRag } from "@/lib/schedule/progress";
 import { projectKpis } from "@/lib/dashboard/kpis";
 import { withSummaryDates } from "@/lib/schedule/summary-dates";
+import { baselineDatesFor } from "@/modules/schedule/baselines";
 import { dayToIso, rollupTasks } from "@/modules/schedule/gantt-model";
 import { isAtRisk } from "@/modules/tasks/at-risk";
 import type { Project, ProjectMember } from "@/modules/projects/store";
@@ -71,7 +72,7 @@ export function projectRoadmapItems(
     .filter((p) => !p.deleted_at && p.status !== "cancelled")
     .map((p) => {
       const tasks = tasksByProject.get(p.id) ?? [];
-      const kpis = projectKpis(tasks);
+      const kpis = projectKpis(tasks, baselineDatesFor(tasks));
       const owner = projectOwner(membersByProject.get(p.id) ?? []);
       const atRisk =
         tasks.some((t) => isAtRisk(t)) ||
@@ -139,7 +140,8 @@ export function taskRoadmapItems(
     if (atRisk) health = "amber";
     if (t.status === "blocked") health = "red";
     if (children.length) {
-      const childKpis = projectKpis([t, ...descendants(t.id, byId)]);
+      const family = [t, ...descendants(t.id, byId)];
+      const childKpis = projectKpis(family, baselineDatesFor(family));
       health = childKpis.health;
     }
     return {

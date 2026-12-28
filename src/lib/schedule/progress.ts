@@ -161,7 +161,7 @@ export function projectRowDates(
 }
 
 /** Share of a clock day before "HH:MM" (part-day dates, 1.25). */
-function clockShare(time: string | null | undefined): number | null {
+export function clockShare(time: string | null | undefined): number | null {
   const m = /^(\d{1,2}):(\d{2})$/.exec(time ?? "");
   return m ? Math.min(1, (Number(m[1]) * 60 + Number(m[2])) / 1440) : null;
 }
@@ -174,7 +174,7 @@ function clockShare(time: string | null | undefined): number | null {
  * moment moves on (a span that ends before it starts is a step), so the
  * curve never falls either.
  */
-function plannedCurve(tasks: Task[], baseline?: BaselineDates) {
+export function plannedCurve(tasks: Task[], baseline?: BaselineDates) {
   const leaves = scheduleLeaves(tasks);
   const bounds = timelineBounds(leaves, baseline);
   const n = leaves.length;

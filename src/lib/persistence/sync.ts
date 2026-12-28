@@ -17,6 +17,7 @@ import {
 } from "@/lib/persistence/schema";
 import { LIVE_EVENTS_DDL } from "@/lib/live/ddl";
 import { IMPORT_JOBS_DDL } from "@/lib/persistence/import-jobs-ddl";
+import { INDICATOR_HISTORY_DDL } from "@/lib/persistence/indicator-history-ddl";
 import { publishLiveFromOps } from "@/lib/live/publish";
 import { publishTalk, takeQueuedTalk } from "@/lib/live/talk";
 import { topicFromCollection } from "@/lib/live/types";
@@ -495,6 +496,7 @@ async function migrateExclusive(cx: Exclusive) {
   await cx.exec(`UPDATE collection_generations SET gen = gen + 1`);
   await cx.exec(LIVE_EVENTS_DDL);
   await cx.exec(IMPORT_JOBS_DDL);
+  await cx.exec(INDICATOR_HISTORY_DDL);
   await cx.exec(
     "ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS session_id text"
   );

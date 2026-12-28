@@ -63,9 +63,18 @@ test.describe("session keep-alive", () => {
     await expect(page.locator("main").first()).toBeVisible();
 
     // The first activity on a page touches straight away (then once a minute).
-    await page.mouse.move(200, 200);
-    await page.mouse.move(260, 240);
-    await expect.poll(() => touches.length, { timeout: 15_000 }).toBeGreaterThan(0);
+    // Keep moving, as a person does: Home shows before its scripts are ready,
+    // and moves made before then go unheard.
+    let x = 200;
+    await expect
+      .poll(
+        async () => {
+          await page.mouse.move((x += 10), 240);
+          return touches.length;
+        },
+        { timeout: 15_000 }
+      )
+      .toBeGreaterThan(0);
     const touch = touches[0]!;
     expect(touch.status()).toBe(200);
     expect(await touch.json()).toEqual({ ok: true });

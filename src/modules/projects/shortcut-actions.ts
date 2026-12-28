@@ -9,6 +9,7 @@ import { hasPermission } from "@/lib/permissions/check";
 import { filterVisibleProjects } from "@/lib/permissions/project-acl";
 import { requireSession } from "@/modules/auth/actions";
 import { listProjects } from "@/modules/projects/store";
+import { baselineDatesFor } from "@/modules/schedule/baselines";
 import { listTasks } from "@/modules/tasks/store";
 
 export type ProjectShortcut = { id: string; name: string; health: HealthKey };
@@ -25,8 +26,10 @@ export async function projectShortcutsAction(ids: string[]): Promise<ProjectShor
   );
   return wanted.flatMap((id) => {
     const p = visible.get(id);
-    return p
-      ? [{ id, name: p.name, health: kpiHealthToKey(projectKpis(listTasks(id)).health) }]
-      : [];
+    if (!p) return [];
+    const tasks = listTasks(id);
+    return [
+      { id, name: p.name, health: kpiHealthToKey(projectKpis(tasks, baselineDatesFor(tasks)).health) },
+    ];
   });
 }

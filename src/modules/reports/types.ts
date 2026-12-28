@@ -1,3 +1,4 @@
+import type { EarnedSchedule } from "@/lib/evm/earned-schedule";
 import type {
   BudgetWarning,
   CostTrendPoint,
@@ -309,6 +310,8 @@ export type ProjectReportData = {
       eac: number;
       etc: number;
       vac: number;
+      /** ES, AT and SPI(t); null when the plan has not started. Absent on older runs. */
+      earned?: EarnedSchedule | null;
     };
   };
   procurement: {

@@ -5,6 +5,7 @@ import { PageShell } from "@/components/page-shell";
 import { PlanBar } from "@/components/plan-bar";
 import { buttonVariants } from "@/components/ui/button";
 import { projectKpis, sCurvePoints } from "@/lib/dashboard/kpis";
+import { baselineDatesFor } from "@/modules/schedule/baselines";
 import { formatDayMonth, formatMoney } from "@/lib/format";
 import { hasPermission } from "@/lib/permissions/check";
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
@@ -63,8 +64,9 @@ export default async function ProjectOverviewPage({ params }: Props) {
   if (!data) notFound();
   const { project, members } = data;
   const tasks = listTasks(id);
+  const baseline = baselineDatesFor(tasks);
   const today = tzDateIso();
-  const kpis = projectKpis(tasks);
+  const kpis = projectKpis(tasks, baseline);
   const counts = dueCounts(tasks, today);
   const logs = listDailyLogs(id);
   const photos = listPhotos(id);
@@ -81,7 +83,7 @@ export default async function ProjectOverviewPage({ params }: Props) {
   const description = isBlankTemplateHintDescription(project.description)
     ? ""
     : project.description;
-  const planned = tasks.length ? plannedPctAt(tasks, isoDay(today)) : null;
+  const planned = tasks.length ? plannedPctAt(tasks, isoDay(today), baseline ?? undefined) : null;
   const outlook = projectOutlook(tasks, today, { done: kpis.pctComplete, planned });
   const leaves = scheduleLeaves(tasks);
   const waitingFor = new Map<string, number>();
@@ -227,7 +229,7 @@ export default async function ProjectOverviewPage({ params }: Props) {
               Open plan
             </Link>
           </h2>
-          <ProgressCurve points={sCurvePoints(tasks)} today={today} />
+          <ProgressCurve points={sCurvePoints(tasks, baseline)} today={today} />
         </section>
         <ContractHealthTile projectId={id} health={contractHealth(id)} />
         <section className={panel}>

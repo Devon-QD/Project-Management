@@ -1,6 +1,7 @@
 import { persistentArray, touch } from "@/lib/persistence/state";
 import { rollUp, weekStart, type CostLoadingResult } from "@/lib/schedule/cost-loading";
 import { withSummaryDates } from "@/lib/schedule/summary-dates";
+import type { BaselineDates } from "@/lib/schedule/progress";
 import type { Baseline, BaselineCosts, BaselineTask } from "@/modules/schedule/baselines-shared";
 import type { Task } from "@/modules/tasks/store";
 
@@ -89,6 +90,33 @@ export function latestBaselineOf(projectId: string): Baseline | null {
     if (!best || b.created_at >= best.created_at) best = b;
   }
   return best;
+}
+
+/** Dates by task, kept per baseline: health is worked out for every project on each list. */
+const datesOf = new WeakMap<BaselineTask[], BaselineDates>();
+
+function baselineDates(b: Baseline): BaselineDates {
+  let dates = datesOf.get(b.tasks);
+  if (!dates) {
+    dates = new Map(b.tasks.map((t) => [t.id, { start: t.start_date, end: t.end_date }]));
+    datesOf.set(b.tasks, dates);
+  }
+  return dates;
+}
+
+/**
+ * The dates these tasks are measured against: the newest baseline of each
+ * project they belong to (several in a master schedule). Null when none of
+ * the projects has one.
+ */
+export function baselineDatesFor(tasks: readonly Pick<Task, "project_id">[]): BaselineDates | null {
+  const found: BaselineDates[] = [];
+  for (const id of new Set(tasks.map((t) => t.project_id))) {
+    const b = latestBaselineOf(id);
+    if (b) found.push(baselineDates(b));
+  }
+  if (found.length < 2) return found[0] ?? null;
+  return new Map(found.flatMap((m) => [...m]));
 }
 
 /** The newest baseline with this Project number. */

@@ -24,6 +24,7 @@ import { NeedsInputClient } from "@/modules/inbox/needs-input-client";
 import { NotificationOpenLink } from "@/modules/notifications/notification-open-link";
 import { isActivePortfolioProject } from "@/modules/projects/complete";
 import { listProjects } from "@/modules/projects/store";
+import { baselineDatesFor } from "@/modules/schedule/baselines";
 import { FinishText } from "@/modules/tasks/due-badge";
 import { listTasks } from "@/modules/tasks/store";
 import { loadMyWork } from "@/modules/work/my-work";
@@ -96,13 +97,14 @@ export default async function HomePage() {
     .slice(0, PROJECTS)
     .map((p) => {
       const tasks = listTasks(p.id);
-      const kpis = projectKpis(tasks, today);
+      const baseline = baselineDatesFor(tasks);
+      const kpis = projectKpis(tasks, baseline, today);
       return {
         id: p.id,
         name: p.name,
         health: kpiHealthToKey(kpis.health),
         done: kpis.pctComplete,
-        planned: tasks.length ? plannedPctAt(tasks, isoDay(today)) : null,
+        planned: tasks.length ? plannedPctAt(tasks, isoDay(today), baseline ?? undefined) : null,
       };
     });
 

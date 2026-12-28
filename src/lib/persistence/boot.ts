@@ -74,6 +74,8 @@ function startLocalDigestTimer(tokenDir: string) {
   const port = process.env.PORT ?? "3000";
   /** Jobs run once a day from their hour (Trinidad time); each route checks. */
   const jobs: { path: string; from: number; mondayOnly?: boolean }[] = [
+    // First of the day, before work changes the figures.
+    { path: "indicator-history", from: 5 },
     { path: "contract-clock", from: 6 },
     { path: "backup-check", from: 7 },
     { path: "procurement-daily", from: 6 },

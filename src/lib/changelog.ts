@@ -15,6 +15,19 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.57.0",
+    date: "2026-12-28",
+    title: "The critical path, links and summary dates match Microsoft Project",
+    highlights: [
+      "The critical path follows Microsoft Project's rules, so different tasks may be marked critical after this update. Finished tasks are never critical, work under way counts from its real start, and tasks you schedule by hand stay on their own dates.",
+      "A summary's dates now follow its tasks everywhere they show. Before, a summary kept its old finish after a task under it got shorter. A summary set to manual still keeps its own dates.",
+      "Recover the finish works on the same critical tasks as the Gantt, so the days it offers are the days the finish comes back.",
+      "Look at the Gantt, in Recover the finish, Level resources and Switch to automatic, now goes to the first task that would change.",
+      "Only tasks marked as milestones show as milestones. A one-day task now shows as a one-day bar.",
+      "Link labels show lags in hours and elapsed time, and work given to nobody no longer counts as anyone's load.",
+    ],
+  },
+  {
     version: "1.56.0",
     date: "2026-12-28",
     title: "A new look, a Home page and one place for each thing",
@@ -29,12 +42,26 @@ export const CHANGELOG: ChangelogEntry[] = [
     ],
   },
   {
+    version: "1.55.2",
+    date: "2026-12-28",
+    title: "More ways to see if a project is on time and on budget",
+    highlights: [
+      "Project health now compares progress with the saved baseline. Before, moving late work to later dates made a project look on plan again, so some projects may turn amber or red after this update. Projects with no baseline are rated as before.",
+      "New on the Cost page and in the project report: Earned Schedule and SPI(t), which measure progress in days. Normal SPI always returns to 1.00 once the work is done; SPI(t) stays below 1.00 when it finished late.",
+      "Also new: TCPI, the cost efficiency needed from here to finish on budget, with SV, CV and ETC. Each figure on the Cost page has a short line saying what it means.",
+      "The Cost page has a Trend chart of SPI, SPI(t) and CPI. The figures are recorded once a day from this update on, so the chart appears on the second day.",
+      "CPI and the cost forecast show a dash until a cost is posted. The Cost page used to show 1.00, which looked like a good result.",
+      "The progress curve on a project's Overview now draws the planned line from the baseline, as the report does.",
+    ],
+  },
+  {
     version: "1.55.1",
     date: "2026-12-27",
     title: "Every new install gets its own first password",
     highlights: [
       "A new install no longer starts with the same administrator password everywhere. The installer makes a random one and shows it once at the end; you choose your own when you first sign in. If it is lost, the installer's README shows how to get a one-time setup link.",
       "Nothing changes on installs that already have people: everyone signs in as before.",
+      "Opening the app's plain address while signed in goes straight to Projects. It used to show \"Application error\" for about a second first, also right after choosing a first password.",
     ],
   },
   {
