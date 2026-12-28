@@ -102,6 +102,11 @@ describe("schedule cost from the stores", () => {
     expect(evm.pv).toBeCloseTo(22_000 * (4_000 / 11_000), 6);
     // Pour (10,000 of 11,000) is half done.
     expect(evm.ev).toBeCloseTo(22_000 * (5_000 / 11_000), 6);
+    // Earned 5,000 of cost: five days at 800, then 1,000 of Monday 11 May's 1,200.
+    expect(evm.earned!.at).toBe(5);
+    expect(evm.earned!.es).toBeCloseTo(7 + 1_000 / 1_200, 6);
+    // Over the weekend it is still ahead, and never late for days with no work.
+    expect(projectEvm(project.id, "2026-05-10").earned!.svT).toBeCloseTo(1_000 / 1_200, 6);
   });
 
   it("a baseline with no cost keeps the duration method", () => {

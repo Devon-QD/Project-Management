@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import { logAudit } from "@/lib/audit/log";
 import { projectKpis } from "@/lib/dashboard/kpis";
+import { baselineDatesFor } from "@/modules/schedule/baselines";
 import {
   commitLiveMaster,
   resolveLiveMaster,
@@ -115,7 +116,7 @@ export async function listMastersAction() {
     const tasks = tasksForMaster(master.id).filter((t) =>
       visibleIds.has(t.project_id)
     );
-    const kpis = projectKpis(tasks);
+    const kpis = projectKpis(tasks, baselineDatesFor(tasks));
     return {
       ...master,
       memberCount: projects.length,
@@ -240,7 +241,7 @@ export async function getMasterGanttAction(id: string) {
     return calFor(t.calendar_id);
   }, contractDeadlines);
   const overlay = computeInterfaceOverlay(allTasks, links);
-  const kpis = projectKpis(allTasks);
+  const kpis = projectKpis(allTasks, baselineDatesFor(allTasks));
   const projectIds = groups.map((g) => g.projectId);
   // Sent as peaks and weekly worst days (1.48.0): the master Gantt sent every
   // org-wide resource-day cell, unpacked.

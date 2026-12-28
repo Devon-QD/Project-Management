@@ -1,4 +1,5 @@
 import { projectKpis } from "@/lib/dashboard/kpis";
+import { baselineDatesFor } from "@/modules/schedule/baselines";
 import type { SessionPayload } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/permissions/check";
 import { filterVisibleProjects } from "@/lib/permissions/project-acl";
@@ -45,7 +46,8 @@ export function portfolioRows(session: SessionPayload, today = tzDateIso(new Dat
 
   return projects
     .map((p): PortfolioRow => {
-      const kpis = projectKpis(tasks.get(p.id) ?? [], today);
+      const own = tasks.get(p.id) ?? [];
+      const kpis = projectKpis(own, baselineDatesFor(own), today);
       const money = can("budget.view", p.id);
       const totals = money ? projectLedger(p.id).totals : null;
       const exposure = can("claims.view", p.id) ? contractExposure(p.id) : null;

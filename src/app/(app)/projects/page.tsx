@@ -7,6 +7,7 @@ import { PageShell } from "@/components/page-shell";
 import { buttonVariants } from "@/components/ui/button";
 import { kpiHealthToKey } from "@/components/progress-fill";
 import { projectKpis } from "@/lib/dashboard/kpis";
+import { baselineDatesFor } from "@/modules/schedule/baselines";
 import { ensureDemoSeed } from "@/lib/demo/seed";
 import { reloadLiveSessionLists } from "@/lib/live/session-lists";
 import { hasPermission } from "@/lib/permissions/check";
@@ -111,7 +112,7 @@ export default async function ProjectsPage({ searchParams }: Props) {
         today={today}
         rows={projects.map((p) => {
           const projectTasks = byProject.get(p.id) ?? [];
-          const kpis = projectKpis(projectTasks);
+          const kpis = projectKpis(projectTasks, baselineDatesFor(projectTasks));
           const dates = projectRowDates(p, projectTasks);
           return {
             id: p.id,

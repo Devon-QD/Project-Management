@@ -33,6 +33,19 @@ export function computeEvm(input: EvmInput): EvmResult {
   return { bac, pv, ev, ac, cv, sv, cpi, spi, eac, etc, vac };
 }
 
+/**
+ * To-complete performance index: the CPI the remaining work needs to finish
+ * on budget, (BAC − EV) ÷ (BAC − AC). Above 1.00 = it must go better than
+ * budgeted. Null when there is no budget, no work left, or no budget left
+ * (it can't be met at any efficiency).
+ */
+export function tcpi({ bac, ev, ac }: Pick<EvmInput, "bac" | "ev" | "ac">): number | null {
+  const work = bac - ev;
+  const funds = bac - ac;
+  if (!(bac > 0) || work <= 0.005 || funds <= 0.005) return null;
+  return work / funds;
+}
+
 export function estimatePv(bac: number, pctTimeElapsed: number) {
   return bac * Math.min(1, Math.max(0, pctTimeElapsed));
 }

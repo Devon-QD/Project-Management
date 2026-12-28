@@ -77,7 +77,7 @@ describe("the same figures as Overview", () => {
     t({ id: "done2", status: "done", start_date: "2027-02-01", end_date: "2027-02-03", progress: 0 }),
   ];
   const s = scheduleStats(buildGanttRows(plan, new Set()), () => false, today);
-  const o = projectKpis(plan, "2027-03-10");
+  const o = projectKpis(plan, null, "2027-03-10");
   const d = dueCounts(plan, "2027-03-10");
 
   it("progress, overdue and blocked agree", () => {

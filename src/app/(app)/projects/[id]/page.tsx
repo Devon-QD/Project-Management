@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { KpiTile } from "@/components/kpi-tile";
 import { PageShell } from "@/components/page-shell";
 import { projectKpis, sCurvePoints } from "@/lib/dashboard/kpis";
+import { baselineDatesFor } from "@/modules/schedule/baselines";
 import { formatDayMonth, formatMoney } from "@/lib/format";
 import { hasPermission } from "@/lib/permissions/check";
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
@@ -45,8 +46,9 @@ export default async function ProjectOverviewPage({ params }: Props) {
   if (!data) notFound();
   const { project, members } = data;
   const tasks = listTasks(id);
+  const baseline = baselineDatesFor(tasks);
   const today = tzDateIso();
-  const kpis = projectKpis(tasks);
+  const kpis = projectKpis(tasks, baseline);
   const logs = listDailyLogs(id);
   const photos = listPhotos(id);
   const latestLog = logs[0] ?? null;
@@ -123,7 +125,7 @@ export default async function ProjectOverviewPage({ params }: Props) {
       <div className="grid min-w-0 gap-4 lg:grid-cols-3">
         <section className={`${panel} lg:col-span-2`}>
           <h2 className="mb-3 text-sm font-semibold">Progress (S-curve)</h2>
-          <ProgressCurve points={sCurvePoints(tasks)} today={today} />
+          <ProgressCurve points={sCurvePoints(tasks, baseline)} today={today} />
         </section>
         <section className={panel}>
           <h2 className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 text-sm font-semibold">

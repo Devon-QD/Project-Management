@@ -6,6 +6,7 @@ import type { ProjectNavGroup } from "@/components/layout/project-section";
 import { ProjectWorkspaceHeader } from "@/components/layout/project-workspace-header";
 import { kpiHealthToKey } from "@/components/progress-fill";
 import { projectKpis } from "@/lib/dashboard/kpis";
+import { baselineDatesFor } from "@/modules/schedule/baselines";
 import { hasPermission } from "@/lib/permissions/check";
 import { projectAcl } from "@/lib/permissions/project-acl";
 import { requireSession } from "@/modules/auth/actions";
@@ -42,7 +43,8 @@ export default async function ProjectWorkspaceLayout({
   const { project } = data;
   const acl = projectAcl(session, id);
   if (!acl.visible) notFound();
-  const healthKey = kpiHealthToKey(projectKpis(listTasks(id)).health);
+  const tasks = listTasks(id);
+  const healthKey = kpiHealthToKey(projectKpis(tasks, baselineDatesFor(tasks)).health);
   const handover = await loadHandoverSnapshot(session, id);
   const viewAvailability = discoverProjectViewAvailability();
 

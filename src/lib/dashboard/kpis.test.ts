@@ -45,14 +45,14 @@ describe("dashboard kpis", () => {
         end_date: "2026-01-15",
       },
     ];
-    const k = projectKpis(tasks, "2026-01-10");
+    const k = projectKpis(tasks, null, "2026-01-10");
     // Duration-weighted: (5 days × 100 + 11 days × 40) / 16 days = 58.75
     expect(k.pctComplete).toBe(59);
     expect(k.doneCount).toBe(1);
   });
 
   it("rates a project with no tasks as n/a, not delayed", () => {
-    const k = projectKpis([]);
+    const k = projectKpis([], null);
     expect(k.health).toBe("na");
     expect(k.pctComplete).toBe(0);
   });
@@ -78,7 +78,7 @@ describe("dashboard kpis", () => {
         end_date: "2026-01-20",
       },
     ];
-    const pts = sCurvePoints(tasks, "2026-01-08");
+    const pts = sCurvePoints(tasks, null, "2026-01-08");
     expect(pts.length).toBeGreaterThan(0);
     expect(pts[pts.length - 1]!.planned).toBe(100);
     expect(pts[0]).toHaveProperty("planned");

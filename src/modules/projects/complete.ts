@@ -1,4 +1,5 @@
 import { projectKpis } from "@/lib/dashboard/kpis";
+import { baselineDatesFor } from "@/modules/schedule/baselines";
 import { persistGlobal } from "@/lib/persistence/state";
 import { scheduleVariance, tzDateIso } from "@/lib/schedule/progress";
 import { projectLedger } from "@/modules/budget/ledger";
@@ -121,8 +122,9 @@ export function buildCompletionSnapshot(
 ): ProjectCompletionSnapshot {
   const asOf = tzDateIso(at);
   const tasks = listTasks(project.id);
-  const kpis = projectKpis(tasks, asOf);
-  const sv = scheduleVariance(tasks, { asOf });
+  const baseline = baselineDatesFor(tasks);
+  const kpis = projectKpis(tasks, baseline, asOf);
+  const sv = scheduleVariance(tasks, { asOf, baseline: baseline ?? undefined });
   const ledger = projectLedger(project.id);
   const last = listRuns(project.id)[0] ?? null;
   return {
