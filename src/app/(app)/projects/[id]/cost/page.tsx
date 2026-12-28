@@ -7,6 +7,9 @@ import { PageShell } from "@/components/page-shell";
 import { formatIsoDate, formatMoney } from "@/lib/format";
 import { hasPermission } from "@/lib/permissions/check";
 import { formatDaysVariance } from "@/lib/evm/earned-schedule";
+import { listIndicatorHistory } from "@/modules/budget/indicator-history";
+import { IndicatorTrend } from "@/modules/budget/indicator-trend";
+import { persistenceDb } from "@/lib/persistence/sync";
 import { projectEvm } from "@/modules/budget/evm";
 import { ensureDemoSeed } from "@/lib/demo/seed";
 import { requireSession } from "@/modules/auth/actions";
@@ -30,6 +33,7 @@ export default async function ProjectCostPage({ params }: Props) {
   await requireProjectOrNotFound(id);
 
   const evm = projectEvm(id);
+  const history = await listIndicatorHistory(persistenceDb(), id);
   const entries = listCostEntries(id);
   const codes = listCostCodes().map((c) => ({
     id: c.id,
@@ -138,6 +142,11 @@ export default async function ProjectCostPage({ params }: Props) {
           comparison="Estimate to complete: EAC − AC"
         />
       </div>
+
+      <section className="bg-card min-w-0 rounded-lg border p-4">
+        <h2 className="mb-3 text-sm font-semibold">Trend</h2>
+        <IndicatorTrend points={history} />
+      </section>
 
       {canEdit ? <AddCostEntryForm projectId={id} codes={codes} /> : null}
 
