@@ -24,7 +24,7 @@ import {
   setDefaultScheduleModeAction,
   type SwitchPreviewResponse,
 } from "@/modules/schedule/auto-actions";
-import { WHATIF_REFRESH_EVENT } from "@/modules/schedule/resource-events";
+import { WHATIF_REFRESH_EVENT, showWhatIfOnGantt } from "@/modules/schedule/resource-events";
 import {
   discardWhatIfAction,
   promoteWhatIfAction,
@@ -351,7 +351,10 @@ export function SwitchAutoDialog({
                     variant="outline"
                     className="rounded-md"
                     disabled={pending}
-                    onClick={() => onOpenChange(false)}
+                    onClick={() => {
+                      onOpenChange(false);
+                      showWhatIfOnGantt(projectId);
+                    }}
                     data-testid="switch-auto-show-gantt"
                   >
                     Look at the Gantt

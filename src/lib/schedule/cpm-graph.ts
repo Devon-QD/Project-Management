@@ -24,10 +24,15 @@
  *   calendar, and the project finish is read on every calendar. Tasks on
  *   one calendar do plain arithmetic, exactly as before.
  *
+ * - Summaries (1.57) take no part in the passes: hidden steps carry their
+ *   links and their results are rolled up from the tasks under them
+ *   (cpm-summary.ts). Finished tasks have no float and are never critical.
+ *
  * Pure: no stores, no I/O.
  */
 import type { CpmLink, CpmOptions, CpmResult, CpmTask } from "@/lib/schedule/cpm";
 import { cpmCalendarGroups, cpmCalendarKey, type CpmCalendarSet } from "@/lib/schedule/cpm-calendars";
+import { expandSummaries, isHiddenStep, rollUpSummary } from "@/lib/schedule/cpm-summary";
 import { expandElapsedCpm } from "@/lib/schedule/elapsed";
 
 type LinkCode = 0 | 1 | 2 | 3; // FS, SS, FF, SF
@@ -51,6 +56,11 @@ function constraintOf(t: CpmTask) {
 }
 
 function clampEarlyStart(t: CpmTask, start: number, d: number) {
+  if (t.pin != null && Number.isFinite(t.pin)) {
+    const pin = Number(t.pin);
+    // A milestone with no time sits anywhere on its day: after the work that finishes that day.
+    return t.milestone && Number.isInteger(pin) ? Math.min(Math.max(start, pin), pin + 1) : pin;
+  }
   const { type, offset } = constraintOf(t);
   if (offset == null) return start;
   if (type === "SNET") return Math.max(start, offset);
@@ -65,6 +75,8 @@ function clampLateFinish(t: CpmTask, finish: number, d: number) {
   if (offset == null) return finish;
   if (type === "SNLT") return Math.min(finish, offset + d);
   if (type === "FNLT") return Math.min(finish, offset);
+  if (type === "MSO") return offset + d;
+  if (type === "MFO") return offset;
   return finish;
 }
 
@@ -113,6 +125,14 @@ export type CpmGraph = {
    * null when every task is on one calendar (plain arithmetic).
    */
   cal: { group: Int32Array; set: CpmCalendarSet } | null;
+  /** Finished tasks (1.57), by node. */
+  done: Uint8Array;
+  /** Summary nodes and the tasks under each (1.57). */
+  summaries: { node: number; leaves: readonly string[] }[];
+  /** Hidden steps: elapsed lags (1.36) and summaries' links (1.57). */
+  hidden: number[];
+  /** Rows and hidden steps, as the graph was built from them. */
+  expanded: readonly CpmTask[];
 };
 
 /**
@@ -121,7 +141,8 @@ export type CpmGraph = {
  * come back for the input rows only.
  */
 export function buildCpmGraph(input: readonly CpmTask[], opts?: CpmOptions): CpmGraph {
-  const tasks = expandElapsedCpm(input);
+  const plan = expandSummaries(input);
+  const tasks = expandElapsedCpm(plan.tasks);
   const node = new Map<string, number>();
   const ids: string[] = [];
   const task: CpmTask[] = [];
@@ -195,7 +216,7 @@ export function buildCpmGraph(input: readonly CpmTask[], opts?: CpmOptions): Cpm
   for (const t of tasks) {
     const n = node.get(t.id)!;
     // computeCpm reads ALAP off each row (and the late dates off the id).
-    if (constraintOf(t).type === "ALAP" && !seenAlap.has(n)) {
+    if (constraintOf(t).type === "ALAP" && !t.done && t.pin == null && !seenAlap.has(n)) {
       seenAlap.add(n);
       alap.push(n);
     }
@@ -223,6 +244,10 @@ export function buildCpmGraph(input: readonly CpmTask[], opts?: CpmOptions): Cpm
     source: input,
     origin,
     cal: cpmCalendarGroups(task, origin),
+    done: Uint8Array.from(task, (t) => (t.done ? 1 : 0)),
+    summaries: [...plan.leaves].map(([id, leaves]) => ({ node: node.get(id)!, leaves })),
+    hidden: ids.flatMap((id, n) => (isHiddenStep(id) ? [n] : [])),
+    expanded: tasks,
   };
 }
 
@@ -320,6 +345,7 @@ function backwardAt(g: CpmGraph, st: CpmState, n: number): number {
   let finish = endFor(g, st.projectEnd, n);
   for (let k = g.succStart[n]!; k < g.succStart[n + 1]!; k++) {
     const s = g.succNode[k]!;
+    if (g.done[s]) continue;
     const sS = st.ls[s]!;
     const sF = st.lf[s]!;
     const lag = g.succLag[k]!;
@@ -403,17 +429,14 @@ function applyAlap(g: CpmGraph, st: CpmState) {
   }
 }
 
-function resultAt(g: CpmGraph, st: CpmState, n: number): CpmResult {
-  const earlyS = st.hasEs[n] ? st.es[n]! : 0;
-  const earlyF = st.hasEs[n] ? st.ef[n]! : earlyS + 1;
-  const lateS = st.hasLs[n] ? st.ls[n]! : earlyS;
-  const lateF = st.hasLs[n] ? st.lf[n]! : earlyF;
-  const slack = lateS - earlyS;
-  const first = g.succStart[n]!;
-  const last = g.succStart[n + 1]!;
-  let free = last > first ? Number.POSITIVE_INFINITY : endFor(g, st.projectEndFinal, n) - earlyF;
-  for (let k = first; k < last; k++) {
+/** How far a task can slip before a successor's early date moves. */
+function freeAt(g: CpmGraph, st: CpmState, n: number, earlyS: number, earlyF: number): number {
+  let free = Number.POSITIVE_INFINITY;
+  let live = false;
+  for (let k = g.succStart[n]!; k < g.succStart[n + 1]!; k++) {
     const s = g.succNode[k]!;
+    if (g.done[s]) continue;
+    live = true;
     const lag = g.succLag[k]!;
     const type = g.succType[k]!;
     let gap: number;
@@ -430,8 +453,67 @@ function resultAt(g: CpmGraph, st: CpmState, n: number): CpmResult {
     }
     free = Math.min(free, gap);
   }
-  const freeFloat = Number.isFinite(free) ? Math.max(0, free) : 0;
+  if (!live) free = endFor(g, st.projectEndFinal, n) - earlyF;
+  return Number.isFinite(free) ? Math.max(0, free) : 0;
+}
+
+/**
+ * A hidden step waits for the tasks it holds (1.57), so free float reads
+ * through it to the real successor. Later steps first.
+ */
+function settleHidden(g: CpmGraph, st: CpmState) {
+  if (!g.hidden.length) return;
+  const settled = new Uint8Array(g.ids.length);
+  const settle = (n: number) => {
+    if (settled[n]) return;
+    settled[n] = 1;
+    for (let k = g.succStart[n]!; k < g.succStart[n + 1]!; k++) {
+      const s = g.succNode[k]!;
+      if (isHiddenStep(g.ids[s]!)) settle(s);
+    }
+    if (!st.hasEs[n]) return;
+    const free = freeAt(g, st, n, st.es[n]!, st.ef[n]!);
+    st.es[n]! += free;
+    st.ef[n]! += free;
+  };
+  for (const n of g.hidden) settle(n);
+}
+
+function resultAt(g: CpmGraph, st: CpmState, n: number): CpmResult {
+  const earlyS = st.hasEs[n] ? st.es[n]! : 0;
+  const earlyF = st.hasEs[n] ? st.ef[n]! : earlyS + 1;
+  // Finished work has no float and is not critical, as in Project.
+  if (g.done[n]) {
+    return { id: g.ids[n]!, es: earlyS, ef: earlyF, ls: earlyS, lf: earlyF, slack: 0, freeFloat: 0, critical: false };
+  }
+  const lateS = st.hasLs[n] ? st.ls[n]! : earlyS;
+  const lateF = st.hasLs[n] ? st.lf[n]! : earlyF;
+  const slack = lateS - earlyS;
+  const freeFloat = freeAt(g, st, n, earlyS, earlyF);
   return { id: g.ids[n]!, es: earlyS, ef: earlyF, ls: lateS, lf: lateF, slack, freeFloat, critical: slack <= 0 };
+}
+
+/** Summaries' results from the tasks under them; unchanged ones keep their object. */
+function rollUp(g: CpmGraph, st: CpmState) {
+  const cal = g.cal;
+  for (const { node: n, leaves } of g.summaries) {
+    const on = (leaf: string, v: number, side: "start" | "finish") => {
+      if (!cal) return v;
+      const a = cal.group[g.node.get(leaf)!]!;
+      const b = cal.group[n]!;
+      return a === b ? v : cal.set[side](a, b, v);
+    };
+    const r = rollUpSummary(
+      g.ids[n]!,
+      leaves,
+      (id) => st.byNode[g.node.get(id)!]!,
+      (id) => g.done[g.node.get(id)!] === 1,
+      g.task[n]!.deadline,
+      (leaf, v) => on(leaf, v, "start"),
+      (leaf, v) => on(leaf, v, "finish")
+    );
+    if (!sameResult(st.byNode[n], r)) st.byNode[n] = r;
+  }
 }
 
 function sameResult(a: CpmResult | undefined, b: CpmResult): boolean {
@@ -499,7 +581,9 @@ export function cpmFull(tasks: readonly CpmTask[], opts?: CpmOptions & { graph?:
   fullBackward(g, st);
   applyAlap(g, st);
   st.projectEndFinal = projectEnds(g, st.ef, st.hasEs);
+  settleHidden(g, st);
   for (let n = 0; n < g.ids.length; n++) st.byNode[n] = resultAt(g, st, n);
+  rollUp(g, st);
   st.stats.results = g.ids.length;
   st.results = rowsOf(g, st.byNode);
   return st;
@@ -538,7 +622,8 @@ function sameInputs(a: CpmTask, b: CpmTask): boolean {
     Object.is(durOf(a), durOf(b)) &&
     ca.type === cb.type &&
     Object.is(ca.offset, cb.offset) &&
-    Object.is(a.deadline ?? null, b.deadline ?? null)
+    Object.is(a.deadline ?? null, b.deadline ?? null) &&
+    Object.is(a.pin ?? null, b.pin ?? null)
   );
 }
 
@@ -560,6 +645,8 @@ export function diffCpmTasks(
     const b = next[i]!;
     if (a.id !== b.id) return { changed: next.map((t) => t.id), structural: true };
     if (a === b) continue;
+    // A task finished or reopened, or moved to another summary, changes the network too (1.57).
+    if (Boolean(a.done) !== Boolean(b.done) || (a.parent ?? null) !== (b.parent ?? null)) structural = true;
     if (!sameLinks(a, b) || !sameCalendar(a, b)) structural = true;
     if (!sameInputs(a, b) || !sameLinks(a, b)) changed.push(b.id);
   }
@@ -622,10 +709,11 @@ function heap(key: Int32Array, max: boolean) {
 export function updateCpm(prev: CpmState, next: readonly CpmTask[], opts?: CpmOptions): CpmState {
   const old = prev.graph;
   // Repeated ids (never written by the app) take the full path.
-  const duplicates = old.rows.length !== old.ids.length;
+  const duplicates = old.expanded.length !== old.ids.length;
+  const expanded = expandElapsedCpm(expandSummaries(next).tasks);
   // Always worked out here (one cheap comparison per task and link), so a
   // caller can never leave a change out.
-  const diff = diffCpmTasks(rowsTasks(old), next);
+  const diff = diffCpmTasks(old.expanded, expanded);
   // Calendars count from the origin: a new origin needs new calendar axes.
   const origin = opts?.origin ? opts.origin.slice(0, 10) : null;
   const moved = origin !== old.origin && old.cal != null;
@@ -638,7 +726,7 @@ export function updateCpm(prev: CpmState, next: readonly CpmTask[], opts?: CpmOp
   if (!diff.changed.length) return prev;
 
   // Same graph (no duplicates, same order: row i is node i), new inputs on some nodes.
-  const g: CpmGraph = { ...old, task: [...next], source: next, dur: Float64Array.from(old.dur) };
+  const g: CpmGraph = { ...old, task: [...expanded], expanded, source: next, dur: Float64Array.from(old.dur) };
   const isSeed = new Uint8Array(g.ids.length);
   const seeds: number[] = [];
   for (const id of diff.changed) {
@@ -648,7 +736,8 @@ export function updateCpm(prev: CpmState, next: readonly CpmTask[], opts?: CpmOp
     g.dur[n] = durOf(g.task[n]!);
     seeds.push(n);
     // ALAP on or off changes which tasks the ALAP step looks at.
-    if ((constraintOf(old.task[n]!).type === "ALAP") !== (constraintOf(g.task[n]!).type === "ALAP")) {
+    const late = (t: CpmTask) => constraintOf(t).type === "ALAP" && t.pin == null;
+    if (late(old.task[n]!) !== late(g.task[n]!)) {
       const st = cpmFull(next, opts);
       st.stats.mode = "rebuild";
       return st;
@@ -729,6 +818,10 @@ export function updateCpm(prev: CpmState, next: readonly CpmTask[], opts?: CpmOp
   applyAlap(g, st);
   for (const n of g.alap) dirty.add(n);
   st.projectEndFinal = projectEnds(g, st.ef, st.hasEs);
+  settleHidden(g, st);
+  for (const n of g.hidden) {
+    if (!Object.is(st.es[n], prev.es[n]) || !Object.is(st.ef[n], prev.ef[n])) dirty.add(n);
+  }
 
   // Results: all of them when the final finish moved (the last tasks' free
   // float hangs off it); otherwise the moved tasks and their predecessors,
@@ -748,10 +841,7 @@ export function updateCpm(prev: CpmState, next: readonly CpmTask[], opts?: CpmOp
     }
     for (const n of touch) recompute(n);
   }
+  rollUp(g, st);
   st.results = rowsOf(g, st.byNode);
   return st;
-}
-
-function rowsTasks(g: CpmGraph): readonly CpmTask[] {
-  return g.source;
 }

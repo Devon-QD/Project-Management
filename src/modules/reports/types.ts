@@ -599,6 +599,8 @@ export type GanttRowSnap = {
   critical: boolean;
   atRisk?: boolean;
   summary: boolean;
+  /** Marked as a milestone (a one-day task is not one, 1.57). */
+  milestone: boolean;
 };
 
 /** A custom field value as the report shows it (1.22). */

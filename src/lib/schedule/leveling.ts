@@ -134,6 +134,7 @@ import {
 import { dayRanges, formatHm, parseHm } from "@/lib/schedule/working-time";
 import type { Contour } from "@/lib/schedule/contours";
 import {
+  carriesLoad,
   foldOrgResources,
   type OverallocResource,
 } from "@/lib/schedule/overallocation";
@@ -232,6 +233,8 @@ export type LevelResource = {
   name: string;
   /** Only `work` resources are levelled (null reads as work). */
   type?: string | null;
+  /** The file's resource UID; "Unassigned" is never levelled. */
+  msp_uid?: number | null;
   /** 1 = 100%. Null or 0 reads as 1. */
   max_units?: number | null;
   /** Units over time (1.40); none = `max_units` for all time. */
@@ -711,7 +714,7 @@ export function levelResources(input: LevelInput): LevelResult {
 
   // --- resources: one pool per person (foldOrgResources) or per resource ----
   const workRes = input.resources
-    .filter((r) => !r.type || r.type === "work")
+    .filter(carriesLoad)
     .sort((a, b) => a.id.localeCompare(b.id));
   const resById = new Map(workRes.map((r) => [r.id, r]));
   const { resources: folded, remap } = foldOrgResources(

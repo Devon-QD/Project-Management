@@ -257,9 +257,24 @@ function criticalTaskCount(parsed: CanonicalSchedule): number {
     return own ?? projectRow;
   };
   const hoursOf = (c: CanonicalCalendar | null) => (c && c.hoursPerDay > 0 ? c.hoursPerDay : 8);
-  const rows: CpmSourceTask[] = parsed.tasks.map((t) => ({
+  // Each task's summary, from the outline (rows are in file order).
+  const open: { uid: number; level: number }[] = [];
+  const parents = parsed.tasks.map((t) => {
+    while (open.length && open[open.length - 1]!.level >= t.outlineLevel) open.pop();
+    const up = open[open.length - 1];
+    open.push({ uid: t.uid, level: t.outlineLevel });
+    return up ? String(up.uid) : null;
+  });
+  const summaries = new Set(parents);
+  const rows: CpmSourceTask[] = parsed.tasks.map((t, i) => ({
     id: String(t.uid),
+    parent_id: parents[i],
     status: "todo",
+    progress: t.percent,
+    actual_start: t.actualStart ?? null,
+    actual_finish: t.actualFinish ?? null,
+    schedule_mode: t.manual === undefined ? null : t.manual ? "manual" : "auto",
+    inactive: t.inactive === true,
     start_date: t.start && isValidIsoDate(t.start) ? t.start : null,
     end_date: t.finish && isValidIsoDate(t.finish) ? t.finish : null,
     start_time: t.startTime ?? null,
@@ -286,7 +301,8 @@ function criticalTaskCount(parsed: CanonicalSchedule): number {
     lagHoursPerDay: hoursOf(projectRow),
   });
   try {
-    return computeCpm(input.tasks, input).filter((r) => r.critical).length;
+    // Summaries only frame their tasks: count the work.
+    return computeCpm(input.tasks, input).filter((r) => r.critical && !summaries.has(r.id)).length;
   } catch {
     return 0;
   }

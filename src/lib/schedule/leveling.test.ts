@@ -926,3 +926,13 @@ describe("levelResources: letting levelling split tasks", () => {
     expect(m.segments).toBeUndefined();
   });
 });
+
+describe("the Unassigned placeholder", () => {
+  it("never moves tasks nobody has been given", () => {
+    const tasks = [task("a", "2027-02-01", "2027-02-03"), task("b", "2027-02-01", "2027-02-03")];
+    const nobody: LevelResource = { id: "none", name: "Unassigned", type: "work", msp_uid: -65535, max_units: 1 };
+    expect(level(tasks, on("none", "a", "b"), "allow_finish", { resources: [nobody] }).moves).toEqual([]);
+    // The same tasks with a real crew do clash.
+    expect(level(tasks, on("crew", "a", "b")).moves).toHaveLength(1);
+  });
+});

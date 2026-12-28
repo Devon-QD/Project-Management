@@ -1,5 +1,6 @@
 import { persistentArray, touch } from "@/lib/persistence/state";
 import { rollUp, weekStart, type CostLoadingResult } from "@/lib/schedule/cost-loading";
+import { withSummaryDates } from "@/lib/schedule/summary-dates";
 import type { Baseline, BaselineCosts, BaselineTask } from "@/modules/schedule/baselines-shared";
 import type { Task } from "@/modules/tasks/store";
 
@@ -73,7 +74,7 @@ export function createBaseline(
     contract_id: extra?.contract_id ?? null,
     slot: extra?.slot ?? null,
     costs: extra?.figures?.costs ?? null,
-    tasks: tasks.map((t) => extra?.entry?.(t) ?? taskEntry(t, extra?.figures)),
+    tasks: withSummaryDates(tasks).map((t) => extra?.entry?.(t) ?? taskEntry(t, extra?.figures)),
   };
   baselines.push(row);
   touch("schedule_baselines");

@@ -134,6 +134,7 @@ import {
 } from "@/modules/tasks/store";
 import { ganttFields } from "@/modules/custom-fields/compute";
 import type { WireValue } from "@/lib/formula/indicators";
+import { withSummaryDates } from "@/lib/schedule/summary-dates";
 
 export async function previewScheduleImportAction(formData: FormData) {
   const session = await requireSession();
@@ -813,7 +814,7 @@ export async function exportScheduleXmlAction(projectId: string) {
   };
   // Contract-generated tasks export their contract deadline, as the Gantt shows it.
   const contractDeadlines = contractDeadlineDates(tasks);
-  const exportTasks = tasksToExportShape(tasks, idToUid).map((t) => {
+  const exportTasks = tasksToExportShape(withSummaryDates(tasks), idToUid).map((t) => {
     const calendarId = taskById.get(t.id)?.calendar_id;
     const own = taskById.get(t.id)?.cost_amount ?? null;
     // Summaries carry their subtasks' total; tasks the schedule does not

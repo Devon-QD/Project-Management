@@ -455,6 +455,13 @@ export function linkLabel(type: string | null | undefined, lag: number | null | 
   return n > 0 ? `${t}+${n}d` : n < 0 ? `${t}−${-n}d` : t;
 }
 
+/** As `linkLabel`, for a stored link: an elapsed lag keeps its unit ("FS+3ed"). */
+function depLabel(d: Parameters<typeof formatLag>[0] & { type?: string | null }) {
+  return d.lag_unit === "ed" || d.lag_unit === "eh"
+    ? `${d.type || "FS"}${formatLag(d)}`
+    : linkLabel(d.type, d.lag_days, d.lag_unit === "h" ? d.lag_hours : null);
+}
+
 /** Added / removed / retyped predecessor links between two dependency lists. */
 export function describeDependencyDiff(
   before: unknown,
@@ -470,10 +477,10 @@ export function describeDependencyDiff(
   const out: string[] = [];
   for (const [id, d] of next) {
     const old = prev.get(id);
-    const now = linkLabel(d.type, d.lag_days, d.lag_unit === "h" ? d.lag_hours : null);
+    const now = depLabel(d);
     if (!old) out.push(`Added ${name(id)} (${now})`);
     else {
-      const was = linkLabel(old.type, old.lag_days, old.lag_unit === "h" ? old.lag_hours : null);
+      const was = depLabel(old);
       if (was !== now) out.push(`${name(id)}: ${was} → ${now}`);
     }
   }

@@ -125,7 +125,7 @@ export type Task = {
   parent_id: string | null;
   /** Imported / editable WBS code (OutlineNumber). */
   wbs_code?: string | null;
-  /** Explicit milestone (MS Project Milestone); Gantt also treats start=end as one. */
+  /** Marked as a milestone (MS Project Milestone). A one-day task is not one (1.57). */
   milestone?: boolean | null;
   /** Working calendar for this task; null = project calendar. */
   calendar_id?: string | null;

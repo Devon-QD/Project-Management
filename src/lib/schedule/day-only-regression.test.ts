@@ -19,7 +19,10 @@
  * part-day dates existed, in `__fixtures__/day-only.json`. They must stay
  * byte-for-byte the same. Since 1.32.0 the project header's critical tasks
  * (`progress.critical`) come from the Gantt's critical path
- * (lib/schedule/cpm-inputs.ts); on these projects the answers did not move.
+ * (lib/schedule/cpm-inputs.ts). In 1.57 those lists changed on purpose:
+ * finished tasks are never critical, started tasks count from their real
+ * start, and hand-dated tasks sit on their own dates, as in Project. Recover
+ * the finish reads the same path (recover-network.ts).
  */
 import fs from "node:fs";
 import path from "node:path";

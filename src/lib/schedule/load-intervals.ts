@@ -28,6 +28,7 @@ import { unitsByDay } from "@/lib/schedule/availability";
 import { contourOf } from "@/lib/schedule/contours";
 import { DEFAULT_HOURS_PER_DAY } from "@/lib/schedule/effort";
 import {
+  carriesLoad,
   assignmentLoad,
   isOverCell,
   mondayOf,
@@ -273,7 +274,7 @@ function collect(input: LoadInput) {
   const byRes = new Map<string, Entry[]>();
   input.assignments.forEach((a, index) => {
     const res = resById.get(a.resource_id);
-    if (!res || (res.type && res.type !== "work")) return;
+    if (!res || !carriesLoad(res)) return;
     const task = taskById.get(a.task_id);
     if (!task?.start_date) return;
     const list = (resourceTasks[res.id] ??= []);

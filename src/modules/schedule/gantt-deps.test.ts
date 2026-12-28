@@ -116,5 +116,11 @@ describe("relationship tooltip words", () => {
     expect(lagWords(0, 4)).toBe("4h lag");
     expect(lagWords(1, -1.5)).toBe("1.5h lead");
     expect(lagWords(2, 0)).toBeNull();
+    // Elapsed lags keep their unit (1.57).
+    expect(lagWords(3, null, { unit: "ed", hours: 72 })).toBe("3 elapsed days lag");
+    expect(lagWords(0, null, { unit: "eh", hours: -12 })).toBe("12 elapsed hours lead");
+    expect(relationshipSentence("FS", 3, "Pour", null, { unit: "ed", hours: 24 })).toBe(
+      "Starts after “Pour” finishes, plus 1 elapsed day"
+    );
   });
 });

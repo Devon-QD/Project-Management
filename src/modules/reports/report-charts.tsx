@@ -459,7 +459,7 @@ export function MiniGantt({ gantt, asOf }: { gantt: ProjectReportData["schedule"
               {s != null && e != null ? (
                 r.summary ? (
                   <rect x={x(s)} y={top + 5} width={Math.max(1, x(e) - x(s))} height={5} rx={0.5} className="rpt-gantt-summary" />
-                ) : s === e - 1 && r.start === r.end ? (
+                ) : r.milestone ? (
                   <path d={`M${x(s)},${top + 3}l5,6l-5,6l-5,-6z`} className={`rpt-gantt-ms ${r.critical ? "rpt-gantt--critical" : ""}`} />
                 ) : (
                   <g>

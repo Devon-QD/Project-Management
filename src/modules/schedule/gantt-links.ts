@@ -10,6 +10,7 @@
  * lead move the successor's dates, not the anchors, so a lead (negative
  * lag) is simply a link that points back in time and takes a detour.
  */
+import { formatLag } from "@/lib/schedule/part-day";
 import type { DependencyType } from "@/modules/tasks/store";
 
 export type LinkEnd = "start" | "finish";
@@ -23,7 +24,14 @@ export function linkEnds(type: DependencyType): { from: LinkEnd; to: LinkEnd } {
 }
 
 /** `FS`, `SS +2d`, `FS -1d`: the relationship as people say it. */
-export function linkLabel(type: DependencyType, lag: number, hours?: number | null): string {
+export function linkLabel(
+  type: DependencyType,
+  lag: number,
+  hours?: number | null,
+  elapsed?: { unit: "ed" | "eh"; hours: number } | null
+): string {
+  // Elapsed lags (1.36) keep their unit: "FS +3ed".
+  if (elapsed) return `${type} ${formatLag({ lag_unit: elapsed.unit, lag_hours: elapsed.hours }).replace("−", "-")}`.trim();
   // Lags given in hours (1.25) show as hours: "FS +4h".
   if (hours != null) return hours ? `${type} ${hours > 0 ? "+" : "-"}${+Math.abs(hours).toFixed(2)}h` : type;
   if (!lag) return type;

@@ -16,10 +16,24 @@ export type OverallocTask = {
   project_id?: string;
 };
 
+/** The "Unassigned" row Project files carry for work nobody has been given (its resource UID). */
+const UNASSIGNED_UID = -65535;
+
+/**
+ * Whether a resource can be overloaded: a person or crew. Materials, costs
+ * and the "Unassigned" placeholder have no limit, so they never count as
+ * over-allocated and levelling never moves a task for them (1.57).
+ */
+export function carriesLoad(r: { type?: string | null; msp_uid?: number | null }): boolean {
+  return (!r.type || r.type === "work") && r.msp_uid !== UNASSIGNED_UID;
+}
+
 export type OverallocResource = {
   id: string;
   name: string;
   type?: string | null;
+  /** The file's resource UID; tells the "Unassigned" placeholder apart. */
+  msp_uid?: number | null;
   max_units?: number | null;
   /** Units over time (1.40); none = `max_units` for all time (lib/schedule/availability). */
   availability?: readonly AvailabilityPeriod[] | null;
@@ -271,7 +285,7 @@ function tally(
 
   for (const a of input.assignments) {
     const res = resById.get(a.resource_id);
-    if (!res || (res.type && res.type !== "work")) continue;
+    if (!res || !carriesLoad(res)) continue;
     const task = taskById.get(a.task_id);
     if (!task?.start_date) continue;
     const list = (resourceTasks[res.id] ??= []);
@@ -375,6 +389,7 @@ export function foldOrgResources(resources: OverallocResource[]): {
         id,
         name: r.name,
         type: r.type ?? "work",
+        msp_uid: r.msp_uid ?? null,
         max_units: maxUnits,
         user_id: r.user_id ?? null,
         ...(cap != null ? { max_overtime_week: cap } : {}),

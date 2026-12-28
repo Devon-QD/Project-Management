@@ -56,11 +56,30 @@ export const TRACE_LABEL: Record<TraceDirection, string> = {
 };
 
 /** A link the Gantt knows about: who it joins, how, and whether it crosses projects. */
+/** An elapsed lag: round-the-clock hours, shown in days when given in days. */
+export type ElapsedLag = { unit: "ed" | "eh"; hours: number };
+
+/** A dependency's elapsed lag, or null. */
+export function linkElapsed(d: { lag_unit?: string | null; lag_hours?: number | null }): ElapsedLag | null {
+  if ((d.lag_unit !== "ed" && d.lag_unit !== "eh") || d.lag_hours == null || !Number.isFinite(d.lag_hours)) return null;
+  return { unit: d.lag_unit, hours: d.lag_hours };
+}
+
+/** "3 elapsed days", "12 elapsed hours" (no sign). */
+function elapsedWords(e: ElapsedLag): string {
+  const days = Math.abs(e.hours) / 24;
+  const whole = e.unit === "ed" && Math.abs(days - Math.round(days)) < 1e-9;
+  const n = whole ? Math.round(days) : +Math.abs(e.hours).toFixed(2);
+  return `${n} elapsed ${whole ? "day" : "hour"}${n === 1 ? "" : "s"}`;
+}
+
 export type GanttLinkEdge = LinkEdge & {
   type: DependencyType;
   lag: number;
   /** Lag given in hours (part-day scheduling, 1.25); null = in days. */
   lagHours?: number | null;
+  /** Elapsed lag (1.36) in hours, and whether it was given in days; null = none. */
+  elapsed?: ElapsedLag | null;
   /** Cross-project (master interface) link. */
   iface: boolean;
 };
@@ -240,7 +259,8 @@ export const LINK_TYPE_NAME: Record<DependencyType, string> = {
 };
 
 /** "2d lag", "1d lead", or null for none. */
-export function lagWords(lag: number, lagHours?: number | null): string | null {
+export function lagWords(lag: number, lagHours?: number | null, elapsed?: ElapsedLag | null): string | null {
+  if (elapsed) return elapsed.hours ? `${elapsedWords(elapsed)} ${elapsed.hours > 0 ? "lag" : "lead"}` : null;
   if (lagHours != null) {
     if (!lagHours) return null;
     return `${+Math.abs(lagHours).toFixed(2)}h ${lagHours > 0 ? "lag" : "lead"}`;
@@ -258,13 +278,15 @@ export function relationshipSentence(
   type: DependencyType,
   lag: number,
   predName: string,
-  lagHours?: number | null
+  lagHours?: number | null,
+  elapsed?: ElapsedLag | null
 ): string {
   const ends = linkEnds(type);
   const succVerb = ends.to === "start" ? "Starts" : "Finishes";
   const predVerb = ends.from === "start" ? "starts" : "finishes";
   const when = type === "FS" ? "after" : "when";
   const base = `${succVerb} ${when} “${predName}” ${predVerb}`;
+  if (elapsed) return elapsed.hours ? `${base}, ${elapsed.hours > 0 ? "plus" : "less"} ${elapsedWords(elapsed)}` : base;
   if (lagHours != null) {
     if (!lagHours) return base;
     const h = +Math.abs(lagHours).toFixed(2);

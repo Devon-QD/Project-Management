@@ -180,6 +180,8 @@ test("overtime in Task usage, then Recover the finish through the what-if overla
   await dialog.getByTestId("recover-show-gantt").click();
   await expect(dialog).toBeHidden();
   await expect(page.getByTestId(`gantt-whatif-overlay-${frameId}`)).toBeVisible({ timeout: 20_000 });
+  // The chart goes to the change, which is weeks from today.
+  await expect(page.getByTestId(`gantt-whatif-overlay-${frameId}`)).toBeInViewport();
   expect(await datesOf(page, frame)).toEqual(frameBefore);
   await page.screenshot({ path: "test-results/overtime-3-overlay.png" });
 

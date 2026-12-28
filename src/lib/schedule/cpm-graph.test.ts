@@ -48,7 +48,7 @@ function randomLink(rnd: () => number, ids: string[], self: string): CpmLink {
 }
 
 /** A random schedule; `acyclic` keeps links pointing back in the list. */
-function randomTasks(rnd: () => number, n: number, opts: { acyclic?: boolean; dupes?: boolean } = {}): CpmTask[] {
+function randomTasks(rnd: () => number, n: number, opts: { acyclic?: boolean; dupes?: boolean; outline?: boolean } = {}): CpmTask[] {
   const ids = Array.from({ length: n }, (_, i) => `t${i}`);
   const tasks: CpmTask[] = ids.map((id, i) => {
     const links: CpmLink[] = [];
@@ -76,6 +76,11 @@ function randomTasks(rnd: () => number, n: number, opts: { acyclic?: boolean; du
       },
       deadline: rnd() < 0.15 ? Math.floor(rnd() * 80) : rnd() < 0.05 ? NaN : null,
     };
+    // Summaries, fixed starts and finished tasks (1.57).
+    if (opts.outline && i > 0 && rnd() < 0.7) t.parent = ids[Math.floor(rnd() * Math.min(i, 6))]!;
+    if (opts.outline) t.start = `2027-01-${String(1 + Math.floor(rnd() * 28)).padStart(2, "0")}`;
+    if (opts.outline && rnd() < 0.2) t.pin = Math.floor(rnd() * 40);
+    if (opts.outline && rnd() < 0.15) t.done = true;
     if (rnd() < 0.15) t.depends_on = links.map((l) => l.id);
     else t.links = links;
     return t;
@@ -254,6 +259,34 @@ describe("incremental CPM matches a full recalculation", () => {
     const tasks = randomTasks(rng(8), 30, { acyclic: true });
     const state = cpmFull(tasks);
     expect(updateCpm(state, tasks.map((t) => ({ ...t })))).toBe(state);
+  });
+});
+
+describe("summaries, fixed starts and finished tasks (1.57)", () => {
+  it("both engines agree on random outlines", () => {
+    for (let seed = 1; seed <= 400; seed++) {
+      const tasks = randomTasks(rng(seed), 3 + (seed % 30), { outline: true, acyclic: seed % 3 !== 0 });
+      expectSame(cpmFull(tasks).results, computeCpmSweeps(tasks));
+    }
+  });
+
+  it("an edit gives the full answer on random outlines", () => {
+    for (let seed = 1; seed <= 250; seed++) {
+      const rnd = rng(seed + 9000);
+      let tasks = randomTasks(rnd, 4 + (seed % 25), { outline: true, acyclic: true });
+      let state = cpmFull(tasks);
+      for (let k = 0; k < 6; k++) {
+        const next = randomEdit(rnd, tasks);
+        const i = Math.floor(rnd() * next.length);
+        const r = rnd();
+        if (r < 0.2) next[i] = { ...next[i]!, done: !next[i]!.done };
+        else if (r < 0.4) next[i] = { ...next[i]!, pin: r < 0.3 ? null : Math.floor(rnd() * 40) };
+        else if (r < 0.5) next[i] = { ...next[i]!, start: "2026-12-01" };
+        state = updateCpm(state, next);
+        expectSame(state.results, cpmFull(next).results);
+        tasks = next;
+      }
+    }
   });
 });
 

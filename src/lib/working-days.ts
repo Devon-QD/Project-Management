@@ -25,6 +25,13 @@ export type WorkCalendar = {
 };
 
 /**
+ * The built-in calendar as a value, for code that reads a missing calendar as
+ * "count every day" (cpm.ts). Without seven weekdays, every function here
+ * uses the built-in Monday to Friday less the fixed holidays.
+ */
+export const BUILT_IN_CALENDAR: WorkCalendar = { weekdays: [], exceptions: [] };
+
+/**
  * A stored schedule calendar row (`schedule_calendars`: weekday rows with
  * 0 = Sunday, plus dated exceptions) as a WorkCalendar. Pure, so client code
  * can use it too.

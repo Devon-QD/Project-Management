@@ -8,10 +8,9 @@
  *
  * ## How it works
  *
- * 1. CPM on the tasks as stored (working days on each task's calendar,
- *    links and lags, constraints). Summary tasks are left out: their dates
- *    are their subtasks'. Deadlines are left out too, so "critical" means
- *    "drives the finish".
+ * 1. The Gantt's critical path on the tasks as stored
+ *    (recover-network.ts, 1.57). Deadlines and "must" dates are left out, so
+ *    "critical" means "drives the finish".
  * 2. Every critical task that can take overtime is priced for one working
  *    day shorter: the overtime its longest assignments need so their
  *    regular hours fit one day fewer (effort.ts `overtimeDuration`), costed
@@ -22,8 +21,9 @@
  * 4. Steps that turned out not to bring the finish back (a parallel path
  *    stayed critical) are undone, most expensive first.
  *
- * Tasks after a shortened one move earlier by as many working days as
- * their early start did, so a gap someone left before a task stays.
+ * Tasks after a shortened one move earlier with it, so a gap someone left
+ * before a task stays. That gap is float for the task before it, so that
+ * task is not critical and gets no overtime, as on the Gantt.
  *
  * ## Limits ("within the caps")
  *
@@ -38,7 +38,8 @@
 import { formatMoney } from "@/lib/format";
 import type { Contour } from "@/lib/schedule/contours";
 import { costLoad, type CostRate } from "@/lib/schedule/cost-loading";
-import { computeCpm, cpmConstraintOffset, cpmDurationDays, type CpmResult } from "@/lib/schedule/cpm";
+import { cpmDurationDays } from "@/lib/schedule/cpm";
+import { recoverNetwork, type NetworkPlace } from "@/lib/schedule/recover-network";
 import {
   DEFAULT_HOURS_PER_DAY,
   effortClock,
@@ -57,7 +58,7 @@ import {
   type TaskSegment,
 } from "@/lib/schedule/segments";
 import { assignmentDayTest, spreadAssignment, type DayHours } from "@/lib/schedule/timephased";
-import type { WorkCalendar } from "@/lib/working-days";
+import { BUILT_IN_CALENDAR, type WorkCalendar } from "@/lib/working-days";
 
 /** Overtime a day for each 100% of units, unless the caller says otherwise. */
 export const RECOVER_MAX_OVERTIME_PER_DAY = 4;
@@ -84,6 +85,11 @@ export type RecoverTask = {
   status?: string | null;
   progress?: number | null;
   actual_start?: string | null;
+  actual_finish?: string | null;
+  /** "auto" = links place it; anything else sits on its own dates, as on the Gantt. */
+  schedule_mode?: string | null;
+  /** Out of the schedule (Project's Active = No). */
+  inactive?: boolean | null;
   milestone?: boolean | null;
   date_locked?: boolean | null;
   /** The duration follows a quantity and production rate (effort.ts): overtime can't shorten it. */
@@ -270,11 +276,14 @@ export function planRecovery(input: {
   }
   const parents = new Set(input.tasks.map((t) => t.parent_id).filter((p): p is string => Boolean(p)));
 
+  /** Cancelled, N/A and inactive tasks drive nothing. */
+  const out = (t: RecoverTask) => t.status === "cancelled" || t.status === "na" || t.inactive === true;
+
   // --- nodes: dated leaf tasks ---------------------------------------------
   const nodes = new Map<string, Node>();
   for (const t of input.tasks) {
     if (parents.has(t.id)) continue;
-    if (t.status === "cancelled" || t.status === "na") continue;
+    if (out(t)) continue;
     const start = day10(t.start) ?? day10(t.finish);
     const finish = day10(t.finish) ?? start;
     if (!start || !finish) continue;
@@ -287,7 +296,7 @@ export function planRecovery(input: {
       hpd: positive(t.hoursPerDay) || DEFAULT_HOURS_PER_DAY,
       start0: start,
       finish0: finish < start ? start : finish,
-      span0: t.milestone ? 0 : cpmDurationDays(start, finish, cal ?? undefined),
+      span0: t.milestone ? 0 : cpmDurationDays(start, finish, cal ?? BUILT_IN_CALENDAR),
       work0: workingDurationDays(start, finish, cal, segs.length ? segs : null),
       segs: segs.length ? segs : null,
       clock: effortClock(start, cal, segs.length ? segs : null),
@@ -306,30 +315,50 @@ export function planRecovery(input: {
     n.assigns.push({ a: { ...a }, res, rates: ratesBy.get(res.id) ?? [], ot0: ot, ot, workWasEmpty });
   }
 
-  // --- CPM -------------------------------------------------------------------
+  // --- the critical path ------------------------------------------------------
+  const live = input.tasks.filter((t) => !out(t));
+  const network = recoverNetwork(
+    live.map((t) => {
+      const start = day10(t.start);
+      const finish = day10(t.finish);
+      const done = t.status === "done" || positive(t.progress) >= 100 || Boolean(day10(t.actual_finish));
+      return {
+        id: t.id,
+        parent: t.parent_id ?? null,
+        start,
+        finish,
+        milestone: Boolean(t.milestone) && (!start || !finish || start === finish),
+        calendar: t.calendar ?? null,
+        hoursPerDay: t.hoursPerDay ?? null,
+        links: (t.links ?? []).map((l) => ({ id: l.id, type: linkType(l.type), lag: l.lag ?? 0 })),
+        constraint_type: t.constraint_type ? t.constraint_type.toUpperCase() : null,
+        constraint_date: t.constraint_date ?? null,
+        started: positive(t.progress) > 0 || Boolean(day10(t.actual_start)),
+        done,
+        manual: t.schedule_mode !== "auto",
+      };
+    })
+  );
+  const runCpm = () =>
+    network((id) => {
+      const n = nodes.get(id);
+      return n?.shorter ? spanOf(n) : null;
+    });
+  // Offsets on different calendars don't compare: count to the last date
+  // instead, in working days of the task that finishes last.
+  const mixed = new Set([...nodes.values()].map((n) => n.t.calendar ?? null)).size > 1;
   const origin = [...nodes.values()].map((n) => n.start0).sort()[0] ?? null;
-  const runCpm = (): Map<string, CpmResult> => {
-    const list = [...nodes.values()].map((n) => ({
-      id: n.t.id,
-      duration_days: n.t.milestone ? 0 : spanOf(n),
-      milestone: Boolean(n.t.milestone),
-      links: (n.t.links ?? [])
-        .filter((l) => nodes.has(l.id))
-        .map((l) => ({ id: l.id, type: linkType(l.type), lag: l.lag ?? 0 })),
-      constraint: {
-        type: n.t.constraint_type ?? null,
-        offset: origin ? cpmConstraintOffset(origin, n.t.constraint_type, n.t.constraint_date, n.t.calendar ?? undefined) : null,
-      },
-    }));
-    return new Map(computeCpm(list).map((r) => [r.id, r]));
+  const last = [...nodes.values()].reduce<Node | null>((m, n) => (!m || n.finish0 > m.finish0 ? n : m), null);
+  const endOf = (at: Map<string, NetworkPlace>) => {
+    if (!mixed) return Math.max(0, ...[...at.values()].map((r) => r.ef));
+    const end = maxDate([...nodes.values()].map((n) => datesOf(n, n.shorter, at.get(n.t.id)?.shift ?? 0).finish));
+    return origin && end ? cpmDurationDays(origin, end, last?.t.calendar ?? BUILT_IN_CALENDAR) : 0;
   };
-  const endOf = (cpm: Map<string, CpmResult>) => Math.max(0, ...[...cpm.values()].map((r) => r.ef));
   const cpm0 = runCpm();
-  const ef0 = endOf(cpm0);
   let cpm = cpm0;
 
-  /** Working days the task's early start moved (negative = earlier). */
-  const deltaOf = (n: Node) => (cpm.get(n.t.id)?.es ?? 0) - (cpm0.get(n.t.id)?.es ?? 0);
+  /** Working days the task's start moved (negative = earlier). */
+  const deltaOf = (n: Node) => cpm.get(n.t.id)?.shift ?? 0;
 
   /** The task's dates with `shorter` working days off and the current knock-on shift. */
   const datesOf = (n: Node, shorter = n.shorter, delta = deltaOf(n)): Dates => {
@@ -349,7 +378,7 @@ export function planRecovery(input: {
   function spanOf(n: Node): number {
     if (!n.shorter) return Math.max(1, n.span0);
     const d = datesOf(n, n.shorter, 0);
-    return Math.max(1, cpmDurationDays(d.start, d.finish, n.t.calendar ?? undefined));
+    return Math.max(1, cpmDurationDays(d.start, d.finish, n.t.calendar ?? BUILT_IN_CALENDAR));
   }
 
   const spreadOf = (n: Node, x: Assign, ot: number, d: Dates) =>
@@ -390,6 +419,8 @@ export function planRecovery(input: {
       resourceCalendar: (r) => resById.get(r.id)?.calendar ?? null,
       today: status,
     }).total;
+
+  const ef0 = endOf(cpm0);
 
   // Hours left empty are "duration × hours a day × units": work them out now.
   for (const n of nodes.values()) {
@@ -465,7 +496,7 @@ export function planRecovery(input: {
     let best: { n: Node; ots: Map<string, number>; cost: number } | null = null;
     for (const n of nodes.values()) {
       const r = cpm.get(n.t.id);
-      if (!r || r.slack > 0) continue;
+      if (!r?.critical) continue;
       if (n.barred) {
         blocked.set(n.t.id, n.barred);
         continue;
@@ -496,9 +527,9 @@ export function planRecovery(input: {
   // --- undo steps that did not bring the finish back --------------------------
   for (let again = true; again; ) {
     again = false;
-    const last = new Map<Node, Step>();
-    for (const s of steps) last.set(s.node, s);
-    const order = [...last.values()].sort((a, b) => b.cost - a.cost);
+    const latest = new Map<Node, Step>();
+    for (const s of steps) latest.set(s.node, s);
+    const order = [...latest.values()].sort((a, b) => b.cost - a.cost);
     for (const s of order) {
       const n = s.node;
       const keep = new Map(n.assigns.map((x) => [x.a.id, x.ot]));
@@ -589,7 +620,7 @@ export function planRecovery(input: {
   const addedHours = round2(changes.reduce((s, c) => s + c.addedHours, 0));
   // Only what still stands in the way: critical tasks after the plan.
   const stillBlocked = [...blocked.entries()]
-    .filter(([id]) => (cpm.get(id)?.slack ?? 1) <= 0)
+    .filter(([id]) => cpm.get(id)?.critical)
     .map(([taskId, reason]) => ({ taskId, title: nodes.get(taskId)!.t.title, reason }));
   const shortfall =
     gained >= asked

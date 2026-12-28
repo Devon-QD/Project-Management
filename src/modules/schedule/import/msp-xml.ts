@@ -2389,10 +2389,8 @@ export function tasksToExportShape(
     parent_id: t.parent_id,
     wbs: t.wbs_code ?? "",
     outlineLevel: depth(t),
-    milestone:
-      Boolean(t.milestone) ||
-      // A one-day task with times (1.25) is work, not a milestone.
-      (!!t.start_date && t.start_date === t.end_date && !t.start_time && !t.end_time),
+    // Only what is marked as one: a one-day task goes out as a day's work (1.57).
+    milestone: Boolean(t.milestone),
     summary: children.has(t.id),
     dependencies: (t.dependencies ?? []).map((d) => ({
       predUid: idToUid.get(d.depends_on_task_id) ?? 0,

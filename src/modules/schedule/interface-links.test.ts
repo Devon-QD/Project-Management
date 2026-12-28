@@ -124,6 +124,8 @@ describe("interface links overlay + cycles", () => {
     const b = task("b", "proj-b", {
       start_date: "2026-05-01",
       end_date: "2026-05-02",
+      // Automatic, so the link places it (a manual task stays on its own date).
+      schedule_mode: "auto",
     });
     const cpm = computeMasterCpm(
       [a, b],

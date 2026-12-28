@@ -30,6 +30,8 @@ export type UsageData = {
     name: string;
     type: "work" | "material" | "cost";
     calendar_id: string | null;
+    /** The file's resource UID ("Unassigned" is never over-allocated). */
+    msp_uid?: number | null;
     max_units: number | null;
     user_id: string | null;
     /** Most planned overtime hours a week; null = no cap. */
@@ -89,6 +91,7 @@ export function usageDataFor(
       name: r.name,
       type: r.type,
       calendar_id: r.calendar_id,
+      msp_uid: r.msp_uid ?? null,
       max_units: r.max_units ?? null,
       user_id: r.user_id,
       max_overtime_week: r.max_overtime_week ?? null,

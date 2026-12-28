@@ -32,6 +32,7 @@ import { dueInfo } from "@/modules/tasks/overdue";
 import { OverridePrompt, WaitingOnLine } from "@/modules/tasks/dependency-ui";
 import { roleHasPermission } from "@/lib/permissions/matrix";
 import { canEditTaskAs } from "@/lib/permissions/ui-scope";
+import { withSummaryDates } from "@/lib/schedule/summary-dates";
 import { TaskDateEditor } from "@/modules/tasks/task-date-editor";
 import { NewTaskForm } from "@/modules/tasks/new-task-form";
 import { TaskDrawer } from "@/modules/tasks/task-drawer-lazy";
@@ -129,7 +130,8 @@ function TaskBoardInner({
     const words = findKey ? findKey.split(" ") : [];
     const map: Record<string, Task[]> = {};
     for (const c of COLUMNS) map[c.key] = [];
-    for (const t of tasks) {
+    // Summaries show the days their tasks run.
+    for (const t of withSummaryDates(tasks)) {
       if (t.status === "cancelled" || t.status === "na") continue;
       if (!taskHasWords(t, words)) continue;
       map[boardColumn(t.status)]!.push(t);

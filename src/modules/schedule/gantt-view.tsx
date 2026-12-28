@@ -206,7 +206,9 @@ import {
   WORK_PACKAGE_LEVELS,
   hitTestLinks,
   isCrossPackage,
+  type ElapsedLag,
   lagWords,
+  linkElapsed,
   litChain,
   linkInMode,
   linkXExtent,
@@ -256,6 +258,7 @@ import {
 import {
   RESOURCES_CHANGED_EVENT,
   WHATIF_REFRESH_EVENT,
+  WHATIF_SHOW_EVENT,
 } from "@/modules/schedule/resource-events";
 import {
   GANTT_FILTER_EVENT,
@@ -2965,7 +2968,7 @@ function GanttViewInner({
 
   /** Select a task anywhere in the outline: open folded summaries above it, scroll to it. */
   const revealTask = useCallback(
-    (taskId: string) => {
+    (taskId: string, opts?: { select?: boolean }) => {
       const above: string[] = [];
       const seen = new Set<string>();
       let cur = taskById.get(taskId)?.parent_id ?? null;
@@ -2983,11 +2986,29 @@ function GanttViewInner({
           return next;
         });
       }
-      setSelected(taskId);
+      // Selecting opens the task's panel over the chart.
+      if (opts?.select !== false) setSelected(taskId);
       revealLine(taskId, { horizontal: true, flash: true });
     },
     [taskById, isMaster, collapsed, revealLine]
   );
+
+  // "Look at the Gantt" in a planning dialog: the changes can be months from
+  // today, so go to the first task the overlay moves (1.57).
+  useEffect(() => {
+    if (isMaster) return;
+    const onShow = (ev: Event) => {
+      const id = (ev as CustomEvent<{ projectId?: string }>).detail?.projectId;
+      if (id && id !== projectId) return;
+      const first = whatIfOverlay
+        .filter((o) => o.wouldMove && taskById.has(o.task_id))
+        .map((o) => ({ id: o.task_id, at: taskById.get(o.task_id)!.start_date ?? o.start }))
+        .sort((a, b) => a.at.localeCompare(b.at))[0];
+      if (first) revealTask(first.id, { select: false });
+    };
+    window.addEventListener(WHATIF_SHOW_EVENT, onShow);
+    return () => window.removeEventListener(WHATIF_SHOW_EVENT, onShow);
+  }, [isMaster, projectId, whatIfOverlay, taskById, revealTask]);
 
   /** Find by WBS (from its start) or name; WBS matches first. Second screen only. */
   const searchIndex = useMemo(
@@ -3720,6 +3741,7 @@ function GanttViewInner({
           type: linkType(link),
           lag: linkLag(link),
           lagHours: linkLagHours(link),
+          elapsed: linkElapsed(link),
           iface: false,
         });
       }
@@ -3822,13 +3844,14 @@ function GanttViewInner({
         type: e.type,
         lag: e.lag,
         lagHours: e.lagHours ?? null,
+        elapsed: e.elapsed ?? null,
         iface: e.iface,
         critical,
         cross,
         pred,
         succ,
         slack: cpmMap.get(e.succ)?.slack ?? null,
-        sentence: relationshipSentence(e.type, e.lag, pred.name, e.lagHours),
+        sentence: relationshipSentence(e.type, e.lag, pred.name, e.lagHours, e.elapsed),
       };
     },
     [linkByKey, interfaceLinks, rowById, taskById, showCritical, cpmMap, packageOf]
@@ -3882,8 +3905,8 @@ function GanttViewInner({
       const parent = t.parent_id ? taskById.get(t.parent_id) : null;
       const base = baselineById.get(t.id);
       const slip =
-        base?.end_date && t.end_date
-          ? isoToDay(t.end_date) - isoToDay(base.end_date)
+        base?.end_date && row.span && t.end_date
+          ? row.span.end - isoToDay(base.end_date)
           : null;
       const hoverDeadline = deadlineFor(t);
       const hoverDeadlineStatus = hoverDeadline
@@ -4375,10 +4398,14 @@ function GanttViewInner({
       pieces ? `, split in ${pieces.length} pieces (${pauseWords.join("; ")})` : ""
     }${isAtRisk(t) ? ", at risk" : ""}`;
     const base = showBaseline ? baselineById.get(t.id) : undefined;
-    const moved = baselineDatesMoved(t, base);
+    // A summary is compared where it is drawn, not by the dates stored on it.
+    const moved = baselineDatesMoved(
+      row.hasChildren ? { start_date: dayToIso(row.span.start), end_date: dayToIso(row.span.end) } : t,
+      base
+    );
     const slipDays =
       moved && base?.end_date && t.end_date
-        ? isoToDay(t.end_date) - isoToDay(base.end_date)
+        ? row.span.end - isoToDay(base.end_date)
         : null;
     const slipTag =
       slipDays && slipDays > 0 ? (
@@ -7552,6 +7579,7 @@ type LinkTip = {
   lag: number;
   /** Lag in hours (part-day scheduling); null = in days. */
   lagHours: number | null;
+  elapsed: ElapsedLag | null;
   iface: boolean;
   critical: boolean;
   cross: boolean;
@@ -7638,6 +7666,8 @@ const GanttLinks = memo(function GanttLinks({
         succ: l.edge.succ,
         type: l.edge.type,
         lag: l.edge.lag,
+        lagHours: l.edge.lagHours,
+        elapsed: l.edge.elapsed,
         iface: l.edge.iface,
         critical: l.critical,
         cross: l.cross,
@@ -7743,7 +7773,7 @@ function GanttLinkTipView({
   const key = link?.key ?? null;
   const tip = useMemo(() => (key ? describe(key) : null), [key, describe]);
   if (!link || !tip) return null;
-  const lag = lagWords(tip.lag, tip.lagHours);
+  const lag = lagWords(tip.lag, tip.lagHours, tip.elapsed);
   return (
     <div
       role="tooltip"
@@ -7765,7 +7795,7 @@ function GanttLinkTipView({
               : "border-primary/40 bg-primary/10 text-primary"
           )}
         >
-          {linkLabel(tip.type, tip.lag, tip.lagHours)}
+          {linkLabel(tip.type, tip.lag, tip.lagHours, tip.elapsed)}
         </span>
         <span className="text-muted-foreground text-[11px] whitespace-nowrap" data-testid="gantt-link-tip-rule">
           {LINK_TYPE_NAME[tip.type]}

@@ -1,5 +1,6 @@
 import type { HealthKeyRag } from "@/lib/schedule/progress";
 import { projectKpis } from "@/lib/dashboard/kpis";
+import { withSummaryDates } from "@/lib/schedule/summary-dates";
 import { dayToIso, rollupTasks } from "@/modules/schedule/gantt-model";
 import { isAtRisk } from "@/modules/tasks/at-risk";
 import type { Project, ProjectMember } from "@/modules/projects/store";
@@ -111,8 +112,9 @@ export function projectRoadmapItems(
  */
 export function taskRoadmapItems(
   project: Project,
-  tasks: Task[]
+  stored: Task[]
 ): RoadmapItem[] {
+  const tasks = withSummaryDates(stored);
   const rolled = rollupTasks(tasks);
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const placed = tasks.filter((t) => {

@@ -74,7 +74,9 @@ function clampPct(n: number) {
 }
 
 /**
- * Roll children up into parents: span = min/max of self + descendants,
+ * Roll children up into parents: span = min/max of the tasks under them (their
+ * own stored dates only when none of those has dates; `withSummaryDates` is
+ * the same rule for lists), leaving inactive tasks out unless that is all,
  * progress = duration-weighted mean of descendants (parents with children).
  * A dated manual summary keeps its own span; its children's go in `rollup`.
  */
@@ -103,6 +105,9 @@ export function rollupTasks(tasks: Task[]): Map<string, RolledTask> {
     let progress = clampPct(t.progress);
     const own = span;
     let kidSpan: Span | null = null;
+    let inactiveSpan: Span | null = null;
+    const widen = (a: Span | null, b: Span): Span =>
+      a ? { start: Math.min(a.start, b.start), end: Math.max(a.end, b.end) } : { ...b };
     if (kids.length) {
       let weight = 0;
       let acc = 0;
@@ -110,15 +115,8 @@ export function rollupTasks(tasks: Task[]): Map<string, RolledTask> {
       for (const k of kids) {
         const r = visit(k);
         if (r.span) {
-          span = span
-            ? {
-                start: Math.min(span.start, r.span.start),
-                end: Math.max(span.end, r.span.end),
-              }
-            : { ...r.span };
-          kidSpan = kidSpan
-            ? { start: Math.min(kidSpan.start, r.span.start), end: Math.max(kidSpan.end, r.span.end) }
-            : { ...r.span };
+          if (k.inactive) inactiveSpan = widen(inactiveSpan, r.span);
+          else kidSpan = widen(kidSpan, r.span);
         }
         if (k.status === "na") continue;
         actionable += 1;
@@ -126,6 +124,8 @@ export function rollupTasks(tasks: Task[]): Map<string, RolledTask> {
         weight += w;
         acc += w * r.progress;
       }
+      kidSpan ??= inactiveSpan;
+      span = kidSpan ?? span;
       progress =
         actionable === 0
           ? 100
@@ -227,15 +227,9 @@ export function buildGanttRows(
         depth,
         hasChildren,
         collapsed: isCollapsed,
-        milestone:
-          Boolean(t.milestone) ||
-          (!hasChildren &&
-            !!t.start_date &&
-            !!t.end_date &&
-            t.start_date === t.end_date &&
-            // A one-day task with times (1.25) is work: it gets a bar.
-            !t.start_time &&
-            !t.end_time),
+        // Only what is marked as a milestone: a one-day task is a day's work
+        // and gets a bar, as in Project (1.57).
+        milestone: Boolean(t.milestone),
         wbs,
       });
       if (!isCollapsed) walk(t.id, depth + 1, computed);

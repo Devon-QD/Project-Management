@@ -197,7 +197,9 @@ export function scheduleSnapshot(
     finish && baselineFinish ? workingDaysBetween(finish, baselineFinish, projectCal) : null;
 
   const byId = new Map(out.map((t) => [t.id, t]));
-  const cpTest = criticalPathTest(input, results, (id) => {
+  // "What if it slipped": links place manual tasks here, or their fixed dates would hide the slip.
+  const logic = scheduleCpmInput(tasks, projectCpmLookups(projectId, contractDeadlineDates(tasks)), { logicOnly: true });
+  const cpTest = criticalPathTest(logic, computeCpmFast(logic.tasks, logic), (id) => {
     const t = byId.get(id);
     return t && !t.summary && !t.complete ? { name: t.name } : null;
   });

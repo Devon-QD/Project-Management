@@ -23,7 +23,7 @@ import {
   type RecoverResult,
 } from "@/lib/schedule/recover-finish";
 import { recoverFinishAction } from "@/modules/schedule/recover-actions";
-import { RESOURCES_CHANGED_EVENT, WHATIF_REFRESH_EVENT } from "@/modules/schedule/resource-events";
+import { RESOURCES_CHANGED_EVENT, WHATIF_REFRESH_EVENT, showWhatIfOnGantt } from "@/modules/schedule/resource-events";
 import {
   discardWhatIfAction,
   getWhatIfAction,
@@ -265,7 +265,10 @@ export function RecoverFinishDialog({
                     variant="outline"
                     className="rounded-md"
                     disabled={pending}
-                    onClick={() => onOpenChange(false)}
+                    onClick={() => {
+                      onOpenChange(false);
+                      showWhatIfOnGantt(projectId);
+                    }}
                     data-testid="recover-show-gantt"
                   >
                     Look at the Gantt

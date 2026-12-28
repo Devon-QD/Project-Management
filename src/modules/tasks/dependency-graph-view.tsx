@@ -17,9 +17,10 @@ import { EmptyState } from "@/components/empty-state";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { formatDayMonth } from "@/lib/format";
 import { computeCpm, type CpmResult } from "@/lib/schedule/cpm";
-import { cpmLookupsFrom, scheduleCpmInput, type CpmCalendarContext } from "@/lib/schedule/cpm-inputs";
+import { cpmLookupsFrom, finishedForCpm, scheduleCpmInput, type CpmCalendarContext } from "@/lib/schedule/cpm-inputs";
 import { formatDuration } from "@/lib/schedule/part-day";
 import { canEditTaskAs } from "@/lib/permissions/ui-scope";
+import { withSummaryDates } from "@/lib/schedule/summary-dates";
 import { useProjectAcl } from "@/modules/projects/project-acl-context";
 import { setTaskDependenciesAction } from "@/modules/tasks/actions";
 import {
@@ -79,6 +80,8 @@ type TaskLink = {
   to: string;
   type: DependencyType;
   lag: number;
+  /** The lag's own unit and hours (hours, or elapsed days / hours). */
+  lagUnit?: "h" | "ed" | "eh" | null;
   lagHours?: number | null;
   critical: boolean;
 };
@@ -149,7 +152,7 @@ export function DependencyGraphView({
   });
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
 
-  const liveTasks = useMemo(() => tasks.filter(isLive), [tasks]);
+  const liveTasks = useMemo(() => withSummaryDates(tasks.filter(isLive)), [tasks]);
 
   function setParam(key: string, value: string | null) {
     const next = new URLSearchParams(searchParams.toString());
@@ -177,7 +180,8 @@ export function DependencyGraphView({
     const results = computeCpm(input.tasks, input);
     return {
       cpmMap: new Map<string, CpmResult>(results.map((r) => [r.id, r])),
-      durationById: new Map(input.tasks.map((t) => [t.id, { days: t.duration_days, hpd: t.hoursPerDay ?? null }])),
+      // A milestone takes no time, as on the Gantt (1.57).
+      durationById: new Map(input.tasks.map((t) => [t.id, { days: t.milestone ? 0 : t.duration_days, hpd: t.hoursPerDay ?? null }])),
     };
   }, [liveTasks, cpmLookups]);
 
@@ -194,7 +198,8 @@ export function DependencyGraphView({
           to: t.id,
           type: (d.type ?? "FS") as DependencyType,
           lag: d.lag_days ?? 0,
-          lagHours: d.lag_unit === "h" ? (d.lag_hours ?? null) : null,
+          lagUnit: d.lag_unit && d.lag_unit !== "d" ? d.lag_unit : null,
+          lagHours: d.lag_unit && d.lag_unit !== "d" ? (d.lag_hours ?? null) : null,
           critical: Boolean(pred?.critical && succ?.critical),
         });
       }
@@ -243,6 +248,7 @@ export function DependencyGraphView({
     const out = new Map<string, GroupFacts>();
     for (const [id, members] of network.groups) {
       let count = 0;
+      // The summary's own dates already follow its tasks, unless it is manual.
       let start: string | null = taskById.get(id)?.start_date ?? null;
       let finish: string | null = taskById.get(id)?.end_date ?? null;
       let es = Infinity;
@@ -259,7 +265,8 @@ export function DependencyGraphView({
         if (!c) continue;
         es = Math.min(es, c.es);
         ef = Math.max(ef, c.ef);
-        slack = slack == null ? c.slack : Math.min(slack, c.slack);
+        // Finished work has no float left to give (0), so it does not count here.
+        if (!finishedForCpm(t)) slack = slack == null ? c.slack : Math.min(slack, c.slack);
         critical ||= c.critical;
       }
       out.set(id, { count, start, finish, duration: Number.isFinite(es) ? ef - es : null, slack, critical });
@@ -584,7 +591,9 @@ export function DependencyGraphView({
     );
   }
 
-  const criticalCount = [...cpmMap.values()].filter((r) => r.critical).length;
+  // Tasks only, as the Gantt counts them: a summary repeats what is under it.
+  const parentIds = new Set(liveTasks.map((t) => t.parent_id));
+  const criticalCount = [...cpmMap.values()].filter((r) => r.critical && !parentIds.has(r.id)).length;
   const openedHere = level > 0 ? [...expanded].filter((id) => taskById.has(id)) : [];
 
   return (
@@ -812,7 +821,7 @@ export function DependencyGraphView({
                     depends_on_task_id: single.from,
                     type: single.type,
                     lag_days: single.lag,
-                    ...(single.lagHours != null ? { lag_unit: "h" as const, lag_hours: single.lagHours } : {}),
+                    ...(single.lagUnit && single.lagHours != null ? { lag_unit: single.lagUnit, lag_hours: single.lagHours } : {}),
                   })
                 : "FS"
               : `${e.links.length} links`;
@@ -945,6 +954,7 @@ export function DependencyGraphView({
                 {detail ? (
                   <>
                     <text x={10} y={16} fontSize={11} fontWeight={600} fill="var(--foreground)" className="pointer-events-none">
+                      {!group && task.milestone ? "◆ " : ""}
                       {truncate(task.title, group ? 22 : 27)}
                       {crit ? " ★" : ""}
                     </text>

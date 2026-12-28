@@ -1,3 +1,4 @@
+import { withSummaryDates } from "@/lib/schedule/summary-dates";
 import type { Task } from "@/modules/tasks/store";
 
 /**
@@ -124,12 +125,15 @@ function timelineBounds(leaves: Task[], baseline?: BaselineDates) {
   return Number.isFinite(lo) && Number.isFinite(hi) ? { lo, hi } : null;
 }
 
+type SpanTask = Pick<Task, "start_date" | "end_date" | "deleted_at" | "status"> &
+  Partial<Pick<Task, "id" | "parent_id" | "schedule_mode" | "inactive">>;
+
 /**
  * Envelope of live schedule dates (min start, max finish). Cancelled and N/A
  * tasks are ignored. Does not invent dates — missing sides stay null.
  */
 export function scheduleDateSpan(
-  tasks: Pick<Task, "start_date" | "end_date" | "deleted_at" | "status">[]
+  tasks: SpanTask[]
 ): DateSpan {
   let lo = Infinity;
   let hi = -Infinity;
@@ -147,9 +151,9 @@ export function scheduleDateSpan(
 /** Stored project dates, else the imported/live schedule envelope. */
 export function projectRowDates(
   project: { start_date: string | null; end_date: string | null },
-  tasks: Pick<Task, "start_date" | "end_date" | "deleted_at" | "status">[]
+  tasks: SpanTask[]
 ): { start_date: string | null; end_date: string | null } {
-  const span = scheduleDateSpan(tasks);
+  const span = scheduleDateSpan(withSummaryDates(tasks));
   return {
     start_date: project.start_date ?? span.start,
     end_date: project.end_date ?? span.end,

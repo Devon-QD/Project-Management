@@ -138,6 +138,7 @@ import {
 import { ensureContractLibrary } from "@/modules/contracts/library";
 import { customFieldsSnap } from "@/modules/custom-fields/report";
 import { projectCalendarOf } from "@/lib/schedule/elapsed";
+import { withSummaryDates } from "@/lib/schedule/summary-dates";
 
 const GANTT_MAX_ROWS = 28;
 
@@ -398,7 +399,7 @@ export function buildProjectReport(input: {
   if (!project) throw new Error("Project not found");
   const pid = project.id;
 
-  const tasks = listTasks(pid);
+  const tasks = withSummaryDates(listTasks(pid));
   const leaves = scheduleLeaves(tasks);
   const baseline = latestBaseline(pid);
   const contractDeadlines = contractDeadlineDates(tasks);
@@ -468,6 +469,7 @@ export function buildProjectReport(input: {
       critical: critical.has(r.task.id),
       atRisk: isAtRisk(r.task),
       summary: r.hasChildren,
+      milestone: r.milestone,
     };
   });
   const spans = rows.flatMap((r) => (r.span ? [r.span.start, r.span.end] : []));

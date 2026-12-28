@@ -162,6 +162,16 @@ describe("resourceOverallocation", () => {
     expect(result.over).toEqual([]);
   });
 
+  it("never counts work nobody has been given as over-allocated", () => {
+    const input = {
+      tasks: ["a", "b"].map((id) => ({ id, start_date: "2027-02-01", end_date: "2027-02-03" })),
+      resources: [{ id: "none", name: "Unassigned", type: "work", msp_uid: -65535, max_units: 1 }],
+      assignments: ["a", "b"].map((task_id) => ({ task_id, resource_id: "none", units: 1 })),
+    };
+    expect(resourceOverallocation(input).cells).toEqual([]);
+    expect(orgResourceOverallocation(input).cells).toEqual([]);
+  });
+
   it("ignores material resources", () => {
     const result = resourceOverallocation({
       tasks: [{ id: "a", start_date: "2026-02-02", end_date: "2026-02-06" }],

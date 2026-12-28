@@ -34,6 +34,8 @@ describe("link ends", () => {
     expect(linkLabel("SS", 2)).toBe("SS +2d");
     expect(linkLabel("FS", -1)).toBe("FS -1d");
     expect(linkLabel("FF", -10)).toBe("FF -10d");
+    expect(linkLabel("FS", 3, null, { unit: "ed", hours: 72 })).toBe("FS +3ed");
+    expect(linkLabel("SS", 0, null, { unit: "eh", hours: -12 })).toBe("SS -12eh");
   });
 });
 

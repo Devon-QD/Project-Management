@@ -395,6 +395,7 @@ export function computeUsage(input: {
       id: r.id,
       name: r.name,
       type: r.type,
+      msp_uid: r.msp_uid ?? null,
       max_units: r.max_units,
       calendar_id: r.calendar_id,
       max_overtime_week: r.max_overtime_week ?? null,

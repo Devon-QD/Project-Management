@@ -132,6 +132,7 @@ import { TaskResourcesEditor } from "@/modules/tasks/task-resources-editor";
 import { TaskSplitEditor } from "@/modules/tasks/task-split-editor";
 import { TaskFieldsSection } from "@/modules/custom-fields/task-fields-section";
 import { statusLabel } from "@/lib/status-label";
+import { withSummaryDates } from "@/lib/schedule/summary-dates";
 
 /*
  * Sections that redraw only when their own props change (1.46.0). The panel
@@ -759,6 +760,11 @@ export function TaskDrawer({
     () => (task ? projectTasks.map((t) => (t.id === task.id ? task : t)) : projectTasks),
     [projectTasks, task]
   );
+  /** The task with the dates to show: a summary runs from its first task to its last. */
+  const datedTask = useMemo(
+    () => (task ? (withSummaryDates(linkTasks).find((t) => t.id === task.id) ?? task) : null),
+    [linkTasks, task]
+  );
   const ownId = task?.id ?? taskId;
   const subtasks = useMemo(
     () => projectTasks.filter((t) => t.parent_id === ownId),
@@ -876,7 +882,8 @@ export function TaskDrawer({
   }
   const canDelete = canWrite && roleHasPermission(role, "tasks.delete");
   const canOverride = roleHasPermission(role, "tasks.manage");
-  const due = dueInfo(task, today);
+  const shown = datedTask ?? task;
+  const due = dueInfo(shown, today);
   const hasChildren = subtasks.length > 0;
   const followers =
     task.progress >= 100
@@ -1516,10 +1523,10 @@ export function TaskDrawer({
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
             <dt className="text-muted-foreground">Current</dt>
             <dd data-testid="task-current-dates">
-              {withTime(task.start_date, task.start_time)} → {withTime(task.end_date, task.end_time)}
-              {task.start_date && task.end_date && (partDay || hasTimes(task)) ? (
+              {withTime(shown.start_date, shown.start_time)} → {withTime(shown.end_date, shown.end_time)}
+              {shown.start_date && shown.end_date && (partDay || hasTimes(shown)) ? (
                 <span className="text-muted-foreground ml-2 text-xs" data-testid="task-duration">
-                  {formatDuration(cpmTaskDuration(task, workCalendar, hoursPerDay), hoursPerDay)}
+                  {formatDuration(cpmTaskDuration(shown, workCalendar, hoursPerDay), hoursPerDay)}
                 </span>
               ) : null}
             </dd>
@@ -1529,7 +1536,7 @@ export function TaskDrawer({
             </dd>
             <dt className="text-muted-foreground">Variance</dt>
             <dd>
-              <VarianceText days={varianceDays(task)} />
+              <VarianceText days={varianceDays(shown)} />
             </dd>
             <dt className="text-muted-foreground">Actual</dt>
             <dd>

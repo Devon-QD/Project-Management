@@ -57,6 +57,7 @@ import { formatIsoDate } from "@/lib/format";
 import { useNarrowScreen } from "@/hooks/use-narrow-screen";
 import { TaskListPhone } from "@/modules/tasks/task-list-phone";
 import { plannedTaskPct } from "@/lib/schedule/plan-tone";
+import { withSummaryDates } from "@/lib/schedule/summary-dates";
 import { STATUS_LABEL } from "@/modules/schedule/gantt-model";
 
 type Props = {
@@ -167,11 +168,13 @@ function TaskTableInner({
   const sort = (SORTS.find((s) => s.key === searchParams.get("sort"))?.key ??
     (filter ? "due_state" : "wbs")) as SortKey;
 
-  const counts = useMemo(() => dueCounts(tasks, today), [tasks, today]);
+  /** As shown: summaries run from their first task to their last. */
+  const shown = useMemo(() => withSummaryDates(tasks), [tasks]);
+  const counts = useMemo(() => dueCounts(shown, today), [shown, today]);
   const rows = useMemo(() => {
-    const leaves = new Set(scheduleLeaves(tasks).map((t) => t.id));
-    const parentIds = new Set(tasks.map((t) => t.parent_id).filter(Boolean));
-    const tree = orderTasksTree(tasks).map((r, i) => ({
+    const leaves = new Set(scheduleLeaves(shown).map((t) => t.id));
+    const parentIds = new Set(shown.map((t) => t.parent_id).filter(Boolean));
+    const tree = orderTasksTree(shown).map((r, i) => ({
       ...r,
       wbsIndex: i,
       due: dueInfo(r.task, today),
@@ -211,7 +214,7 @@ function TaskTableInner({
       }
       return (b.variance ?? -Infinity) - (a.variance ?? -Infinity);
     });
-  }, [tasks, today, filter, sort, findKey, mine, actorId, collapsed]);
+  }, [shown, today, filter, sort, findKey, mine, actorId, collapsed]);
   const rowKeys = useMemo(() => rows.map((r) => r.task.id), [rows]);
   // Long lists draw only the rows near the screen (1.47.0).
   const view = useVirtualRows<HTMLTableSectionElement>({ keys: rowKeys, estimate: 46 });

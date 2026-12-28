@@ -44,8 +44,7 @@ import { clearLevellingAction, levelDefaultsAction, levelProjectAction } from "@
 import type { ScheduleResource } from "@/modules/schedule/import/store";
 import {
   RESOURCES_CHANGED_EVENT,
-  WHATIF_REFRESH_EVENT,
-} from "@/modules/schedule/resource-events";
+  WHATIF_REFRESH_EVENT, showWhatIfOnGantt } from "@/modules/schedule/resource-events";
 import {
   discardWhatIfAction,
   getWhatIfAction,
@@ -555,7 +554,10 @@ export function LevelResourcesDialog({
                     variant="outline"
                     className="rounded-md"
                     disabled={pending}
-                    onClick={() => onOpenChange(false)}
+                    onClick={() => {
+                      onOpenChange(false);
+                      showWhatIfOnGantt(projectId);
+                    }}
                     data-testid="level-show-gantt"
                   >
                     Look at the Gantt

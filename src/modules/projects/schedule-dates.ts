@@ -1,4 +1,5 @@
 import { scheduleDateSpan } from "@/lib/schedule/progress";
+import { withSummaryDates } from "@/lib/schedule/summary-dates";
 import {
   getProject,
   listProjects,
@@ -22,7 +23,7 @@ export function fillEmptyProjectDatesFromSchedule(projectId?: string): {
   let updated = 0;
   for (const p of projects) {
     if (p.start_date && p.end_date) continue;
-    const span = scheduleDateSpan(byProject.get(p.id) ?? []);
+    const span = scheduleDateSpan(withSummaryDates(byProject.get(p.id) ?? []));
     const start = p.start_date ?? span.start;
     const end = p.end_date ?? span.end;
     if (!start && !end) continue;

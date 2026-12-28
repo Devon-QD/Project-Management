@@ -18,6 +18,8 @@ export type GanttLinkShape = {
   lag: number;
   /** Exact hours when the lag was given in hours (1.25). */
   lagHours?: number | null;
+  /** Elapsed lag (1.36); null or missing = none. */
+  elapsed?: { unit: "ed" | "eh"; hours: number } | null;
   /** Cross-project (master interface) link. */
   iface: boolean;
   /** Both ends on the critical path. */
@@ -140,8 +142,8 @@ export const GanttLinkLayer = memo(function GanttLinkLayer({
   function draw(l: GanttLinkShape, on: boolean) {
     const crit = showCritical && l.critical;
     const label =
-      on && !clean && detail !== "minimal" && (l.type !== "FS" || l.lag !== 0 || Boolean(l.lagHours))
-        ? linkLabel(l.type, l.lag, l.lagHours)
+      on && !clean && detail !== "minimal" && (l.type !== "FS" || l.lag !== 0 || Boolean(l.lagHours) || Boolean(l.elapsed?.hours))
+        ? linkLabel(l.type, l.lag, l.lagHours, l.elapsed)
         : null;
     const dash = dashFor(l);
     return (

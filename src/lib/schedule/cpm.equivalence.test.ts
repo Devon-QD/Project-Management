@@ -49,6 +49,9 @@ function clampLateFinish(t: CpmTask, finish: number, d: number) {
   if (offset == null) return finish;
   if (type === "SNLT") return Math.min(finish, offset + d);
   if (type === "FNLT") return Math.min(finish, offset);
+  // 1.57: "must start / finish on" fixes the late date too, as in Project.
+  if (type === "MSO") return offset + d;
+  if (type === "MFO") return offset;
   return finish;
 }
 

@@ -2939,7 +2939,6 @@
     "spi": 0.09217391304347826
    },
    "critical": [
-    "1",
     "2",
     "3",
     "4",
@@ -2967,11 +2966,6 @@
    "addedHours": 0,
    "blocked": [
     {
-     "taskId": "1",
-     "title": "Mobilisation",
-     "reason": "it is finished"
-    },
-    {
      "taskId": "2",
      "title": "Strip-out",
      "reason": "it has started"
@@ -2997,7 +2991,7 @@
      "reason": "it has started"
     }
    ],
-   "shortfall": "No critical task can take overtime (“Mobilisation”: it is finished; “Strip-out”: it has started; “Structural works”: it has started)."
+   "shortfall": "No critical task can take overtime (“Strip-out”: it has started; “Structural works”: it has started; “MEP first fix”: it has started)."
   },
   "recurrence": [
    {
@@ -4129,8 +4123,7 @@
    },
    "critical": [
     "1",
-    "2",
-    "3"
+    "2"
    ],
    "overdue": [
     "1",
@@ -4208,11 +4201,6 @@
     {
      "taskId": "1",
      "title": "Excavate",
-     "reason": "it has started"
-    },
-    {
-     "taskId": "3",
-     "title": "Steel fix",
      "reason": "it has started"
     },
     {
@@ -7085,11 +7073,11 @@
     "id": "3",
     "es": 2,
     "ef": 3,
-    "ls": 8,
-    "lf": 9,
-    "slack": 6,
+    "ls": 2,
+    "lf": 3,
+    "slack": 0,
     "freeFloat": 6,
-    "critical": false
+    "critical": true
    }
   ],
   "auto": {
@@ -10609,7 +10597,9 @@
     "spi": 0.21568627450980393
    },
    "critical": [
-    "7"
+    "7",
+    "8",
+    "9"
    ],
    "overdue": [
     "3",
@@ -10633,31 +10623,6 @@
    "addedHours": 0,
    "blocked": [
     {
-     "taskId": "2",
-     "title": "Site clearance",
-     "reason": "it is finished"
-    },
-    {
-     "taskId": "3",
-     "title": "Excavate foundations",
-     "reason": "it has started"
-    },
-    {
-     "taskId": "4",
-     "title": "Pour blinding",
-     "reason": "it has started"
-    },
-    {
-     "taskId": "5",
-     "title": "Fix reinforcement",
-     "reason": "it has started"
-    },
-    {
-     "taskId": "6",
-     "title": "Pour footings",
-     "reason": "it has started"
-    },
-    {
      "taskId": "8",
      "title": "Columns ground floor",
      "reason": "it has started"
@@ -10668,7 +10633,7 @@
      "reason": "it has started"
     }
    ],
-   "shortfall": "No critical task can take overtime (“Site clearance”: it is finished; “Excavate foundations”: it has started; “Pour blinding”: it has started)."
+   "shortfall": "No critical task can take overtime (“Columns ground floor”: it has started; “Slab ground floor”: it has started)."
   },
   "recurrence": [
    {
@@ -11681,7 +11646,7 @@
     "spi": 0.4444444444444444
    },
    "critical": [
-    "2",
+    "1",
     "3",
     "4"
    ],
@@ -11703,11 +11668,6 @@
    "addedHours": 0,
    "blocked": [
     {
-     "taskId": "2",
-     "title": "QA Mobilise",
-     "reason": "it is finished"
-    },
-    {
      "taskId": "3",
      "title": "QA Piling",
      "reason": "it has started"
@@ -11718,7 +11678,7 @@
      "reason": "it is a milestone"
     }
    ],
-   "shortfall": "No critical task can take overtime (“QA Mobilise”: it is finished; “QA Piling”: it has started; “QA Handover”: it is a milestone)."
+   "shortfall": "No critical task can take overtime (“QA Piling”: it has started; “QA Handover”: it is a milestone)."
   },
   "recurrence": [
    {

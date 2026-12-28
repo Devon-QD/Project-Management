@@ -22,7 +22,13 @@
  *   Contract-generated tasks work to their contract deadline.
  * - Cancelled and N/A tasks, and deleted ones, are left out: they neither
  *   drive other tasks nor count as critical.
- * - Every task with no predecessor starts at the project's first start.
+ * - An automatic task with no predecessor starts at the project's first start.
+ *   A manual task (or one with no mode) sits on the date it was given, as
+ *   Project's manually scheduled tasks do (1.57).
+ * - Started tasks count from their actual start, and finished ones have no
+ *   float and are never critical (1.57).
+ * - Summaries come from the tasks under them, which their links hold
+ *   (cpm-summary.ts, 1.57).
  */
 import {
   cpmConstraintOffset,
@@ -32,9 +38,10 @@ import {
   type CpmOptions,
   type CpmTask,
 } from "@/lib/schedule/cpm";
+import { hasTimes, toWorkOffset, workClock } from "@/lib/schedule/part-day";
 import { deadlineDate } from "@/lib/schedule/deadline";
 import type { TimedWorkCalendar } from "@/lib/schedule/working-time";
-import type { WorkCalendar } from "@/lib/working-days";
+import { BUILT_IN_CALENDAR, type WorkCalendar } from "@/lib/working-days";
 import type { Task } from "@/modules/tasks/store";
 
 /** The task fields the critical path reads. */
@@ -51,7 +58,7 @@ export type CpmSourceTask = Pick<
   Partial<
     Pick<
       Task,
-      "deleted_at" | "start_time" | "end_time" | "milestone" | "calendar_id" | "deadline" | "contract_deadline_id" | "inactive"
+      "parent_id" | "progress" | "actual_start" | "actual_finish" | "schedule_mode" | "deleted_at" | "start_time" | "end_time" | "milestone" | "calendar_id" | "deadline" | "contract_deadline_id" | "inactive"
     >
   >;
 
@@ -84,8 +91,38 @@ export function zeroLengthMilestone(t: Pick<CpmSourceTask, "milestone" | "start_
   return !t.start_date || !t.end_date || t.start_date.slice(0, 10) === t.end_date.slice(0, 10);
 }
 
+/** Finished: the app's own rule, or the file's actual finish. */
+export function finishedForCpm(t: Pick<CpmSourceTask, "status" | "progress" | "actual_finish">): boolean {
+  return t.status === "done" || (t.progress ?? 0) >= 100 || Boolean(t.actual_finish);
+}
+
+/**
+ * Where a task's start is fixed, as a working-day offset from the origin: a
+ * started task's start, or a manual task's own date. Null when links place it.
+ */
+function pinOf(
+  t: CpmSourceTask,
+  origin: string,
+  calendar: WorkCalendar | null,
+  hpd: number | null,
+  logicOnly: boolean
+): number | null {
+  if (!t.start_date) return null;
+  const started = finishedForCpm(t) || Boolean(t.actual_start) || (t.progress ?? 0) > 0;
+  if (!started && (logicOnly || t.schedule_mode === "auto")) return null;
+  if (!hasTimes(t)) return cpmConstraintOffset(origin, "SNET", t.start_date, calendar ?? BUILT_IN_CALENDAR);
+  return toWorkOffset(t.start_date, t.start_time, workClock(origin, calendar, hpd));
+}
+
 /** The CPM run for these tasks: run it with `computeCpm(input.tasks, input)`. */
-export function scheduleCpmInput(tasks: readonly CpmSourceTask[], lookups: CpmLookups): ScheduleCpmInput {
+export function scheduleCpmInput(
+  tasks: readonly CpmSourceTask[],
+  lookups: CpmLookups,
+  opts: {
+    /** Let links place manual tasks too: "what would move if this slipped" (the critical path test). */
+    logicOnly?: boolean;
+  } = {}
+): ScheduleCpmInput {
   const live = tasks.filter((t) => !inactiveForCpm(t));
   const origin =
     live
@@ -97,19 +134,26 @@ export function scheduleCpmInput(tasks: readonly CpmSourceTask[], lookups: CpmLo
     const t = live[i]!;
     const calendar = lookups.calendarFor(t.calendar_id, t);
     const hpd = lookups.hoursPerDayFor?.(t.calendar_id, t) ?? null;
+    // No calendar means the built-in one, as on every other screen (1.57;
+    // whole days used to count weekends here).
+    const days = calendar ?? BUILT_IN_CALENDAR;
     out[i] = {
       id: t.id,
       // Part-day tasks (1.25) take fractional working days; whole days as before.
-      duration_days: cpmTaskDuration(t, calendar, hpd),
+      duration_days: cpmTaskDuration(t, hasTimes(t) ? calendar : days, hpd),
       milestone: zeroLengthMilestone(t),
       links: cpmLinks(t.dependencies, lookups.lagHoursPerDay),
       constraint: {
         type: t.constraint_type,
-        offset: origin ? cpmConstraintOffset(origin, t.constraint_type, t.constraint_date, calendar) : null,
+        offset: origin ? cpmConstraintOffset(origin, t.constraint_type, t.constraint_date, days) : null,
       },
-      deadline: origin ? cpmDeadlineOffset(origin, deadlineDate(t, lookups.contractDeadlines), calendar) : null,
+      deadline: origin ? cpmDeadlineOffset(origin, deadlineDate(t, lookups.contractDeadlines), days) : null,
       calendar,
       hoursPerDay: hpd,
+      pin: origin ? pinOf(t, origin, calendar, hpd, opts.logicOnly === true) : null,
+      done: finishedForCpm(t),
+      parent: t.parent_id ?? null,
+      start: t.start_date,
     };
   }
   return { tasks: out, origin };

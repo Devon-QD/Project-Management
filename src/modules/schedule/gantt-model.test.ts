@@ -53,7 +53,7 @@ describe("gantt model", () => {
     task({ id: "parent", start_date: null, end_date: null }),
     task({ id: "a", parent_id: "parent", start_date: "2026-01-05", end_date: "2026-01-09", progress: 100 }),
     task({ id: "b", parent_id: "parent", start_date: "2026-01-12", end_date: "2026-01-16", progress: 0 }),
-    task({ id: "m", start_date: "2026-01-20", end_date: "2026-01-20" }),
+    task({ id: "m", start_date: "2026-01-20", end_date: "2026-01-20", milestone: true }),
   ];
 
   it("excludes N/A children from parent % so they are not incomplete", () => {
@@ -117,6 +117,11 @@ describe("gantt model", () => {
     const collapsed = buildGanttRows(tasks, new Set(["parent"]));
     expect(collapsed.map((r) => r.task.id)).toEqual(["parent", "m"]);
     expect(collapsed[0]!.collapsed).toBe(true);
+  });
+
+  it("shows a one-day task as a day's work, not a milestone", () => {
+    const day = task({ id: "d", start_date: "2026-01-20", end_date: "2026-01-20" });
+    expect(buildGanttRows([day], new Set())[0]!.milestone).toBe(false);
   });
 
   it("orders siblings by stored WBS, not start date", () => {

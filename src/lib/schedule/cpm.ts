@@ -1,6 +1,7 @@
 import { cpmCalendarGroups, type CpmCalendarRef } from "@/lib/schedule/cpm-calendars";
 import { expandElapsedCpm } from "@/lib/schedule/elapsed";
 import { computeCpmFast } from "@/lib/schedule/cpm-graph";
+import { expandSummaries, isHiddenStep, rollUpSummary, type SummaryPlan } from "@/lib/schedule/cpm-summary";
 import { elapsedLagDays, hasTimes, isHourLag, linkLagDays, spanWorkDays, workClock, type LagLike } from "@/lib/schedule/part-day";
 import {
   countWorkingDays,
@@ -53,6 +54,18 @@ export type CpmTask = CpmCalendarRef & {
    * negative when the task is planned to finish after it (as in Project).
    */
   deadline?: number | null;
+  /**
+   * The early start is this offset whatever the links say (1.57): a started
+   * task's actual start, or the date set by hand on a manual task. Its late
+   * dates still come from what follows it.
+   */
+  pin?: number | null;
+  /** Finished (1.57): keeps its dates, has no float, is never critical and holds back nothing before it. */
+  done?: boolean;
+  /** The summary this task is under (cpm-summary.ts). */
+  parent?: string | null;
+  /** Its start date, to tell which task under a summary starts first. */
+  start?: string | null;
 };
 
 /**
@@ -108,6 +121,11 @@ function constraintOf(t: CpmTask) {
 
 /** SNET/MSO clamp early start; FNET/MFO clamp early finish (as start = finish − duration). */
 function clampEarlyStart(t: CpmTask, start: number, d: number) {
+  if (t.pin != null && Number.isFinite(t.pin)) {
+    const pin = Number(t.pin);
+    // A milestone with no time sits anywhere on its day: after the work that finishes that day.
+    return t.milestone && Number.isInteger(pin) ? Math.min(Math.max(start, pin), pin + 1) : pin;
+  }
   const { type, offset } = constraintOf(t);
   if (offset == null) return start;
   if (type === "SNET") return Math.max(start, offset);
@@ -117,12 +135,14 @@ function clampEarlyStart(t: CpmTask, start: number, d: number) {
   return start;
 }
 
-/** SNLT/FNLT clamp late dates. */
+/** SNLT/FNLT clamp late dates; MSO/MFO fix them, as Project does. */
 function clampLateFinish(t: CpmTask, finish: number, d: number) {
   const { type, offset } = constraintOf(t);
   if (offset == null) return finish;
   if (type === "SNLT") return Math.min(finish, offset + d);
   if (type === "FNLT") return Math.min(finish, offset);
+  if (type === "MSO") return offset + d;
+  if (type === "MFO") return offset;
   return finish;
 }
 
@@ -148,11 +168,13 @@ export function computeCpm(tasks: CpmTask[], opts?: CpmOptions): CpmResult[] {
  */
 export function computeCpmSweeps(input: CpmTask[], opts?: CpmOptions): CpmResult[] {
   // Elapsed lags (1.36) become hidden steps after the rows: drop their results.
-  const tasks = expandElapsedCpm(input) as CpmTask[];
-  return sweeps(tasks, opts).slice(0, input.length);
+  // Summaries (1.57) are left out, with hidden steps for their links, and rolled up at the end.
+  const plan = expandSummaries(input);
+  const tasks = expandElapsedCpm(plan.tasks) as CpmTask[];
+  return sweeps(tasks, opts, plan.leaves).slice(0, input.length);
 }
 
-function sweeps(tasks: CpmTask[], opts?: CpmOptions): CpmResult[] {
+function sweeps(tasks: CpmTask[], opts: CpmOptions | undefined, leaves: SummaryPlan["leaves"]): CpmResult[] {
   const byId = new Map(tasks.map((t) => [t.id, t]));
   // Calendars (1.32.0): each id's group, and the conversions a link makes.
   const rowsById = [...byId.values()];
@@ -256,6 +278,7 @@ function sweeps(tasks: CpmTask[], opts?: CpmOptions): CpmResult[] {
       const d = dur(id);
       let finish = endOn(projectEnd, id);
       for (const s of succs) {
+        if (byId.get(s.id)!.done) continue;
         const sS = ls.get(s.id)!;
         const sF = lf.get(s.id)!;
         const req =
@@ -280,7 +303,7 @@ function sweeps(tasks: CpmTask[], opts?: CpmOptions): CpmResult[] {
   }
 
   for (const t of tasks) {
-    if (constraintOf(t).type !== "ALAP") continue;
+    if (constraintOf(t).type !== "ALAP" || t.done || t.pin != null) continue;
     const lateS = ls.get(t.id);
     const lateF = lf.get(t.id);
     if (lateS == null || lateF == null) continue;
@@ -293,16 +316,10 @@ function sweeps(tasks: CpmTask[], opts?: CpmOptions): CpmResult[] {
 
   const projectEndFinal = endsOf(ef);
 
-  return tasks.map((t) => {
-    const earlyS = es.get(t.id) ?? 0;
-    const earlyF = ef.get(t.id) ?? earlyS + 1;
-    const lateS = ls.get(t.id) ?? earlyS;
-    const lateF = lf.get(t.id) ?? earlyF;
-    const slack = lateS - earlyS;
-    const succs = successors.get(t.id) ?? [];
-    let free = succs.length
-      ? Number.POSITIVE_INFINITY
-      : endOn(projectEndFinal, t.id) - earlyF;
+  /** How far a task can slip before a successor's early date moves (before the floor at 0). */
+  const freeOf = (t: CpmTask, earlyS: number, earlyF: number) => {
+    const succs = (successors.get(t.id) ?? []).filter((s) => !byId.get(s.id)!.done);
+    let free = succs.length ? Number.POSITIVE_INFINITY : endOn(projectEndFinal, t.id) - earlyF;
     for (const s of succs) {
       // A successor without early dates (in a loop) reads this task's own dates.
       const known = es.has(s.id);
@@ -319,7 +336,32 @@ function sweeps(tasks: CpmTask[], opts?: CpmOptions): CpmResult[] {
               : on(sS - s.lag) - earlyF;
       free = Math.min(free, gap);
     }
-    const freeFloat = Number.isFinite(free) ? Math.max(0, free) : 0;
+    return Number.isFinite(free) ? Math.max(0, free) : 0;
+  };
+  // A hidden step waits for the tasks it holds, so free float reads through it
+  // (1.57). Later steps first: a step can hold another one.
+  const waited = new Set<string>();
+  const wait = (t: CpmTask) => {
+    if (waited.has(t.id)) return;
+    waited.add(t.id);
+    for (const s of successors.get(t.id) ?? []) if (isHiddenStep(s.id)) wait(byId.get(s.id)!);
+    if (!es.has(t.id)) return;
+    const free = freeOf(t, es.get(t.id)!, ef.get(t.id)!);
+    es.set(t.id, es.get(t.id)! + free);
+    ef.set(t.id, ef.get(t.id)! + free);
+  };
+  for (const t of tasks) if (isHiddenStep(t.id)) wait(t);
+
+  const out = tasks.map((t): CpmResult => {
+    const earlyS = es.get(t.id) ?? 0;
+    const earlyF = ef.get(t.id) ?? earlyS + 1;
+    // Finished work has no float and is not critical, as in Project.
+    if (byId.get(t.id)!.done) {
+      return { id: t.id, es: earlyS, ef: earlyF, ls: earlyS, lf: earlyF, slack: 0, freeFloat: 0, critical: false };
+    }
+    const lateS = ls.get(t.id) ?? earlyS;
+    const lateF = lf.get(t.id) ?? earlyF;
+    const slack = lateS - earlyS;
     return {
       id: t.id,
       es: earlyS,
@@ -327,11 +369,26 @@ function sweeps(tasks: CpmTask[], opts?: CpmOptions): CpmResult[] {
       ls: lateS,
       lf: lateF,
       slack,
-      freeFloat,
+      freeFloat: freeOf(byId.get(t.id)!, earlyS, earlyF),
       // Negative float (a missed deadline or "no later than" date) is
       // critical too, as in Project.
       critical: slack <= 0,
     };
+  });
+  if (!leaves.size) return out;
+  const resultById = new Map(out.map((r) => [r.id, r]));
+  return out.map((r) => {
+    const under = leaves.get(r.id);
+    if (!under) return r;
+    return rollUpSummary(
+      r.id,
+      under,
+      (id) => resultById.get(id)!,
+      (id) => Boolean(byId.get(id)!.done),
+      byId.get(r.id)!.deadline,
+      (leaf, v) => (sameCal(leaf, r.id) ? v : cals!.set.start(groupOf.get(leaf)!, groupOf.get(r.id)!, v)),
+      (leaf, v) => (sameCal(leaf, r.id) ? v : cals!.set.finish(groupOf.get(leaf)!, groupOf.get(r.id)!, v))
+    );
   });
 }
 

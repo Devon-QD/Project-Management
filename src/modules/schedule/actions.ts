@@ -476,6 +476,7 @@ export async function levelProjectAction(input: {
     id: r.id,
     name: r.name,
     type: r.type,
+    msp_uid: r.msp_uid,
     max_units: r.max_units,
     availability: r.availability ?? null,
     user_id: r.user_id,

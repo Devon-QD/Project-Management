@@ -17,6 +17,8 @@
  * The full answers (every day's hours and units, unrounded) were recorded
  * from 1.22.0 (b173fcb), before working times existed, in
  * `__fixtures__/no-working-times.json`. They must stay byte-for-byte the same.
+ * Recover the finish changed on purpose in 1.57 (recover-network.ts): in the
+ * small project it used to claim three days while the finish did not move.
  */
 import fs from "node:fs";
 import path from "node:path";

@@ -1485,115 +1485,63 @@
    "gained": 3,
    "finish": {
     "before": "2027-04-09",
-    "after": "2027-04-09"
+    "after": "2027-04-06"
    },
    "changes": [
     {
-     "taskId": "roof",
-     "title": "roof",
-     "shorterBy": 2,
+     "taskId": "fit",
+     "title": "fit",
+     "shorterBy": 3,
      "from": {
-      "start": "2027-03-22",
-      "finish": "2027-04-02"
+      "start": "2027-03-29",
+      "finish": "2027-04-09"
      },
      "to": {
-      "start": "2027-03-19",
-      "finish": "2027-03-30"
+      "start": "2027-03-29",
+      "finish": "2027-04-06"
      },
      "overtime": [
       {
-       "assignmentId": "a6",
-       "resourceId": "carp",
-       "resourceName": "Carpenters",
+       "assignmentId": "a8",
+       "resourceId": "elec",
+       "resourceName": "Electrician",
        "before": 0,
-       "after": 12,
+       "after": 14.4,
        "workHours": null
-      }
-     ],
-     "addedHours": 12,
-     "addedCost": 360,
-     "reason": "Overtime (Carpenters +12 h): 2 working days shorter, +TT$360.00"
-    },
-    {
-     "taskId": "dig",
-     "title": "dig",
-     "shorterBy": 1,
-     "from": {
-      "start": "2027-03-01",
-      "finish": "2027-03-12"
-     },
-     "to": {
-      "start": "2027-03-01",
-      "finish": "2027-03-11"
-     },
-     "overtime": [
+      },
       {
-       "assignmentId": "a2",
-       "resourceId": "carp",
-       "resourceName": "Carpenters",
+       "assignmentId": "a9",
+       "resourceId": "crew",
+       "resourceName": "Concrete crew",
        "before": 0,
-       "after": 4,
-       "workHours": 44
+       "after": 0,
+       "workHours": 18
       }
      ],
-     "addedHours": 4,
-     "addedCost": 160,
-     "reason": "Overtime (Carpenters +4 h): 1 working day shorter, +TT$160.00"
+     "addedHours": 14.4,
+     "addedCost": 1152,
+     "reason": "Overtime (Electrician +14.4 h): 3 working days shorter, +TT$1,152.00"
     }
    ],
    "moves": [
     {
-     "taskId": "dig",
-     "title": "dig",
+     "taskId": "fit",
+     "title": "fit",
      "from": {
-      "start": "2027-03-01",
-      "finish": "2027-03-12"
+      "start": "2027-03-29",
+      "finish": "2027-04-09"
      },
      "to": {
-      "start": "2027-03-01",
-      "finish": "2027-03-11"
+      "start": "2027-03-29",
+      "finish": "2027-04-06"
      },
      "kind": "overtime",
-     "reason": "Overtime (Carpenters +4 h): 1 working day shorter, +TT$160.00"
-    },
-    {
-     "taskId": "pour",
-     "title": "pour",
-     "from": {
-      "start": "2027-03-15",
-      "finish": "2027-03-19"
-     },
-     "to": {
-      "start": "2027-03-12",
-      "finish": "2027-03-18"
-     },
-     "kind": "follows",
-     "reason": "Earlier by 1 working day: a task before it finishes sooner with overtime"
-    },
-    {
-     "taskId": "roof",
-     "title": "roof",
-     "from": {
-      "start": "2027-03-22",
-      "finish": "2027-04-02"
-     },
-     "to": {
-      "start": "2027-03-19",
-      "finish": "2027-03-30"
-     },
-     "kind": "overtime",
-     "reason": "Overtime (Carpenters +12 h): 2 working days shorter, +TT$360.00"
+     "reason": "Overtime (Electrician +14.4 h): 3 working days shorter, +TT$1,152.00"
     }
    ],
-   "addedCost": 520,
-   "addedHours": 16,
-   "blocked": [
-    {
-     "taskId": "pour",
-     "title": "pour",
-     "reason": "Concrete crew: overtime cap 6 h/week"
-    }
-   ],
+   "addedCost": 1152,
+   "addedHours": 14.4,
+   "blocked": [],
    "shortfall": null
   }
  },
