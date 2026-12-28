@@ -1,5 +1,6 @@
 import {
   assessHealth,
+  type BaselineDates,
   overdueTasks,
   type HealthKeyRag,
   sCurve,
@@ -29,8 +30,18 @@ export type ProjectHealthKpis = {
   healthReasons: string[];
 };
 
-/** Schedule-only KPIs (the project report adds CPI to the same assessment). */
-export function projectKpis(tasks: Task[], asOf = tzDateIso()): ProjectHealthKpis {
+/**
+ * Schedule-only KPIs (the project report adds CPI to the same assessment).
+ * SPI is measured against the saved baseline, as in the report: against the
+ * current dates, moving late work later would make it look on plan. The
+ * baseline has to be given (`baselineDatesFor`); null = none saved, and the
+ * current dates are the plan.
+ */
+export function projectKpis(
+  tasks: Task[],
+  baseline: BaselineDates | null,
+  asOf = tzDateIso()
+): ProjectHealthKpis {
   const leaves = scheduleLeaves(tasks);
   const taskCount = leaves.length;
   const doneCount = leaves.filter((t) => t.status === "done").length;
@@ -39,7 +50,7 @@ export function projectKpis(tasks: Task[], asOf = tzDateIso()): ProjectHealthKpi
   const overdue = overdueTasks(tasks, asOf);
   // The Gantt's critical path (only needed when something is overdue).
   const critical = overdue.length ? projectCriticalIds(tasks) : new Set<string>();
-  const sv = scheduleVariance(tasks, { asOf });
+  const sv = scheduleVariance(tasks, { asOf, baseline: baseline ?? undefined });
   const { health, reasons } = assessHealth({
     taskCount,
     spi: sv.spi,
@@ -64,14 +75,20 @@ export function projectKpis(tasks: Task[], asOf = tzDateIso()): ProjectHealthKpi
 /** Duration-weighted planned vs actual S-curve (percent, 0–100). */
 export function sCurvePoints(
   tasks: Task[],
+  baseline: BaselineDates | null,
   asOf = tzDateIso()
 ): { date: string; planned: number; actual: number | null }[] {
-  return sCurve(tasks, { asOf, maxPoints: 16 });
+  return sCurve(tasks, { asOf, baseline: baseline ?? undefined, maxPoints: 16 });
 }
 
-export function portfolioSummary(projects: Project[], tasksByProject: Map<string, Task[]>) {
+export function portfolioSummary(
+  projects: Project[],
+  tasksByProject: Map<string, Task[]>,
+  baselineOf: (tasks: Task[]) => BaselineDates | null
+) {
   return projects.map((p) => {
-    const kpis = projectKpis(tasksByProject.get(p.id) ?? []);
+    const tasks = tasksByProject.get(p.id) ?? [];
+    const kpis = projectKpis(tasks, baselineOf(tasks));
     return {
       id: p.id,
       code: p.code,

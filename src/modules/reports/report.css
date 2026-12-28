@@ -381,7 +381,7 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   border: 1px solid var(--rpt-line);
 }
-.rpt-evm-cell:nth-child(-n + 4) {
+.rpt-evm-cell:nth-last-child(n + 5) {
   border-bottom: 1px solid var(--rpt-line);
 }
 .rpt-evm-cell:nth-child(4n) {

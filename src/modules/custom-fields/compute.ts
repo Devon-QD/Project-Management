@@ -8,6 +8,7 @@
  * [Cost], so pages with simple fields stay cheap.
  */
 import { projectKpis } from "@/lib/dashboard/kpis";
+import { baselineDatesFor } from "@/modules/schedule/baselines";
 import {
   computeFields,
   makeEnv,
@@ -447,7 +448,12 @@ export function projectRowSource(
     }
     return e;
   };
-  const kpis = lazy(() => projects.map((p) => projectKpis([...tasksOf(p.id)], today)));
+  const kpis = lazy(() =>
+    projects.map((p) => {
+      const tasks = [...tasksOf(p.id)];
+      return projectKpis(tasks, baselineDatesFor(tasks), today);
+    })
+  );
   const dates = lazy(() => projects.map((p) => projectRowDates(p, [...tasksOf(p.id)])));
   const baselineFinish = lazy(() =>
     projects.map((p) => {

@@ -1049,6 +1049,7 @@ export function buildProjectReport(input: {
         eac: evm.eac,
         etc: evm.etc,
         vac: evm.vac,
+        earned: evm.earned,
       },
     },
     procurement: {

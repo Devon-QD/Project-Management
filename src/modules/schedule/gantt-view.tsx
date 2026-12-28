@@ -1799,10 +1799,14 @@ function GanttViewInner({
     [baseAllRows, isCritical, today]
   );
 
-  const plannedNow = useMemo(
-    () => (isMaster || !tasks.length ? null : Math.round(plannedPctAt(tasks, today))),
-    [isMaster, tasks, today]
-  );
+  // Against the newest saved baseline, as on Home and the overview.
+  const plannedNow = useMemo(() => {
+    if (isMaster || !tasks.length) return null;
+    const saved = latestBaseline
+      ? new Map(latestBaseline.tasks.map((b) => [b.id, { start: b.start_date, end: b.end_date }]))
+      : undefined;
+    return Math.round(plannedPctAt(tasks, today, saved));
+  }, [isMaster, tasks, today, latestBaseline]);
   const [addTaskOpen, setAddTaskOpen] = useState(false);
   // "See ways to recover" on the overview lands here with ?recover=1.
   useEffect(() => {

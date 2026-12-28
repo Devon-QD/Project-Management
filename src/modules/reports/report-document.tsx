@@ -1,3 +1,5 @@
+import { tcpi } from "@/lib/evm";
+import { type EarnedSchedule, formatDaysVariance } from "@/lib/evm/earned-schedule";
 import type { ReactNode } from "react";
 
 import { HealthBadge } from "@/components/health-badge";
@@ -93,6 +95,15 @@ const VARIATION_KIND = Object.fromEntries(
 const SECURITY_KIND = Object.fromEntries(
   SECURITY_KINDS.map((k) => [k.value, k.label])
 );
+
+function earnedScheduleCells(es: EarnedSchedule | null): (readonly [string, string])[] {
+  return [
+    ["SPI(t)", es ? es.spiT.toFixed(2) : "—"],
+    ["Earned schedule", es ? `${es.es.toFixed(1)} days` : "—"],
+    ["Time passed", es ? `${es.at.toFixed(1)} of ${es.plannedDays} days` : "—"],
+    ["SV(t)", es ? formatDaysVariance(es.svT) : "—"],
+  ];
+}
 
 function taskStatus(s: string) {
   return STATUS_LABEL[s as keyof typeof STATUS_LABEL] ?? s;
@@ -1605,10 +1616,18 @@ export function ReportDocument({
                 ["PV", formatMoney(d.cost.evm.pv)],
                 ["EV", formatMoney(d.cost.evm.ev)],
                 ["AC", formatMoney(d.cost.evm.ac)],
+                ["SPI", d.cost.evm.pv > 0 ? d.cost.evm.spi.toFixed(2) : "—"],
                 ["CPI", s.cpi == null ? "—" : d.cost.evm.cpi.toFixed(2)],
-                ["SPI", d.cost.evm.spi.toFixed(2)],
+                ["TCPI", tcpi(d.cost.evm)?.toFixed(2) ?? "—"],
+                ["SV", formatMoney(d.cost.evm.sv)],
+                ["CV", s.cpi == null ? "—" : formatMoney(d.cost.evm.cv)],
                 ["EAC", s.cpi == null ? "—" : formatMoney(d.cost.evm.eac)],
+                ["ETC", s.cpi == null ? "—" : formatMoney(d.cost.evm.etc)],
                 ["VAC", s.cpi == null ? "—" : formatMoney(d.cost.evm.vac)],
+                // Absent on runs made before Earned Schedule was added.
+                ...(d.cost.evm.earned === undefined
+                  ? []
+                  : earnedScheduleCells(d.cost.evm.earned)),
               ] as const
             ).map(([k, v]) => (
               <div key={k} className="rpt-evm-cell">
@@ -1620,6 +1639,9 @@ export function ReportDocument({
           <p className="rpt-fine">
             PV = BAC × planned % at the as-of date (baseline dates); EV = BAC ×
             % complete; AC = posted cost entries.{" "}
+            {d.cost.evm.earned
+              ? "Earned schedule is the day of the plan the work done has reached; SPI(t) = earned schedule ÷ time passed. "
+              : ""}
             {d.cost.periodSpend > 0
               ? `${formatMoney(d.cost.periodSpend)} posted in this period.`
               : "Nothing posted in this period."}

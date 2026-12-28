@@ -34,7 +34,8 @@ test("big lists draw only nearby rows; Find, parent picker and live updates stay
   const rows = page.locator("tbody tr:not([data-virtual-pad])");
   await expect(rows.first()).toBeVisible({ timeout: 120_000 });
   console.log(`list ready in ${Date.now() - t0} ms`);
-  const all = Number(/\d+/.exec((await page.getByRole("button", { name: /^All · \d+/ }).textContent()) ?? "")?.[0]);
+  const label = await page.getByRole("button", { name: /^All\s*[\d,]+$/ }).first().textContent();
+  const all = Number((label ?? "").replace(/\D/g, ""));
   test.skip(!(all > 200), "the project is not big");
 
   // ---- Only rows near the screen are drawn.

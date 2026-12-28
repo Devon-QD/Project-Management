@@ -6,6 +6,10 @@ import { PageHeader } from "@/components/page-header";
 import { PageShell } from "@/components/page-shell";
 import { formatIsoDate, formatMoney } from "@/lib/format";
 import { hasPermission } from "@/lib/permissions/check";
+import { formatDaysVariance } from "@/lib/evm/earned-schedule";
+import { listIndicatorHistory } from "@/modules/budget/indicator-history";
+import { IndicatorTrend } from "@/modules/budget/indicator-trend";
+import { persistenceDb } from "@/lib/persistence/sync";
 import { projectEvm } from "@/modules/budget/evm";
 import { ensureDemoSeed } from "@/lib/demo/seed";
 import { requireSession } from "@/modules/auth/actions";
@@ -29,12 +33,16 @@ export default async function ProjectCostPage({ params }: Props) {
   await requireProjectOrNotFound(id);
 
   const evm = projectEvm(id);
+  const history = await listIndicatorHistory(persistenceDb(), id);
   const entries = listCostEntries(id);
   const codes = listCostCodes().map((c) => ({
     id: c.id,
     code: c.code,
     name: c.name,
   }));
+  // Without posted cost there is no CPI, and nothing to forecast from (as in the report).
+  const costed = evm.ac > 0;
+  const es = evm.earned;
   const canEdit = hasPermission(session, "budget.edit", { projectId: id });
 
   return (
@@ -65,10 +73,56 @@ export default async function ProjectCostPage({ params }: Props) {
         </p>
       )}
       <div className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiTile label="CPI" value={evm.cpi.toFixed(2)} />
-        <KpiTile label="SPI" value={evm.spi.toFixed(2)} />
-        <KpiTile label="EAC" value={formatMoney(evm.eac)} />
-        <KpiTile label="VAC" value={formatMoney(evm.vac)} />
+        <KpiTile
+          label="SPI"
+          value={evm.pv > 0 ? evm.spi.toFixed(2) : "—"}
+          comparison={evm.pv > 0 ? "Work done ÷ work planned" : "Nothing planned yet, or no budget"}
+        />
+        <KpiTile
+          label="SPI(t)"
+          value={es ? es.spiT.toFixed(2) : "—"}
+          comparison={es ? "Earned time ÷ time passed" : "The plan has not started"}
+        />
+        <KpiTile
+          label="CPI"
+          value={costed ? evm.cpi.toFixed(2) : "—"}
+          comparison={costed ? "Work done ÷ its cost" : "No cost posted yet"}
+        />
+        <KpiTile
+          label="TCPI"
+          value={evm.tcpi == null ? "—" : evm.tcpi.toFixed(2)}
+          comparison={
+            evm.tcpi != null
+              ? "CPI needed from here to finish on budget"
+              : evm.bac <= 0
+                ? "No budget entered yet"
+                : evm.ev >= evm.bac - 0.005
+                  ? "No work left"
+                  : "The budget is already spent"
+          }
+        />
+      </div>
+      <div className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <KpiTile label="SV" value={formatMoney(evm.sv)} comparison="Schedule variance: EV − PV" />
+        <KpiTile
+          label="CV"
+          value={costed ? formatMoney(evm.cv) : "—"}
+          comparison="Cost variance: EV − AC"
+        />
+        <KpiTile
+          label="Earned schedule"
+          value={es ? `${es.es.toFixed(1)} days` : "—"}
+          comparison={
+            es
+              ? `${formatDaysVariance(es.svT)} · ${es.at.toFixed(1)} days passed of ${es.plannedDays} planned`
+              : "The plan has not started"
+          }
+        />
+        <KpiTile
+          label="VAC"
+          value={costed ? formatMoney(evm.vac) : "—"}
+          comparison="Variance at completion: BAC − EAC"
+        />
       </div>
       <div className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <KpiTile label="BAC" value={formatMoney(evm.bac)} />
@@ -76,6 +130,23 @@ export default async function ProjectCostPage({ params }: Props) {
         <KpiTile label="EV" value={formatMoney(evm.ev)} />
         <KpiTile label="AC" value={formatMoney(evm.ac)} />
       </div>
+      <div className="grid min-w-0 gap-4 sm:grid-cols-2">
+        <KpiTile
+          label="EAC"
+          value={costed ? formatMoney(evm.eac) : "—"}
+          comparison="Estimate at completion: BAC ÷ CPI"
+        />
+        <KpiTile
+          label="ETC"
+          value={costed ? formatMoney(evm.etc) : "—"}
+          comparison="Estimate to complete: EAC − AC"
+        />
+      </div>
+
+      <section className="bg-card min-w-0 rounded-lg border p-4">
+        <h2 className="mb-3 text-sm font-semibold">Trend</h2>
+        <IndicatorTrend points={history} />
+      </section>
 
       {canEdit ? <AddCostEntryForm projectId={id} codes={codes} /> : null}
 

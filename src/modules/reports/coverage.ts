@@ -443,8 +443,13 @@ export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
     notReported: "Layout and navigation only: Home, the project tabs, the schedule toolbar, the overview and the phone site update. A site update saves progress, photos and comments the way the task panel and Photos page already do, so the report shows the same as before.",
   },
   {
+    version: "1.55.2",
+    blocks: ["cost"],
+    shows: "The Cost block's earned value figures add TCPI, SV, CV, ETC, SPI(t), Earned schedule, Time passed and SV(t). Reports made before it leave out the Earned Schedule figures. The daily trend is on the Cost page only: it starts empty, and a report shows one date.",
+  },
+  {
     version: "1.55.1",
-    notReported: "Installation only: a new install's administrator gets a random first password. Nothing in a project changes, so the report shows the same as before.",
+    notReported: "Installation and opening the app only: a new install's administrator gets a random first password, and the plain address goes straight to Projects. Nothing in a project changes, so the report shows the same as before.",
   },
   {
     version: "1.55.0",
