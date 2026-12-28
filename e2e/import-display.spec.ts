@@ -118,13 +118,17 @@ test.describe("imports display like the source file", () => {
         );
       }
 
-      // 4. Picture of the task list (outline, indent, names). The chart pane
-      //    scrolls to and colours by *today*, so its pixels change daily —
-      //    bar dates are checked through their labels above instead.
-      await expect(page.getByTestId("gantt-table-pane").first()).toHaveScreenshot(
-        `${rel.replace(/[/.]/g, "_")}.png`,
-        { maxDiffPixelRatio: 0.01, animations: "disabled" }
-      );
+      // 4. Picture of the task list (outline, indent, names). It stops at the
+      //    Status column: "Late 12d" and the chart both change with *today*,
+      //    so bar dates are checked through their labels above instead.
+      const pane = page.getByTestId("gantt-table-pane").first();
+      const box = (await pane.boundingBox())!;
+      const status = (await pane.getByText("Status", { exact: true }).first().boundingBox())!;
+      await expect(page).toHaveScreenshot(`${rel.replace(/[/.]/g, "_")}.png`, {
+        clip: { x: box.x, y: box.y, width: status.x - box.x - 4, height: Math.min(box.height, 1000 - box.y) },
+        maxDiffPixelRatio: 0.01,
+        animations: "disabled",
+      });
     });
   }
 });

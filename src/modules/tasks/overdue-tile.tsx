@@ -53,6 +53,7 @@ export function OverdueTile({
               {counts.blocked} blocked ·{" "}
             </span>
           ) : null}
+          {counts.waiting > 0 ? <span>{counts.waiting} waiting on earlier tasks · </span> : null}
           {counts.due_soon} due soon
           {href && !asFilter ? " · View list →" : null}
         </span>

@@ -3,6 +3,7 @@
 import { useEffect, useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
+import { copyText } from "@/lib/copy-text";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -81,10 +82,7 @@ export function MfaEnrollForm() {
           variant="outline"
           size="sm"
           onClick={() => {
-            void navigator.clipboard?.writeText(
-              setup.formatted.replace(/\s/g, "")
-            );
-            setCopied(true);
+            void copyText(setup.formatted.replace(/\s/g, "")).then(setCopied);
           }}
         >
           {copied ? "Copied" : "Copy key"}

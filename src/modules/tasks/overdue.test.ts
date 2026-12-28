@@ -112,7 +112,7 @@ describe("filters, variance, ball in court", () => {
       ],
       today
     );
-    expect(c).toEqual({ due_soon: 1, overdue: 1, seriously_overdue: 1, blocked: 0, late: 2, behind_plan: 2 });
+    expect(c).toEqual({ due_soon: 1, overdue: 1, seriously_overdue: 1, blocked: 0, waiting: 0, late: 2, behind_plan: 2 });
   });
 
   it("measures behind plan against the baseline finish, so rescheduling does not hide it (1.51)", () => {

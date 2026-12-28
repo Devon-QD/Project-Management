@@ -29,6 +29,7 @@ import { useMentionDirectory } from "@/components/mentions/mention-directory";
 import { MentionText } from "@/components/mentions/mention-text";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { newClientId } from "@/lib/client-id";
 import { cn } from "@/lib/utils";
 import { formatDayMonth } from "@/lib/format";
 import {
@@ -669,7 +670,7 @@ export function TaskDrawer({
     );
   });
   const addCheck = useStableCallback((text: string) => {
-    const item = { id: crypto.randomUUID(), text, done: false };
+    const item = { id: newClientId(), text, done: false };
     queueSave(
       (t) => ({ ...t, checklist: [...t.checklist, item] }),
       (base, next) =>

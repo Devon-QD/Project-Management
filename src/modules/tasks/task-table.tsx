@@ -17,6 +17,7 @@ import { ProgressFill } from "@/components/progress-fill";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { canEditTaskAs } from "@/lib/permissions/ui-scope";
 import { useProjectAcl } from "@/modules/projects/project-acl-context";
+import { scheduleLeaves } from "@/lib/schedule/progress";
 import { cn } from "@/lib/utils";
 import { BallInCourtText } from "@/modules/tasks/ball-in-court";
 import { isAtRisk } from "@/modules/tasks/at-risk";
@@ -141,11 +142,12 @@ function TaskTableInner({
 
   const counts = useMemo(() => dueCounts(tasks, today), [tasks, today]);
   const rows = useMemo(() => {
+    const leaves = new Set(scheduleLeaves(tasks).map((t) => t.id));
     const tree = orderTasksTree(tasks).map((r, i) => ({
       ...r,
       wbsIndex: i,
       due: dueInfo(r.task, today),
-      behindPlan: isBehindPlan(r.task, today),
+      behindPlan: leaves.has(r.task.id) && isBehindPlan(r.task, today),
       variance: varianceDays(r.task),
     }));
     const words = findKey ? findKey.split(" ") : [];
@@ -405,7 +407,7 @@ function TaskTableInner({
                   <WaitingOnLine text={waitingOnLabel(t, byId, today)} className="block max-w-48" />
                 </td>
                 <td className="py-3 pr-3">
-                  <DueBadge info={due} />
+                  <DueBadge info={due} compact />
                 </td>
                 <td className="py-3 pr-3 text-xs">
                   {editingDates === t.id ? (

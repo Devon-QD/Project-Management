@@ -26,8 +26,8 @@ export default async function PhotosPage({ params }: Props) {
   return (
     <PageShell>
       <PageHeader
-        title="Photos · Site Mode"
-        description="Captures with optional GPS (stubbed locally)."
+        title="Photos"
+        description="Site photos, with the location when your device shares it."
       />
       <PhotosClient
         projectId={id}

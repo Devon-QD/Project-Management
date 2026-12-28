@@ -412,7 +412,8 @@ export function assessHealth(input: {
   if (input.blockedCount >= 2) red.push(`${input.blockedCount} tasks blocked`);
   else if (input.blockedCount === 1) amber.push("1 task blocked");
   const nonCriticalOverdue = input.overdueCount - input.criticalOverdueCount;
-  if (nonCriticalOverdue > 0) amber.push(`${nonCriticalOverdue} task(s) overdue`);
+  if (nonCriticalOverdue > 0)
+    amber.push(`${nonCriticalOverdue} ${input.criticalOverdueCount > 0 ? "other " : ""}task(s) overdue`);
   const atRisk =
     input.atRiskCount && input.atRiskCount > 0
       ? [`${input.atRiskCount} task(s) flagged at risk`]

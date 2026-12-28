@@ -8,7 +8,7 @@ import { sampleMspXml } from "../src/modules/schedule/import/msp-xml";
  */
 
 /** Orion (5,000 tasks) on a copy of the staging data; skipped where it isn't. */
-const BIG = "780efd8a-c941-4bd6-9c99-fb8435b98a0e";
+const BIG = process.env.E2E_BIG_PROJECT_ID ?? "780efd8a-c941-4bd6-9c99-fb8435b98a0e";
 
 async function login(page: Page) {
   await page.goto("/login");

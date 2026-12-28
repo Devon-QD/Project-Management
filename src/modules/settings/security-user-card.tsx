@@ -8,6 +8,7 @@ import { densePadClass, floatSurfaceClass } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formFieldClass } from "@/lib/control-styles";
+import { copyText } from "@/lib/copy-text";
 import { cn } from "@/lib/utils";
 import { OrgMfaSwitch } from "@/modules/settings/org-mfa-switch";
 import {
@@ -153,10 +154,9 @@ export function SecurityUserCard({
                 size="sm"
                 data-testid="totp-copy-secret"
                 onClick={() => {
-                  void navigator.clipboard.writeText(
-                    setup.formatted.replace(/\s/g, "")
+                  void copyText(setup.formatted.replace(/\s/g, "")).then(
+                    (ok) => ok && setCopied("secret")
                   );
-                  setCopied("secret");
                 }}
               >
                 {copied === "secret" ? "Copied secret" : "Copy secret"}
@@ -167,8 +167,7 @@ export function SecurityUserCard({
                 size="sm"
                 data-testid="totp-copy-otpauth"
                 onClick={() => {
-                  void navigator.clipboard.writeText(setup.otpauth);
-                  setCopied("uri");
+                  void copyText(setup.otpauth).then((ok) => ok && setCopied("uri"));
                 }}
               >
                 {copied === "uri" ? "Copied otpauth" : "Copy otpauth URI"}

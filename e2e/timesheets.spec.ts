@@ -48,21 +48,21 @@ test("log hours, approve, export, and see who else is on the sheet", async ({ br
   const day = page.locator(`[data-timesheet-day="${WEEK}"]`);
   const row = day.locator("tr", { hasText: stamp });
   await expect(row).toContainText("TTD 550.00");
-  await expect(row).toContainText("draft");
+  await expect(row).toContainText(/draft/i);
 
   // Copy previous day onto Tuesday.
   await page.locator(`[data-timesheet-day="${addDaysIso(WEEK, 1)}"]`).getByRole("button", { name: "Copy previous day" }).click();
   await expect(page.locator(`[data-timesheet-day="${addDaysIso(WEEK, 1)}"] tr`, { hasText: stamp })).toBeVisible();
 
   await page.getByRole("button", { name: /Submit week/ }).click();
-  await expect(row).toContainText("submitted");
+  await expect(row).toContainText(/submitted/i);
   await page.getByRole("button", { name: /Approve submitted/ }).click();
-  await expect(row).toContainText("approved");
+  await expect(row).toContainText(/approved/i);
   await expect(page.getByTestId("timesheet-totals")).toContainText("16");
 
   // Survives a reload (saved, not just client state).
   await page.reload();
-  await expect(page.locator(`[data-timesheet-day="${WEEK}"] tr`, { hasText: stamp })).toContainText("approved");
+  await expect(page.locator(`[data-timesheet-day="${WEEK}"] tr`, { hasText: stamp })).toContainText(/approved/i);
 
   const csv = await page.request.get(`/api/projects/${PROJECT}/timesheets/csv?week=${WEEK}`);
   expect(csv.ok()).toBe(true);

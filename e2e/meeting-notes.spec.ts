@@ -114,6 +114,8 @@ test("write a note, convert a line to a task, preview a PDF", async ({ page, con
   await expect(row).toContainText("Kevin Ramdial");
   const back = row.getByTestId("task-from-note");
   await expect(back).toBeVisible();
+  // The remembered pane opens as the page loads and moves the table: let it.
+  await expect(page.getByTestId("notes-list-item").first()).toBeVisible({ timeout: 20_000 });
   await back.click();
   await expect(page.getByTestId("notes-dock").getByTestId("note-editor")).toHaveAttribute(
     "data-note-id",

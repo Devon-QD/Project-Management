@@ -2,7 +2,9 @@
  * Summary-strip numbers and the quick filters they drive.
  * Pure (no React) so the counts and the filtered Gantt always agree.
  */
+import { dayIso, weightedPctComplete } from "@/lib/schedule/progress";
 import { barTone, isoToDay, type GanttRow } from "@/modules/schedule/gantt-model";
+import { isBehindPlan } from "@/modules/tasks/overdue";
 import type { Task } from "@/modules/tasks/store";
 
 export type QuickFilter =
@@ -43,16 +45,21 @@ const open = (r: GanttRow) =>
   r.task.status !== "na" &&
   r.progress < 100;
 
+/** Behind plan (1.51), as Overview and the task lists count overdue tasks. */
 export function isOverdueRow(r: GanttRow, today: number) {
-  return barTone(r.task.status, r.span, r.progress, today, r.task.inactive) === "overdue";
+  return !r.task.inactive && isBehindPlan(r.task, dayIso(today));
 }
+
+/** Its current finish has passed: drawn red, whatever its planned finish. */
+const isPastFinishRow = (r: GanttRow, today: number) =>
+  barTone(r.task.status, r.span, r.progress, today, r.task.inactive) === "overdue";
 
 /**
  * Flagged by hand, or not yet late but due within 14 days and further behind
  * a straight-line plan than {@link AT_RISK_SLACK_POINTS}.
  */
 export function isAtRiskRow(r: GanttRow, today: number) {
-  if (!open(r) || isOverdueRow(r, today)) return false;
+  if (!open(r) || isOverdueRow(r, today) || isPastFinishRow(r, today)) return false;
   if (r.task.at_risk === true) return true;
   if (!r.span || r.span.start > today) return false;
   if (r.span.end - today > AT_RISK_WINDOW_DAYS) return false;
@@ -151,14 +158,6 @@ export function scheduleStats(
 ): ScheduleStats {
   const live = allRows.filter((r) => r.task.status !== "cancelled");
   const leaves = live.filter((r) => !r.hasChildren);
-  const weighted = leaves.filter((r) => r.task.status !== "na");
-  let w = 0;
-  let acc = 0;
-  for (const r of weighted) {
-    const d = r.span ? r.span.end - r.span.start + 1 : 1;
-    w += d;
-    acc += d * r.progress;
-  }
   let start: number | null = null;
   let end: number | null = null;
   for (const r of live) {
@@ -168,7 +167,8 @@ export function scheduleStats(
   }
   return {
     total: leaves.length,
-    progress: w ? Math.round(acc / w) : live.some((r) => r.task.status === "na") ? 100 : 0,
+    // The one definition of % complete, so every page shows the same figure.
+    progress: weightedPctComplete(live.map((r) => r.task)),
     active: leaves.filter((r) => r.task.status === "in_progress").length,
     overdue: leaves.filter((r) => isOverdueRow(r, today)).length,
     atRisk: leaves.filter((r) => isAtRiskRow(r, today)).length,

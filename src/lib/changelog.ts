@@ -26,6 +26,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       "Purchase requests and orders can have several items. A request is approved first, then you choose the supplier. Approvers are told straight away, and an order nobody decides in time goes to an Admin. Orders can be emailed to the supplier.",
       "Record what arrived and when, including part deliveries. A missed delivery is marked late the next morning and its tasks are flagged at risk. Supplier on-time and order figures now come from your real orders; the sample scores are gone.",
       "Approving a timesheet can add its cost to the budget. Claims now hold the amount and days claimed, and can be closed as agreed, rejected or withdrawn.",
+      "Fixed: new checklist items vanished on installs opened over plain http, and Copy buttons did nothing there. Overview and Schedule now show the same progress, overdue and blocked figures.",
       "Tighter access: people see and change only what belongs to their own projects, and approvals respect each person's limit. Portal guests see only their own portal.",
       "Admins are told when the server's nightly backup fails or does not run, and Settings → Updates shows the last good one.",
       "Removed: screens that looked finished but did nothing, such as AI summaries, WhatsApp and SMS alerts, automations, and calendar and accounting connections.",

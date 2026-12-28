@@ -8,6 +8,7 @@ import { ConflictDialog } from "@/components/live/conflict-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatDayMonth } from "@/lib/format";
+import { copyText } from "@/lib/copy-text";
 import { cn } from "@/lib/utils";
 import {
   insertTaskMarker,
@@ -520,7 +521,11 @@ export function NoteEditor({
               type="button"
               size="xs"
               variant="outline"
-              onClick={() => void navigator.clipboard?.writeText(recovered)}
+              onClick={() =>
+                void copyText(recovered).then((ok) =>
+                  ok ? toast.success("Copied") : toast.error("Couldn't copy. Select the text and copy it yourself.")
+                )
+              }
             >
               Copy
             </Button>

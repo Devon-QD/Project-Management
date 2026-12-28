@@ -43,6 +43,7 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { formFieldClass } from "@/lib/control-styles";
+import { copyText } from "@/lib/copy-text";
 import { cn } from "@/lib/utils";
 import {
   bulkInviteAction,
@@ -154,10 +155,7 @@ function IssuedLinkBox({ link }: { link: IssuedLink }) {
           variant="outline"
           size="sm"
           onClick={() => {
-            void navigator.clipboard?.writeText(link.url).then(
-              () => setCopied(true),
-              () => setCopied(false)
-            );
+            void copyText(link.url).then(setCopied);
           }}
         >
           <Copy />

@@ -72,12 +72,16 @@ export function CashFlowChart({
     m.l + ((isoDay(iso) - d0) / (d1 - d0)) * (W - m.l - m.r);
   const y = (v: number) => m.t + (1 - v / max) * (H - m.t - m.b);
   const yBase = y(0);
+  const x0 = x(points[0]!.date);
+  const x1 = points.length === 1 ? W - m.r : x(points[points.length - 1]!.date);
+  // One month has no line to join up: draw its value level across the chart.
+  const single = points.length === 1;
   const path = (key: Exclude<keyof CashFlowPoint, "date">) =>
-    points
+    single
+      ? `M${x0.toFixed(1)},${y(points[0]![key] ?? 0).toFixed(1)}L${x1.toFixed(1)},${y(points[0]![key] ?? 0).toFixed(1)}`
+      : points
       .map((p, i) => `${i ? "L" : "M"}${x(p.date).toFixed(1)},${y(p[key] ?? 0).toFixed(1)}`)
       .join("");
-  const x0 = x(points[0]!.date);
-  const x1 = x(points[points.length - 1]!.date);
   const planned = path("planned");
   const committed = path("committed");
   const actual = path("actual");
@@ -113,7 +117,7 @@ export function CashFlowChart({
         {points.map((p) => (
           <text
             key={p.date}
-            x={x(p.date)}
+            x={single ? (x0 + x1) / 2 : x(p.date)}
             y={H - 10}
             textAnchor="middle"
             className="fill-muted-foreground text-[10px]"

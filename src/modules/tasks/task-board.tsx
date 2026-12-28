@@ -290,7 +290,7 @@ function TaskBoardInner({
                     onClick={() => setSelected(task.id)}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="font-medium">
+                      <span className="min-w-0 font-medium break-words">
                         {task.wbs_code ? (
                           <span className="text-muted-foreground mr-1 font-mono text-xs tabular-nums">
                             {task.wbs_code}
@@ -298,8 +298,8 @@ function TaskBoardInner({
                         ) : null}
                         {task.title}
                       </span>
-                      <span className="flex flex-col items-end gap-1">
-                        <DueBadge info={due} />
+                      <span className="flex shrink-0 flex-col items-end gap-1">
+                        <DueBadge info={due} compact />
                         {isAtRisk(task) ? <AtRiskBadge compact /> : null}
                       </span>
                     </div>

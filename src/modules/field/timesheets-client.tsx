@@ -295,7 +295,7 @@ export function TimesheetsClient(props: {
 
       {canCreate ? (
         <form
-          className="bg-muted/40 grid grid-cols-2 gap-2 rounded-lg border p-2 sm:grid-cols-4 xl:grid-cols-[8rem_7rem_minmax(8rem,1fr)_9rem_minmax(10rem,1fr)_5rem_5rem_6rem_auto]"
+          className="bg-muted/40 grid grid-cols-2 gap-2 rounded-lg border p-2 sm:grid-cols-3 lg:grid-cols-5 2xl:grid-cols-[8rem_7rem_minmax(8rem,1fr)_9rem_minmax(10rem,1fr)_5rem_5rem_6rem_auto]"
           data-testid="timesheet-add"
           onSubmit={(e) => {
             e.preventDefault();

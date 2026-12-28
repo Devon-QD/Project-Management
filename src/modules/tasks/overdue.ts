@@ -1,3 +1,4 @@
+import { scheduleLeaves } from "@/lib/schedule/progress";
 import { isBlocked } from "@/modules/tasks/dependencies";
 import type { Task } from "@/modules/tasks/store";
 
@@ -172,16 +173,21 @@ export type DueCounts = Record<Exclude<DueState, "none">, number> & {
   late: number;
   /** Planned (baseline) finish has passed and not done: the overdue figure (1.51). */
   behind_plan: number;
-  /** Status blocked, or start reached but waiting on predecessors. */
+  /** Status blocked, as Schedule and the health rating count it. */
   blocked: number;
+  /** Start reached, but predecessors still hold it. */
+  waiting: number;
 };
 
 export function dueCounts(tasks: Task[], todayIso: string): DueCounts {
-  const out = { due_soon: 0, overdue: 0, seriously_overdue: 0, late: 0, behind_plan: 0, blocked: 0 };
+  const out = { due_soon: 0, overdue: 0, seriously_overdue: 0, late: 0, behind_plan: 0, blocked: 0, waiting: 0 };
+  const leaves = new Set(scheduleLeaves(tasks).map((t) => t.id));
   const byId = new Map(tasks.map((t) => [t.id, t]));
   for (const t of tasks) {
-    if (isBlocked(t, byId, todayIso)) out.blocked += 1;
-    if (isBehindPlan(t, todayIso)) out.behind_plan += 1;
+    const leaf = leaves.has(t.id);
+    if (leaf && t.status === "blocked") out.blocked += 1;
+    else if (isBlocked(t, byId, todayIso)) out.waiting += 1;
+    if (leaf && isBehindPlan(t, todayIso)) out.behind_plan += 1;
     const s = dueInfo(t, todayIso).state;
     if (s === "none") continue;
     out[s] += 1;

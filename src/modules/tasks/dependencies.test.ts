@@ -126,7 +126,7 @@ describe("isBlocked / dueCounts.blocked", () => {
     const stuck = task("d", { status: "blocked" });
     expect(isBlocked(b, map([a, b]), today)).toBe(true);
     expect(isBlocked(later, map([a, later]), today)).toBe(false);
-    expect(dueCounts([a, b, later, stuck], today).blocked).toBe(2);
+    expect(dueCounts([a, b, later, stuck], today)).toMatchObject({ blocked: 1, waiting: 1 });
   });
 });
 

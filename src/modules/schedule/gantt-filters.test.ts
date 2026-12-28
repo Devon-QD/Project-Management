@@ -9,6 +9,8 @@ import {
   scheduleStats,
   timeLeftLabel,
 } from "@/modules/schedule/gantt-filters";
+import { projectKpis } from "@/lib/dashboard/kpis";
+import { dueCounts } from "@/modules/tasks/overdue";
 import type { Task } from "@/modules/tasks/store";
 
 const t = (p: Partial<Task> & { id: string }): Task =>
@@ -60,6 +62,28 @@ describe("schedule summary counts", () => {
     expect(isAtRiskRow(row("late"), today)).toBe(false); // already overdue
     expect(isAtRiskRow(row("done"), today)).toBe(false);
     expect(scheduleStats(rows, ctx.critical, today).atRisk).toBe(2);
+  });
+});
+
+describe("the same figures as Overview", () => {
+  const plan = [
+    // Rescheduled past today, planned finish missed: behind plan.
+    t({ id: "moved", start_date: "2027-03-01", end_date: "2027-03-20", baseline_due: "2027-03-05" }),
+    // Finish passed, but the plan was later: needs an update, not overdue.
+    t({ id: "early", start_date: "2027-03-01", end_date: "2027-03-08", baseline_due: "2027-03-30" }),
+    t({ id: "stuck", status: "blocked", start_date: "2027-03-01", end_date: "2027-03-04" }),
+    t({ id: "off", inactive: true, start_date: "2027-01-01", end_date: "2027-01-31", progress: 90 }),
+    t({ id: "part", start_date: "2027-03-01", end_date: "2027-03-31", progress: 45 }),
+    t({ id: "done2", status: "done", start_date: "2027-02-01", end_date: "2027-02-03", progress: 0 }),
+  ];
+  const s = scheduleStats(buildGanttRows(plan, new Set()), () => false, today);
+  const o = projectKpis(plan, "2027-03-10");
+  const d = dueCounts(plan, "2027-03-10");
+
+  it("progress, overdue and blocked agree", () => {
+    expect(s.progress).toBe(o.pctComplete);
+    expect([s.overdue, o.overdueCount, d.behind_plan]).toEqual([2, 2, 2]);
+    expect([s.blocked, o.blockedCount, d.blocked]).toEqual([1, 1, 1]);
   });
 });
 
