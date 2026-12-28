@@ -439,6 +439,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.55.1",
+    notReported: "Installation only: a new install's administrator gets a random first password. Nothing in a project changes, so the report shows the same as before.",
+  },
+  {
     version: "1.55.0",
     blocks: ["cost", "contract.claims"],
     shows: "Costs posted from approved timesheets are in the cost figures, and the contract block's claims list shows the amounts and days claimed and agreed, which can now be entered. The other changes are to saving, access, purchasing screens and page layout.",

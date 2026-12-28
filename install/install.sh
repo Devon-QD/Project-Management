@@ -7,8 +7,9 @@
 # New machine (no earlier install found):
 #   - creates /opt/edgeprojects with a stack.env of freshly generated secrets,
 #   - starts Postgres and the app on port 3001,
-#   - the empty database gets one Admin:  administrator / Password123456
-#     (the app asks for a new password at that first sign-in).
+#   - the empty database gets one Admin, `administrator`, with a random
+#     password shown once at the end (the app asks for a new one at that
+#     first sign-in). Only its hash is stored, in stack.env.
 #
 # Earlier install found (containers, data volume, or /opt/edgeprojects):
 #   - keeps its settings and secrets (read from stack.env or the running
@@ -55,11 +56,17 @@ while [ $# -gt 0 ]; do
     --url) URL="${2:?--url needs a value}"; shift ;;
     --dir) INSTALL_DIR="${2:?--dir needs a value}"; shift ;;
     --allow-downgrade) ALLOW_DOWNGRADE=1 ;;
-    -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
   shift
 done
+
+ADMIN_PASSWORD=""
+show_password_if_stopped() {
+  [ -n "$ADMIN_PASSWORD" ] || return 0
+  warn "the installation did not finish. Fix the problem and run install.sh again; then sign in as administrator with this password, which is not shown again: $ADMIN_PASSWORD"
+}
 
 confirm() {
   [ "$ASSUME_YES" = 1 ] && return 0
@@ -205,6 +212,23 @@ else
   set_env "$ENV_FILE" POSTGRES_USER pmtu
   set_env "$ENV_FILE" POSTGRES_DB pmtu
   set_env "$ENV_FILE" PM_TU_PG_PASSWORD "$(rand_hex 24)"
+  # First password: random, shown once below. The app only gets its hash.
+  # No logging: Docker would write the password to a log file.
+  made="$(docker run --rm --network none --log-driver none --entrypoint node "$APP_IMAGE" -e '
+    const c = require("node:crypto");
+    const abc = "abcdefghjkmnpqrstuvwxyz23456789";
+    const group = () => Array.from({ length: 4 }, () => abc[c.randomInt(abc.length)]).join("");
+    const password = [group(), group(), group(), group()].join("-");
+    const salt = c.randomBytes(16);
+    const hash = c.scryptSync(password, salt, 32, { N: 16384, r: 8, p: 1 });
+    console.log(password + " " + ["scrypt", 16384, 8, 1, salt.toString("base64url"), hash.toString("base64url")].join("$"));
+  ')" || die "could not create the administrator password."
+  [[ "$made" == *" scrypt\$"* ]] || die "could not create the administrator password."
+  ADMIN_PASSWORD="${made%% *}"
+  set_env "$ENV_FILE" PM_TU_ADMIN_PASSWORD_HASH "${made#* }"
+  # Stopped early (error, Ctrl-C)? The password must not be lost: running
+  # install.sh again is an upgrade and shows none.
+  trap 'show_password_if_stopped' EXIT
   set_env "$ENV_FILE" PM_TU_PG_MAX_CONNECTIONS 200
   # Workers default to this machine's CPUs and RAM (scripts/pm-tu-hardware.mjs).
   [ -n "${PM_TU_WORKERS:-}" ] && set_env "$ENV_FILE" PM_TU_WORKERS "$PM_TU_WORKERS"
@@ -336,12 +360,16 @@ if [ "$MODE" = new ]; then
   cat <<EOM
     Open:      $URL_SHOWN
     Username:  administrator
-    Password:  Password123456   (you will be asked to choose a new one)
+    Password:  $ADMIN_PASSWORD
+
+    Write the password down now: it is not stored and not shown again.
+    You choose your own when you first sign in. Lost it? See README.md.
 
     Settings:  $ENV_FILE   (keep a copy: it holds the secrets)
     Updates:   Settings → Updates shows new versions; an Admin presses
                Install update to install one. Nothing updates by itself.
 EOM
+  ADMIN_PASSWORD=""
 else
   say "Upgraded${OLD_VERSION:+ from $OLD_VERSION} to $VERSION. Data and accounts were kept."
   cat <<EOM

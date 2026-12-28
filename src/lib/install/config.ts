@@ -31,8 +31,8 @@ export function isCustomerProvision(e: Env = env()) {
 /**
  * `PM_TU_PROVISION=standalone`: a self-installed copy (install/install.sh).
  * An empty database never gets the sample users or projects; instead it
- * gets one Admin, `administrator`, with the default password (changed at
- * first sign-in). See src/lib/install/default-admin.ts.
+ * gets one Admin, `administrator`, with the random first password the
+ * installer made (changed at first sign-in). See src/lib/install/default-admin.ts.
  */
 export function isStandaloneProvision(e: Env = env()) {
   return (e.PM_TU_PROVISION ?? "").trim().toLowerCase() === "standalone";

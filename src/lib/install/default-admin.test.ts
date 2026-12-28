@@ -2,15 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
+import { hashPassword } from "@/lib/auth/password";
+
 /**
  * PM_TU_PROVISION=standalone (install/install.sh): an empty database boots
- * with no samples and one Admin, `administrator` / `Password123456`, who
- * must change the password at first sign-in. A database with people
+ * with no samples and one Admin, `administrator`, with the password whose
+ * hash the installer passed. They must change the password at first sign-in. A database with people
  * (an upgrade) is left alone.
  */
 
 const KEY = Symbol.for("pm-tu.persistence");
 const prev = process.env.PM_TU_PROVISION;
+const FIRST_PASSWORD = "abcd-efgh-jkmn-2345";
 
 function resetPersist() {
   delete (globalThis as Record<symbol, unknown>)[KEY];
@@ -40,12 +43,15 @@ async function bootDatabase(snapshot = new Map()) {
 }
 
 beforeEach(() => {
+  process.env.PM_TU_ADMIN_PASSWORD_HASH = hashPassword(FIRST_PASSWORD);
   vi.resetModules();
   resetPersist();
 });
 
 afterEach(() => {
   resetPersist();
+  vi.restoreAllMocks();
+  delete process.env.PM_TU_ADMIN_PASSWORD_HASH;
   if (prev === undefined) delete process.env.PM_TU_PROVISION;
   else process.env.PM_TU_PROVISION = prev;
 });
@@ -65,8 +71,24 @@ describe("standalone install: default administrator", () => {
     expect(admin.status).toBe("active");
     expect(admin.must_change_password).toBe(true);
     const { verifyPassword } = await import("@/lib/auth/local-users");
-    expect(await verifyPassword("Password123456", admin.password_hash)).toBe(true);
+    expect(await verifyPassword(FIRST_PASSWORD, admin.password_hash)).toBe(true);
+    // The shared password of 1.52 to 1.55.0 opens nothing.
+    expect(await verifyPassword("Password123456", admin.password_hash)).toBe(false);
   });
+
+  it.each([undefined, "", "Password123456"])(
+    "makes no account when the installer passed no usable hash (%s)",
+    async (hash) => {
+      process.env.PM_TU_PROVISION = "standalone";
+      if (hash === undefined) delete process.env.PM_TU_ADMIN_PASSWORD_HASH;
+      else process.env.PM_TU_ADMIN_PASSWORD_HASH = hash;
+      const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const boot = await bootDatabase();
+      expect(boot.result.created).toBe(false);
+      expect(boot.users).toEqual([]);
+      expect(said.mock.calls.flat().join(" ")).toContain("new-customer-admin.mjs");
+    }
+  );
 
   it("is created once, even when called again (several workers)", async () => {
     process.env.PM_TU_PROVISION = "standalone";

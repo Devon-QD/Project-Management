@@ -29,13 +29,20 @@ Open the address it prints (by default `http://<machine IP>:3001`).
 
 ### First sign-in on a new install
 
-| Username        | Password         |
-| --------------- | ---------------- |
-| `administrator` | `Password123456` |
+Sign in as `administrator` with the password the installer shows at the end.
+Every install gets its own random password. It is shown **once** and not
+stored, so write it down.
 
 You are asked to choose a new password straight away. Then add people from
 Settings → Users. On an upgrade no `administrator` account is added: sign in
 as before.
+
+Lost the password before the first sign-in? This prints a link that works
+once and lets you choose one:
+
+```bash
+sudo docker exec pm-tu-app node scripts/ops/new-customer-admin.mjs --email administrator@edgeprojects.local --name Administrator
+```
 
 ## Updates
 
