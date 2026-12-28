@@ -57,12 +57,15 @@ export default async function ProjectWorkspaceLayout({
   });
   const groups: ProjectNavGroup[] = [
     { label: "Overview", items: [{ href: overviewHref, label: "Overview" }] },
-    { label: "Tasks", items: [page("tasks", "Tasks")] },
     {
-      label: "Schedule",
-      items: [page("schedule", "Schedule")],
-      // Shown in the view switcher under the tabs.
-      also: [`${overviewHref}/roadmap`, `${overviewHref}/insights`],
+      // One set of tasks, seen as a table, board, Gantt… (the view switcher).
+      label: "Plan",
+      items: [page("tasks", "Tasks")],
+      also: [
+        `${overviewHref}/schedule`,
+        `${overviewHref}/roadmap`,
+        `${overviewHref}/insights`,
+      ],
     },
     {
       label: "Site",
@@ -111,19 +114,19 @@ export default async function ProjectWorkspaceLayout({
         groups={groups}
         overviewHref={overviewHref}
         projectId={id}
+        userId={session.sub}
         viewAvailability={viewAvailability}
         readOnly={!acl.canWrite}
+        // What teammates changed since your last visit (1.54.0).
+        changes={<ProjectChangesCard key={`changes-${id}`} projectId={id} />}
         handover={
-          <>
-            {/* What teammates changed since your last visit (1.54.0). */}
-            <ProjectChangesCard key={`changes-${id}`} projectId={id} />
-            {handover ? (
-              <Suspense fallback={null}>
-                <HandoverCard key={id} snapshot={handover} />
-              </Suspense>
-            ) : null}
-          </>
+          handover ? (
+            <Suspense fallback={null}>
+              <HandoverCard key={id} snapshot={handover} />
+            </Suspense>
+          ) : null
         }
+        handoverOpen={handover?.notes.filter((n) => n.state === "open").length ?? 0}
       >
         {/* Meeting notes pane beside Schedule, Tasks and Documents (1.14.0). */}
         <ProjectNotesDock

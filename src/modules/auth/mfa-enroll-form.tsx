@@ -61,7 +61,7 @@ export function MfaEnrollForm() {
             return;
           }
           // Full load so middleware reads the re-signed cookie.
-          window.location.assign(result.next ?? "/projects");
+          window.location.assign(result.next ?? "/");
         });
       }}
     >

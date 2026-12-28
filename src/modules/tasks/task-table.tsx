@@ -1,10 +1,12 @@
 "use client";
 
 import { ChangedDot } from "@/modules/notifications/changed-dot";
+import { ChevronDown, ChevronRight, ListFilter, Plus } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useDeferredValue,
+  useEffect,
   useMemo,
   useState,
   type Dispatch,
@@ -13,16 +15,18 @@ import {
 
 import { Can } from "@/components/can";
 import { useVirtualRows } from "@/hooks/use-virtual-rows";
-import { ProgressFill } from "@/components/progress-fill";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { BallInCourtDot } from "@/modules/tasks/ball-in-court";
+import { PlanBar } from "@/components/plan-bar";
+import { ProjectToolbar } from "@/components/layout/project-toolbar";
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { canEditTaskAs } from "@/lib/permissions/ui-scope";
 import { useProjectAcl } from "@/modules/projects/project-acl-context";
 import { scheduleLeaves } from "@/lib/schedule/progress";
 import { cn } from "@/lib/utils";
-import { BallInCourtText } from "@/modules/tasks/ball-in-court";
 import { isAtRisk } from "@/modules/tasks/at-risk";
 import { AtRiskBadge } from "@/modules/tasks/at-risk-badge";
-import { DueBadge, VarianceText, dueRowClass } from "@/modules/tasks/due-badge";
+import { FinishText, VarianceText } from "@/modules/tasks/due-badge";
 import { NewTaskForm } from "@/modules/tasks/new-task-form";
 import {
   DUE_STATE_RANK,
@@ -52,7 +56,8 @@ import { RecurringMark } from "@/modules/schedule/recurring-mark";
 import { formatIsoDate } from "@/lib/format";
 import { useNarrowScreen } from "@/hooks/use-narrow-screen";
 import { TaskListPhone } from "@/modules/tasks/task-list-phone";
-import { StatusChip } from "@/components/status-chip";
+import { plannedTaskPct } from "@/lib/schedule/plan-tone";
+import { STATUS_LABEL } from "@/modules/schedule/gantt-model";
 
 type Props = {
   projectId: string;
@@ -83,6 +88,10 @@ const SORTS: { key: SortKey; label: string }[] = [
   { key: "due_date", label: "Due date" },
   { key: "variance", label: "Variance" },
 ];
+
+/** Shown on the toolbar; the rest are in the Filter menu. */
+const ROW_FILTERS = new Set<DueFilter | null>([null, "attention"]);
+const DETAILS_KEY = "pm-tu:task-table-details";
 
 export function TaskTable({ projectId, initialTasks, role, actorId, today, noteLinks }: Props) {
   const [tasks, setTasks] = useLiveTaskList(projectId, initialTasks, { ownsRefresh: true });
@@ -126,6 +135,23 @@ function TaskTableInner({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [adding, setAdding] = useState(false);
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [details, setDetails] = useState(false);
+  useEffect(() => {
+    try {
+      setDetails(localStorage.getItem(DETAILS_KEY) === "1");
+    } catch {
+      /* storage blocked: the short table */
+    }
+  }, []);
+  function toggleDetails(on: boolean) {
+    setDetails(on);
+    try {
+      localStorage.setItem(DETAILS_KEY, on ? "1" : "0");
+    } catch {
+      /* storage blocked: lasts until reload */
+    }
+  }
   const [editingDates, setEditingDates] = useState<string | null>(null);
   const [editingDeps, setEditingDeps] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -137,24 +163,40 @@ function TaskTableInner({
   const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
 
   const filter = parseDueFilter(searchParams.get("due"));
+  const mine = searchParams.get("mine") === "1";
   const sort = (SORTS.find((s) => s.key === searchParams.get("sort"))?.key ??
     (filter ? "due_state" : "wbs")) as SortKey;
 
   const counts = useMemo(() => dueCounts(tasks, today), [tasks, today]);
   const rows = useMemo(() => {
     const leaves = new Set(scheduleLeaves(tasks).map((t) => t.id));
+    const parentIds = new Set(tasks.map((t) => t.parent_id).filter(Boolean));
     const tree = orderTasksTree(tasks).map((r, i) => ({
       ...r,
       wbsIndex: i,
       due: dueInfo(r.task, today),
+      leaf: leaves.has(r.task.id),
+      parent: parentIds.has(r.task.id),
       behindPlan: leaves.has(r.task.id) && isBehindPlan(r.task, today),
       variance: varianceDays(r.task),
     }));
     const words = findKey ? findKey.split(" ") : [];
     const filtered = tree.filter(
-      (r) => matchesDueFilter(r.due.state, filter, r.behindPlan) && taskHasWords(r.task, words)
+      (r) =>
+        matchesDueFilter(r.due.state, filter, r.behindPlan) &&
+        taskHasWords(r.task, words) &&
+        (!mine || (r.task.ball_in_court_id ?? r.task.assignee_id) === actorId)
     );
-    if (sort === "wbs") return filtered;
+    if (sort === "wbs") {
+      if (!collapsed.size) return filtered;
+      // Rows under a closed heading are left out.
+      let hide = Infinity;
+      return filtered.filter((r) => {
+        if (r.depth > hide) return false;
+        hide = collapsed.has(r.task.id) ? r.depth : Infinity;
+        return true;
+      });
+    }
     const flat = filtered.map((r) => ({ ...r, depth: 0 }));
     return flat.sort((a, b) => {
       if (sort === "due_state") {
@@ -169,10 +211,12 @@ function TaskTableInner({
       }
       return (b.variance ?? -Infinity) - (a.variance ?? -Infinity);
     });
-  }, [tasks, today, filter, sort, findKey]);
+  }, [tasks, today, filter, sort, findKey, mine, actorId, collapsed]);
   const rowKeys = useMemo(() => rows.map((r) => r.task.id), [rows]);
   // Long lists draw only the rows near the screen (1.47.0).
-  const view = useVirtualRows<HTMLTableSectionElement>({ keys: rowKeys, estimate: 64 });
+  const view = useVirtualRows<HTMLTableSectionElement>({ keys: rowKeys, estimate: 46 });
+
+  const span = details ? 10 : 6;
 
   const selectedId = searchParams.get("task");
   const selected = selectedId && byId.has(selectedId) ? selectedId : null;
@@ -207,6 +251,42 @@ function TaskTableInner({
     });
   }
 
+  /** Several at once: null clears one, undefined leaves it. */
+  function setParams(values: Record<string, string | null | undefined>) {
+    const next = new URLSearchParams(searchParams.toString());
+    for (const [k, v] of Object.entries(values)) {
+      if (v === undefined) continue;
+      if (v) next.set(k, v);
+      else next.delete(k);
+    }
+    const qs = next.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  }
+  const countOf = (key: DueFilter | null) =>
+    key === null
+      ? tasks.length
+      : key === "attention"
+        ? counts.late + counts.due_soon
+        : key === "overdue"
+          ? counts.late
+          : counts[key];
+  const mineCount = useMemo(
+    () => tasks.filter((t) => (t.ball_in_court_id ?? t.assignee_id) === actorId).length,
+    [tasks, actorId]
+  );
+  const chipClass = (on: boolean) =>
+    cn(
+      "h-8 rounded-lg border px-3 text-sm whitespace-nowrap transition-colors",
+      on ? "border-primary bg-primary/10 font-semibold" : "bg-card hover:bg-muted"
+    );
+  function toggleGroup(id: string) {
+    setCollapsed((cur) => {
+      const next = new Set(cur);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }
+
   const taskHref = (id: string) => {
     const next = new URLSearchParams(searchParams.toString());
     next.set("task", id);
@@ -214,86 +294,117 @@ function TaskTableInner({
   };
 
   return (
-    <div className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3 text-sm">
-          <TaskUndoControls />
+    <div className={cn("flex flex-col", selected && "xl:pr-[28rem]")}>
+      <ProjectToolbar>
+        <div className="contents">
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Due filter">
+            {FILTERS.filter((f) => ROW_FILTERS.has(f.key) || filter === f.key).map((f) => {
+              const n = countOf(f.key);
+              const active = filter === f.key && !(f.key === null && mine);
+              if (!n && f.key && !active) return null;
+              return (
+                <button
+                  key={f.label}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setParams({ due: f.key, mine: f.key === null ? null : undefined })}
+                  className={chipClass(active)}
+                >
+                  {f.label} <span className="tabular-nums">{n}</span>
+                </button>
+              );
+            })}
+            {mineCount || mine ? (
+              <button
+                type="button"
+                aria-pressed={mine}
+                onClick={() => setParams({ mine: mine ? null : "1" })}
+                className={chipClass(mine)}
+              >
+                Mine <span className="tabular-nums">{mineCount}</span>
+              </button>
+            ) : null}
+          </div>
+          <div className="ml-auto flex items-center gap-2 max-md:w-full">
+            <TaskUndoControls />
+            <input
+              type="search"
+              aria-label="Find a task"
+              placeholder="Find a task"
+              value={find}
+              onChange={(e) => setFind(e.target.value)}
+              className="border-input bg-card h-8 w-40 min-w-0 rounded-lg border px-3 text-sm max-md:flex-1"
+            />
+            <Popover>
+              <PopoverTrigger
+                render={<Button type="button" size="sm" variant="outline" data-testid="tasks-filter-menu" />}
+              >
+                <ListFilter className="size-3.5" aria-hidden />
+                Filter
+              </PopoverTrigger>
+              <PopoverContent className="grid w-72 gap-4 p-4">
+                <fieldset className="grid gap-1.5">
+                  <legend className="text-muted-foreground mb-1.5 text-xs">Show</legend>
+                  <div className="flex flex-wrap gap-1.5">
+                    {FILTERS.map((f) => (
+                      <button
+                        key={f.label}
+                        type="button"
+                        aria-pressed={filter === f.key}
+                        onClick={() => setParams({ due: f.key })}
+                        className={chipClass(filter === f.key)}
+                      >
+                        {f.label} <span className="tabular-nums">{countOf(f.key)}</span>
+                      </button>
+                    ))}
+                  </div>
+                </fieldset>
+                <label className="grid gap-1.5 text-sm">
+                  <span className="text-muted-foreground text-xs">Sort</span>
+                  <select
+                    aria-label="Sort tasks"
+                    value={sort}
+                    onChange={(e) => setParam("sort", e.target.value)}
+                    className="border-input bg-card h-8 rounded-lg border px-2 text-sm"
+                  >
+                    {SORTS.map((s) => (
+                      <option key={s.key} value={s.key}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {narrow ? null : (
+                  <label className="flex items-start gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      className="mt-1"
+                      checked={details}
+                      onChange={(e) => toggleDetails(e.target.checked)}
+                      data-testid="tasks-details-toggle"
+                    />
+                    <span>
+                      More columns
+                      <span className="text-muted-foreground block text-xs">
+                        Dates, predecessors and baseline, edited in the row
+                      </span>
+                    </span>
+                  </label>
+                )}
+              </PopoverContent>
+            </Popover>
+            <Can permission="tasks.create" role={role}>
+              <Button type="button" size="sm" disabled={adding} onClick={() => setAdding(true)}>
+                <Plus className="size-3.5" aria-hidden />
+                Add task
+              </Button>
+            </Can>
+          </div>
         </div>
-        <Can permission="tasks.create" role={role}>
-          {adding ? null : (
-            <Button
-              type="button"
-              size="sm"
-              className="rounded-md"
-              onClick={() => setAdding(true)}
-            >
-              New task
-            </Button>
-          )}
-        </Can>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 text-xs" role="group" aria-label="Due filter">
-        {FILTERS.map((f) => {
-          const n =
-            f.key === null
-              ? tasks.length
-              : f.key === "attention"
-                ? counts.late + counts.due_soon
-                : f.key === "overdue"
-                  ? counts.late
-                  : f.key === "behind_plan"
-                    ? counts.behind_plan
-                    : counts[f.key];
-          const active = filter === f.key;
-          return (
-            <button
-              key={f.label}
-              type="button"
-              aria-pressed={active}
-              onClick={() => setParam("due", f.key)}
-              className={cn(
-                buttonVariants({
-                  variant: active ? "default" : "outline",
-                  size: "sm",
-                }),
-                !active &&
-                  f.key &&
-                  f.key !== "due_soon" &&
-                  n > 0 &&
-                  "border-destructive text-destructive"
-              )}
-            >
-              {f.label} · {n}
-            </button>
-          );
-        })}
-        <input
-          type="search"
-          aria-label="Find a task"
-          placeholder="Find a task (name or WBS)"
-          value={find}
-          onChange={(e) => setFind(e.target.value)}
-          className="border-input bg-background h-7 w-full rounded-md sm:ml-auto sm:w-56 border px-2 text-xs"
-        />
-        <label className="flex items-center gap-1.5">
-          <span className="text-muted-foreground font-medium">Sort</span>
-          <select
-            aria-label="Sort tasks"
-            value={sort}
-            onChange={(e) => setParam("sort", e.target.value)}
-            className="border-input bg-background h-7 rounded-md border px-2 text-xs"
-          >
-            {SORTS.map((s) => (
-              <option key={s.key} value={s.key}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+      </ProjectToolbar>
 
       {adding ? (
+        <div className="border-b p-4 sm:px-6">
         <NewTaskForm
           projectId={projectId}
           tasks={tasks}
@@ -303,113 +414,177 @@ function TaskTableInner({
           }}
           onCancel={() => setAdding(false)}
         />
+        </div>
       ) : null}
-      {message ? <p className="text-sm">{message}</p> : null}
+      {message ? <p role="status" className="border-b px-4 py-2 text-sm sm:px-6">{message}</p> : null}
       {narrow ? (
+        <div className="p-4">
         <TaskListPhone
           rows={rows}
           hrefFor={taskHref}
+          today={today}
           empty={
             tasks.length === 0
-              ? "No tasks yet. Use “New task” to add the first one."
+              ? "No tasks yet. Use “Add task” to add the first one."
               : "No tasks match this filter."
           }
         />
+        </div>
       ) : (
-      <div className="overflow-x-auto">
-        {/* The fixed columns come to 73.5rem; the min width keeps 16rem for
-            the task name, and narrow windows (or the notes pane) scroll. */}
-        <table className="w-full min-w-[89.5rem] table-fixed text-left text-sm">
+      <div className="bg-card overflow-x-auto">
+        {/* The name keeps 16rem; a narrow window (or the notes pane) scrolls. */}
+        <table
+          className={cn("w-full table-fixed text-left text-sm", details ? "min-w-[92rem]" : "min-w-[58rem]")}
+          data-details={details ? "true" : undefined}
+        >
           <colgroup>
-            <col className="w-[4.5rem]" />
+            <col className="w-20" />
             <col />
-            <col className="w-[7.5rem]" />
-            <col className="w-[11rem]" />
-            <col className="w-[13rem]" />
-            <col className="w-[12rem]" />
-            <col className="w-[6.5rem]" />
-            <col className="w-[3.5rem]" />
-            <col className="w-[7rem]" />
-            <col className="w-[8.5rem]" />
+            <col className="w-40" />
+            <col className="w-12" />
+            <col className="w-56" />
+            <col className="w-36" />
+            {details ? (
+              <>
+                <col className="w-52" />
+                <col className="w-48" />
+                <col className="w-28" />
+                <col className="w-20" />
+              </>
+            ) : null}
           </colgroup>
           <thead>
-            <tr className="border-b">
-              <th className="py-3 pr-3">WBS</th>
-              <th className="py-3 pr-3">Task</th>
-              <th className="py-3 pr-3">Status</th>
-              <th className="py-3 pr-3">Due state</th>
-              <th className="py-3 pr-3">Dates</th>
-              <th className="py-3 pr-3">Predecessors</th>
-              <th className="py-3 pr-3">Baseline due</th>
-              <th className="py-3 pr-3">Var.</th>
-              <th className="py-3 pr-3">Ball in court</th>
-              <th className="py-3 pr-4 whitespace-nowrap">%</th>
+            <tr className="text-muted-foreground border-b">
+              <th className="py-2.5 pl-6 font-normal">
+                <span className="sr-only">WBS</span>
+              </th>
+              <th className="py-2.5 pr-3 font-normal">Task</th>
+              <th className="py-2.5 pr-3 font-normal">Status</th>
+              <th className="py-2.5 font-normal">
+                <span className="sr-only">With</span>
+              </th>
+              <th className="py-2.5 pr-3 font-normal">Progress</th>
+              <th className="py-2.5 pr-11 text-right font-normal">Finish</th>
+              {details ? (
+                <>
+                  <th className="py-2.5 pr-3 font-normal">Dates</th>
+                  <th className="py-2.5 pr-3 font-normal">Predecessors</th>
+                  <th className="py-2.5 pr-3 font-normal">Baseline due</th>
+                  <th className="py-2.5 pr-3 font-normal">Variance</th>
+                </>
+              ) : null}
             </tr>
           </thead>
           <tbody ref={view.listRef}>
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={10} className="text-muted-foreground py-4">
+                <td colSpan={span} className="text-muted-foreground px-6 py-6">
                   {tasks.length === 0
-                    ? "No tasks yet. Use “New task” to add the first one."
+                    ? "No tasks yet. Use “Add task” to add the first one."
                     : "No tasks match this filter."}
                 </td>
               </tr>
             ) : null}
             {view.padTop > 0 ? (
               <tr aria-hidden="true" data-virtual-pad="top">
-                <td colSpan={10} style={{ height: view.padTop, padding: 0, border: 0 }} />
+                <td colSpan={span} style={{ height: view.padTop, padding: 0, border: 0 }} />
               </tr>
             ) : null}
-            {rows.slice(view.start, view.end).map(({ task: t, depth, due, variance }) => (
+            {rows.slice(view.start, view.end).map(({ task: t, depth, due, variance, parent, leaf }) => {
+              const heading = parent && sort === "wbs";
+              const waiting = waitingOnLabel(t, byId, today);
+              return (
               <tr
                 key={t.id}
                 ref={view.measure(t.id)}
                 data-due-state={due.state}
                 data-at-risk={isAtRisk(t) ? "1" : undefined}
-                className={cn("border-b align-middle", dueRowClass(due))}
+                aria-selected={selected === t.id || undefined}
+                className={cn(
+                  "border-b align-middle transition-colors",
+                  selected === t.id ? "bg-primary/10" : "hover:bg-muted/60",
+                  heading && "font-semibold"
+                )}
               >
                 <td
-                  className="text-muted-foreground py-3 pr-3 font-mono text-xs"
+                  className="text-muted-foreground py-2.5 pl-6 font-normal tabular-nums"
                   data-wbs={t.wbs_code ?? ""}
                 >
                   {t.wbs_code || "—"}
                 </td>
-                <td
-                  className={cn(
-                    "py-3 pr-3",
-                    due.state !== "none" && due.state !== "due_soon" && "border-l-destructive border-l-4 pl-2"
-                  )}
-                  style={depth ? { paddingLeft: depth * 16 } : undefined}
-                >
+                <td className="py-2.5 pr-3" style={depth ? { paddingLeft: depth * 16 } : undefined}>
+                  <span className="flex items-center gap-1">
+                    {heading ? (
+                      <button
+                        type="button"
+                        aria-expanded={!collapsed.has(t.id)}
+                        aria-label={`${collapsed.has(t.id) ? "Open" : "Close"} ${t.title}`}
+                        onClick={() => toggleGroup(t.id)}
+                        className="text-muted-foreground hover:text-foreground -ml-5 shrink-0 rounded"
+                      >
+                        {collapsed.has(t.id) ? (
+                          <ChevronRight className="size-4" aria-hidden />
+                        ) : (
+                          <ChevronDown className="size-4" aria-hidden />
+                        )}
+                      </button>
+                    ) : null}
                   <Link
                     href={taskHref(t.id)}
                     scroll={false}
-                    className="hover:underline line-clamp-2 break-words"
+                    className="line-clamp-2 break-words hover:underline"
                     title={t.title}
                   >
-                    {depth > 0 ? "↳ " : ""}
                     <ChangedDot taskId={t.id} className="mr-1.5 align-middle" />
                     {t.title}
                     {t.recurrence_id ? (
                       <RecurringMark occurrence={t.occurrence_index != null} className="ml-1 align-middle" />
                     ) : null}
                   </Link>
+                  </span>
                   {noteLinks?.[t.id] ? (
                     <FromNoteChip projectId={projectId} link={noteLinks[t.id]!} />
                   ) : null}
                 </td>
-                <td className="py-3 pr-3">
-                  <span className="inline-flex flex-wrap items-center gap-1">
-                    <StatusChip status={t.status} />
-                    {isAtRisk(t) ? <AtRiskBadge compact /> : null}
-                  </span>
-                  <WaitingOnLine text={waitingOnLabel(t, byId, today)} className="block max-w-48" />
+                <td className="py-2.5 pr-3 font-normal">
+                  {heading ? null : (
+                    <span
+                      className={cn(
+                        t.status === "done"
+                          ? "text-health-on-track"
+                          : t.status === "blocked"
+                            ? "text-health-delayed"
+                            : t.status === "in_progress"
+                              ? "text-foreground"
+                              : "text-muted-foreground"
+                      )}
+                    >
+                      {waiting && t.status === "todo" ? "Waiting" : STATUS_LABEL[t.status]}
+                    </span>
+                  )}
+                  {isAtRisk(t) ? <AtRiskBadge compact /> : null}
+                  {details ? <WaitingOnLine text={waiting} className="block max-w-48" /> : null}
                 </td>
-                <td className="py-3 pr-3">
-                  <DueBadge info={due} compact />
+                <td className="py-2.5">
+                  <BallInCourtDot task={t} />
                 </td>
-                <td className="py-3 pr-3 text-xs">
+                <td className="py-2.5 pr-3 font-normal">
+                  <PlanBar
+                    value={t.progress}
+                    planned={leaf && t.status !== "cancelled" && t.status !== "na" ? plannedTaskPct(t, today) : null}
+                    label={
+                      t.qty_planned && t.qty_planned > 0
+                        ? `${t.qty_measured ?? 0}/${t.qty_planned} ${t.qty_unit ?? ""}`.trim()
+                        : `Progress of ${t.title}`
+                    }
+                  />
+                </td>
+                <td className="py-2.5 pr-11 text-right font-normal whitespace-nowrap tabular-nums">
+                  <FinishText due={due} end={t.end_date} />
+                </td>
+                {details ? (
+                <>
+                <td className="py-2.5 font-normal pr-3 text-xs">
                   {editingDates === t.id ? (
                     <TaskDateEditor
                       task={t}
@@ -443,7 +618,7 @@ function TaskTableInner({
                     </span>
                   )}
                 </td>
-                <td className="py-3 pr-3 text-xs">
+                <td className="py-2.5 font-normal pr-3 text-xs">
                   {editingDeps === t.id ? (
                     <div className="grid gap-1">
                       <DependenciesEditor
@@ -495,36 +670,20 @@ function TaskTableInner({
                     </span>
                   )}
                 </td>
-                <td className="py-3 pr-3 text-xs whitespace-nowrap">
+                <td className="py-2.5 font-normal pr-3 text-xs whitespace-nowrap">
                   {formatIsoDate(t.baseline_due)}
                 </td>
-                <td className="py-3 pr-3 text-xs">
+                <td className="py-2.5 font-normal pr-3 text-xs">
                   <VarianceText days={variance} />
                 </td>
-                <td className="max-w-0 py-3 pr-3 text-xs">
-                  <div className="truncate">
-                    <BallInCourtText task={t} />
-                  </div>
-                </td>
-                <td className="py-3 pr-4 whitespace-nowrap">
-                  <ProgressFill
-                    value={t.progress}
-                    layout="inline"
-                    breathe={
-                      due.state === "overdue" || due.state === "seriously_overdue"
-                    }
-                    label={
-                      t.qty_planned && t.qty_planned > 0
-                        ? `${t.qty_measured ?? 0}/${t.qty_planned} ${t.qty_unit ?? ""}`.trim()
-                        : `Progress ${t.progress}%`
-                    }
-                  />
-                </td>
+                </>
+                ) : null}
               </tr>
-            ))}
+              );
+            })}
             {view.padBottom > 0 ? (
               <tr aria-hidden="true" data-virtual-pad="bottom">
-                <td colSpan={10} style={{ height: view.padBottom, padding: 0, border: 0 }} />
+                <td colSpan={span} style={{ height: view.padBottom, padding: 0, border: 0 }} />
               </tr>
             ) : null}
           </tbody>

@@ -241,7 +241,7 @@ export async function confirmLoginMfaEnrollmentAction(
   });
   return {
     ok: true,
-    next: session.pwd_change ? "/account/password" : (portalHomeForEmail(session.email) ?? "/projects"),
+    next: session.pwd_change ? "/account/password" : (portalHomeForEmail(session.email) ?? "/"),
   };
 }
 
@@ -282,7 +282,7 @@ export async function completeMfaAction(formData: FormData): Promise<AuthResult>
   });
   return {
     ok: true,
-    next: session.pwd_change ? "/account/password" : (portalHomeForEmail(session.email) ?? "/projects"),
+    next: session.pwd_change ? "/account/password" : (portalHomeForEmail(session.email) ?? "/"),
   };
 }
 

@@ -15,6 +15,20 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.56.0",
+    date: "2026-12-28",
+    title: "A new look, a Home page and one place for each thing",
+    highlights: [
+      "Home is new and opens when you sign in. It shows what is waiting on you, your next tasks, your projects and the latest news. My work and Inbox are now tabs on it.",
+      "Every project has one line of tabs. Tasks, Board, Gantt and Workload are together under Plan. Pin a project, or pick a recent one, from the sidebar.",
+      "The schedule has one row of buttons instead of four, so more of the chart shows. Filter holds the filters and fields, Display holds views and what to show, and Tools holds import, export, baselines, checks, levelling and the other commands.",
+      "Progress bars carry a small upright mark where the plan says today should be. Teal is on plan, amber is slipping, red is late.",
+      "The project overview opens with where the project is heading and why, then what is holding it up and what is coming next. The projects list puts the ones that need attention first.",
+      "The task list is calmer: status, person, progress and finish. More columns, in the Filter menu, brings back dates, predecessors and variance. The task panel starts with one-tap progress buttons.",
+      "New Site update for phones, opened from a task: how far along it is, what is holding it up, photos and a note, sent with one button.",
+    ],
+  },
+  {
     version: "1.55.1",
     date: "2026-12-27",
     title: "Every new install gets its own first password",

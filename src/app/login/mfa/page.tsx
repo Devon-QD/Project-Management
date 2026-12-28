@@ -10,7 +10,7 @@ import { MfaForm } from "@/modules/auth/mfa-form";
 export default async function MfaPage() {
   const session = await getSession();
   if (!session) redirect("/login");
-  if (!session.mfa_required || session.mfa_ok) redirect("/projects");
+  if (!session.mfa_required || session.mfa_ok) redirect("/");
   const enrol = await mfaEnrollmentNeededAction();
 
   return (

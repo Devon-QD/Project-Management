@@ -42,6 +42,15 @@ function iso(d: Date, addDays = 0) {
   return x.toISOString().slice(0, 10);
 }
 
+/** Off the overview the notes are behind the header's Handover button. */
+async function openHandover(page: Page) {
+  await expect(async () => {
+    const card = page.getByTestId("handover-card");
+    if (!(await card.isVisible())) await page.getByTestId("handover-open").click();
+    await expect(card).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 60_000 });
+}
+
 test("handover notes and live presence between two people", async ({
   browser,
 }) => {
@@ -78,6 +87,7 @@ test("handover notes and live presence between two people", async ({
   const projectId = new URL(kevin.url()).pathname.split("/")[2]!;
 
   // No notes yet: the card is folded and says so.
+  await openHandover(kevin);
   const kCard = kevin.getByTestId("handover-card");
   await expect(kCard).toHaveAttribute("data-collapsed", "true", {
     timeout: 30_000,
@@ -120,6 +130,7 @@ test("handover notes and live presence between two people", async ({
   // Anya opens the project's Tasks tab.
   const anya = await signIn(browser, "admin@pm-tu.local");
   await anya.goto(`/projects/${projectId}/tasks`);
+  await openHandover(anya);
   const aCard = anya.getByTestId("handover-card");
   // Each fold or unfold is saved in the background; count the finished saves.
   let foldSaves = 0;
@@ -157,15 +168,15 @@ test("handover notes and live presence between two people", async ({
   await expect(kevinAvatar).toHaveCount(1);
   await expect(kevinAvatar).toHaveAttribute(
     "aria-label",
-    "Kevin Ramdial is viewing Schedule · Gantt"
+    "Kevin Ramdial is viewing Plan · Gantt"
   );
   await kevinAvatar.hover();
   await expect(anya.locator('[data-slot="tooltip-content"]')).toContainText(
-    "Viewing Schedule · Gantt"
+    "Viewing Plan · Gantt"
   );
   await expect(kevin.getByTestId("presence-avatar")).toHaveAttribute(
     "aria-label",
-    "Anya Admin is viewing Tasks · Table",
+    "Anya Admin is viewing Plan · Table",
     { timeout: 20_000 }
   );
 
@@ -186,6 +197,7 @@ test("handover notes and live presence between two people", async ({
   await expect(aCard).toHaveAttribute("data-collapsed", "true");
   await expect.poll(() => foldSaves, { timeout: 30_000 }).toBe(3);
   await anya.reload();
+  await openHandover(anya);
   await expect(aCard).toHaveAttribute("data-collapsed", "true", {
     timeout: 30_000,
   });

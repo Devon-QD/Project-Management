@@ -45,9 +45,11 @@ export type ProfileMenuUser = {
 type ProfileMenuProps = {
   user: ProfileMenuUser;
   controlClass?: string;
+  /** Name beside the avatar (the expanded sidebar). */
+  showName?: boolean;
 };
 
-export function ProfileMenu({ user, controlClass }: ProfileMenuProps) {
+export function ProfileMenu({ user, controlClass, showName = false }: ProfileMenuProps) {
   const themeChoice = useThemeToggle();
   const [menuOpen, setMenuOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
@@ -82,7 +84,11 @@ export function ProfileMenu({ user, controlClass }: ProfileMenuProps) {
               variant="ghost"
               size="icon"
               data-testid="profile-badge"
-              className={cn(controlClass, "relative")}
+              className={cn(
+                controlClass,
+                "relative",
+                showName && "h-10 w-full min-w-0 justify-start gap-2.5 px-1.5"
+              )}
               aria-label={`Account menu, ${user.fullName}${user.roleName ? `, ${user.roleName}` : ""}${unseenRelease ? ", new version available" : ""}`}
             />
           }
@@ -92,9 +98,15 @@ export function ProfileMenu({ user, controlClass }: ProfileMenuProps) {
             role={user.roleName}
             className="rounded-md"
           />
+          {showName ? (
+            <span className="min-w-0 truncate text-sm font-medium">{user.fullName}</span>
+          ) : null}
           {unseenRelease ? (
             <span
-              className="bg-primary ring-background pointer-events-none absolute -top-0.5 -right-0.5 size-2.5 rounded-full ring-2"
+              className={cn(
+                "bg-primary ring-background pointer-events-none absolute size-2.5 rounded-full ring-2",
+                showName ? "top-0.5 left-7" : "-top-0.5 -right-0.5"
+              )}
               data-testid="whats-new-dot"
               aria-hidden
             />

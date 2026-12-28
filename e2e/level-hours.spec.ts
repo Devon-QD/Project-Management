@@ -8,6 +8,8 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 
+import { pressTool } from "./schedule-menus";
+
 async function login(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(process.env.E2E_EMAIL ?? "pm@pm-tu.local");
@@ -86,7 +88,7 @@ test("hour by hour moves the second morning lift to 13:00, and Apply keeps the t
   const projectId = new URL(page.url()).pathname.split("/")[2]!;
 
   // The dialog starts hour by hour: this project has part-day tasks.
-  await page.getByTestId("schedule-resources-open").click();
+  await pressTool(page, "schedule-resources-open");
   await page.getByTestId("level-resources-open").click();
   const dialog = page.getByTestId("level-dialog");
   const basis = dialog.getByTestId("level-basis");

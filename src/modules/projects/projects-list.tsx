@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, useTransition } from "react";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import {
@@ -13,9 +13,7 @@ import {
   dataTableTdClass,
   dataTableThClass,
 } from "@/components/data-table-styles";
-import { HealthBadge } from "@/components/health-badge";
-import { KpiTile } from "@/components/kpi-tile";
-import { ProgressFill, healthTone } from "@/components/progress-fill";
+import { PlanBar } from "@/components/plan-bar";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -23,13 +21,11 @@ import {
   togglePortfolioFilter,
   type PortfolioFilter,
 } from "@/lib/dashboard/kpis";
-import type { HealthKey } from "@/lib/design-tokens";
-import { formatDateRange } from "@/lib/format";
+import { HEALTH, type HealthKey } from "@/lib/design-tokens";
+import { formatDayMonth } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { deleteProjectsAction } from "@/modules/projects/actions";
 import { ProjectsRowMenu } from "@/modules/projects/projects-row-menu";
-import type { DueCounts } from "@/modules/tasks/overdue";
-import { OverdueTile } from "@/modules/tasks/overdue-tile";
 import type { CustomFieldDef } from "@/lib/formula/fields";
 import type { WireValue } from "@/lib/formula/indicators";
 import { fieldCellView } from "@/modules/custom-fields/display";
@@ -45,6 +41,12 @@ export type ProjectsListRow = {
   overdueCount: number;
   pctComplete: number;
   pctCompleteExact: number;
+  /** Where the plan says today should be, 0–100; null without tasks. */
+  planned: number | null;
+  /** "5 days late" beside the finish; empty = say the health instead. */
+  finishNote: string;
+  /** The main reason behind its health. */
+  note: string;
   start_date: string | null;
   end_date: string | null;
   canDelete: boolean;
@@ -62,6 +64,13 @@ const FILTER_STATUS: Record<PortfolioFilter, string> = {
   overdue: "projects with overdue tasks",
 };
 
+const HEALTH_TEXT: Record<HealthKey, string> = {
+  on_track: "text-health-on-track",
+  at_risk: "text-health-at-risk",
+  delayed: "text-health-delayed",
+  no_data: "text-muted-foreground",
+};
+
 function healthRag(health: HealthKey) {
   if (health === "on_track") return "green" as const;
   if (health === "at_risk") return "amber" as const;
@@ -74,12 +83,10 @@ const checkboxClass =
 
 export function ProjectsList({
   rows,
-  due,
   fields = [],
   today = "",
 }: {
   rows: ProjectsListRow[];
-  due: DueCounts;
   /** Project-scope custom fields, as extra columns before the actions. */
   fields?: ProjectsListField[];
   today?: string;
@@ -102,6 +109,13 @@ export function ProjectsList({
       filter
     )
   );
+  // Trouble first; one plain list when every project is in the same group.
+  const trouble = (r: ProjectsListRow) => r.health === "at_risk" || r.health === "delayed";
+  const groups = [
+    { title: "Need attention", rows: visible.filter(trouble) },
+    { title: "Running to plan", rows: visible.filter((r) => r.health === "on_track") },
+    { title: "Nothing planned yet", rows: visible.filter((r) => r.health === "no_data") },
+  ].filter((g) => g.rows.length);
   const toggle = (key: PortfolioFilter) => {
     setFilter((cur) => togglePortfolioFilter(cur, key));
   };
@@ -175,42 +189,30 @@ export function ProjectsList({
 
   return (
     <>
-      <div
-        className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-4"
-        data-testid="portfolio-kpis"
-      >
-        <KpiTile
-          label="Projects"
-          value={rows.length}
-          testId="portfolio-filter-all"
-          pressed={filter === "all"}
-          onClick={() => toggle("all")}
-          ariaLabel={`Projects: ${rows.length}. ${filter === "all" ? "Clear filter" : "Show all projects"}`}
-        />
-        <KpiTile
-          label="On track"
-          value={onTrack}
-          health="on_track"
-          testId="portfolio-filter-on-track"
-          pressed={filter === "on_track"}
-          onClick={() => toggle("on_track")}
-          ariaLabel={`On track: ${onTrack}. ${filter === "on_track" ? "Clear filter" : "Filter on-track projects"}`}
-        />
-        <KpiTile
-          label="At risk"
-          value={atRisk}
-          health={atRisk > 0 ? "at_risk" : "on_track"}
-          testId="portfolio-filter-at-risk"
-          pressed={filter === "at_risk"}
-          onClick={() => toggle("at_risk")}
-          ariaLabel={`At risk: ${atRisk}. ${filter === "at_risk" ? "Clear filter" : "Filter at-risk projects"}`}
-        />
-        <OverdueTile
-          counts={due}
-          testId="portfolio-filter-overdue"
-          pressed={filter === "overdue"}
-          onClick={() => toggle("overdue")}
-        />
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Filter projects" data-testid="portfolio-kpis">
+        {(
+          [
+            ["all", "portfolio-filter-all", "All", rows.length],
+            ["on_track", "portfolio-filter-on-track", "On track", onTrack],
+            ["at_risk", "portfolio-filter-at-risk", "At risk", atRisk],
+            ["overdue", "portfolio-filter-overdue", "With overdue tasks", rows.filter((r) => r.overdueCount > 0).length],
+          ] as const
+        ).map(([key, testId, label, n]) => (
+          <button
+            key={key}
+            type="button"
+            data-testid={testId}
+            data-active={filter === key ? "true" : undefined}
+            aria-pressed={filter === key}
+            onClick={() => toggle(key)}
+            className={cn(
+              "h-8 rounded-lg border px-3 text-sm transition-colors",
+              filter === key ? "border-primary bg-primary/10 font-semibold" : "bg-card hover:bg-muted"
+            )}
+          >
+            {label} <span className="tabular-nums">{n}</span>
+          </button>
+        ))}
       </div>
 
       {filter ? (
@@ -219,14 +221,14 @@ export function ProjectsList({
           data-testid="portfolio-filter-status"
         >
           Showing {FILTER_STATUS[filter]} · {visible.length} of {rows.length}.
-          Click the card again to clear.
+          Click it again to clear.
         </p>
       ) : null}
 
-      <Card dense interactive className="overflow-x-auto">
+      <Card className="overflow-x-auto">
         {someSelected ? (
           <div
-            className="border-border mb-2 flex items-center justify-between gap-3 border-b pb-2"
+            className="border-border flex items-center justify-between gap-3 border-b px-4 py-2.5"
             data-testid="projects-bulk-bar"
             data-row-action
           >
@@ -248,7 +250,7 @@ export function ProjectsList({
         <table className={dataTableCompactClass}>
           <thead className={dataTableHeadClass}>
             <tr>
-              <th className={`${dataTableThClass} w-10 px-3`}>
+              <th className={`${dataTableThClass} w-10 px-3 max-md:pr-0`}>
                 {deletableIds.length > 0 ? (
                   <input
                     ref={selectAllRef}
@@ -263,12 +265,12 @@ export function ProjectsList({
                   <span className="sr-only">Select</span>
                 )}
               </th>
-              <th className={dataTableThClass}>Code</th>
-              <th className={dataTableThClass}>Name</th>
-              <th className={dataTableThClass}>% Complete</th>
-              <th className={dataTableThClass}>Status</th>
-              <th className={dataTableThClass}>Health</th>
-              <th className={dataTableThClass}>Dates</th>
+              <th className={dataTableThClass}>Project</th>
+              <th className={cn(dataTableThClass, "max-md:px-0")}>
+                Progress<span className="max-md:sr-only"> against plan</span>
+              </th>
+              <th className={cn(dataTableThClass, "max-md:hidden")}>Finish</th>
+              <th className={cn(dataTableThClass, "max-md:hidden")}>What to know</th>
               {fields.map((f) => (
                 <th
                   key={f.key}
@@ -287,14 +289,28 @@ export function ProjectsList({
           <tbody>
             {visible.length === 0 ? (
               <tr>
-                <td colSpan={8 + fields.length} className={dataTableEmptyClass}>
+                <td colSpan={6 + fields.length} className={dataTableEmptyClass}>
                   {rows.length === 0
                     ? "No projects yet. Use New project to start from a template or Custom / blank."
                     : "No projects match this filter."}
                 </td>
               </tr>
             ) : (
-              visible.map((p) => (
+              groups.map((g) => (
+                <Fragment key={g.title}>
+                {groups.length > 1 ? (
+                  <tr className="border-border border-b">
+                    <th
+                      scope="rowgroup"
+                      colSpan={6 + fields.length}
+                      className="bg-muted/60 px-4 py-2 text-left text-sm font-semibold"
+                    >
+                      {g.title}{" "}
+                      <span className="text-muted-foreground font-normal tabular-nums">{g.rows.length}</span>
+                    </th>
+                  </tr>
+                ) : null}
+                {g.rows.map((p) => (
                 <tr
                   key={p.id}
                   data-testid="projects-list-row"
@@ -313,7 +329,7 @@ export function ProjectsList({
                   }}
                 >
                   <td
-                    className={`${dataTableTdClass} w-10 px-3`}
+                    className={`${dataTableTdClass} w-10 px-3 max-md:pr-0`}
                     data-row-action
                     onClick={(e) => e.stopPropagation()}
                   >
@@ -330,9 +346,6 @@ export function ProjectsList({
                       <span className="sr-only">Cannot delete</span>
                     )}
                   </td>
-                  <td className={`${dataTableTdClass} text-muted-foreground font-medium whitespace-nowrap tabular-nums`}>
-                    {p.code}
-                  </td>
                   <td className={dataTableTdClass}>
                     <Link
                       href={`/projects/${p.id}`}
@@ -340,39 +353,39 @@ export function ProjectsList({
                     >
                       {p.name}
                     </Link>
-                  </td>
-                  <td
-                    className={`${dataTableTdClass} min-w-[13rem] pr-6`}
-                    data-testid="projects-row-progress-cell"
-                  >
-                    <span
-                      title={`Duration-weighted: ${p.pctCompleteExact.toFixed(1)}%`}
-                      className="inline-flex w-full max-w-[13rem]"
-                      data-testid="projects-row-progress"
-                    >
-                      <ProgressFill
-                        value={p.pctComplete}
-                        tone={healthTone(p.health)}
-                        layout="inline"
-                        label={`${p.code} completion`}
-                        className="w-full"
-                      />
+                    <span className="text-muted-foreground flex items-center gap-2 text-xs">
+                      {p.code}
+                      <span
+                        className={p.status === "active" ? "sr-only" : undefined}
+                        data-testid="projects-row-status"
+                      >
+                        <StatusChip status={p.status} />
+                      </span>
+                    </span>
+                    <span className={cn("mt-1 block text-xs md:hidden", HEALTH_TEXT[p.health])}>
+                      {p.end_date ? `${formatDayMonth(p.end_date)}, ` : ""}
+                      {p.finishNote || HEALTH[p.health].label}
                     </span>
                   </td>
                   <td
-                    className={`${dataTableTdClass} capitalize`}
-                    data-testid="projects-row-status"
-                  ><StatusChip status={p.status} /></td>
-                  <td className={dataTableTdClass}>
-                    <HealthBadge health={p.health} />
+                    className={`${dataTableTdClass} min-w-[8.5rem] max-md:px-0 md:min-w-[13rem] md:pr-6`}
+                    data-testid="projects-row-progress-cell"
+                  >
+                    <span className="flex max-w-[17rem]" data-testid="projects-row-progress">
+                      <PlanBar value={p.pctComplete} planned={p.planned} label={`${p.code} completion`} />
+                    </span>
                   </td>
                   <td
-                    className={`${dataTableTdClass} text-muted-foreground whitespace-nowrap`}
+                    className={`${dataTableTdClass} whitespace-nowrap max-md:hidden`}
                     data-testid="projects-row-dates"
                     title={`${p.start_date ?? "—"} → ${p.end_date ?? "—"}`}
                   >
-                    {formatDateRange(p.start_date, p.end_date)}
+                    {p.end_date ? formatDayMonth(p.end_date) : "—"}
+                    <span className={cn("block text-xs", HEALTH_TEXT[p.health])} data-health={p.health}>
+                      {p.finishNote || HEALTH[p.health].label}
+                    </span>
                   </td>
+                  <td className={`${dataTableTdClass} max-w-[22rem] min-w-[12rem] max-md:hidden`}>{p.note}</td>
                   {fields.map((f) => (
                     <td key={f.key} className={`${dataTableTdClass} whitespace-nowrap`}>
                       <FieldCell
@@ -393,6 +406,8 @@ export function ProjectsList({
                     />
                   </td>
                 </tr>
+                ))}
+                </Fragment>
               ))
             )}
           </tbody>

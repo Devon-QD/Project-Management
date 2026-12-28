@@ -12,11 +12,11 @@ export const pageShellHeaderPadClass = "px-4 pt-4 sm:px-6 sm:pt-5";
 
 const WIDTH: Record<"default" | "narrow" | "wide" | "full", string> = {
   /** Project lists, dashboards, settings hub */
-  default: "max-w-7xl",
+  default: "max-w-[100rem]",
   /** Forms, email settings, portals */
   narrow: "max-w-3xl",
   /** Dense boards / wide tables */
-  wide: "max-w-[90rem]",
+  wide: "max-w-[100rem]",
   /** Bleed to the floating main panel edge */
   full: "max-w-none",
 };

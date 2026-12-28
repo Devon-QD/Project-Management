@@ -13,6 +13,7 @@ import {
   Settings,
   User,
   Users,
+  House,
 } from "lucide-react";
 
 import {
@@ -50,6 +51,12 @@ const ACTIONS = [
     label: "Go to masters",
     icon: GanttChart,
     keywords: "master schedule gantt programme portfolio",
+  },
+  {
+    href: "/",
+    label: "Go to home",
+    icon: House,
+    keywords: "home today start",
   },
   {
     href: "/my-work",

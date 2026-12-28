@@ -18,14 +18,15 @@ export const floatHoverElevationClass =
  * Hover shadow literal must stay complete for Tailwind scan; dark uses CSS vars.
  */
 export const floatHoverClass =
-  "panel-float-hover soft-hover hover:-translate-y-px hover:bg-muted/30 hover:shadow-[0_2px_4px_rgba(24,24,27,0.1),0_14px_32px_rgba(24,24,27,0.14)]";
+  "panel-float-hover soft-hover hover:border-foreground/25";
 
 /**
- * Soft-elevated float — square corners, grey elevation, rectangular panel.
+ * Flat panel: a hairline border and a trace of shadow (1.56.0). `relative`
+ * keeps hidden labels inside a table that scrolls sideways.
  * Also tags sibling `.panel-float` so globals elevation vars apply (incl. dark).
  */
 export const floatSurfaceClass =
-  "panel-float rounded-lg border border-border bg-card/90 shadow-[0_1px_2px_rgba(24,24,27,0.06),0_8px_24px_rgba(24,24,27,0.08)] backdrop-blur-[20px]";
+  "panel-float relative rounded-xl border border-border bg-card";
 
 /**
  * Dense Monday-style padding — tags sibling `.panel-dense` (globals.css
@@ -42,7 +43,7 @@ export const formActionsClass = "form-actions";
 
 /** Recessed board lane — tags sibling `.surface-mica` when present. */
 export const micaLaneClass =
-  "surface-mica rounded-lg border border-border bg-muted/50 backdrop-blur-[18px]";
+  "surface-mica relative rounded-xl bg-muted";
 
 /** Dense list row hover — tags sibling `.board-row` when present. */
 export const boardRowClass =

@@ -1,5 +1,10 @@
 "use client";
 
+import { Plus } from "lucide-react";
+import { ProjectToolbar } from "@/components/layout/project-toolbar";
+import { BallInCourtDot } from "@/modules/tasks/ball-in-court";
+import { PlanBar } from "@/components/plan-bar";
+import { plannedTaskPct } from "@/lib/schedule/plan-tone";
 import {
   useDeferredValue,
   useMemo,
@@ -19,10 +24,9 @@ import { cn } from "@/lib/utils";
 import { useProjectAcl } from "@/modules/projects/project-acl-context";
 import { isStaleBuildError } from "@/components/update/stale-build";
 import { updateTaskAction } from "@/modules/tasks/actions";
-import { BallInCourtText } from "@/modules/tasks/ball-in-court";
 import { isAtRisk } from "@/modules/tasks/at-risk";
 import { AtRiskBadge } from "@/modules/tasks/at-risk-badge";
-import { DueBadge, dueRowClass } from "@/modules/tasks/due-badge";
+import { DueBadge } from "@/modules/tasks/due-badge";
 import { waitingOnLabel } from "@/modules/tasks/dependencies";
 import { dueInfo } from "@/modules/tasks/overdue";
 import { OverridePrompt, WaitingOnLine } from "@/modules/tasks/dependency-ui";
@@ -181,26 +185,28 @@ function TaskBoardInner({
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-muted-foreground hidden text-xs md:block">
-          Drag a card to another column to change its status.
+      <ProjectToolbar>
+        <p className="text-muted-foreground hidden text-sm xl:block">
+          Drag a card to change its status.
         </p>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           <TaskUndoControls />
-        <Can permission="tasks.create" role={role}>
-          {adding ? null : (
-            <Button
-              type="button"
-              size="sm"
-              className="rounded-md"
-              onClick={() => setAdding(true)}
-            >
-              New task
+          <input
+            type="search"
+            aria-label="Find a task"
+            placeholder="Find a task"
+            value={find}
+            onChange={(e) => setFind(e.target.value)}
+            className="border-input bg-card h-8 w-40 rounded-lg border px-3 text-sm"
+          />
+          <Can permission="tasks.create" role={role}>
+            <Button type="button" size="sm" disabled={adding} onClick={() => setAdding(true)}>
+              <Plus className="size-3.5" aria-hidden />
+              Add task
             </Button>
-          )}
-        </Can>
+          </Can>
         </div>
-      </div>
+      </ProjectToolbar>
       {adding ? (
         <NewTaskForm
           projectId={projectId}
@@ -213,14 +219,6 @@ function TaskBoardInner({
         />
       ) : null}
       {message ? <p className="text-sm" role="status">{message}</p> : null}
-      <input
-        type="search"
-        aria-label="Find a task"
-        placeholder="Find a task (name or WBS)"
-        value={find}
-        onChange={(e) => setFind(e.target.value)}
-        className="border-input bg-background h-7 w-full self-end sm:w-56 rounded-md border px-2 text-xs"
-      />
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {COLUMNS.map((col) => (
           <section
@@ -259,7 +257,6 @@ function TaskBoardInner({
               items={byStatus[col.key] ?? []}
               render={(task, measure) => {
                 const due = dueInfo(task, today);
-                const late = due.state === "overdue" || due.state === "seriously_overdue";
                 const mayMove =
                   canWrite && !pending && canEditTaskAs(role, actorId, task);
                 return (
@@ -283,16 +280,14 @@ function TaskBoardInner({
                   <button
                     type="button"
                     className={cn(
-                      "bg-card hover:bg-muted/50 w-full rounded-md border border-border p-3 text-left text-sm shadow-[0_1px_2px_rgba(24,24,27,0.06)]",
-                      late && "border-destructive border-l-4",
-                      dueRowClass(due)
+                      "bg-card hover:bg-muted/50 w-full rounded-lg border border-border p-3 text-left text-sm"
                     )}
                     onClick={() => setSelected(task.id)}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <span className="min-w-0 font-medium break-words">
                         {task.wbs_code ? (
-                          <span className="text-muted-foreground mr-1 font-mono text-xs tabular-nums">
+                          <span className="text-muted-foreground mr-1 text-xs tabular-nums">
                             {task.wbs_code}
                           </span>
                         ) : null}
@@ -311,11 +306,13 @@ function TaskBoardInner({
                     <div className="text-muted-foreground text-xs">
                       {formatDateRange(task.start_date, task.end_date)}
                     </div>
-                    <div className="text-muted-foreground text-xs">
-                      Ball in court: <BallInCourtText task={task} />
-                    </div>
-                    <div className="text-muted-foreground text-xs">
-                      {task.progress}%
+                    <div className="mt-2 flex items-center gap-3">
+                      <PlanBar
+                        value={task.progress}
+                        planned={plannedTaskPct(task, today)}
+                        label={`Progress of ${task.title}`}
+                      />
+                      <BallInCourtDot task={task} />
                     </div>
                     <WaitingOnLine text={waitingOnLabel(task, byId, today)} className="mt-1 block" />
                   </button>

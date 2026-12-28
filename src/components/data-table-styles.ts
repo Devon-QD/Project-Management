@@ -14,10 +14,10 @@ export const dataTableCompactClass = "w-full border-collapse text-left text-sm";
 
 /** Sticky-feel header band */
 export const dataTableHeadClass =
-  "bg-muted/60 text-muted-foreground text-left text-xs font-semibold tracking-wide uppercase";
+  "text-muted-foreground border-border border-b text-left text-sm";
 
 /** Header cell — fixed vertical rhythm */
-export const dataTableThClass = "px-4 py-3 font-medium";
+export const dataTableThClass = "px-4 py-2.5 font-normal";
 
 /** Body cell — matches header pad / row height */
 export const dataTableTdClass = "px-4 py-3 align-middle";

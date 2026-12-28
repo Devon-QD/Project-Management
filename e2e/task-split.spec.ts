@@ -10,6 +10,8 @@
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { pressDisplay, pressTool } from "./schedule-menus";
+
 async function login(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(process.env.E2E_EMAIL ?? "pm@pm-tu.local");
@@ -123,7 +125,7 @@ test("split a bar, see no hours in the pause, then let levelling split a task", 
   const projectId = new URL(page.url()).pathname.split("/")[2]!;
 
   await expect(async () => {
-    await page.getByTestId("schedule-resources-open").click();
+    await pressTool(page, "schedule-resources-open");
     await expect(page.getByTestId("resources-drawer")).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
   await addResource(page, fitter);
@@ -171,7 +173,7 @@ test("split a bar, see no hours in the pause, then let levelling split a task", 
   await page.screenshot({ path: "test-results/task-split-2-pieces.png" });
 
   // ---- Task usage by day: nothing on the pause, 8 h on the days either side.
-  await page.getByTestId("gantt-usage-task").click();
+  await pressDisplay(page, "gantt-usage-task");
   const grid = page.getByTestId("usage-grid");
   await expect(grid).toBeVisible({ timeout: 30_000 });
   await expect(grid).toHaveAttribute("data-usage-grain", "day");
@@ -186,14 +188,14 @@ test("split a bar, see no hours in the pause, then let levelling split a task", 
   // The work is unchanged: five days of 8 h, none of them Wednesday.
   await expect(grid.getByTestId(`usage-work-${rowId.slice(2)}`)).toHaveAttribute("data-hours", "40");
   await page.screenshot({ path: "test-results/task-split-3-usage.png" });
-  await page.getByTestId("gantt-usage-gantt").click();
+  await pressDisplay(page, "gantt-usage-gantt");
 
   // ---- Level resources, letting levelling split tasks.
   const frame = bar(page, FRAME);
   await expect(frame).toBeVisible({ timeout: 30_000 });
   const frameId = await taskIdOf(frame);
   const frameBefore = barDates((await frame.getAttribute("aria-label"))!);
-  await page.getByTestId("schedule-resources-open").click();
+  await pressTool(page, "schedule-resources-open");
   await page.getByTestId("level-resources-open").click();
   const dialog = page.getByTestId("level-dialog");
   await expect(dialog).toBeVisible();
@@ -221,7 +223,7 @@ test("split a bar, see no hours in the pause, then let levelling split a task", 
   await page.screenshot({ path: "test-results/task-split-5-overlay.png" });
 
   // Apply.
-  await page.getByTestId("schedule-resources-open").click();
+  await pressTool(page, "schedule-resources-open");
   await page.getByTestId("level-pending").getByRole("button", { name: "Review" }).click();
   await expect(dialog.getByTestId("level-moves")).toBeVisible();
   const applied = serverAction(page);

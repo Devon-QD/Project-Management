@@ -439,6 +439,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.56.0",
+    notReported: "Layout and navigation only: Home, the project tabs, the schedule toolbar, the overview and the phone site update. A site update saves progress, photos and comments the way the task panel and Photos page already do, so the report shows the same as before.",
+  },
+  {
     version: "1.55.1",
     notReported: "Installation only: a new install's administrator gets a random first password. Nothing in a project changes, so the report shows the same as before.",
   },

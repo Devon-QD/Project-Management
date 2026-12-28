@@ -10,6 +10,8 @@
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { pressTool } from "./schedule-menus";
+
 async function login(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(process.env.E2E_EMAIL ?? "pm@pm-tu.local");
@@ -91,7 +93,7 @@ test("rate tables and cost codes drive the budget's schedule cost and cash flow"
 
   // Crew A: TT$100/h, TT$150/h from the second Monday, on Concrete.
   // Crew B: TT$50/h, no code.
-  await page.getByTestId("schedule-resources-open").click();
+  await pressTool(page, "schedule-resources-open");
   const resources = page.getByTestId("resources-drawer");
   await expect(resources).toBeVisible();
   await addResource(resources, `${stamp} Crew A`);

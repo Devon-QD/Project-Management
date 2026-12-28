@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { pressTool } from "./schedule-menus";
+
 import { sampleMspXml } from "../src/modules/schedule/import/msp-xml";
 
 /**
@@ -54,7 +56,7 @@ test("check the schedule, and review each update in Import history", async ({ pa
   await expect(page.getByRole("button", { name: `${stamp} Civil` }).first()).toBeVisible({ timeout: 30_000 });
 
   // ---- Check schedule on the Gantt.
-  await page.getByTestId("gantt-check-schedule").click();
+  await pressTool(page, "gantt-check-schedule");
   const dialog = page.getByTestId("schedule-check-dialog");
   await expect(dialog).toBeVisible();
   await expect(dialog.locator("[data-checks-headline]")).toHaveText(/^\d+ of \d+ checks pass/, { timeout: 30_000 });
@@ -74,8 +76,7 @@ test("check the schedule, and review each update in Import history", async ({ pa
   }
 
   // ---- An update: Piling renamed.
-  await page.getByTestId("schedule-import-menu").click();
-  await page.getByRole("menuitem", { name: /Import schedule/ }).click();
+  await pressTool(page, "schedule-import-open");
   const updated = xml.replace(`${stamp} Piling`, `${stamp} Piling upd`);
   await walkWizard(page, { name: `${stamp}-u1.xml`, mimeType: "text/xml", buffer: Buffer.from(updated) }, "Apply selected", "match");
   const notice = page.getByRole("status").filter({ hasText: "Schedule check:" });
@@ -84,7 +85,7 @@ test("check the schedule, and review each update in Import history", async ({ pa
   });
 
   // ---- Import history: the checks line, and the review when opened.
-  await page.getByTestId("schedule-history-open").click();
+  await pressTool(page, "schedule-history-open");
   const history = page.locator("[data-import-history]");
   await expect(history.locator("[data-import-history-checks]").first()).toHaveText(/Checks \d+ of \d+ pass \(was \d+ of \d+\)/, {
     timeout: 15_000,
@@ -108,10 +109,9 @@ test("Check schedule on a 5,000-task programme", async ({ page }) => {
   await login(page);
   const res = await page.goto(`/projects/${BIG}/schedule`);
   test.skip(res?.status() === 404, "no big project in this database");
-  const button = page.getByTestId("gantt-check-schedule");
-  await expect(button).toBeVisible({ timeout: 120_000 });
+  await expect(page.getByTestId("gantt-tools")).toBeVisible({ timeout: 120_000 });
   const t0 = Date.now();
-  await button.click();
+  await pressTool(page, "gantt-check-schedule");
   const dialog = page.getByTestId("schedule-check-dialog");
   await expect(dialog.locator("[data-checks-headline]")).toHaveText(/checks pass/, { timeout: 60_000 });
   const ms = Date.now() - t0;

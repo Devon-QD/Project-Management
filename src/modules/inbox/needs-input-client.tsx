@@ -127,7 +127,7 @@ function ItemRow({
       data-status={item.kind === "request" ? "open" : undefined}
       data-blocking={item.blocking ? "" : undefined}
       className={cn(
-        "pm-activity-enter pm-request-row flex gap-3 p-4",
+        "pm-activity-enter pm-request-row flex gap-3 px-5 py-4",
         leaving && "pm-needs-input-leaving"
       )}
     >
@@ -143,7 +143,7 @@ function ItemRow({
       )}
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="text-muted-foreground inline-flex items-center gap-1 text-xs font-semibold tracking-wide uppercase">
+          <span className="text-muted-foreground inline-flex items-center gap-1 text-xs ">
             <Icon aria-hidden className="size-3.5" />
             {NEEDS_INPUT_KIND_LABEL[item.kind]}
           </span>
@@ -305,7 +305,14 @@ function newest(cur: NeedsInput, next: NeedsInput) {
   return next.asOf >= cur.asOf ? next : cur;
 }
 
-export function NeedsInputClient({ initial }: { initial: NeedsInput }) {
+export function NeedsInputClient({
+  initial,
+  limit,
+}: {
+  initial: NeedsInput;
+  /** Home (1.56.0): only the first few, without the kind filter. */
+  limit?: number;
+}) {
   const [data, setData] = useState(initial);
   const [filter, setFilter] = useState<Filter>("all");
   const [leaving, setLeaving] = useState<Set<string>>(() => new Set());
@@ -379,11 +386,12 @@ export function NeedsInputClient({ initial }: { initial: NeedsInput }) {
   }
 
   const { items, summary } = data;
-  const shown = filter === "all" ? items : items.filter((i) => i.kind === filter);
+  const matching = filter === "all" ? items : items.filter((i) => i.kind === filter);
+  const shown = limit ? matching.slice(0, limit) : matching;
 
   return (
     <section className="flex flex-col gap-3" aria-label="Needs my input" data-testid="needs-input">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className={cn("flex flex-wrap items-center justify-between gap-2", limit && "hidden")}>
         <p className="text-sm" data-testid="needs-input-summary">
           {summary.total ? (
             <>
@@ -437,7 +445,7 @@ export function NeedsInputClient({ initial }: { initial: NeedsInput }) {
       <p role="status" aria-live="polite" className="sr-only">
         {status ?? ""}
       </p>
-      <ul className="bg-elevated divide-y rounded-lg border">
+      <ul className={cn("divide-y", !limit && "bg-elevated rounded-xl border")}>
         {shown.length === 0 ? (
           <li className="text-muted-foreground p-6 text-center text-sm">
             {summary.total ? "Nothing of this kind." : "You’re all caught up. Mentions, questions for you, approvals due and tasks in your court will show here."}

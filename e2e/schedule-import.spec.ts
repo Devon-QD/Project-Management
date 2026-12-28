@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+
+import { pressTool } from "./schedule-menus";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -56,8 +58,7 @@ async function walkWizard(
 
 /** Schedule page: Import ▾ → Import schedule… */
 async function openImport(page: import("@playwright/test").Page) {
-  await page.getByTestId("schedule-import-menu").click();
-  await page.getByRole("menuitem", { name: /Import schedule/ }).click();
+  await pressTool(page, "schedule-import-open");
 }
 
 test.describe("Schedule import wizard", () => {
@@ -126,8 +127,7 @@ test.describe("Schedule import wizard", () => {
     });
     await expect(page.getByRole("button", { name: `${stamp} Civil` })).toHaveCount(0);
 
-    await page.getByTestId("schedule-import-menu").click();
-    await page.getByRole("menuitem", { name: "Undo last import" }).click();
+    await pressTool(page, "[data-msp-undo]");
     await expect(page.getByText(/Undid import/i)).toBeVisible({ timeout: 10_000 });
 
     await openImport(page);

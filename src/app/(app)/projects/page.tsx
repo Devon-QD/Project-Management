@@ -1,7 +1,6 @@
 import Link from "next/link";
 
 import { Can } from "@/components/can";
-import { FilterBar } from "@/components/filter-bar";
 import { PageHeader } from "@/components/page-header";
 import { PageShell } from "@/components/page-shell";
 import { buttonVariants } from "@/components/ui/button";
@@ -11,7 +10,8 @@ import { ensureDemoSeed } from "@/lib/demo/seed";
 import { reloadLiveSessionLists } from "@/lib/live/session-lists";
 import { hasPermission } from "@/lib/permissions/check";
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
-import { projectRowDates, tzDateIso } from "@/lib/schedule/progress";
+import { outlookReason, projectOutlook } from "@/lib/schedule/outlook";
+import { isoDay, plannedPctAt, projectRowDates, tzDateIso } from "@/lib/schedule/progress";
 import { cn } from "@/lib/utils";
 import { requireSession } from "@/modules/auth/actions";
 import { listProjectsAction } from "@/modules/projects/actions";
@@ -20,7 +20,6 @@ import { ProjectsList } from "@/modules/projects/projects-list";
 import { computeProjectFieldValues } from "@/modules/custom-fields/compute";
 import { fieldDefsFor } from "@/modules/custom-fields/store";
 import { isFormula } from "@/lib/formula/fields";
-import { dueCounts } from "@/modules/tasks/overdue";
 import { groupTasksByProject, listAllTasks } from "@/modules/tasks/store";
 
 export const dynamic = "force-dynamic";
@@ -52,7 +51,6 @@ export default async function ProjectsPage({ searchParams }: Props) {
   const tasks = listAllTasks().filter((t) => liveIds.has(t.project_id));
   const byProject = groupTasksByProject(tasks);
   const today = tzDateIso();
-  const due = dueCounts(tasks, today);
   // Project fields (1.22): typed-in and formula, worked out on each load.
   // Formula fields and fields with indicators show as columns; plain typed-in
   // ones (contract no., ward) stay on each project's page.
@@ -66,7 +64,6 @@ export default async function ProjectsPage({ searchParams }: Props) {
     <PageShell>
       <PageHeader
         title="Projects"
-        description="Your projects. Health cards filter the list."
         actions={
           <>
             {hasPermission(session, "budget.view") ? (
@@ -83,7 +80,7 @@ export default async function ProjectsPage({ searchParams }: Props) {
         }
       />
 
-      <FilterBar>
+      <nav aria-label="Project status" className="bg-muted flex w-fit gap-0.5 rounded-lg p-0.5">
         {STATUS_TABS.map((tab) => {
           const active = (status ?? undefined) === tab.status;
           return (
@@ -93,9 +90,9 @@ export default async function ProjectsPage({ searchParams }: Props) {
               data-testid={`projects-status-${tab.label.toLowerCase()}`}
               data-active={active ? "true" : undefined}
               className={cn(
-                "rounded-md px-2 py-1 text-sm",
+                "rounded-md px-3 py-1 text-sm transition-colors",
                 active
-                  ? "bg-muted font-semibold text-foreground"
+                  ? "bg-card text-foreground dark:bg-foreground/15 font-semibold shadow-sm"
                   : "text-muted-foreground hover:text-foreground"
               )}
             >
@@ -103,15 +100,16 @@ export default async function ProjectsPage({ searchParams }: Props) {
             </Link>
           );
         })}
-      </FilterBar>
+      </nav>
 
       <ProjectsList
-        due={due}
         fields={fieldDefs}
         today={today}
         rows={projects.map((p) => {
           const projectTasks = byProject.get(p.id) ?? [];
           const kpis = projectKpis(projectTasks);
+          const planned = projectTasks.length ? plannedPctAt(projectTasks, isoDay(today)) : null;
+          const outlook = projectOutlook(projectTasks, today);
           const dates = projectRowDates(p, projectTasks);
           return {
             id: p.id,
@@ -122,8 +120,12 @@ export default async function ProjectsPage({ searchParams }: Props) {
             overdueCount: kpis.overdueCount,
             pctComplete: kpis.pctComplete,
             pctCompleteExact: kpis.pctCompleteExact,
+            planned,
+            finishNote: outlook.slipDays && outlook.slipDays > 0 ? `${outlook.slipDays} day${outlook.slipDays === 1 ? "" : "s"} late` : "",
+            note: outlookReason({ ...kpis, planned }),
             start_date: dates.start_date,
-            end_date: dates.end_date,
+            // Where the schedule finishes, as on the project's overview.
+            end_date: outlook.finish ?? dates.end_date,
             canDelete: canDeleteProject(session, p),
             fields: fieldValues[p.id],
           };

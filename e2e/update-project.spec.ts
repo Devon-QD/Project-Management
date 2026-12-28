@@ -9,6 +9,8 @@ import path from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
 
+import { pressDisplay, pressTool } from "./schedule-menus";
+
 async function login(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Email").fill("d3serv@outlook.com");
@@ -39,7 +41,7 @@ async function openDialog(page: Page) {
   const dialog = page.getByTestId("update-project-dialog");
   // The first click can land before hydration: click until it opens.
   await expect(async () => {
-    if (!(await dialog.isVisible())) await page.getByTestId("gantt-update-project").click();
+    if (!(await dialog.isVisible())) await pressTool(page, "gantt-update-project");
     await expect(dialog).toBeVisible({ timeout: 1_500 });
   }).toPass({ timeout: 30_000 });
   return dialog;
@@ -76,7 +78,7 @@ test("status date, Update Project, progress line and one undo", async ({ page })
   await expect(page.getByTestId("gantt-status-date-label")).toHaveAttribute("title", "Status date 2026-03-20");
 
   // 3. Show › Progress line.
-  await page.getByTestId("gantt-show-menu").click();
+  await pressDisplay(page, "gantt-show-menu");
   await page.getByTestId("gantt-progress-line-toggle").click();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("gantt-progress-line")).toBeVisible();

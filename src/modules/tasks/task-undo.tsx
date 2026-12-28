@@ -1,5 +1,6 @@
 "use client";
 
+import { Redo2, Undo2 } from "lucide-react";
 import {
   createContext,
   useCallback,
@@ -186,34 +187,30 @@ export function TaskUndoControls({ className }: { className?: string }) {
       ? "⌘Z"
       : "Ctrl+Z";
   return (
-    <div data-undo-bar className={cn("flex flex-wrap items-center gap-2", className)}>
+    <div data-undo-bar className={cn("flex items-center gap-0.5", className)}>
       <Button
         type="button"
-        size="sm"
-        variant="outline"
-        className="rounded-md"
+        size="icon"
+        variant="ghost"
         aria-label={ctx.lastLabel ? `Undo · ${ctx.lastLabel}` : "Undo"}
-        title={`${shortcut} · last-N local stack`}
+        title={ctx.lastLabel ? `Undo · ${ctx.lastLabel} (${shortcut})` : `Nothing to undo (${shortcut})`}
+        aria-busy={ctx.pending || undefined}
         disabled={!ctx.canUndo}
         onClick={ctx.undo}
       >
-        {ctx.pending ? "Undoing…" : ctx.lastLabel ? `Undo · ${ctx.lastLabel}` : "Undo"}
+        <Undo2 className="size-4" aria-hidden />
       </Button>
-      <span className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">
-        {shortcut}
-      </span>
       {ctx.canRedo || ctx.redoLabel ? (
         <Button
           type="button"
-          size="sm"
-          variant="outline"
-          className="rounded-md"
+          size="icon"
+          variant="ghost"
           aria-label={ctx.redoLabel ? `Redo · ${ctx.redoLabel}` : "Redo"}
-          title={shortcut.startsWith("⌘") ? "⇧⌘Z" : "Ctrl+Y"}
+          title={`${ctx.redoLabel ? `Redo · ${ctx.redoLabel}` : "Redo"} (${shortcut.startsWith("⌘") ? "⇧⌘Z" : "Ctrl+Y"})`}
           disabled={!ctx.canRedo}
           onClick={ctx.redo}
         >
-          {ctx.redoLabel ? `Redo · ${ctx.redoLabel}` : "Redo"}
+          <Redo2 className="size-4" aria-hidden />
         </Button>
       ) : null}
       {ctx.notice ? (

@@ -1,5 +1,9 @@
 "use client";
 
+import Link from "next/link";
+import { progressSteps } from "@/modules/tasks/progress-steps";
+import { PlanBar } from "@/components/plan-bar";
+import { plannedTaskPct } from "@/lib/schedule/plan-tone";
 import {
   memo,
   useCallback,
@@ -10,7 +14,7 @@ import {
   useState,
 } from "react";
 
-import { MessageCircleQuestion } from "lucide-react";
+import { MessageCircleQuestion, X } from "lucide-react";
 
 import { PresenceAvatars, usePresence } from "@/components/live/presence";
 import { subscribeLive } from "@/components/live/live-connection";
@@ -24,7 +28,6 @@ import { useSlideDrawer } from "@/hooks/use-slide-drawer";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ConflictDialog } from "@/components/live/conflict-dialog";
-import { ProgressFill } from "@/components/progress-fill";
 import { useMentionDirectory } from "@/components/mentions/mention-directory";
 import { MentionText } from "@/components/mentions/mention-text";
 import { Button } from "@/components/ui/button";
@@ -172,7 +175,7 @@ const TALK_COVERS_MS = 3_000;
 
 /** Elevated right-hand panel; slides via `.pm-drawer` (globals.css). */
 const DRAWER_PANEL_CLASS =
-  "pm-drawer bg-elevated text-foreground fixed inset-y-0 right-0 z-40 w-full max-w-md rounded-l-lg border-l shadow-[var(--elevation-float-hover)]";
+  "pm-drawer bg-elevated text-foreground fixed inset-y-0 right-0 z-40 w-full max-w-md border-l shadow-[var(--elevation-float-hover)] xl:shadow-none";
 
 type Props = {
   taskId: string;
@@ -855,10 +858,30 @@ export function TaskDrawer({
     el?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"], button')
       ?.focus({ preventScroll: true });
   }
+  function saveProgress(progress: number) {
+    if (!task || progress === task.progress) return;
+    start(async () => {
+      const res = await updateTaskAction({
+        taskId: task.id,
+        version: task.version,
+        progress,
+      });
+      if (!res.ok) {
+        noteSaveError(res);
+        if (res.task) setTask(res.task);
+        return;
+      }
+      applySaved(res);
+    });
+  }
   const canDelete = canWrite && roleHasPermission(role, "tasks.delete");
   const canOverride = roleHasPermission(role, "tasks.manage");
   const due = dueInfo(task, today);
   const hasChildren = subtasks.length > 0;
+  const followers =
+    task.progress >= 100
+      ? []
+      : linkTasks.filter((t) => t.dependencies?.some((d) => d.depends_on_task_id === task.id));
   const deleteBlocked =
     task.date_locked ||
     Boolean(task.is_time_bar) ||
@@ -900,26 +923,33 @@ export function TaskDrawer({
               />
             ) : null}
             <OpenRequestsPill requests={inputRequests} onJump={jumpToRequest} />
-            <p className="text-muted-foreground text-xs tabular-nums">
-              {statusLabel(task.status)}
-              {task.wbs_code ? ` · WBS ${task.wbs_code}` : ""}
+            <p className="text-muted-foreground text-sm tabular-nums">
+              {[
+                task.wbs_code,
+                task.parent_id ? projectTasks.find((t) => t.id === task.parent_id)?.title : null,
+                statusLabel(task.status),
+              ]
+                .filter(Boolean)
+                .join(", ")}
             </p>
           </div>
         </div>
         {/* Header actions: Close and undo. Request input lives in Activity (1.46.1). */}
         <div
           data-slot="drawer-actions"
-          className="flex max-w-[45%] flex-col items-end gap-2"
+          className="flex shrink-0 items-center gap-0.5"
         >
+          <TaskUndoControls />
           <Button
             type="button"
             variant="ghost"
-            size="sm"
+            size="icon"
+            aria-label="Close"
+            title="Close (Esc)"
             onClick={drawer.requestClose}
           >
-            Close
+            <X className="size-4" aria-hidden />
           </Button>
-          <TaskUndoControls />
         </div>
       </div>
 
@@ -963,66 +993,94 @@ export function TaskDrawer({
           />
         ) : null}
 
-        <section id="task-status" className="space-y-2">
-          <h3 className="text-sm font-semibold">Status</h3>
-          <select
-            aria-label="Task status"
-            className="border-input bg-background h-8 w-full rounded-md border px-2 text-sm"
-            value={task.status}
-            disabled={!canEdit || pending}
-            onChange={(e) => changeStatus(e.target.value as TaskStatus)}
+        {due.state === "overdue" || due.state === "seriously_overdue" || followers.length ? (
+          <p
+            data-testid="task-late-banner"
+            className={cn(
+              "rounded-xl px-4 py-3 text-sm",
+              due.daysLate ? "bg-status-blocked/10" : "bg-muted"
+            )}
           >
-            {TASK_STATUSES.map((st) => (
-              <option key={st} value={st}>
-                {STATUS_LABEL[st]}
-              </option>
-            ))}
-          </select>
-          <WaitingOnText
-            task={task}
-            tasks={projectTasks}
-            today={today}
-            className="block"
-          />
-          {held ? (
-            <OverridePrompt
-              message={held.message}
-              canOverride={canOverride}
-              pending={pending}
-              onOverride={(reason) => changeStatus(held.status, reason)}
-              onCancel={() => setHeld(null)}
-            />
-          ) : null}
-          {loaded ? (
-            <HealthSection
-              task={task}
-              episodes={episodes}
-              updates={statusUpdates}
-              today={today}
-              canEdit={canEdit}
-              request={healthRequest}
-              onRequestHandled={onHealthRequestHandled}
-              onSaved={onHealthSaved}
-              onFailed={onFailed}
-            />
-          ) : (
-            <p id="task-pulse" className="text-muted-foreground pt-1 text-sm">
-              Loading health…
-            </p>
-          )}
-        </section>
+            {due.daysLate ? (
+              <strong className="text-health-delayed font-semibold">
+                {due.daysLate} day{due.daysLate === 1 ? "" : "s"} late.{" "}
+              </strong>
+            ) : null}
+            {followers.length
+              ? `${followers[0]!.title}${followers.length > 1 ? ` and ${followers.length - 1} more` : ""} ${followers.length > 1 ? "are" : "is"} waiting on this.`
+              : null}
+          </p>
+        ) : null}
 
-        <section className="space-y-2">
-          <h3 className="text-sm font-semibold">Progress</h3>
-          <ProgressFill
+        <section className="space-y-3">
+          <h3 className="flex items-center justify-between text-sm font-semibold">
+            How far along is it?
+            {canEdit ? (
+              <Link
+                href={`/update/${task.id}`}
+                prefetch={false}
+                data-testid="site-update-open"
+                className="text-primary dark:text-brand font-medium hover:underline md:hidden"
+              >
+                Site update
+              </Link>
+            ) : null}
+          </h3>
+          <PlanBar
             value={task.progress}
-            layout="inline"
+            planned={hasChildren ? null : plannedTaskPct(task, today)}
             label={
               task.qty_planned && task.qty_planned > 0
                 ? `${task.qty_measured ?? 0} / ${task.qty_planned} ${task.qty_unit ?? "qty"}`
                 : `Progress ${task.progress}%`
             }
           />
+          <div className="flex flex-wrap items-center gap-2">
+            {progressSteps(task.progress).map((n) => (
+              <button
+                key={n}
+                type="button"
+                aria-pressed={task.progress === n}
+                disabled={!canEdit || pending}
+                data-testid={`progress-step-${n}`}
+                onClick={() => saveProgress(n)}
+                className={cn(
+                  "h-9 flex-1 rounded-lg border text-sm font-medium tabular-nums transition-colors disabled:opacity-50",
+                  task.progress === n ? "border-primary bg-primary/10" : "hover:bg-muted"
+                )}
+              >
+                {n}%
+              </button>
+            ))}
+          <Input
+            key={`pct-${task.version}`}
+            type="number"
+            min={0}
+            max={100}
+            step={1}
+            aria-label="Progress percent"
+            className="h-9 w-20 rounded-lg text-right tabular-nums"
+            defaultValue={task.progress}
+            disabled={!canEdit || pending}
+            onBlur={(e) => {
+              const raw = e.target.value.trim();
+              const parsed = progressSchema.safeParse(
+                raw === "" ? Number.NaN : Number(raw)
+              );
+              if (!parsed.success) {
+                setError(parsed.error.issues[0]?.message ?? "Invalid progress");
+                e.target.value = String(task.progress);
+                return;
+              }
+              setError(null);
+              const progress = parsed.data;
+              saveProgress(progress);
+            }}
+          />
+          </div>
+          <details className="text-sm" open={Boolean(task.qty_planned) || undefined}>
+            <summary className="text-muted-foreground hover:text-foreground cursor-pointer">Measure by quantity</summary>
+            <div className="mt-2 space-y-2">
           <div className="grid grid-cols-3 gap-2">
             <label className="grid gap-1 text-xs">
               Planned qty
@@ -1110,48 +1168,60 @@ export function TaskDrawer({
               />
             </label>
           </div>
-          <Input
-            key={`pct-${task.version}`}
-            type="number"
-            min={0}
-            max={100}
-            step={1}
-            aria-label="Progress percent"
-            className="rounded-md"
-            defaultValue={task.progress}
+              <p className="text-muted-foreground text-xs">
+                With a planned quantity, progress is measured ÷ planned.
+              </p>
+            </div>
+          </details>
+        </section>
+
+        <section id="task-status" className="space-y-2">
+          <h3 className="text-sm font-semibold">Status</h3>
+          <select
+            aria-label="Task status"
+            className="border-input bg-background h-8 w-full rounded-md border px-2 text-sm"
+            value={task.status}
             disabled={!canEdit || pending}
-            onBlur={(e) => {
-              const raw = e.target.value.trim();
-              const parsed = progressSchema.safeParse(
-                raw === "" ? Number.NaN : Number(raw)
-              );
-              if (!parsed.success) {
-                setError(parsed.error.issues[0]?.message ?? "Invalid progress");
-                e.target.value = String(task.progress);
-                return;
-              }
-              setError(null);
-              const progress = parsed.data;
-              if (progress === task.progress) return;
-              start(async () => {
-                const res = await updateTaskAction({
-                  taskId: task.id,
-                  version: task.version,
-                  progress,
-                });
-                if (!res.ok) {
-                  noteSaveError(res);
-                  if (res.task) setTask(res.task);
-                  return;
-                }
-                applySaved(res);
-              });
-            }}
+            onChange={(e) => changeStatus(e.target.value as TaskStatus)}
+          >
+            {TASK_STATUSES.map((st) => (
+              <option key={st} value={st}>
+                {STATUS_LABEL[st]}
+              </option>
+            ))}
+          </select>
+          <WaitingOnText
+            task={task}
+            tasks={projectTasks}
+            today={today}
+            className="block"
           />
-          <p className="text-muted-foreground text-xs">
-            When planned quantity is set, % is measured ÷ planned. The slider
-            still writes measured qty. Saves when you leave a field.
-          </p>
+          {held ? (
+            <OverridePrompt
+              message={held.message}
+              canOverride={canOverride}
+              pending={pending}
+              onOverride={(reason) => changeStatus(held.status, reason)}
+              onCancel={() => setHeld(null)}
+            />
+          ) : null}
+          {loaded ? (
+            <HealthSection
+              task={task}
+              episodes={episodes}
+              updates={statusUpdates}
+              today={today}
+              canEdit={canEdit}
+              request={healthRequest}
+              onRequestHandled={onHealthRequestHandled}
+              onSaved={onHealthSaved}
+              onFailed={onFailed}
+            />
+          ) : (
+            <p id="task-pulse" className="text-muted-foreground pt-1 text-sm">
+              Loading health…
+            </p>
+          )}
         </section>
 
         <section id="task-overdue-flag" className="space-y-2">
@@ -1255,6 +1325,74 @@ export function TaskDrawer({
           )}
         </section>
 
+        <section id="task-activity" className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold">Conversation and activity</h3>
+            {canComment ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="rounded-md"
+                data-testid="request-input-open"
+                aria-expanded={requesting}
+                title="Flag blocker / Request input: ask a project member, with a deadline"
+                onClick={() => {
+                  setRequestNote(null);
+                  setRequesting((v) => !v);
+                }}
+              >
+                <MessageCircleQuestion aria-hidden className="size-4" />
+                Request input
+              </Button>
+            ) : null}
+          </div>
+          {requesting ? (
+            <RequestInputForm
+              key={task.id}
+              task={task}
+              today={today}
+              canEditTask={canEdit}
+              onCancel={() => setRequesting(false)}
+              onFailed={noteSaveError}
+              onCreated={(res) => {
+                setError(null);
+                setRequesting(false);
+                setRequestNote(res.pulseNote);
+                upsertRequest(res.request);
+                if (res.pulse) setStatusUpdates((list) => [res.pulse!, ...list]);
+                if (res.task.version !== task.version) setTask(res.task);
+                // A Blocked pulse may have flagged the task: let the host refresh.
+                if (res.pulse) onUpdated(res.task);
+                jumpToRequest(res.request.id);
+              }}
+            />
+          ) : requestNote ? (
+            <p role="status" className="text-muted-foreground text-xs">
+              {requestNote}
+            </p>
+          ) : null}
+          {showLower && loaded ? (
+            <MemoActivityTimeline
+              task={task}
+              activity={activity}
+              filter={activityFilter}
+              onFilter={setActivityFilter}
+              canComment={canComment}
+              canPin={canEdit}
+              onComment={onComment}
+              onCommentChanged={upsertComment}
+              onFailed={onFailed}
+              viewerId={actorId}
+              today={today}
+              canCancelAnyRequest={canWrite && roleHasPermission(role, "tasks.manage")}
+              onRequestChanged={upsertRequest}
+            />
+          ) : (
+            <p className="text-muted-foreground text-sm">Loading activity…</p>
+          )}
+        </section>
+
         <section className="space-y-2">
           <h3 className="text-sm font-semibold">Checklist</h3>
           <ul className="space-y-1 text-sm">
@@ -1314,7 +1452,7 @@ export function TaskDrawer({
         <section id="task-people" className="space-y-3">
           <h3 className="text-sm font-semibold">People</h3>
           <div className="space-y-1">
-            <h4 className="text-muted-foreground text-xs font-semibold uppercase">
+            <h4 className="text-muted-foreground text-xs">
               Assignee
             </h4>
             {canEdit ? (
@@ -1331,7 +1469,7 @@ export function TaskDrawer({
             )}
           </div>
           <div className="space-y-1">
-            <h4 className="text-muted-foreground text-xs font-semibold uppercase">
+            <h4 className="text-muted-foreground text-xs">
               Ball in court
             </h4>
             {canEdit ? (
@@ -1351,7 +1489,7 @@ export function TaskDrawer({
           </div>
           {resources.length || canEdit ? (
             <div className="space-y-1" id="task-resources">
-              <h4 className="text-muted-foreground text-xs font-semibold uppercase">
+              <h4 className="text-muted-foreground text-xs">
                 Resources
               </h4>
               <MemoResourcesEditor
@@ -1702,7 +1840,7 @@ export function TaskDrawer({
           </div>
           {dateChanges.length ? (
             <div className="space-y-1">
-              <h4 className="text-muted-foreground text-xs font-semibold uppercase">
+              <h4 className="text-muted-foreground text-xs">
                 Date history
               </h4>
               <ul className="space-y-1.5 text-xs">
@@ -2000,74 +2138,6 @@ export function TaskDrawer({
               })
             }
           />
-        </section>
-
-        <section id="task-activity" className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold">Activity</h3>
-            {canComment ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="rounded-md"
-                data-testid="request-input-open"
-                aria-expanded={requesting}
-                title="Flag blocker / Request input: ask a project member, with a deadline"
-                onClick={() => {
-                  setRequestNote(null);
-                  setRequesting((v) => !v);
-                }}
-              >
-                <MessageCircleQuestion aria-hidden className="size-4" />
-                Request input
-              </Button>
-            ) : null}
-          </div>
-          {requesting ? (
-            <RequestInputForm
-              key={task.id}
-              task={task}
-              today={today}
-              canEditTask={canEdit}
-              onCancel={() => setRequesting(false)}
-              onFailed={noteSaveError}
-              onCreated={(res) => {
-                setError(null);
-                setRequesting(false);
-                setRequestNote(res.pulseNote);
-                upsertRequest(res.request);
-                if (res.pulse) setStatusUpdates((list) => [res.pulse!, ...list]);
-                if (res.task.version !== task.version) setTask(res.task);
-                // A Blocked pulse may have flagged the task: let the host refresh.
-                if (res.pulse) onUpdated(res.task);
-                jumpToRequest(res.request.id);
-              }}
-            />
-          ) : requestNote ? (
-            <p role="status" className="text-muted-foreground text-xs">
-              {requestNote}
-            </p>
-          ) : null}
-          {showLower && loaded ? (
-            <MemoActivityTimeline
-              task={task}
-              activity={activity}
-              filter={activityFilter}
-              onFilter={setActivityFilter}
-              canComment={canComment}
-              canPin={canEdit}
-              onComment={onComment}
-              onCommentChanged={upsertComment}
-              onFailed={onFailed}
-              viewerId={actorId}
-              today={today}
-              canCancelAnyRequest={canWrite && roleHasPermission(role, "tasks.manage")}
-              onRequestChanged={upsertRequest}
-            />
-          ) : (
-            <p className="text-muted-foreground text-sm">Loading activity…</p>
-          )}
         </section>
 
         {canDelete ? (

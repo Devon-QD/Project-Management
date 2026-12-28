@@ -9,6 +9,8 @@ import path from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
 
+import { pressFilter, pressTool } from "./schedule-menus";
+
 async function login(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(process.env.E2E_EMAIL ?? "d3serv@outlook.com");
@@ -46,7 +48,7 @@ test("save a baseline as Project's Baseline 1 with its durations, and export it"
   // Save baseline: a name and Project's number.
   const dialog = page.getByTestId("save-baseline-dialog");
   await expect(async () => {
-    await page.getByTestId("gantt-save-baseline").click();
+    await pressTool(page, "gantt-save-baseline");
     await expect(dialog).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
   await dialog.getByLabel("Baseline name").fill("Tender");
@@ -57,7 +59,7 @@ test("save a baseline as Project's Baseline 1 with its durations, and export it"
   await expect(page.getByText("Saved Tender")).toBeVisible();
 
   // Saving again shows Baseline 1 is taken by Tender.
-  await page.getByTestId("gantt-save-baseline").click();
+  await pressTool(page, "gantt-save-baseline");
   await expect(dialog).toBeVisible();
   await expect(dialog.getByTestId("save-baseline-slot").locator('option[value="1"]')).toHaveText(/replaces “Tender”/);
   await page.keyboard.press("Escape");
@@ -66,7 +68,7 @@ test("save a baseline as Project's Baseline 1 with its durations, and export it"
   // Baseline Duration as a column, from the baseline just saved.
   const fields = page.getByTestId("gantt-fields-dialog");
   await expect(async () => {
-    await page.getByTestId("gantt-fields-button").click();
+    await pressFilter(page, "gantt-fields-button");
     await expect(fields).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
   await fields.getByTestId("gantt-field-column-@baseline_duration").check();
@@ -81,8 +83,7 @@ test("save a baseline as Project's Baseline 1 with its durations, and export it"
   await page.screenshot({ path: "test-results/baselines-2-columns.png" });
 
   // Microsoft Project XML: Baseline 1 is in the file, with a duration.
-  await page.getByTestId("schedule-export-menu").click();
-  await page.getByRole("menuitem", { name: /MS Project \/ P6 file/ }).click();
+  await pressTool(page, "[data-msp-export]");
   await expect(page.locator("[data-export-confirm]")).toBeVisible();
   const download = page.waitForEvent("download");
   await page.locator("[data-export-confirm-go]").click();

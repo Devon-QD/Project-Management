@@ -10,6 +10,8 @@
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { pressDisplay, pressTool } from "./schedule-menus";
+
 async function login(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(process.env.E2E_EMAIL ?? "pm@pm-tu.local");
@@ -102,7 +104,7 @@ test("overtime in Task usage, then Recover the finish through the what-if overla
 
   // A crew at TT$100/h with no overtime rate (so 1.5 × = TT$150) and a 20 h/week cap.
   await expect(async () => {
-    await page.getByTestId("schedule-resources-open").click();
+    await pressTool(page, "schedule-resources-open");
     await expect(page.getByTestId("resources-drawer")).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
   const resources = page.getByTestId("resources-drawer");
@@ -127,7 +129,7 @@ test("overtime in Task usage, then Recover the finish through the what-if overla
   // ---- Task usage: tick Overtime and give Fit out 8 hours of it.
   await page.goto(`/projects/${projectId}/schedule`);
   await expect(async () => {
-    await page.getByTestId("gantt-usage-task").click();
+    await pressDisplay(page, "gantt-usage-task");
     await expect(page.getByTestId("usage-grid")).toBeVisible({ timeout: 5_000 });
   }).toPass({ timeout: 60_000 });
   await page.getByRole("group", { name: "Zoom" }).getByRole("button", { name: "Week" }).click();
@@ -153,12 +155,12 @@ test("overtime in Task usage, then Recover the finish through the what-if overla
   await page.screenshot({ path: "test-results/overtime-1-usage.png" });
 
   // ---- Gantt: Recover the finish by two working days.
-  await page.getByTestId("gantt-usage-gantt").click();
+  await pressDisplay(page, "gantt-usage-gantt");
   await expect(bar(page, fit)).toBeVisible({ timeout: 30_000 });
   const frameBefore = await datesOf(page, frame);
   const fitBefore = await datesOf(page, fit);
 
-  await page.getByTestId("gantt-recover-finish").click();
+  await pressTool(page, "gantt-recover-finish");
   const dialog = page.getByTestId("recover-dialog");
   await expect(dialog).toBeVisible();
   await dialog.getByTestId("recover-days").fill("2");
@@ -182,7 +184,7 @@ test("overtime in Task usage, then Recover the finish through the what-if overla
   await page.screenshot({ path: "test-results/overtime-3-overlay.png" });
 
   // Back to the plan, and apply.
-  await page.getByTestId("gantt-recover-finish").click();
+  await pressTool(page, "gantt-recover-finish");
   await expect(dialog.getByTestId("recover-preview")).toBeVisible();
   await dialog.getByTestId("recover-apply").click();
   await expect(page.getByText(/Changed 2 tasks/)).toBeVisible({ timeout: 30_000 });

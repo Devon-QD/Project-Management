@@ -50,10 +50,10 @@ describe("safeNextPath", () => {
   });
 
   it("rejects open redirects", () => {
-    expect(safeNextPath("https://evil.example/")).toBe("/projects");
-    expect(safeNextPath("//evil.example")).toBe("/projects");
-    expect(safeNextPath("\\evil")).toBe("/projects");
-    expect(safeNextPath("")).toBe("/projects");
-    expect(safeNextPath("/")).toBe("/projects");
+    expect(safeNextPath("https://evil.example/")).toBe("/");
+    expect(safeNextPath("//evil.example")).toBe("/");
+    expect(safeNextPath("\\evil")).toBe("/");
+    expect(safeNextPath("")).toBe("/");
+    expect(safeNextPath("/")).toBe("/");
   });
 });

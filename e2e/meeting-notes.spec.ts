@@ -111,7 +111,7 @@ test("write a note, convert a line to a task, preview a PDF", async ({ page, con
   await page.reload();
   const row = page.getByRole("row").filter({ hasText: `${stamp} Order rebar` });
   await expect(row).toBeVisible({ timeout: 30_000 });
-  await expect(row).toContainText("Kevin Ramdial");
+  await expect(row.getByRole("img", { name: "Kevin Ramdial" })).toBeVisible();
   const back = row.getByTestId("task-from-note");
   await expect(back).toBeVisible();
   // The remembered pane opens as the page loads and moves the table: let it.

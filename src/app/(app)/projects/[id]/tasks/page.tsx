@@ -23,7 +23,8 @@ export default async function ProjectTasksPage({ params }: Props) {
   const tasks = listTasks(id);
 
   return (
-    <PageShell width="wide" rhythm="dense">
+    <PageShell width="full" unpadded className="gap-0">
+      <h2 className="sr-only">Tasks</h2>
       <TaskTable
         projectId={id}
         initialTasks={packTasks(tasks)}

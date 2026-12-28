@@ -41,7 +41,7 @@ const CHROME_NAV_ICONS = [
 
 /** Title row: icon scales with heading font; gap is fixed across pages. */
 export const pageHeaderTitleClass =
-  "font-heading text-foreground flex items-center gap-3 text-2xl font-bold tracking-tight sm:text-3xl";
+  "font-heading text-foreground flex items-center gap-3 text-xl font-semibold tracking-tight sm:text-[1.75rem] sm:leading-9";
 
 export const pageHeaderIconClass = "size-[1em] shrink-0";
 

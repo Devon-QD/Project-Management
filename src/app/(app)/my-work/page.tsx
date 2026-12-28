@@ -1,8 +1,10 @@
 import Link from "next/link";
 
 import { KpiTile } from "@/components/kpi-tile";
-import { PageHeader } from "@/components/page-header";
+import { HomeTabs } from "@/components/home-tabs";
 import { PageShell } from "@/components/page-shell";
+import { PlanBar } from "@/components/plan-bar";
+import { plannedTaskPct } from "@/lib/schedule/plan-tone";
 import { buttonVariants } from "@/components/ui/button";
 import { densePadClass, floatSurfaceClass } from "@/components/ui/card";
 import { formatMoney } from "@/lib/format";
@@ -15,8 +17,8 @@ import { requireSession } from "@/modules/auth/actions";
 import { listProjects } from "@/modules/projects/store";
 import { isAtRisk } from "@/modules/tasks/at-risk";
 import { AtRiskBadge } from "@/modules/tasks/at-risk-badge";
-import { DueBadge, VarianceText, dueRowClass } from "@/modules/tasks/due-badge";
-import { parseDueFilter, varianceDays } from "@/modules/tasks/overdue";
+import { FinishText } from "@/modules/tasks/due-badge";
+import { parseDueFilter } from "@/modules/tasks/overdue";
 import { NotificationOpenLink } from "@/modules/notifications/notification-open-link";
 import { loadMyWork } from "@/modules/work/my-work";
 import { statusLabel } from "@/lib/status-label";
@@ -68,10 +70,8 @@ export default async function MyWorkPage({ searchParams }: Props) {
 
   return (
     <PageShell>
-      <PageHeader
-        title="My work"
-        description="Assigned to you — tasks, procurement, field items, and unread notifications. Other people’s work stays on its own pages."
-      />
+      <h1 className="text-xl font-semibold tracking-tight">My work</h1>
+      <HomeTabs active="work" />
       <div
         className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6"
         data-testid="my-work-page"
@@ -139,7 +139,7 @@ export default async function MyWorkPage({ searchParams }: Props) {
         <>
           <section className="space-y-2" data-testid="my-work-tasks">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold">Tasks</h2>
+              <h2 className="text-base font-semibold">Tasks</h2>
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 {FILTERS.map((f) => (
                   <Link
@@ -166,7 +166,7 @@ export default async function MyWorkPage({ searchParams }: Props) {
                 </Link>
               </div>
             </div>
-            <ul className="divide-y rounded-lg border">
+            <ul className="bg-card divide-y rounded-xl border">
               {work.tasks.length === 0 ? (
                 <li className="text-muted-foreground p-4 text-sm">
                   {filter ? "No tasks match this filter." : "No open tasks assigned to you."}
@@ -180,12 +180,9 @@ export default async function MyWorkPage({ searchParams }: Props) {
                     data-at-risk={isAtRisk(t) ? "1" : undefined}
                     data-assignee={t.assignee_id ?? ""}
                     data-ball-in-court={bic.id ?? ""}
-                    className={cn(
-                      "flex items-center justify-between gap-3 p-3 text-sm",
-                      dueRowClass(due)
-                    )}
+                    className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-sm"
                   >
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1 basis-64">
                       <div className="flex flex-wrap items-center gap-2">
                         <Link
                           href={`/projects/${t.project_id}/tasks?task=${t.id}`}
@@ -193,19 +190,21 @@ export default async function MyWorkPage({ searchParams }: Props) {
                         >
                           {t.title}
                         </Link>
-                        <DueBadge info={due} />
                         {isAtRisk(t) ? <AtRiskBadge compact /> : null}
                       </div>
                       <div className="text-muted-foreground text-xs">
-                        {projects.get(t.project_id)?.name ?? t.project_id} · {statusLabel(t.status)}{" "}
-                        · due {t.end_date ?? "—"} · var.{" "}
-                        <VarianceText days={varianceDays(t)} /> · ball in court:{" "}
+                        {projects.get(t.project_id)?.name ?? t.project_id} · {statusLabel(t.status)} · ball in court:{" "}
                         <span className="text-foreground">
                           {bic.id === session.sub ? "You" : (bic.name ?? "Unassigned")}
                         </span>
                       </div>
                     </div>
-                    <span className="text-xs">{t.progress}%</span>
+                    <span className="w-44">
+                      <PlanBar value={t.progress} planned={plannedTaskPct(t, today)} label={`Progress of ${t.title}`} />
+                    </span>
+                    <span className="w-28 text-right tabular-nums">
+                      <FinishText due={due} end={t.end_date} />
+                    </span>
                   </li>
                 ))
               )}
@@ -214,8 +213,8 @@ export default async function MyWorkPage({ searchParams }: Props) {
 
           {work.prs.length > 0 || work.approvals.length > 0 ? (
             <section className="space-y-2" data-testid="my-work-procurement">
-              <h2 className="text-sm font-semibold">Procurement</h2>
-              <ul className="divide-y rounded-lg border">
+              <h2 className="text-base font-semibold">Procurement</h2>
+              <ul className="bg-card divide-y rounded-xl border">
                 {work.prs.map((pr) => (
                   <li key={pr.id} className="flex items-center justify-between gap-3 p-3 text-sm">
                     <div className="min-w-0">
@@ -263,8 +262,8 @@ export default async function MyWorkPage({ searchParams }: Props) {
           work.submittals.length > 0 ||
           work.dailyLogs.length > 0 ? (
             <section className="space-y-2" data-testid="my-work-field">
-              <h2 className="text-sm font-semibold">Field</h2>
-              <ul className="divide-y rounded-lg border">
+              <h2 className="text-base font-semibold">Field</h2>
+              <ul className="bg-card divide-y rounded-xl border">
                 {work.rfis.map((r) => (
                   <li key={r.id} className="p-3 text-sm" data-testid="my-work-rfi">
                     <Link
@@ -349,12 +348,12 @@ export default async function MyWorkPage({ searchParams }: Props) {
           {work.notifications.length > 0 ? (
             <section className="space-y-2" data-testid="my-work-notifications">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold">Notifications</h2>
+                <h2 className="text-base font-semibold">Notifications</h2>
                 <Link href="/inbox" className="text-muted-foreground text-xs underline">
                   Inbox
                 </Link>
               </div>
-              <ul className="divide-y rounded-lg border">
+              <ul className="bg-card divide-y rounded-xl border">
                 {work.notifications.slice(0, 8).map((n) => (
                   <li
                     key={n.id}

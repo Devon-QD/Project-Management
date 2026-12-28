@@ -101,7 +101,7 @@ test("big lists draw only nearby rows; Find, parent picker and live updates stay
 
   // ---- New task: the parent is picked by typing.
   await find.fill("");
-  await page.getByRole("button", { name: "New task" }).click();
+  await page.getByRole("button", { name: "Add task" }).click();
   const form = page.getByRole("form", { name: "New task" });
   await form.getByRole("textbox", { name: "Task title" }).fill(`${stamp} picker child`);
   const parent = form.getByRole("combobox", { name: "Parent task" });

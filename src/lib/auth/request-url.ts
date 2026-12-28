@@ -55,13 +55,12 @@ export function originFromRequest(request: Request): URL {
   return new URL(headerOrigin(request, new URL(request.url)));
 }
 
-const APP_HOME = "/projects";
+const APP_HOME = "/";
 
 /** Same-origin path only — login `next` must not become an open redirect. */
 export function safeNextPath(raw: unknown): string {
   const s = String(raw ?? "").trim();
   if (!s.startsWith("/") || s.startsWith("//") || s.includes("\\")) return APP_HOME;
   if (s.includes("://")) return APP_HOME;
-  if (s === "/") return APP_HOME;
   return s;
 }

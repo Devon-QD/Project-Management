@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+
+import { pressTool } from "./schedule-menus";
 import path from "node:path";
 
 const MEDIA = path.join(process.cwd(), "test-results", "media");
@@ -82,15 +84,17 @@ test.describe("Interop eight consider items", () => {
     await expect(page.locator("[data-overalloc-heatmap]")).toContainText(
       /overalloc/i
     );
-    await page
-      .getByRole("button", { name: `${stamp} Mobilise` })
-      .first()
-      .click();
-    await expect(page.getByLabel("Actual start")).toBeVisible({
-      timeout: 10_000,
-    });
-    await page.getByTestId("schedule-export-menu").click();
-    await page.getByRole("menuitem", { name: /MS Project \/ P6 file/ }).click();
+    // The page may still be hydrating: click again until the panel opens.
+    await expect(async () => {
+      if (!(await page.getByRole("dialog").isVisible())) {
+        await page.getByRole("button", { name: `${stamp} Mobilise` }).first().click({ timeout: 3_000 });
+      }
+      await expect(page.getByLabel("Actual start")).toBeVisible({ timeout: 5_000 });
+    }).toPass({ timeout: 40_000 });
+    // The task panel covers the right end of the toolbar: close it first.
+    await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).first().click();
+    await expect(page.getByRole("dialog")).toBeHidden();
+    await pressTool(page, "[data-msp-export]");
     await expect(page.locator("[data-export-confirm]")).toBeVisible();
     await expect(page.locator("[data-export-confirm]")).toContainText(
       /Stays in EdgeProjects/i

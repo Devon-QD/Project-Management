@@ -9,6 +9,8 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 
+import { pressTool } from "./schedule-menus";
+
 async function login(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(process.env.E2E_EMAIL ?? "pm@pm-tu.local");
@@ -67,7 +69,7 @@ test("a crane on hire from week 3: levelling waits for it, and table B stays on 
   const projectId = new URL(page.url()).pathname.split("/")[2]!;
 
   // The crane, on hire from the third Monday, with a night rate on table B.
-  await page.getByTestId("schedule-resources-open").click();
+  await pressTool(page, "schedule-resources-open");
   const drawer = page.getByTestId("resources-drawer");
   await drawer.getByTestId("resource-add").click();
   const form = drawer.getByTestId("resource-form-new");
@@ -114,7 +116,7 @@ test("a crane on hire from week 3: levelling waits for it, and table B stays on 
 
   // Level resources: the lift waits for the crane to arrive.
   await page.goto(`/projects/${projectId}/schedule`);
-  await page.getByTestId("schedule-resources-open").click();
+  await pressTool(page, "schedule-resources-open");
   await page.getByTestId("level-resources-open").click();
   const dialog = page.getByTestId("level-dialog");
   await expect(dialog).toBeVisible();

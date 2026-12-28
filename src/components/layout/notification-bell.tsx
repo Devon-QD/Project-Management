@@ -77,7 +77,7 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const [anchor, setAnchor] = useState<{ top: number; right: number } | null>(
+  const [anchor, setAnchor] = useState<React.CSSProperties | null>(
     null
   );
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -283,10 +283,12 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
         onClick={() => {
           const r = buttonRef.current?.getBoundingClientRect();
           if (r)
-            setAnchor({
-              top: r.bottom + 8,
-              right: window.innerWidth - r.right,
-            });
+            setAnchor(
+              // At the foot of the sidebar the panel opens up and to the right.
+              r.left < window.innerWidth / 2
+                ? { left: r.right + 12, bottom: window.innerHeight - r.bottom }
+                : { top: r.bottom + 8, right: window.innerWidth - r.right }
+            );
           setOpen((o) => !o);
           if (!open) void poll();
         }}
@@ -295,7 +297,7 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
         {unread > 0 ? (
           <span
             data-testid="notification-badge"
-            className="bg-primary text-primary-foreground ring-card absolute -top-0.5 -right-0.5 inline-flex h-4 min-w-4 items-center justify-center px-1 text-xs leading-none font-semibold tabular-nums ring-2"
+            className="bg-primary text-primary-foreground absolute -top-0.5 -right-0.5 inline-flex h-4 min-w-4 items-center justify-center px-1 text-xs leading-none font-semibold tabular-nums"
           >
             {unread > 99 ? "99+" : unread}
           </span>
@@ -307,7 +309,7 @@ export function NotificationBell({ controlClass }: { controlClass: string }) {
             <div
               ref={panelRef}
               id={panelId}
-              style={{ top: anchor.top, right: anchor.right }}
+              style={anchor}
               role="dialog"
               aria-label="Notifications"
               className="bg-popover text-popover-foreground border-border panel-float fixed z-50 flex w-[min(24rem,calc(100vw-1.5rem))] flex-col border"

@@ -8,6 +8,8 @@ import path from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
 
+import { pressFilter } from "./schedule-menus";
+
 async function login(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(process.env.E2E_EMAIL ?? "d3serv@outlook.com");
@@ -85,7 +87,7 @@ test("a formula field with indicators shows on the Gantt and filters it", async 
   await page.goto(`/projects/${projectId}/schedule`);
   const fields = page.getByTestId("gantt-fields-dialog");
   await expect(async () => {
-    await page.getByTestId("gantt-fields-button").click();
+    await pressFilter(page, "gantt-fields-button");
     await expect(fields).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
   await fields.getByTestId(`gantt-field-column-${key}`).check();
@@ -100,7 +102,7 @@ test("a formula field with indicators shows on the Gantt and filters it", async 
   await page.screenshot({ path: "test-results/formula-2-column.png" });
 
   // Filter by the icon: only the finished task (and its summary) stay.
-  await page.getByTestId("gantt-fields-button").click();
+  await pressFilter(page, "gantt-fields-button");
   await expect(fields).toBeVisible();
   await fields.getByTestId("gantt-field-filter-field").selectOption(key);
   await expect(fields.getByTestId("gantt-field-filter-op")).toHaveValue("icon");

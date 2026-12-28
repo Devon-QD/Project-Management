@@ -10,6 +10,8 @@
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { pressDisplay, pressTool } from "./schedule-menus";
+
 async function login(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(process.env.E2E_EMAIL ?? "d3serv@outlook.com");
@@ -127,7 +129,7 @@ test("switch linked tasks to automatic, see them follow, and respect a manual ta
 
   // The Mode column: every imported task is manual (a pin).
   await expect(async () => {
-    await page.getByTestId("gantt-show-menu").click();
+    await pressDisplay(page, "gantt-show-menu");
     await page.locator('[data-gantt-column-toggle="mode"]').click({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
   await page.keyboard.press("Escape");
@@ -144,7 +146,7 @@ test("switch linked tasks to automatic, see them follow, and respect a manual ta
 
   // Switch to automatic: just Excavate and Pour footings, previewed.
   await expect(async () => {
-    await page.getByTestId("gantt-switch-auto").click();
+    await pressTool(page, "gantt-switch-auto");
     await expect(page.getByTestId("switch-auto-dialog")).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
   const dialog = page.getByTestId("switch-auto-dialog");
@@ -172,7 +174,7 @@ test("switch linked tasks to automatic, see them follow, and respect a manual ta
   await page.screenshot({ path: "test-results/auto-scheduling-4-overlay.png" });
 
   // Back to the preview, and apply.
-  await page.getByTestId("gantt-switch-auto").click();
+  await pressTool(page, "gantt-switch-auto");
   await expect(dialog.getByTestId("switch-auto-moves")).toBeVisible();
   await dialog.getByTestId("switch-auto-apply").click();
   await expect(page.getByText(/2 tasks now automatic, 1 task moved/)).toBeVisible({ timeout: 30_000 });

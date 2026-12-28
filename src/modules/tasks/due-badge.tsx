@@ -1,18 +1,12 @@
+import { formatIsoDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { DUE_STATE_LABEL, type DueInfo } from "@/modules/tasks/overdue";
 
 const BADGE_CLASS = {
-  due_soon: "border-health-at-risk text-health-at-risk bg-health-at-risk/10",
-  overdue: "border-destructive text-destructive bg-destructive/10",
-  seriously_overdue: "border-destructive bg-destructive text-white",
+  due_soon: "text-health-at-risk",
+  overdue: "text-health-delayed",
+  seriously_overdue: "text-health-delayed",
 } as const;
-
-/** Row tint for tables/cards whose task needs attention. */
-export function dueRowClass(info: DueInfo) {
-  if (info.state === "overdue") return "bg-destructive/5";
-  if (info.state === "seriously_overdue") return "bg-destructive/10";
-  return "";
-}
 
 export function DueBadge({
   info,
@@ -38,7 +32,7 @@ export function DueBadge({
       data-due-state={info.state}
       title={DUE_STATE_LABEL[info.state]}
       className={cn(
-        "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs leading-none font-bold whitespace-nowrap tabular-nums",
+        "inline-flex items-center gap-1 text-xs font-semibold whitespace-nowrap tabular-nums",
         BADGE_CLASS[info.state],
         className
       )}
@@ -71,6 +65,24 @@ export function VarianceText({ days, className }: { days: number | null; classNa
       title={days > 0 ? `${days} day(s) later than baseline` : days < 0 ? `${-days} day(s) ahead of baseline` : "On baseline"}
     >
       {days > 0 ? `+${days}d` : `${days}d`}
+    </span>
+  );
+}
+
+/** Finish in one phrase: the date, or how late or how soon. */
+export function FinishText({ due, end }: { due: DueInfo; end: string | null }) {
+  const date = formatIsoDate(end);
+  if (due.state === "none") return <span className="text-muted-foreground">{date}</span>;
+  if (due.state === "due_soon") {
+    return (
+      <span className="text-health-at-risk font-medium" title={`Due ${date}`}>
+        {due.daysLeft === 0 ? "Due today" : due.daysLeft === 1 ? "Due tomorrow" : `Due in ${due.daysLeft} days`}
+      </span>
+    );
+  }
+  return (
+    <span className="text-health-delayed font-semibold" title={`Was due ${date}`}>
+      {due.daysLate ? `${due.daysLate} day${due.daysLate === 1 ? "" : "s"} late` : "Flagged late"}
     </span>
   );
 }

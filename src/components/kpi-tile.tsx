@@ -16,7 +16,7 @@ type KpiTileProps = {
   /** Text or ProgressFill / other node under the value. */
   comparison?: React.ReactNode;
   trend?: "up" | "down" | "flat";
-  /** Colours the dot before the label; without it the dot uses the theme colour. */
+  /** At risk and delayed put a coloured dot before the label. */
   health?: "on_track" | "at_risk" | "delayed";
   href?: string;
   className?: string;
@@ -64,31 +64,27 @@ export function KpiTile({
     <>
       <p
         title={label}
-        className="text-muted-foreground flex items-start gap-2 text-xs font-bold tracking-[0.08em] break-words uppercase"
+        className="text-muted-foreground flex items-center gap-2 text-sm break-words"
       >
-        <span
-          aria-hidden
-          className={cn(
-            "mt-[3px] size-2 shrink-0 rounded-full",
-            health === "on_track"
-              ? "bg-health-on-track"
-              : health === "at_risk"
-                ? "bg-health-at-risk"
-                : health === "delayed"
-                  ? "bg-health-delayed"
-                  : "bg-primary"
-          )}
-        />
+        {health === "at_risk" || health === "delayed" ? (
+          <span
+            aria-hidden
+            className={cn(
+              "size-2 shrink-0 rounded-full",
+              health === "at_risk" ? "bg-status-at-risk" : "bg-status-blocked"
+            )}
+          />
+        ) : null}
         <span className="line-clamp-2">{label}</span>
       </p>
       <FitText
         title={valueTitle}
-        className="font-heading text-foreground mt-2 text-3xl font-semibold tracking-tight tabular-nums"
+        className="font-heading text-foreground mt-1 text-xl font-semibold tracking-tight tabular-nums"
       >
         {value}
       </FitText>
       {(comparison || trend) && (
-        <div className="text-muted-foreground mt-2.5 flex max-w-full min-w-0 items-start gap-1.5 overflow-hidden text-xs font-semibold">
+        <div className="text-muted-foreground mt-1.5 flex max-w-full min-w-0 items-start gap-1.5 overflow-hidden text-xs">
           {trend === "up" && (
             <ArrowUpRight
               className="text-health-on-track size-4 shrink-0"

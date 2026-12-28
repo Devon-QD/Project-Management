@@ -16,6 +16,8 @@ import "./top-bar.css";
 type TopBarProps = {
   user: ProfileMenuUser;
   onMenuClick?: () => void;
+  /** The bell and account menu mount here only while the rail is hidden. */
+  showAccount?: boolean;
   className?: string;
 };
 
@@ -25,12 +27,12 @@ const controlClass =
 const profileBadgeClass =
   "pm-profile-badge rounded-md border border-border bg-card/90 p-0 text-foreground hover:bg-card";
 
-export function TopBar({ user, onMenuClick, className }: TopBarProps) {
+export function TopBar({ user, onMenuClick, showAccount = true, className }: TopBarProps) {
   return (
     <header
       data-slot="top-bar"
       className={cn(
-        "border-border bg-card/70 flex h-16 shrink-0 items-center gap-3 border-b px-5 backdrop-blur-xl",
+        "border-border bg-card flex h-14 shrink-0 items-center gap-3 border-b px-4 md:hidden",
         className
       )}
     >
@@ -38,7 +40,7 @@ export function TopBar({ user, onMenuClick, className }: TopBarProps) {
         type="button"
         variant="ghost"
         size="icon"
-        className={cn(controlClass, "md:hidden")}
+        className={controlClass}
         onClick={onMenuClick}
         aria-label="Open navigation"
       >
@@ -51,12 +53,16 @@ export function TopBar({ user, onMenuClick, className }: TopBarProps) {
           data-slot="top-bar-account"
           className="ml-3 flex items-center gap-1.5 sm:ml-4"
         >
-          <NotificationBell controlClass={controlClass} />
-          <ProfileMenu
-            key={`${user.email}:${user.fullName}`}
-            user={user}
-            controlClass={profileBadgeClass}
-          />
+          {showAccount ? (
+            <>
+              <NotificationBell controlClass={controlClass} />
+              <ProfileMenu
+                key={`${user.email}:${user.fullName}`}
+                user={user}
+                controlClass={profileBadgeClass}
+              />
+            </>
+          ) : null}
         </div>
       </div>
     </header>

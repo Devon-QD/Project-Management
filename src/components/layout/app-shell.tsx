@@ -4,7 +4,11 @@ import { Suspense, useEffect, useState } from "react";
 
 import { LiveRefresh } from "@/components/live/live-refresh";
 import { NavProgress } from "@/components/layout/nav-progress";
-import type { ProfileMenuUser } from "@/components/layout/profile-menu";
+import { NotificationBell } from "@/components/layout/notification-bell";
+import {
+  ProfileMenu,
+  type ProfileMenuUser,
+} from "@/components/layout/profile-menu";
 import { SearchPaletteProvider } from "@/components/layout/search-palette-context";
 import { Sidebar } from "@/components/layout/sidebar";
 import { TopBar } from "@/components/layout/top-bar";
@@ -15,6 +19,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { useSidebarCollapsed } from "@/hooks/use-sidebar-collapsed";
+import { useWideScreen } from "@/hooks/use-wide-screen";
 import { cn } from "@/lib/utils";
 
 type AppShellProps = {
@@ -48,6 +53,7 @@ export function AppShell({
 }: AppShellProps) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const { collapsed, toggle } = useSidebarCollapsed();
+  const wide = useWideScreen();
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -81,6 +87,24 @@ export function AppShell({
             collapsed={collapsed}
             onToggleCollapsed={toggle}
             updateVersion={updateVersion}
+            userId={actorId}
+            account={
+              <div className="pm-sidebar-account min-h-10">
+                {wide ? (
+                  <>
+                    <div className="flex min-w-0 flex-1">
+                      <ProfileMenu
+                        key={`${user.email}:${user.fullName}`}
+                        user={user}
+                        showName={!collapsed}
+                        controlClass="pm-sidebar-account__control"
+                      />
+                    </div>
+                    <NotificationBell controlClass="pm-sidebar-account__control" />
+                  </>
+                ) : null}
+              </div>
+            }
           />
         </div>
 
@@ -97,12 +121,18 @@ export function AppShell({
               brandName={brandName}
               soft={softRail}
               updateVersion={updateVersion}
+              userId={actorId}
             />
           </SheetContent>
         </Sheet>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <TopBar user={user} onMenuClick={() => setMobileNavOpen(true)} />
+          {/* Phones only: from md up, search, the bell and the account are in the rail. */}
+          <TopBar
+            user={user}
+            showAccount={wide === false}
+            onMenuClick={() => setMobileNavOpen(true)}
+          />
           <main
             className={cn("pm-page-slot flex-1 overflow-y-auto", className)}
             id="main-content"

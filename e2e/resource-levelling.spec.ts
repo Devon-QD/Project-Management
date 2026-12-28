@@ -9,6 +9,8 @@
  */
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 
+import { pressTool } from "./schedule-menus";
+
 async function login(page: Page, email: string, password: string) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(email);
@@ -133,7 +135,7 @@ test("preview levelling on the Gantt, apply it, and find every move audited", as
   const projectId = new URL(page.url()).pathname.split("/")[2]!;
 
   // One crane crew at 100%.
-  await page.getByTestId("schedule-resources-open").click();
+  await pressTool(page, "schedule-resources-open");
   const drawer = page.getByTestId("resources-drawer");
   await drawer.getByTestId("resource-add").click();
   const form = drawer.getByTestId("resource-form-new");
@@ -152,7 +154,7 @@ test("preview levelling on the Gantt, apply it, and find every move audited", as
   const stripBefore = barDates((await bar(page, strip).getAttribute("aria-label"))!);
 
   // Resources → Level resources: crew is over-booked, the button leads.
-  await page.getByTestId("schedule-resources-open").click();
+  await pressTool(page, "schedule-resources-open");
   await expect(page.getByTestId("resources-drawer").locator("[data-resource-row]", { hasText: crew })).toContainText("200%");
   await page.getByTestId("level-resources-open").click();
   const dialog = page.getByTestId("level-dialog");
@@ -186,7 +188,7 @@ test("preview levelling on the Gantt, apply it, and find every move audited", as
   await page.screenshot({ path: "test-results/resource-levelling-3-overlay.png" });
 
   // Back to the preview from the drawer, and apply.
-  await page.getByTestId("schedule-resources-open").click();
+  await pressTool(page, "schedule-resources-open");
   await page.getByTestId("level-pending").getByRole("button", { name: "Review" }).click();
   await expect(dialog.getByTestId("level-moves")).toBeVisible();
   await dialog.getByTestId("level-apply").click();

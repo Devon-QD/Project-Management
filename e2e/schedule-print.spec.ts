@@ -9,6 +9,8 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 
+import { pressDisplay } from "./schedule-menus";
+
 import { readPdf } from "./pdf-text";
 
 async function login(page: Page) {
@@ -72,7 +74,7 @@ test("a shared view comes back after a reload and prints to PDF with a title blo
   const head = page.getByTestId("gantt-table-head");
   await expect(head).toBeVisible({ timeout: 30_000 });
   await zoom.getByRole("button", { name: "Month" }).click();
-  await page.getByTestId("gantt-show-menu").click();
+  await pressDisplay(page, "gantt-show-menu");
   await page.locator('[data-gantt-column-toggle="priority"]').click();
   await page.locator('[data-gantt-column-toggle="assignee"]').click();
   await page.keyboard.press("Escape");
@@ -81,7 +83,7 @@ test("a shared view comes back after a reload and prints to PDF with a title blo
 
   // Save it for the team.
   const viewName = `${stamp} Programme`;
-  await page.getByTestId("gantt-views-menu").click();
+  await pressDisplay(page, "gantt-views-menu");
   await page.getByTestId("gantt-view-save").click();
   const save = page.getByTestId("gantt-view-save-dialog");
   await save.getByLabel("View name").fill(viewName);
@@ -96,14 +98,14 @@ test("a shared view comes back after a reload and prints to PDF with a title blo
   await expect(head).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("gantt-views-menu")).toHaveAttribute("data-active-view", "");
   await zoom.getByRole("button", { name: "Day" }).click();
-  await page.getByTestId("gantt-show-menu").click();
+  await pressDisplay(page, "gantt-show-menu");
   await page.locator('[data-gantt-column-toggle="priority"]').click();
   await page.keyboard.press("Escape");
   await expect(head).not.toHaveAttribute("data-gantt-columns", viewCols);
   await expect(zoom.getByRole("button", { name: "Day" })).toHaveAttribute("aria-pressed", "true");
 
   // …and picking the shared view brings its settings back.
-  await page.getByTestId("gantt-views-menu").click();
+  await pressDisplay(page, "gantt-views-menu");
   await page.locator(`[data-view-item="${viewName}"]`).click();
   await expect(page.getByTestId("gantt-views-menu")).toHaveAttribute("data-active-view", viewName);
   await expect(head).toHaveAttribute("data-gantt-columns", viewCols);
@@ -111,7 +113,7 @@ test("a shared view comes back after a reload and prints to PDF with a title blo
   await page.screenshot({ path: "test-results/schedule-print-2-view-picked.png" });
 
   // Print: the Views menu opens the print page for this view.
-  await page.getByTestId("gantt-views-menu").click();
+  await pressDisplay(page, "gantt-views-menu");
   const [sheet] = await Promise.all([
     context.waitForEvent("page"),
     page.getByTestId("gantt-view-print").click(),

@@ -11,6 +11,8 @@
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { pressDisplay, pressTool } from "./schedule-menus";
+
 async function login(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(process.env.E2E_EMAIL ?? "pm@pm-tu.local");
@@ -39,7 +41,7 @@ const num = async (loc: Locator, attr: string) => Number(await loc.getAttribute(
 
 async function openResources(page: Page) {
   await expect(async () => {
-    await page.getByTestId("schedule-resources-open").click();
+    await pressTool(page, "schedule-resources-open");
     await expect(page.getByTestId("resources-drawer")).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 60_000 });
   return page.getByTestId("resources-drawer");
@@ -158,7 +160,7 @@ test("working times: presets, night shift, a half-day Friday, hours and the Day 
   await page.goto(`/projects/${projectId}/schedule`);
   await expect(async () => {
     await page.getByRole("group", { name: "Zoom" }).getByRole("button", { name: "Day" }).click();
-    await page.getByTestId("gantt-usage-task").click();
+    await pressDisplay(page, "gantt-usage-task");
     await expect(page.getByTestId("usage-grid")).toBeVisible({ timeout: 5_000 });
   }).toPass({ timeout: 60_000 });
   const grid = page.getByTestId("usage-grid");
@@ -178,7 +180,7 @@ test("working times: presets, night shift, a half-day Friday, hours and the Day 
   await page.screenshot({ path: "test-results/working-times-4-usage.png" });
 
   // ---- The Gantt's Day zoom hatches the short days and says their hours.
-  await page.getByTestId("gantt-usage-gantt").click();
+  await pressDisplay(page, "gantt-usage-gantt");
   await expect(grid).toBeHidden({ timeout: 10_000 });
   const shortFri = page.locator(`[data-short-day="${fri}"]`);
   await expect(shortFri).toHaveCount(1, { timeout: 30_000 });
@@ -186,7 +188,10 @@ test("working times: presets, night shift, a half-day Friday, hours and the Day 
   await expect(page.locator(`[data-short-day="${wed}"]`)).toHaveCount(1);
   await expect(page.locator(`[data-short-day="${iso(mon, 3)}"]`)).toHaveCount(0);
   await expect(page.locator(`[title$="4 h of 8 h (short working day)"]`).first()).toBeAttached();
+  // The key is a popover under the chart since 1.56.0.
+  await page.getByRole("button", { name: "Key and help" }).click();
   await expect(page.getByText("Short working day")).toBeVisible();
+  await page.keyboard.press("Escape");
   await bar(page, pour).scrollIntoViewIfNeeded();
   await page.screenshot({ path: "test-results/working-times-5-day-zoom.png" });
 

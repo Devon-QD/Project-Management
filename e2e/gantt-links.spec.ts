@@ -6,6 +6,8 @@
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { pressDisplay } from "./schedule-menus";
+
 /**
  * Site setup ─SS+2d→ Excavate ─FS→ Pour footings ─FF→ Cure ─FS-1d→ Frame,
  * and a side branch Site setup ─SF→ Order steel. Survey has no links.
@@ -105,7 +107,7 @@ async function hoverLink(page: Page, link: Locator) {
 async function pickShowItem(page: Page, testId: string) {
   const item = page.getByTestId(testId);
   await expect(async () => {
-    if (!(await item.isVisible())) await page.getByTestId("gantt-show-menu").click();
+    if (!(await item.isVisible())) await pressDisplay(page, "gantt-show-menu");
     await item.click();
     await expect(item).toHaveAttribute("aria-checked", "true", { timeout: 1_000 });
   }).toPass({ timeout: 20_000 });
@@ -181,7 +183,7 @@ test("links: chain on hover, SS +2d tooltip, All / Selected only", async ({ page
   await page.reload();
   await expect(async () => {
     if (!(await page.getByTestId("gantt-links-selected").isVisible())) {
-      await page.getByTestId("gantt-show-menu").click();
+      await pressDisplay(page, "gantt-show-menu");
     }
     await expect(page.getByTestId("gantt-links-selected")).toHaveAttribute("aria-checked", "true", {
       timeout: 1_000,

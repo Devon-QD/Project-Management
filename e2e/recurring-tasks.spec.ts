@@ -8,6 +8,8 @@ import path from "node:path";
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { pressTool } from "./schedule-menus";
+
 async function login(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(process.env.E2E_EMAIL ?? "d3serv@outlook.com");
@@ -60,7 +62,7 @@ test("a weekly series keeps its started occurrence when the pattern changes", as
   // before the page is interactive, so retry it.
   const dialog = page.getByTestId("new-recurring-dialog");
   await expect(async () => {
-    await page.getByTestId("gantt-new-recurring").click();
+    await pressTool(page, "gantt-new-recurring");
     await expect(dialog).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
   await expect(dialog.getByTestId("recurrence-form")).toBeVisible({ timeout: 20_000 });

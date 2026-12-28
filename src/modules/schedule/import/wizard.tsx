@@ -2,28 +2,13 @@
 
 import { useRouter } from "next/navigation";
 import {
-  Archive,
-  ArchiveRestore,
-  ChevronDown,
-  Download,
-  History,
-  Undo2,
-  Upload,
-  Users,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { LoadProgressDialog } from "@/components/load-progress-dialog";
 import { ProgressFill } from "@/components/progress-fill";
 import { Drawer } from "@/components/drawer";
-import { Button, buttonVariants } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { Button } from "@/components/ui/button";
 import { usePendingAction } from "@/hooks/use-pending-action";
 import { resourcePeaks } from "@/lib/schedule/overallocation";
 import { unpackOverallocation, type OverallocWire } from "@/lib/schedule/overallocation-pack";
@@ -57,6 +42,7 @@ import {
 import type { SchedulePreview } from "@/modules/schedule/import/preview";
 import type { ImportProgressFrom, ScheduleImportDiff } from "@/modules/schedule/import/diff";
 import type { ImportUpdateInfo } from "@/modules/schedule/import/actions";
+import { ScheduleToolsPortal, ToolItem } from "@/modules/schedule/schedule-tools";
 import { MatchDiffPanel } from "@/modules/schedule/import/match-diff-panel";
 import {
   defaultAcceptedIds,
@@ -717,7 +703,6 @@ export function ScheduleImportBar({
     });
   }
 
-  const menuBtn = buttonVariants({ variant: "outline", size: "sm" });
   const onCalendar = (id: string, weekdays: { day: number; working: boolean }[]) =>
     start(async () => {
       const res = await updateScheduleCalendarAction({ calendarId: id, weekdays });
@@ -765,8 +750,8 @@ export function ScheduleImportBar({
   };
 
   return (
-    <div className="space-y-2" data-msp-import>
-      <div className="flex flex-wrap items-center gap-2">
+    <div className={projectId ? "contents" : "space-y-2"} data-msp-import>
+      <div className={projectId ? "contents" : "flex flex-wrap items-center gap-2"}>
         {!projectId ? (
           canImport ? (
             <Button
@@ -780,120 +765,81 @@ export function ScheduleImportBar({
             </Button>
           ) : null
         ) : (
-          <>
+          <ScheduleToolsPortal>
             {canImport ? (
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <button
-                      type="button"
-                      className={cn(menuBtn, "rounded-md")}
-                      data-testid="schedule-import-menu"
-                      disabled={pending}
-                    />
-                  }
-                >
-                  Import
-                  <ChevronDown className="size-3.5" aria-hidden />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="min-w-60 rounded-md">
-                  <DropdownMenuItem className="rounded-md" onClick={openWizard}>
-                    <Upload className="size-3.5" />
-                    Import schedule…
-                    <span className="text-muted-foreground ml-auto pl-3 text-xs">MSP · P6 · Excel</span>
-                  </DropdownMenuItem>
-                  {last ? (
-                    <DropdownMenuItem className="rounded-md" data-msp-undo onClick={undoLast}>
-                      <Undo2 className="size-3.5" />
-                      Undo last import
-                    </DropdownMenuItem>
-                  ) : null}
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    className="rounded-md"
-                    data-pmtu-restore
-                    onClick={() => pmtuApi.current?.pickRestore()}
-                  >
-                    <ArchiveRestore className="size-3.5" />
-                    Restore from .pmtu backup…
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <>
+                <ToolItem
+                  label="Import schedule"
+                  hint="Project, Primavera or Excel"
+                  data-testid="schedule-import-open"
+                  disabled={pending}
+                  onClick={openWizard}
+                />
+                {last ? (
+                  <ToolItem
+                    label="Undo last import"
+                    hint={`${last.filename}, ${last.created_count} tasks`}
+                    data-msp-undo
+                    disabled={pending}
+                    onClick={undoLast}
+                  />
+                ) : null}
+              </>
             ) : null}
-            {canExport ? (
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <button
-                      type="button"
-                      className={cn(menuBtn, "rounded-md")}
-                      data-testid="schedule-export-menu"
-                      disabled={pending}
-                    />
-                  }
-                >
-                  Export
-                  <ChevronDown className="size-3.5" aria-hidden />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="min-w-60 rounded-md">
-                  <DropdownMenuItem
-                    className="rounded-md"
-                    data-msp-export
-                    onClick={() => {
-                      setExportOpen(true);
-                      setExportStays([...EXPORT_STAYS_IN_PMTU]);
-                    }}
-                  >
-                    <Download className="size-3.5" />
-                    MS Project / P6 file…
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    className="rounded-md"
-                    data-pmtu-export
-                    onClick={() => pmtuApi.current?.exportPmtu()}
-                  >
-                    <Archive className="size-3.5" />
-                    EdgeProjects backup (.pmtu)
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            ) : null}
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="rounded-md"
-              data-testid="schedule-resources-open"
-              onClick={() => setResourcesOpen(true)}
-            >
-              <Users className="size-3.5" aria-hidden />
-              Resources
-              {resources.length ? (
-                <span className="text-muted-foreground tabular-nums">{resources.length}</span>
-              ) : null}
-              {overloadedCount ? (
-                <span
-                  className="bg-red-500 px-1 text-xs font-semibold text-white tabular-nums"
-                  title={`${overloadedCount} overloaded`}
-                >
-                  {overloadedCount}
-                </span>
-              ) : null}
-            </Button>
             {historyCount ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className="rounded-md"
+              <ToolItem
+                label="Import history"
+                hint="What each import changed"
                 data-testid="schedule-history-open"
                 onClick={() => setHistoryOpen(true)}
-              >
-                <History className="size-3.5" aria-hidden />
-                History
-              </Button>
+              />
             ) : null}
-          </>
+            {canExport ? (
+              <>
+                <ToolItem
+                  label="Export schedule"
+                  hint="Project or Primavera file"
+                  data-msp-export
+                  disabled={pending}
+                  onClick={() => {
+                    setExportOpen(true);
+                    setExportStays([...EXPORT_STAYS_IN_PMTU]);
+                  }}
+                />
+                <ToolItem
+                  label="Save a backup"
+                  hint="EdgeProjects file (.pmtu)"
+                  data-pmtu-export
+                  disabled={pending}
+                  onClick={() => pmtuApi.current?.exportPmtu()}
+                />
+              </>
+            ) : null}
+            {canImport ? (
+              <ToolItem
+                label="Restore a backup"
+                hint="From a .pmtu file"
+                data-pmtu-restore
+                disabled={pending}
+                onClick={() => pmtuApi.current?.pickRestore()}
+              />
+            ) : null}
+            <ToolItem
+              label="Resources"
+              hint="People, crews, plant and calendars"
+              data-testid="schedule-resources-open"
+              onClick={() => setResourcesOpen(true)}
+              extra={
+                overloadedCount ? (
+                  <span className="text-health-delayed text-xs font-semibold tabular-nums">
+                    {overloadedCount} overloaded
+                  </span>
+                ) : resources.length ? (
+                  <span className="text-muted-foreground text-xs tabular-nums">{resources.length}</span>
+                ) : null
+              }
+            />
+          </ScheduleToolsPortal>
         )}
         <PmtuControls
           projectId={projectId}
@@ -902,15 +848,10 @@ export function ScheduleImportBar({
           hideButtons={Boolean(projectId)}
           apiRef={pmtuApi}
         />
-        {last ? (
-          <span className="text-muted-foreground text-xs" data-testid="schedule-last-import">
-            Last import: {last.filename} · {last.created_count} tasks
-          </span>
-        ) : null}
       </div>
-      {error ? <p className="text-destructive text-sm">{error}</p> : null}
+      {error ? <p className={cn("text-destructive text-sm", projectId && "border-b px-4 py-2 sm:px-6")}>{error}</p> : null}
       {notice ? (
-        <p role="status" className="text-xs">
+        <p role="status" className={cn("text-sm", projectId && "border-b px-4 py-2 sm:px-6")}>
           {notice}
         </p>
       ) : null}

@@ -22,7 +22,7 @@ export default async function LoginPage({ searchParams }: Props) {
   const { signed_out, error, next, password_set } = await searchParams;
   const session = await getSession();
   if (session?.mfa_required && !session.mfa_ok) redirect("/login/mfa");
-  if (session?.mfa_ok || (session && !session.mfa_required)) redirect("/projects");
+  if (session?.mfa_ok || (session && !session.mfa_required)) redirect("/");
   const nextPath = safeNextPath(next);
   const errorText = error?.trim().slice(0, 200) || undefined;
   const brandName = loginBrandName(APP_NAME);

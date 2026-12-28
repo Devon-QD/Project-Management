@@ -81,11 +81,11 @@ test("Blocked from Status opens Health; notes, a moved date and back on track sh
   };
   expect(at("task-status")).toBeLessThan(at("task-overdue-flag"));
   expect(at("task-overdue-flag")).toBeLessThan(at("task-description"));
-  expect(at("task-description")).toBeLessThan(at("task-people"));
+  expect(at("task-description")).toBeLessThan(at("task-activity"));
+  expect(at("task-activity")).toBeLessThan(at("task-people"));
   expect(at("task-people")).toBeLessThan(at("task-schedule"));
   expect(at("task-schedule")).toBeLessThan(at("task-predecessors"));
   expect(at("task-successors")).toBeLessThan(at("task-details"));
-  expect(at("task-details")).toBeLessThan(at("task-activity"));
   await expect(drawer.locator("#task-activity").getByTestId("request-input-open")).toBeVisible();
   await expect(drawer.locator('[data-slot="drawer-actions"]').getByTestId("request-input-open")).toHaveCount(0);
 

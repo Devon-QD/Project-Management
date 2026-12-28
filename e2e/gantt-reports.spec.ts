@@ -10,6 +10,8 @@ import path from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
 
+import { pressDisplay } from "./schedule-menus";
+
 async function login(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(process.env.E2E_EMAIL ?? "d3serv@outlook.com");
@@ -38,7 +40,7 @@ async function importSample(page: Page) {
 async function openReport(page: Page, id: string) {
   const menu = page.getByTestId("gantt-views-menu");
   await expect(async () => {
-    await menu.click();
+    await pressDisplay(page, "gantt-views-menu");
     await expect(page.locator(`[data-report-item="${id}"]`)).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
   await page.locator(`[data-report-item="${id}"]`).click();
@@ -66,7 +68,7 @@ test("open standard reports, export the table to CSV and Excel, and print a repo
   await page.screenshot({ path: "test-results/reports-1-late.png" });
 
   // Export table as CSV: the rows shown, the table's columns, then the report's fields.
-  await page.getByTestId("gantt-views-menu").click();
+  await pressDisplay(page, "gantt-views-menu");
   let download = page.waitForEvent("download");
   await page.getByTestId("gantt-export-csv").click();
   const csvFile = await download;
@@ -82,7 +84,7 @@ test("open standard reports, export the table to CSV and Excel, and print a repo
   await expect(page.getByTestId("gantt-views-menu")).toHaveAttribute("data-active-report", "late");
 
   // Export table to Excel: an .xlsx (a zip) under the same name.
-  await page.getByTestId("gantt-views-menu").click();
+  await pressDisplay(page, "gantt-views-menu");
   download = page.waitForEvent("download");
   await page.getByTestId("gantt-export-xlsx").click();
   const xlsx = await download;
@@ -97,7 +99,7 @@ test("open standard reports, export the table to CSV and Excel, and print a repo
   await page.screenshot({ path: "test-results/reports-2-critical.png" });
 
   // Its printout carries the report's name.
-  await page.getByTestId("gantt-views-menu").click();
+  await pressDisplay(page, "gantt-views-menu");
   const [sheet] = await Promise.all([context.waitForEvent("page"), page.getByTestId("gantt-view-print").click()]);
   await sheet.setViewportSize({ width: 1600, height: 1000 });
   await expect(sheet.getByTestId("schedule-print")).toBeVisible({ timeout: 60_000 });

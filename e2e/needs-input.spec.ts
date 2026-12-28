@@ -114,7 +114,11 @@ test("A flags a blocker on B; B answers from Needs my input; A reads the answer"
   await expect(badge).toBeVisible({ timeout: 30_000 });
   expect(Number((await badge.getAttribute("data-count")) ?? "0")).toBeGreaterThan(0);
 
+  // The badge is on Home, which lists what waits on you; its tab has the rest.
   await b.locator("a", { has: badge }).click();
+  await expect(b).toHaveURL(/\/$/, { timeout: 30_000 });
+  await expect(b.getByTestId("needs-input-item").filter({ hasText: question })).toBeVisible({ timeout: 30_000 });
+  await b.getByTestId("inbox-tab-needs-input").click();
   await expect(b).toHaveURL(/\/inbox\?tab=needs-input/, { timeout: 30_000 });
   await expect(b.getByTestId("inbox-tab-needs-input")).toHaveAttribute("aria-current", "page");
   const item = b.getByTestId("needs-input-item").filter({ hasText: question });

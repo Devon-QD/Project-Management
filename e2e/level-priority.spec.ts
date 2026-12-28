@@ -8,6 +8,8 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 
+import { pressTool } from "./schedule-menus";
+
 async function login(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(process.env.E2E_EMAIL ?? "pm@pm-tu.local");
@@ -76,7 +78,7 @@ test("priority 1000 is never levelled, and Clear levelling puts the other pour b
   await expect(page).toHaveURL(/\/projects\/.+\/schedule/, { timeout: 60_000 });
   const projectId = new URL(page.url()).pathname.split("/")[2]!;
 
-  await page.getByTestId("schedule-resources-open").click();
+  await pressTool(page, "schedule-resources-open");
   const resources = page.getByTestId("resources-drawer");
   await resources.getByTestId("resource-add").click();
   const form = resources.getByTestId("resource-form-new");
@@ -105,7 +107,7 @@ test("priority 1000 is never levelled, and Clear levelling puts the other pour b
 
   // Level: L1 stays (listed as priority 1000), L2 waits a week.
   await page.goto(`/projects/${projectId}/schedule`);
-  await page.getByTestId("schedule-resources-open").click();
+  await pressTool(page, "schedule-resources-open");
   await page.getByTestId("level-resources-open").click();
   const dialog = page.getByTestId("level-dialog");
   await expect(dialog.getByTestId("level-order")).toBeVisible();
@@ -124,7 +126,7 @@ test("priority 1000 is never levelled, and Clear levelling puts the other pour b
   await expect(dialog).toBeHidden({ timeout: 30_000 });
 
   // Clear levelling: L2 goes back to week 1.
-  await page.getByTestId("schedule-resources-open").click();
+  await pressTool(page, "schedule-resources-open");
   await page.getByTestId("level-resources-open").click();
   await expect(dialog).toBeVisible();
   await dialog.getByTestId("level-clear").click();

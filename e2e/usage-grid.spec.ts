@@ -10,6 +10,8 @@
  */
 import { expect, test, type Locator, type Page, type Response } from "@playwright/test";
 
+import { pressDisplay, pressTool } from "./schedule-menus";
+
 async function login(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(process.env.E2E_EMAIL ?? "pm@pm-tu.local");
@@ -63,7 +65,7 @@ test("typing a week of hours and choosing a contour in Task usage", async ({ pag
   const projectId = new URL(page.url()).pathname.split("/")[2]!;
 
   // A crew at TT$100/h.
-  await page.getByTestId("schedule-resources-open").click();
+  await pressTool(page, "schedule-resources-open");
   const resources = page.getByTestId("resources-drawer");
   await expect(resources).toBeVisible();
   await resources.getByTestId("resource-add").click();
@@ -91,7 +93,7 @@ test("typing a week of hours and choosing a contour in Task usage", async ({ pag
 
   // Task usage, by week.
   await page.goto(`/projects/${projectId}/schedule`);
-  await page.getByTestId("gantt-usage-task").click();
+  await pressDisplay(page, "gantt-usage-task");
   await page.getByRole("group", { name: "Zoom" }).getByRole("button", { name: "Week" }).click();
   const grid = page.getByTestId("usage-grid");
   await expect(grid).toBeVisible({ timeout: 30_000 });
@@ -126,7 +128,7 @@ test("typing a week of hours and choosing a contour in Task usage", async ({ pag
 
   // Saved: the assignment's work and cost went up, and stay up after a reload.
   await page.reload();
-  await page.getByTestId("gantt-usage-task").click();
+  await pressDisplay(page, "gantt-usage-task");
   await page.getByRole("group", { name: "Zoom" }).getByRole("button", { name: "Week" }).click();
   await expect(cell1).toHaveAttribute("data-hours", String(week1Hours + 10), { timeout: 30_000 });
   await expect(work).toHaveAttribute("data-hours", String(work0 + 10));
@@ -166,8 +168,8 @@ test("typing a week of hours and choosing a contour in Task usage", async ({ pag
     if (body.includes('"revision"')) answers.push(body);
   };
   page.on("response", onResponse);
-  await page.getByTestId("gantt-usage-gantt").click();
-  await page.getByTestId("gantt-usage-task").click();
+  await pressDisplay(page, "gantt-usage-gantt");
+  await pressDisplay(page, "gantt-usage-task");
   await expect(work).toHaveAttribute("data-hours", String(total), { timeout: 30_000 });
   await expect.poll(() => answers.length, { timeout: 30_000 }).toBeGreaterThan(0);
   const answer = answers.at(-1)!;
@@ -179,8 +181,8 @@ test("typing a week of hours and choosing a contour in Task usage", async ({ pag
   answers.length = 0;
   await grid.getByTestId(`usage-contour-${assignmentId}`).selectOption("flat");
   await expect(cell1).toHaveAttribute("data-hours", String(flat1), { timeout: 30_000 });
-  await page.getByTestId("gantt-usage-gantt").click();
-  await page.getByTestId("gantt-usage-task").click();
+  await pressDisplay(page, "gantt-usage-gantt");
+  await pressDisplay(page, "gantt-usage-task");
   await expect(cell1).toHaveAttribute("data-hours", String(flat1), { timeout: 30_000 });
   await expect.poll(() => answers.length, { timeout: 30_000 }).toBeGreaterThan(0);
   // The reload after the change brought new data, not "unchanged".

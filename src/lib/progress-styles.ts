@@ -1,30 +1,27 @@
 /**
- * Shared ProgressFill tokens — one track height, square edges, bold %.
- * Pairs with grey elevation vars (`--elevation-float-hover`) in globals.
+ * Shared ProgressFill tokens — one slim rounded track, no border (1.56.0).
  */
 
 /** Single track height everywhere (tables, KPIs, board, drawer). */
-export const PROGRESS_TRACK_H = "h-4";
+export const PROGRESS_TRACK_H = "h-1.5";
 
-/** Square edges (prefs) — never pill / soft-round. */
+/** Rounded ends. */
 export const PROGRESS_RADIUS = "rounded-full";
 
-/** Extra-bold tabular percent label. */
+/** Tabular percent label. */
 export const PROGRESS_LABEL =
-  "text-sm font-extrabold tabular-nums tracking-tight";
+  "text-sm font-medium tabular-nums";
 
-/** Track surface: muted fill, border, soft grey shadow on hover. */
+/** Track surface. */
 export const PROGRESS_TRACK_CLASS = [
-  "border-border bg-muted relative w-full overflow-hidden border",
+  "bg-foreground/10 relative w-full overflow-hidden",
   PROGRESS_RADIUS,
   PROGRESS_TRACK_H,
-  "soft-hover hover:shadow-[var(--elevation-float-hover)]",
 ].join(" ");
 
-/** Inner fill bar — square, slight top sheen. */
+/** Inner fill bar. */
 export const PROGRESS_FILL_CLASS = [
   "h-full",
   PROGRESS_RADIUS,
-  "shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]",
   "transition-[width] duration-[var(--motion-duration)] ease-[var(--motion-ease)]",
 ].join(" ");

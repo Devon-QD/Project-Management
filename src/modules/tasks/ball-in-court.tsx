@@ -1,6 +1,7 @@
 "use client";
 
 
+import { PersonDot } from "@/components/person-dot";
 import { useMentionDirectory } from "@/components/mentions/mention-directory";
 import { usePendingAction } from "@/hooks/use-pending-action";
 import { setAssigneeAction, setBallInCourtAction } from "@/modules/tasks/actions";
@@ -19,6 +20,14 @@ export function BallInCourtText({ task }: { task: Task }) {
       {name}
     </span>
   );
+}
+
+/** The same person as two letters. */
+export function BallInCourtDot({ task, className }: { task: Task; className?: string }) {
+  const { byId } = useMentionDirectory();
+  const bic = ballInCourt(task);
+  if (!bic.id) return null;
+  return <PersonDot name={byId.get(bic.id)?.name ?? bic.name ?? "Unknown"} className={className} />;
 }
 
 export function BallInCourtSelect({

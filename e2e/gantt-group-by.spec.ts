@@ -9,6 +9,8 @@ import path from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
 
+import { pressDisplay, pressFilter } from "./schedule-menus";
+
 async function login(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(process.env.E2E_EMAIL ?? "d3serv@outlook.com");
@@ -38,7 +40,7 @@ async function importSample(page: Page) {
 async function openFields(page: Page) {
   const fields = page.getByTestId("gantt-fields-dialog");
   await expect(async () => {
-    await page.getByTestId("gantt-fields-button").click();
+    await pressFilter(page, "gantt-fields-button");
     await expect(fields).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
   return fields;
@@ -130,7 +132,7 @@ test("built-in columns, an Or filter with highlight and Group by with totals, ke
 
   // Saved view: columns, both conditions, highlight and the grouping come back.
   const viewName = `Groups ${Date.now().toString().slice(-6)}`;
-  await page.getByTestId("gantt-views-menu").click();
+  await pressDisplay(page, "gantt-views-menu");
   await page.getByTestId("gantt-view-save").click();
   const save = page.getByTestId("gantt-view-save-dialog");
   await save.getByLabel("View name").fill(viewName);
@@ -144,14 +146,14 @@ test("built-in columns, an Or filter with highlight and Group by with totals, ke
   await page.getByTestId("gantt-filter-clear").click();
   await expect(groups).toHaveCount(0);
   await expect(page.getByTestId("gantt-field-filter-chip")).toBeHidden();
-  await page.getByTestId("gantt-views-menu").click();
+  await pressDisplay(page, "gantt-views-menu");
   await page.locator(`[data-view-item="${viewName}"]`).click();
   await expect(groups).toHaveCount(3, { timeout: 30_000 });
   await expect(page.getByTestId("gantt-field-filter-chip")).toContainText("Highlight: 2 conditions (any)");
   await expect(page.getByTestId("gantt-field-head-@predecessors")).toBeVisible();
 
   // Its printout: the same groups, with the matches highlighted.
-  await page.getByTestId("gantt-views-menu").click();
+  await pressDisplay(page, "gantt-views-menu");
   const [sheet] = await Promise.all([context.waitForEvent("page"), page.getByTestId("gantt-view-print").click()]);
   await sheet.setViewportSize({ width: 1600, height: 1000 });
   await expect(sheet.getByTestId("schedule-print")).toBeVisible({ timeout: 60_000 });

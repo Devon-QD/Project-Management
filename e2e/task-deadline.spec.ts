@@ -7,6 +7,8 @@ import path from "node:path";
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { pressFilter } from "./schedule-menus";
+
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** "… 02 Mar 2026 to 13 Mar 2026" → the finish as YYYY-MM-DD. */
@@ -135,7 +137,7 @@ test("a deadline set in the drawer marks the Gantt and turns red when the bar pa
   await page.screenshot({ path: "test-results/deadline-3-missed.png" });
 
   // The Missed deadline filter finds it, and the drawer says so in words.
-  await page.locator('[data-gantt-chip="missed_deadline"]').click();
+  await pressFilter(page, '[data-gantt-chip="missed_deadline"]');
   await expect(page.getByTestId(`gantt-row-${id}`)).toBeVisible();
   await bar.click();
   await expect(status).toHaveText(/^Finishes \d+ working days? after its deadline$/);

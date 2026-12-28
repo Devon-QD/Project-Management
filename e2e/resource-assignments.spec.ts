@@ -9,6 +9,8 @@
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { pressTool } from "./schedule-menus";
+
 async function login(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(process.env.E2E_EMAIL ?? "pm@pm-tu.local");
@@ -82,7 +84,7 @@ test("assign crews, keep total hours, preview and save the new finish", async ({
   const projectId = new URL(page.url()).pathname.split("/")[2]!;
 
   // Resources drawer: create two crews, then give one a rate.
-  await page.getByTestId("schedule-resources-open").click();
+  await pressTool(page, "schedule-resources-open");
   const resources = page.getByTestId("resources-drawer");
   await expect(resources).toBeVisible();
   await addResource(resources, `${stamp} Crew A`);

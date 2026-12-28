@@ -33,6 +33,7 @@ export function projectIdFromPath(pathname: string): string | null {
 
 export function topicsForPath(pathname: string): LiveTopic[] {
   if (
+    pathname === "/" ||
     pathname.startsWith("/my-work") ||
     pathname.startsWith("/inbox") ||
     pathname.startsWith("/account/sessions")

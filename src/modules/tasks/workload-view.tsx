@@ -1,5 +1,6 @@
 "use client";
 
+import { ProjectToolbar } from "@/components/layout/project-toolbar";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -305,18 +306,18 @@ function WorkloadViewInner({
 
   return (
     <div className="flex flex-col gap-4" data-testid="workload-view">
+      <ProjectToolbar>
+        <div className="ml-auto">
+          <TaskUndoControls />
+        </div>
+      </ProjectToolbar>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3 text-sm">
           <h2 className="font-semibold">Workload</h2>
-          <TaskUndoControls />
         </div>
         <p className="text-muted-foreground max-w-lg text-xs">
-          People × {grainMeta.label.toLowerCase()} on the same tasks (not the
-          MSP resource overallocation heatmap). Load ={" "}
-          <code className="text-xs">estimate_hours</code>, or duration ×{" "}
-          {hoursPerDay}h/day when estimate is empty. Capacity from{" "}
-          <code className="text-xs">weekly_capacity_hours</code> (default
-          40).
+          Each person&apos;s hours on open tasks against their weekly hours. A
+          task without an estimate counts {hoursPerDay} hours for each working day.
         </p>
       </div>
 

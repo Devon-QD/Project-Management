@@ -8,6 +8,8 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 
+import { pressTool } from "./schedule-menus";
+
 /** Two phases, a chain across them, and a stray task far away in time. */
 function programme(s: string) {
   return [
@@ -79,7 +81,7 @@ test("second screen: shared schedule, find, fit, zoom, density, links, overview,
   const popActions: string[] = [];
   const [pop] = await Promise.all([
     context.waitForEvent("page"),
-    page.getByTestId("gantt-open-popout").click(),
+    pressTool(page, "gantt-open-popout"),
   ]);
   pop.on("request", (r) => {
     if (r.method() === "POST" && r.headers()["next-action"]) popActions.push(r.url());

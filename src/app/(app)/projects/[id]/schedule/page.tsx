@@ -14,7 +14,6 @@ import { procurementOnSchedule } from "@/modules/projects/store";
 import { getGanttAction } from "@/modules/schedule/actions";
 import { scheduleImportStateAction } from "@/modules/schedule/import/actions";
 import { ScheduleImportBar } from "@/modules/schedule/import/wizard";
-import { ScheduleHelp } from "@/modules/schedule/schedule-help";
 import { listImportBatches } from "@/modules/schedule/import/store";
 import { contractMilestones } from "@/modules/contracts/gantt-milestones";
 import { getPrimaryContract } from "@/modules/contracts/store";
@@ -81,38 +80,33 @@ export default async function ProjectSchedulePage({
     : [];
 
   return (
-    <PageShell width="wide" rhythm="dense">
+    <PageShell width="full" unpadded className="gap-0">
+      <h2 className="sr-only">Schedule</h2>
       <GanttDockHide>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <h2 className="text-lg font-semibold">Schedule</h2>
-          <ScheduleHelp canEdit={canEdit} />
-          <div className="ml-auto">
-            <ScheduleImportBar
-              projectId={id}
-              canImport={
-                canWriteProject(session, id) &&
-                hasPermission(session, "schedule.import", { projectId: id })
-              }
-              canExport={hasPermission(session, "schedule.export", {
-                projectId: id,
-              })}
-              canManage={
-                canWriteProject(session, id) &&
-                hasPermission(session, "schedule.manage", { projectId: id })
-              }
-              canEditResources={
-                canWriteProject(session, id) &&
-                hasPermission(session, "schedule.edit", { projectId: id })
-              }
-              initialLast={importState.lastImport}
-              initialCalendars={importState.calendars}
-              initialResources={importState.resources}
-              initialUpdates={importState.updates}
-              overallocation={data.overallocation}
-              historyCount={listImportBatches(id).length}
-            />
-          </div>
-        </div>
+        <ScheduleImportBar
+          projectId={id}
+          canImport={
+            canWriteProject(session, id) &&
+            hasPermission(session, "schedule.import", { projectId: id })
+          }
+          canExport={hasPermission(session, "schedule.export", {
+            projectId: id,
+          })}
+          canManage={
+            canWriteProject(session, id) &&
+            hasPermission(session, "schedule.manage", { projectId: id })
+          }
+          canEditResources={
+            canWriteProject(session, id) &&
+            hasPermission(session, "schedule.edit", { projectId: id })
+          }
+          initialLast={importState.lastImport}
+          initialCalendars={importState.calendars}
+          initialResources={importState.resources}
+          initialUpdates={importState.updates}
+          overallocation={data.overallocation}
+          historyCount={listImportBatches(id).length}
+        />
       </GanttDockHide>
       <GanttView
         key={importState.lastImport?.id ?? "gantt"}

@@ -5,6 +5,8 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 
+import { pressTool } from "./schedule-menus";
+
 async function login(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(process.env.E2E_EMAIL ?? "d3serv@outlook.com");
@@ -87,7 +89,7 @@ test("summary filters, menus, resources drawer and load strip", async ({ page })
   await page.locator('[data-testid="gantt-filter-clear"]:visible').first().click();
 
   // Resources drawer: one table, load column, "Show tasks".
-  await page.getByTestId("schedule-resources-open").click();
+  await pressTool(page, "schedule-resources-open");
   const drawer = page.getByTestId("resources-drawer");
   await expect(drawer).toBeVisible();
   await expect(drawer.locator('[data-resource-peak="200"]')).toBeVisible();
@@ -97,20 +99,17 @@ test("summary filters, menus, resources drawer and load strip", async ({ page })
   await expect(rows.filter({ hasText: `${stamp} Slab A` })).toHaveCount(0);
   await page.locator('[data-testid="gantt-filter-clear"]:visible').first().click();
 
-  // Menus.
-  await page.getByTestId("schedule-export-menu").click();
-  await expect(page.getByRole("menuitem", { name: /MS Project \/ P6 file/ })).toBeVisible();
-  await expect(page.getByRole("menuitem", { name: /EdgeProjects backup/ })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await page.getByTestId("schedule-import-menu").click();
-  await expect(page.getByRole("menuitem", { name: /Import schedule/ })).toBeVisible();
-  await expect(page.getByRole("menuitem", { name: "Undo last import" })).toBeVisible();
+  // The Tools menu.
+  await page.getByTestId("gantt-tools").click();
+  for (const command of ["[data-msp-export]", "[data-pmtu-export]", '[data-testid="schedule-import-open"]', "[data-msp-undo]"]) {
+    await expect(page.getByTestId("gantt-tools-menu").locator(command)).toBeVisible();
+  }
   await page.keyboard.press("Escape");
 
-  // What-if lives in the toolbar now.
-  await page.locator('[data-testid="whatif-toggle"]:visible').first().click();
+  // What-if is in the same menu.
+  await pressTool(page, "whatif-toggle");
   await expect(page.locator("[data-whatif-panel]")).toBeVisible();
-  await page.locator('[data-testid="whatif-toggle"]:visible').first().click();
+  await pressTool(page, "whatif-toggle");
   await expect(page.locator("[data-whatif-panel]")).toBeHidden();
 
   // Zoom is remembered for this project.

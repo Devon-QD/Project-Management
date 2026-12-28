@@ -1,8 +1,15 @@
 "use client";
 
+import { ChevronDown } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { NavLinkLabel } from "@/components/layout/nav-link-label";
 import { cn } from "@/lib/utils";
 import {
@@ -19,8 +26,11 @@ type Props = {
   availability: ProjectViewAvailability;
 };
 
+/** Always on the row; the others open from More. */
+const MAIN_VIEWS: ReadonlySet<ProjectViewId> = new Set(["table", "board", "gantt", "workload"]);
+
 /**
- * Monday.com-style view tabs under project chrome (Tasks / Schedule family).
+ * The Plan tab's views (table, board, Gantt…), at the left of its toolbar.
  * Preserves ?task= (and other filter stub params) across views.
  */
 export function ProjectViewSwitcher({ projectId, availability }: Props) {
@@ -30,106 +40,70 @@ export function ProjectViewSwitcher({ projectId, availability }: Props) {
   if (!isProjectWorkViewPath(pathname)) return null;
 
   const active = matchProjectView(pathname)?.id ?? null;
-  const taskId = searchParams.get("task");
-  const due = searchParams.get("due");
-  const assignee = searchParams.get("assignee");
-
-  return (
-    <div
-      data-testid="project-view-switcher"
-      className="border-border/70 flex flex-col gap-2 border-t pt-3"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <nav
-          aria-label="Project views"
-          className="flex max-w-full flex-wrap gap-1"
-        >
-          {PROJECT_VIEWS.map((view) => {
-            const ready = availability[view.id];
-            const isActive = active === view.id;
-            if (!ready) {
-              return (
-                <span
-                  key={view.id}
-                  data-testid={`project-view-${view.id}`}
-                  data-available="false"
-                  title="Coming soon"
-                  aria-disabled="true"
-                  className={cn(
-                    "text-muted-foreground/50 cursor-not-allowed rounded-md px-2.5 py-1.5 text-sm whitespace-nowrap",
-                    "border border-transparent"
-                  )}
-                >
-                  {view.label}
-                </span>
-              );
-            }
-            const href = projectViewHref(
-              projectId,
-              ready.suffix,
-              searchParams
-            );
-            return (
-              <Link
-                key={view.id}
-                href={href}
-                data-testid={`project-view-${view.id}`}
-                data-available="true"
-                data-active={isActive ? "true" : undefined}
-                aria-current={isActive ? "page" : undefined}
-                className={cn(
-                  "motion-safe rounded-md border px-2.5 py-1.5 text-sm whitespace-nowrap transition-colors duration-150",
-                  isActive
-                    ? "border-foreground bg-foreground text-background font-medium"
-                    : "border-transparent text-muted-foreground hover:border-foreground/25 hover:text-foreground"
-                )}
-              >
-                <NavLinkLabel>{view.label}</NavLinkLabel>
-              </Link>
-            );
-          })}
-        </nav>
-        <ProjectViewFilterStub
-          taskId={taskId}
-          due={due}
-          assignee={assignee}
-        />
-      </div>
-    </div>
+  const more = PROJECT_VIEWS.filter(
+    (v) => availability[v.id] && !MAIN_VIEWS.has(v.id) && v.id !== active
   );
-}
-
-function ProjectViewFilterStub({
-  taskId,
-  due,
-  assignee,
-}: {
-  taskId: string | null;
-  due: string | null;
-  assignee: string | null;
-}) {
-  const chips: { key: string; label: string }[] = [
-    { key: "scope", label: "This project" },
-  ];
-  if (due) chips.push({ key: "due", label: `Due · ${due}` });
-  if (assignee) chips.push({ key: "assignee", label: "Assignee filter" });
-  if (taskId) chips.push({ key: "task", label: "Task open" });
 
   return (
-    <div
-      data-testid="project-view-filter-stub"
-      className="text-muted-foreground flex flex-wrap items-center gap-1.5 text-xs"
-      title="Filters are project-scoped; shared query params carry across views"
+    <nav
+      aria-label="Project views"
+      data-testid="project-view-switcher"
+      className="bg-muted flex max-w-full shrink-0 gap-0.5 overflow-x-auto rounded-lg p-0.5"
     >
-      {chips.map((c) => (
-        <span
-          key={c.key}
-          className="border-border/80 bg-muted/40 rounded-md border px-1.5 py-0.5"
-        >
-          {c.label}
-        </span>
-      ))}
-    </div>
+      {PROJECT_VIEWS.map((view) => {
+        const ready = availability[view.id];
+        if (!ready || !(MAIN_VIEWS.has(view.id) || view.id === active)) return null;
+        const isActive = active === view.id;
+        return (
+          <Link
+            key={view.id}
+            href={projectViewHref(projectId, ready.suffix, searchParams)}
+            data-testid={`project-view-${view.id}`}
+            data-active={isActive ? "true" : undefined}
+            aria-current={isActive ? "page" : undefined}
+            className={cn(
+              "rounded-md px-2.5 py-1 text-sm whitespace-nowrap transition-colors",
+              isActive
+                ? "bg-card text-foreground dark:bg-foreground/15 font-semibold shadow-sm"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            <NavLinkLabel>{view.label}</NavLinkLabel>
+          </Link>
+        );
+      })}
+      {more.length ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <button
+                type="button"
+                data-testid="project-view-more"
+                className="text-muted-foreground hover:text-foreground flex items-center gap-1 rounded-md px-2.5 py-1 text-sm transition-colors"
+              />
+            }
+          >
+            More
+            <ChevronDown className="size-3.5" aria-hidden />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="min-w-40">
+            {more.map((view) => (
+              <DropdownMenuItem
+                key={view.id}
+                data-testid={`project-view-${view.id}`}
+                render={
+                  <Link
+                    href={projectViewHref(projectId, availability[view.id]!.suffix, searchParams)}
+                  />
+                }
+              >
+                {view.label}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
+    </nav>
   );
 }
 

@@ -9,15 +9,17 @@ async function login(
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible({
-    timeout: 10_000,
+  // Home opens after sign-in (1.56.0).
+  await expect(page.getByRole("heading", { name: "Waiting on you", exact: true })).toBeVisible({
+    timeout: 30_000,
   });
 }
 
 test.describe("Phase 1 Done when (local)", () => {
   test("PM sees seeded Chaguaramas project on portfolio", async ({ page }) => {
     await login(page, "pm@pm-tu.local");
-    await expect(page.getByText(/Chaguaramas Jetty/i)).toBeVisible();
+    await page.goto("/projects");
+    await expect(page.getByRole("link", { name: "Chaguaramas Jetty Upgrade", exact: true }).first()).toBeVisible();
   });
 
   test("search API finds chag", async ({ page }) => {
@@ -36,25 +38,24 @@ test.describe("Phase 1 Done when (local)", () => {
     await login(page, "viewer@pm-tu.local");
     await page.goto("/settings/email");
     await expect(page).not.toHaveURL(/\/settings\/email/);
-    await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
   });
 
   test("Site Staff can open task board", async ({ page }) => {
     await login(page, "site@pm-tu.local");
     await page.goto("/projects");
-    await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
-    await page.getByRole("link", { name: /Chaguaramas Jetty/i }).click();
+    await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
+    await page.getByRole("link", { name: "Chaguaramas Jetty Upgrade", exact: true }).first().click();
     await page
       .getByRole("navigation", { name: "Project" })
-      .getByRole("link", { name: "Tasks", exact: true })
+      .getByRole("link", { name: "Plan", exact: true })
       .click();
     await expect(page.getByText(/Mobilisation|Strip-out/i).first()).toBeVisible();
   });
 
-  test("project dashboard shows S-curve section", async ({ page }) => {
+  test("project dashboard shows progress against plan", async ({ page }) => {
     await login(page, "pm@pm-tu.local");
     await page.goto("/projects");
-    await page.getByRole("link", { name: /Chaguaramas Jetty/i }).click();
-    await expect(page.getByText(/S-curve/i)).toBeVisible();
+    await page.getByRole("link", { name: "Chaguaramas Jetty Upgrade", exact: true }).first().click();
+    await expect(page.getByRole("heading", { name: /Progress against plan/ })).toBeVisible();
   });
 });

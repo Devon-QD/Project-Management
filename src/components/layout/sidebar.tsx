@@ -5,13 +5,13 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
   Briefcase,
-  ClipboardList,
   GanttChart,
-  Inbox,
+  House,
   Map,
   Package,
   PanelLeft,
   PanelLeftClose,
+  Search,
   Settings,
   Users,
 } from "lucide-react";
@@ -22,6 +22,8 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { EdgeLogo } from "@/components/brand/edge-logo";
+import { SidebarProjects } from "@/components/layout/sidebar-projects";
+import { useSearchPalette } from "@/components/layout/search-palette-context";
 import { useInboxCounts } from "@/components/layout/inbox-counts";
 import { badgeLabel } from "@/modules/inbox/needs-input";
 import {
@@ -29,20 +31,17 @@ import {
   APP_TAGLINE,
   APP_VERSION,
   COMPANY_NAME,
-  COMPANY_URL,
-  COPYRIGHT_YEAR,
 } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 
 import "./sidebar.css";
 
 const WORKSPACE_NAV = [
+  // Home (1.56.0) joins My work and Inbox; the badge counts what needs you.
+  { href: "/", label: "Home", icon: House },
   { href: "/projects", label: "Projects", icon: Briefcase },
   { href: "/roadmap", label: "Roadmap", icon: Map },
   { href: "/masters", label: "Masters", icon: GanttChart },
-  { href: "/my-work", label: "My work", icon: ClipboardList },
-  // Needs my input (1.12.0): live badge, opens that tab.
-  { href: "/inbox", label: "Inbox", icon: Inbox },
   { href: "/procurement", label: "Procurement", icon: Package },
   { href: "/directory", label: "Directory", icon: Users },
 ] as const;
@@ -58,10 +57,20 @@ type SidebarProps = {
   soft?: boolean;
   /** Admins: a newer version is out (1.53.0); a dot on Settings. */
   updateVersion?: string | null;
+  /** Signed-in user: pinned and recent projects are kept per person. */
+  userId?: string | null;
+  /** Account menu and bell, at the foot of the rail on wide screens. */
+  account?: React.ReactNode;
 };
 
 function isNavActive(pathname: string, href: string) {
-  if (href === "/") return pathname === "/";
+  if (href === "/") {
+    return (
+      pathname === "/" ||
+      pathname.startsWith("/my-work") ||
+      pathname.startsWith("/inbox")
+    );
+  }
   if (href === "/settings") {
     return (
       pathname === "/settings" ||
@@ -109,14 +118,12 @@ function NavItem({
               data-active={active ? "true" : undefined}
               className={cn(
                 /* No left accent rail — wash + text only (coord prefs). */
-                "pm-sidebar-link relative flex min-w-0 flex-1 items-center gap-3.5 overflow-hidden rounded-md py-3 pr-3.5 pl-[13px] text-sm font-medium whitespace-nowrap",
-                active
-                  ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                  : "text-sidebar-foreground/90 hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground"
+                "pm-sidebar-link relative flex min-w-0 flex-1 items-center h-10 gap-3 overflow-hidden rounded-lg pr-3 pl-[15px] text-sm font-medium whitespace-nowrap",
+                !active && "hover:bg-sidebar-accent/60"
               )}
               aria-label={collapsed || hint ? named : undefined}
             >
-              <Icon className="pm-sidebar-link__icon size-5 shrink-0" aria-hidden />
+              <Icon className="pm-sidebar-link__icon size-[18px] shrink-0" aria-hidden />
               <span className="pm-sidebar-fade pm-sidebar-link__label">
                 {label}
               </span>
@@ -171,27 +178,30 @@ export function Sidebar({
   onToggleCollapsed,
   soft = false,
   updateVersion = null,
+  userId = null,
+  account,
 }: SidebarProps) {
   const title = brandName?.trim() || APP_NAME;
   const pathname = usePathname();
   const inbox = useInboxBadge();
+  const { openPalette } = useSearchPalette();
 
   return (
     <aside
       className={cn(
-        "pm-sidebar text-sidebar-foreground border-sidebar-border flex h-full flex-col overflow-hidden rounded-xl border",
-        collapsed ? "pm-sidebar--collapsed w-[72px]" : "w-72",
+        "pm-sidebar text-sidebar-foreground flex h-full flex-col overflow-hidden",
+        collapsed ? "pm-sidebar--collapsed w-[72px]" : "w-60",
         soft && "pm-sidebar--soft",
         className
       )}
     >
-      <div className="pm-sidebar-header border-sidebar-border relative shrink-0 border-b">
+      <div className="pm-sidebar-header relative shrink-0">
         <EdgeLogo
           className="pm-sidebar-mark pm-sidebar-header__logo size-7"
           title={APP_NAME}
         />
         <span
-          className="pm-sidebar-fade pm-sidebar-header__title font-heading truncate text-lg font-bold tracking-tight"
+          className="pm-sidebar-fade pm-sidebar-header__title font-heading truncate text-base font-bold tracking-tight"
           data-testid="sidebar-brand"
           title={APP_TAGLINE}
         >
@@ -229,14 +239,21 @@ export function Sidebar({
       </div>
 
       <nav
-        className="flex flex-1 flex-col gap-1.5 overflow-x-hidden overflow-y-auto px-3 py-4"
+        className="flex flex-1 flex-col gap-0.5 overflow-x-hidden overflow-y-auto px-3 pb-3"
         aria-label="Main"
       >
-        <div className="pm-sidebar-fade pm-sidebar-section">
-          <p className="pm-sidebar-section-label px-3.5 pb-1 text-xs font-semibold whitespace-nowrap uppercase">
-            Workspace
-          </p>
-        </div>
+        <button
+          type="button"
+          data-slot="header-search"
+          onClick={openPalette}
+          aria-label="Open command palette"
+          aria-haspopup="dialog"
+          className="pm-sidebar-search relative mb-2 flex h-10 shrink-0 items-center gap-3 overflow-hidden rounded-lg pr-3 pl-[15px] text-left text-sm whitespace-nowrap"
+        >
+          <Search className="size-[18px] shrink-0" aria-hidden />
+          <span className="pm-sidebar-fade flex-1">Search or jump</span>
+          <kbd className="pm-sidebar-fade font-sans text-xs">Ctrl K</kbd>
+        </button>
 
         {WORKSPACE_NAV.map((item) => (
           <NavItem
@@ -244,9 +261,8 @@ export function Sidebar({
             {...item}
             active={isNavActive(pathname, item.href)}
             collapsed={collapsed}
-            {...(item.href === "/inbox"
+            {...(item.href === "/"
               ? {
-                  linkHref: "/inbox?tab=needs-input",
                   badge: inbox.badge,
                   hint: inbox.hint,
                 }
@@ -254,13 +270,10 @@ export function Sidebar({
           />
         ))}
 
+        <SidebarProjects userId={userId} />
+
         {/* Scale / Extend live on /settings cards — one hub link only. */}
-        <div className="border-sidebar-border mt-auto flex flex-col gap-1.5 border-t pt-4">
-          <div className="pm-sidebar-fade pm-sidebar-section">
-            <p className="pm-sidebar-section-label px-3.5 pt-3 pb-1 text-xs font-semibold whitespace-nowrap uppercase">
-              System
-            </p>
-          </div>
+        <div className="mt-auto flex flex-col pt-4">
           <NavItem
             href="/settings"
             label="Settings"
@@ -284,31 +297,25 @@ export function Sidebar({
         </div>
       </nav>
 
+      {account}
+
       <div
-        className="pm-sidebar-footer border-sidebar-border text-sidebar-foreground/65 relative h-16 shrink-0 border-t text-center text-xs leading-relaxed"
+        className="pm-sidebar-footer relative h-9 shrink-0 text-center text-xs"
         data-testid="sidebar-footer"
       >
-        <div className="pm-sidebar-fade pm-sidebar-footer__layer">
-          <a
-            href={COMPANY_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="hover:text-sidebar-foreground block underline-offset-2 hover:underline"
-          >
-            A product of {COMPANY_NAME}
-          </a>
+        <div className="pm-sidebar-fade pm-sidebar-footer__layer flex items-center gap-1.5">
           <Link
             href="/changelog"
-            className="hover:text-sidebar-foreground block tabular-nums underline-offset-2 hover:underline"
+            className="tabular-nums underline-offset-2 hover:underline"
             data-testid="sidebar-version"
-            title="What's new"
+            title={`What's new in ${APP_NAME} · ${COMPANY_NAME}`}
           >
-            {APP_NAME} v{APP_VERSION} · © {COPYRIGHT_YEAR}
+            Version {APP_VERSION}
           </Link>
         </div>
         <Link
           href="/changelog"
-          className="pm-sidebar-fade-in pm-sidebar-footer__layer hover:text-sidebar-foreground tabular-nums underline-offset-2 hover:underline"
+          className="pm-sidebar-fade-in pm-sidebar-footer__layer tabular-nums underline-offset-2 hover:underline"
           title={`What's new · ${APP_NAME} v${APP_VERSION} · ${COMPANY_NAME}`}
         >
           v{APP_VERSION}
