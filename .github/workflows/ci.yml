@@ -60,6 +60,27 @@ jobs:
       - run: npm run test:e2e
         env:
           CI: true
+      # Reads the emailed link from /api/dev/outbox, which a production build
+      # does not have, so the run above skips it.
+      - name: Invite test on a development server
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p test-results
+          npm run dev > test-results/dev-server.log 2>&1 &
+          for i in $(seq 60); do
+            curl -sf -o /dev/null http://127.0.0.1:3001/api/health && break
+            sleep 2
+          done
+          npx playwright test e2e/invite-accept.spec.ts --output=test-results/dev || { tail -50 test-results/dev-server.log; exit 1; }
+        env:
+          CI: true
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:3001
+      - uses: actions/upload-artifact@v4
+        if: ${{ failure() }}
+        with:
+          name: playwright-results
+          path: test-results
+          retention-days: 7
 
   lighthouse:
     name: Lighthouse budgets
@@ -88,13 +109,13 @@ jobs:
           node-version: "22"
           cache: npm
       - run: npm ci
-      - name: Validate migrations folder
-        run: |
-          if [ -z "$(find supabase/migrations -name '*.sql' 2>/dev/null)" ]; then
-            echo "No SQL migrations yet (expected until Phase 1). Dry-run skipped."
-            exit 0
-          fi
-          npx supabase db lint --local || npx supabase migration list
+      # Starts Postgres only, and applies every migration and the seed to it.
+      - name: Apply migrations to an empty database
+        run: npx supabase db start
+      - name: Lint the schema
+        run: npx supabase db lint --fail-on error
+      - name: Database tests
+        run: npx supabase test db
 
   dependency-scan:
     name: Dependency scan

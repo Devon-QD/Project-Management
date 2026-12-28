@@ -75,6 +75,9 @@ test("Admin invites; the emailed link sets a password once; the invitee signs in
   request,
 }) => {
   test.setTimeout(240_000);
+  // 403 without the token on a dev server, 404 in a production build.
+  const outbox = await request.get("/api/dev/outbox");
+  test.skip(outbox.status() === 404, "no /api/dev/outbox: needs a development server");
   const stamp = Date.now().toString(36);
   const email = `invitee-${stamp}@example.com`;
   const name = `Ivy Invitee ${stamp}`;

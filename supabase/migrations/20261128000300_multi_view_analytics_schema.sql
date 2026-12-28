@@ -2,25 +2,37 @@
 -- UX reference: Monday.com Work OS (same items → multi-view) + Linear-like
 -- density for status / critical path. Estimates are hours only (no story points).
 --
--- Live Postgres SoT uses the persistence-layer shape (text ids, sort_order,
--- extra jsonb). App boot ensureSchema also ADD COLUMN IF NOT EXISTS / CREATE
+-- Works on both shapes: the app's own tables (text ids, sort_order, extra
+-- jsonb) and the catalogue in this folder (uuid ids, profiles for users). App boot ensureSchema also ADD COLUMN IF NOT EXISTS / CREATE
 -- TABLE IF NOT EXISTS from ENTITY_SPECS — this migration seeds existing DBs
 -- without wiping volumes.
 
 -- 1) Append-oriented status history (peer of task_date_changes).
-create table if not exists public.task_status_events (
-  id text primary key,
-  org_id text,
-  project_id text,
-  task_id text,
-  from_status text,
-  to_status text,
-  changed_at timestamptz,
-  changed_by text,
-  changed_by_name text,
-  sort_order integer not null default 0,
-  extra jsonb
-);
+-- Ids take the type tasks.id has, so the foreign keys below fit.
+do $$
+begin
+  execute format(
+    $ddl$
+    create table if not exists public.task_status_events (
+      id %1$s primary key,
+      org_id %1$s,
+      project_id %1$s,
+      task_id %1$s,
+      from_status text,
+      to_status text,
+      changed_at timestamptz,
+      changed_by %1$s,
+      changed_by_name text,
+      sort_order integer not null default 0,
+      extra jsonb
+    )
+    $ddl$,
+    (
+      select data_type from information_schema.columns
+      where table_schema = 'public' and table_name = 'tasks' and column_name = 'id'
+    )
+  );
+end $$;
 
 create index if not exists task_status_events_org_id_idx
   on public.task_status_events (org_id);
@@ -95,10 +107,19 @@ begin
   end if;
 end $$;
 
--- 4) Local users / profiles capacity for Workload view.
-alter table public.users
-  add column if not exists weekly_capacity_hours double precision default 40;
-
-update public.users
-set weekly_capacity_hours = 40
-where weekly_capacity_hours is null;
+-- 4) People's weekly capacity for the Workload view.
+do $$
+declare
+  people text := case
+    when to_regclass('public.users') is not null then 'users' else 'profiles'
+  end;
+begin
+  execute format(
+    'alter table public.%I add column if not exists weekly_capacity_hours double precision default 40',
+    people
+  );
+  execute format(
+    'update public.%I set weekly_capacity_hours = 40 where weekly_capacity_hours is null',
+    people
+  );
+end $$;

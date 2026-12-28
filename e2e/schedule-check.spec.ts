@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { openBigProject } from "./big-project";
 import { pressTool } from "./schedule-menus";
 
 import { sampleMspXml } from "../src/modules/schedule/import/msp-xml";
@@ -107,9 +108,8 @@ test("check the schedule, and review each update in Import history", async ({ pa
 test("Check schedule on a 5,000-task programme", async ({ page }) => {
   test.setTimeout(240_000);
   await login(page);
-  const res = await page.goto(`/projects/${BIG}/schedule`);
-  test.skip(res?.status() === 404, "no big project in this database");
-  await expect(page.getByTestId("gantt-tools")).toBeVisible({ timeout: 120_000 });
+  const found = await openBigProject(page, `/projects/${BIG}/schedule`, page.getByTestId("gantt-tools"));
+  test.skip(!found, "no big project in this database");
   const t0 = Date.now();
   await pressTool(page, "gantt-check-schedule");
   const dialog = page.getByTestId("schedule-check-dialog");

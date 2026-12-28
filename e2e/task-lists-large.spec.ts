@@ -11,6 +11,8 @@
  */
 import { expect, test, type Page, type Response } from "@playwright/test";
 
+import { openBigProject } from "./big-project";
+
 const BIG = process.env.E2E_BIG_PROJECT_ID ?? "780efd8a-c941-4bd6-9c99-fb8435b98a0e";
 
 async function login(page: Page) {
@@ -29,10 +31,9 @@ test("big lists draw only nearby rows; Find, parent picker and live updates stay
   const stamp = `BL${Date.now().toString().slice(-6)}`;
 
   const t0 = Date.now();
-  const res = await page.goto(`/projects/${BIG}/tasks`);
-  test.skip(res?.status() === 404, "no big project in this database");
   const rows = page.locator("tbody tr:not([data-virtual-pad])");
-  await expect(rows.first()).toBeVisible({ timeout: 120_000 });
+  const exists = await openBigProject(page, `/projects/${BIG}/tasks`, rows.first());
+  test.skip(!exists, "no big project in this database");
   console.log(`list ready in ${Date.now() - t0} ms`);
   const label = await page.getByRole("button", { name: /^All\s*[\d,]+$/ }).first().textContent();
   const all = Number((label ?? "").replace(/\D/g, ""));

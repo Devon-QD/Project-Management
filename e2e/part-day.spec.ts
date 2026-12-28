@@ -152,8 +152,14 @@ test("part-day dates: import with times, Day and Hours zoom bars, a 4 h lag that
   await expect(bar(page, A)).toHaveAttribute("aria-label", new RegExp(`${day(mon)} to ${day(mon)} 10:00`));
   await expect(bar(page, B)).toHaveAttribute("aria-label", new RegExp(`${day(mon)} 15:00 to ${day(tue)} 10:00`));
   const dayPx = 34;
-  const a1 = await box(bar(page, A));
-  const b1 = await box(bar(page, B));
+  // Measured until they agree: bringing the second bar into view can scroll the first one's position away.
+  let a1 = await box(bar(page, A));
+  let b1 = await box(bar(page, B));
+  await expect(async () => {
+    a1 = await box(bar(page, A));
+    b1 = await box(bar(page, B));
+    expect(await box(bar(page, A))).toEqual(a1);
+  }).toPass({ timeout: 15_000 });
   // 2 of Monday's 8 working hours; Pour slab starts 6 h into Monday and ends 2 h into Tuesday.
   expect(a1.width).toBeGreaterThan(dayPx * 0.25 - 2);
   expect(a1.width).toBeLessThan(dayPx * 0.25 + 2);

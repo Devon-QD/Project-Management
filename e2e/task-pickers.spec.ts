@@ -7,6 +7,8 @@
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { openBigProject } from "./big-project";
+
 const BIG = process.env.E2E_BIG_PROJECT_ID ?? "780efd8a-c941-4bd6-9c99-fb8435b98a0e";
 
 function addDaysIso(iso: string, days: number) {
@@ -48,10 +50,9 @@ test("task pickers on big projects: type to search, 50 at most, the picked task 
   const stamp = `TP${Date.now().toString().slice(-6)}`;
 
   // ---- Timesheets: a row with a task.
-  const res = await page.goto(`/projects/${BIG}/field/timesheets?week=${WEEK}`);
-  test.skip(res?.status() === 404, "no big project in this database");
   const form = page.getByTestId("timesheet-add");
-  await expect(form).toBeVisible({ timeout: 60_000 });
+  const found = await openBigProject(page, `/projects/${BIG}/field/timesheets?week=${WEEK}`, form);
+  test.skip(!found, "no big project in this database");
   await form.getByLabel("Day").selectOption(WEEK);
   await form.getByLabel("Name").fill(`${stamp} crew`);
   const label = await pickFirst(form, form.getByRole("combobox", { name: "Task" }), "a");
