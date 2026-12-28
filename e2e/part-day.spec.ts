@@ -196,7 +196,7 @@ test("part-day dates: import with times, Day and Hours zoom bars, a 4 h lag that
   await expect(drawer.getByTestId("task-duration")).toHaveText("2h");
   await drawer.getByRole("button", { name: "Edit dates" }).click();
   await expect(drawer.getByLabel("Start time")).toBeVisible();
-  await drawer.getByLabel("Duration").fill("4h");
+  await drawer.getByLabel("Duration", { exact: true }).fill("4h");
   await drawer.getByLabel("Reason for date change").fill("Inspection needs the whole morning");
   await drawer.getByRole("button", { name: "Save dates" }).click();
   await expect(drawer.getByTestId("task-current-dates")).toContainText(`${mon} → ${mon} 12:00`, {
