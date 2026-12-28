@@ -439,6 +439,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.57.1",
+    notReported: "How soon a save, a sign-out or a new file shows everywhere, and a second drag on the Gantt. No new information: a report reads the same saved data as before.",
+  },
+  {
     version: "1.57.0",
     blocks: ["schedule"],
     shows: "The Schedule block's Gantt marks critical tasks by Microsoft Project's rules, draws a summary from its first task to its last, and shows a diamond only for tasks marked as milestones. The other changes are to planning dialogs and link labels.",

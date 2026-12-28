@@ -221,7 +221,9 @@ export function savePrefs(userId: string, patch: Partial<UserNotificationPrefs>)
 }
 
 export function deletePrefsForUser(userId: string) {
-  return prefs.delete(userId);
+  const had = prefs.delete(userId);
+  if (had) touch("user_notification_prefs");
+  return had;
 }
 
 export function resolveChannels(

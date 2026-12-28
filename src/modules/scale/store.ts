@@ -226,6 +226,7 @@ export function saveOfflineDraft(input: {
     sync_error: null,
   };
   drafts.push(row);
+  touch("offline_drafts");
   return row;
 }
 
@@ -294,6 +295,7 @@ export function createIncident(input: {
     ...input,
   };
   incidents.push(row);
+  touch("safety_incidents");
   return row;
 }
 
@@ -330,6 +332,7 @@ export function createPayApp(input: {
     currency: input.currency ?? "TTD",
   };
   payApps.push(row);
+  touch("payment_applications");
   return row;
 }
 export function getPayApp(id: string) {
@@ -406,6 +409,7 @@ export function createWebhook(input: {
     ...input,
   };
   webhooks.push(row);
+  touch("webhooks");
   return row;
 }
 export async function deliverWebhook(webhookId: string, event_key: string) {
@@ -502,6 +506,7 @@ export function queueImport(input: {
     created_count: null,
   };
   imports.unshift(row);
+  touch("import_jobs");
   return row;
 }
 export function markImportApplied(id: string, created: number, projectLabel: string) {

@@ -2269,6 +2269,7 @@ function GanttViewInner({
         refresh();
         return;
       }
+      takeSaved(res);
       setNotice(
         `Moved “${task.title}” to respect its links${
           res.rescheduled.length ? ` · ${res.rescheduled.length} automatic task${res.rescheduled.length === 1 ? "" : "s"} followed` : ""
@@ -3322,6 +3323,17 @@ function GanttViewInner({
     return parts.length ? ` · ${parts.join(" · ")}` : "";
   }
 
+  /**
+   * The tasks as just saved, with their new versions. The refresh that follows
+   * can take a moment; until it landed, a second drag of the same bar was
+   * refused as someone else's change (1.57.1).
+   */
+  function takeSaved(res: { task: Task; rescheduled?: readonly Task[] }) {
+    setTasks((list) =>
+      applyTaskUndoResult(list, { upsert: [...(res.rescheduled ?? []), res.task], removeIds: [] })
+    );
+  }
+
   /** Edge drag: new start or new finish only, same reason/undo/shift flow. */
   function resizeDates(task: Task, deltaDays: number, mode: "start" | "end", reason: string) {
     const next = draggedDates(task, deltaDays, mode);
@@ -3340,6 +3352,7 @@ function GanttViewInner({
         reason,
       });
       if (res.ok) {
+        takeSaved(res);
         recordUndo({
           kind: "dates",
           label: `Dates · ${task.title}`,
@@ -3383,6 +3396,7 @@ function GanttViewInner({
         reason,
       });
       if (res.ok) {
+        takeSaved(res);
         recordUndo({
           kind: "dates",
           label: `Dates · ${task.title}`,

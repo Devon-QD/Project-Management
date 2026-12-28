@@ -249,3 +249,47 @@ describe("the check each request makes", () => {
     expect(tasks.getTask(id)!.title).toBe("Drainage run 2");
   });
 });
+
+describe("an edit whose store does not name what it changed", () => {
+  it("is saved before a reload, not replaced by it", async () => {
+    const { persistGlobal } = await import("@/lib/persistence/state");
+    const id = newTask("Kerbs");
+    const other = newTask("Paving");
+    await sync.flushPersistence(null);
+    asPostgres();
+    await renameElsewhere(other, "Paving, phase 2");
+    // As daily logs, photos, documents and timesheets do: change, then kick().
+    (tasks.getTask(id) as { title: string }).title = "Kerbs, phase 2";
+    persistGlobal().kick!();
+    await sync.reloadSqlCollections(new Set(["tasks"]), { force: true, listen: true });
+    expect(tasks.getTask(id)!.title).toBe("Kerbs, phase 2");
+    await sync.refreshStaleCollections();
+    expect(tasks.getTask(id)!.title).toBe("Kerbs, phase 2");
+    expect(tasks.getTask(other)!.title).toBe("Paving, phase 2");
+    expect(await storedTitle(id)).toBe("Kerbs, phase 2");
+  });
+
+  it("does not stop reloads once it is saved", async () => {
+    const { persistGlobal } = await import("@/lib/persistence/state");
+    const id = newTask("Drains");
+    persistGlobal().kick!();
+    await sync.flushPersistence(null);
+    asPostgres();
+    await renameElsewhere(id, "Drains, phase 2");
+    await sync.reloadSqlCollections(new Set(["tasks"]), { force: true, listen: true });
+    expect(tasks.getTask(id)!.title).toBe("Drains, phase 2");
+  });
+});
+
+it("keeps an event recorded here while another worker records its own", async () => {
+  const events = await import("@/lib/events/store");
+  events.emitDomainEvent({ org_id: orgId, event_key: "a", entity_type: "task" });
+  await sync.flushPersistence(null);
+  asPostgres();
+  await elsewhere(async () => {}, ["domain_events"]);
+  const mine = events.emitDomainEvent({ org_id: orgId, event_key: "b", entity_type: "task" });
+  await sync.refreshStaleCollections();
+  expect(events.listDomainEvents(orgId).map((e) => e.id)).toContain(mine.id);
+  const stored = await real.query("SELECT id FROM domain_events WHERE id = $1", [mine.id]);
+  expect(stored.rows).toHaveLength(1);
+});

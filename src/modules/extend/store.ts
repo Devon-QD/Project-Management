@@ -118,6 +118,7 @@ export function invitePortalUser(input: {
     last_login_at: null,
   };
   portals.push(row);
+  touch("portal_users");
   return row;
 }
 

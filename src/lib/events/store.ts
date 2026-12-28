@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { persistentArray } from "@/lib/persistence/state";
+import { persistentArray, touch } from "@/lib/persistence/state";
 
 export type DomainEvent = {
   id: string;
@@ -42,6 +42,7 @@ export function emitDomainEvent(input: {
     last_error: null,
   };
   events.push(row);
+  touch("domain_events");
   return row;
 }
 
@@ -54,6 +55,7 @@ export function markProcessed(id: string) {
   if (row) {
     row.processed_at = new Date().toISOString();
     row.attempts += 1;
+    touch("domain_events");
   }
 }
 
@@ -62,6 +64,7 @@ export function markFailed(id: string, error: string) {
   if (row) {
     row.attempts += 1;
     row.last_error = error;
+    touch("domain_events");
   }
 }
 

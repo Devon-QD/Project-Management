@@ -22,6 +22,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       "A file opens straight after it was uploaded. Before, it could say \"Not found\" for a while.",
       "Signing out ends that sign-in everywhere at once, also when the project is still open in another window.",
       "When several people save at the same moment, a page can no longer go back to older dates or drop a change that was just saved.",
+      "Dragging the same bar twice in quick succession on the Gantt works. Before, the second drag could be refused as someone else's change.",
       "If the database can't take a change, you are told right away in more places: site diary, RFIs, punch items, documents, contracts and budget.",
     ],
   },

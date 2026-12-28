@@ -1089,9 +1089,17 @@ async function reloadChanged(
   return reloaded.size;
 }
 
+/**
+ * Edits here that no save has read yet. A bare kick() does not say which
+ * collection it changed, so until a save has gone over everything it may be
+ * any of them. Rows that save could not write are marked by collection.
+ */
 function specUnsaved(spec: EntitySpec) {
+  if (!specHydrated(spec)) return false;
+  const st = syncState();
+  if (st.kicksSaved !== st.diffAllSeq) return true;
   const { touched } = persistGlobal();
-  return specHydrated(spec) && specCollectionKeys(spec).some((k) => touched.has(k));
+  return specCollectionKeys(spec).some((k) => touched.has(k));
 }
 
 /** One pass: what it reloaded, what changed here meanwhile, what has unsaved edits. */
@@ -1421,6 +1429,8 @@ type SyncState = {
   diffAll: boolean;
   /** Counts bare kicks, so a kick during a write survives that write. */
   diffAllSeq: number;
+  /** The bare kicks (diffAllSeq) that a finished save has covered. */
+  kicksSaved: number;
   /** The row JSON behind each entry in `failures`: tells a new loss from an old one. */
   failedJson: Map<string, string>;
   /**
@@ -1459,6 +1469,7 @@ function syncState(): SyncState {
       publishLive: false,
       diffAll: false,
       diffAllSeq: 0,
+      kicksSaved: 0,
       failedJson: new Map(),
       loadedGen: new Map(),
       loadedProjectGen: new Map(),
@@ -2443,6 +2454,7 @@ async function runSyncInner(
   const seenKick = st.diffAllSeq;
   /** Everything is written, unless something changed during this pass. */
   const settle = () => {
+    st.kicksSaved = seenKick;
     if (g.touched.size || g.pendingAudit.length || st.diffAllSeq !== seenKick) return;
     st.dirtySince = null;
     st.diffAll = false;
@@ -2601,7 +2613,8 @@ async function runSyncInner(
       seenTouches
     );
     if (stillFailing) for (const key of failedKeys) g.touched.add(key);
-    else settle();
+    // Keeps the pass open while a mark is left.
+    settle();
     if (liveOpsShouldNotify(writtenOps, st.publishLive)) {
       await publishLiveFromOps(writtenOps, actor?.actor_id ?? null).catch(
         (pubErr) =>
@@ -3326,7 +3339,6 @@ export function persistenceDb(): Db | null {
 export function collectionsRevision(keys: Iterable<string>): string | null {
   const st = syncState();
   if (!st.db || st.db.kind !== "pg") return null;
-  const g = persistGlobal();
   const wanted = new Set(keys);
   const specs = specsForKeys(wanted);
   const covered = new Set(specs.flatMap((spec) => specCollectionKeys(spec)));
@@ -3334,7 +3346,7 @@ export function collectionsRevision(keys: Iterable<string>): string | null {
   const parts: string[] = [];
   for (const spec of specs) {
     if (!specHydrated(spec)) return null;
-    if (specCollectionKeys(spec).some((k) => g.touched.has(k))) return null;
+    if (specUnsaved(spec)) return null;
     const gen = st.loadedGen.get(spec.key);
     if (gen == null) return null;
     parts.push(`${spec.key}:${gen}`);
