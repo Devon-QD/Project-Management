@@ -18,6 +18,7 @@ import {
   unlinkDocumentTask,
 } from "@/modules/documents/store";
 import { getTask, listTasks } from "@/modules/tasks/store";
+import { commitBeforeReply } from "@/lib/persistence/request";
 
 export async function listDocumentsAction(projectId?: string) {
   const session = await requireSession();
@@ -77,6 +78,7 @@ export async function createDocumentAction(formData: FormData) {
     entity_label: doc.title,
     project_id: doc.project_id,
   });
+  await commitBeforeReply(session);
   return { ok: true as const, doc };
 }
 
@@ -116,6 +118,7 @@ export async function addRevisionAction(formData: FormData) {
     entity_label: `${doc.title} rev ${doc.current_revision}`,
     project_id: doc.project_id,
   });
+  await commitBeforeReply(session);
   return { ok: true as const, doc };
 }
 

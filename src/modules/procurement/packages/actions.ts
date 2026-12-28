@@ -58,6 +58,7 @@ import {
   reopenMatchingScheduleTasks,
   type ScheduleLinkMatch,
 } from "@/modules/procurement/packages/schedule-link";
+import { commitBeforeReply } from "@/lib/persistence/request";
 
 const PHASE_IDS = ["A", "B", "C", "D", "E", "F", "G", "H"] as const;
 
@@ -696,6 +697,7 @@ export async function setProcurementOnScheduleAction(
   }
   setProcurementOnSchedule(projectId, enabled);
   revalidateProcurement(projectId);
+  await commitBeforeReply(session);
   return { ok: true as const, enabled };
 }
 
@@ -783,6 +785,7 @@ export async function archiveProcurementHubAction(projectId: string) {
     changed_fields: ["procurement_hub_archived_at"],
   });
   revalidateProcurement(projectId);
+  await commitBeforeReply(session);
   return { ok: true as const, projectId };
 }
 
@@ -815,5 +818,6 @@ export async function unarchiveProcurementHubAction(projectId: string) {
     changed_fields: ["procurement_hub_archived_at"],
   });
   revalidateProcurement(projectId);
+  await commitBeforeReply(session);
   return { ok: true as const, projectId };
 }

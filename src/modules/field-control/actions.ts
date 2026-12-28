@@ -79,6 +79,7 @@ import {
   FIELD_CONTROL_TABS,
   type FieldControlTab,
 } from "@/modules/field-control/tabs";
+import { commitBeforeReply } from "@/lib/persistence/request";
 
 function boot() {
   ensureDemoSeed();
@@ -255,6 +256,7 @@ export async function createRfiAction(formData: FormData) {
     text: rfi.question,
     project_id: rfi.project_id,
   });
+  await commitBeforeReply(session);
   return { ok: true as const, rfi };
 }
 
@@ -310,6 +312,7 @@ export async function answerRfiAction(id: string, answer: string) {
     text: answer,
     project_id: rfi.project_id,
   });
+  await commitBeforeReply(session);
   return { ok: true as const, rfi };
 }
 
@@ -356,6 +359,7 @@ export async function createSubmittalAction(formData: FormData) {
     actor: session,
     userIds: row.ball_in_court_id ? [row.ball_in_court_id] : undefined,
   });
+  await commitBeforeReply(session);
   return { ok: true as const, row };
 }
 
@@ -406,6 +410,7 @@ export async function decideSubmittalAction(
     project_id: row.project_id,
     payload: { status },
   });
+  await commitBeforeReply(session);
   return { ok: true as const, row };
 }
 
@@ -474,6 +479,7 @@ export async function createChangeOrderAction(formData: FormData) {
     entity_id: row.id,
     project_id: row.project_id,
   });
+  await commitBeforeReply(session);
   return { ok: true as const, row };
 }
 
@@ -488,6 +494,7 @@ export async function setChangeOrderCostCodeAction(
     return { ok: false as const, error: "Invalid cost code" };
   const row = setChangeOrderCostCode(id, costCodeId);
   if (!row) return { ok: false as const, error: "not_found" };
+  await commitBeforeReply(session);
   return { ok: true as const, row };
 }
 
@@ -615,6 +622,7 @@ export async function createPunchAction(formData: FormData) {
       userIds: [assignee.id],
     });
   }
+  await commitBeforeReply(session);
   return { ok: true as const, row };
 }
 
@@ -652,6 +660,7 @@ export async function updatePunchAction(
     project_id: row.project_id,
     payload: { status },
   });
+  await commitBeforeReply(session);
   return { ok: true as const, row };
 }
 
@@ -687,6 +696,7 @@ export async function updatePunchFieldsAction(formData: FormData) {
     entity_label: row.title,
     project_id: row.project_id,
   });
+  await commitBeforeReply(session);
   return { ok: true as const, row };
 }
 
@@ -721,6 +731,7 @@ export async function deletePunchAction(id: string) {
     entity_label: existing.title,
     project_id: existing.project_id,
   });
+  await commitBeforeReply(session);
   return { ok: true as const };
 }
 
@@ -757,6 +768,7 @@ export async function advancePunchAction(
     project_id: row.project_id,
     payload: { status: row.status },
   });
+  await commitBeforeReply(session);
   return { ok: true as const, row };
 }
 
@@ -804,6 +816,7 @@ export async function createInspectionAction(formData: FormData) {
       payload: { punch_id: row.punch_id },
     });
   }
+  await commitBeforeReply(session);
   return {
     ok: true as const,
     row: { ...row, items },
@@ -868,6 +881,7 @@ export async function createMeetingAction(formData: FormData) {
     text: notes,
     project_id: row.project_id,
   });
+  await commitBeforeReply(session);
   return { ok: true as const, row };
 }
 
@@ -905,6 +919,7 @@ export async function addPinAction(formData: FormData) {
     text: note,
     project_id: row.project_id,
   });
+  await commitBeforeReply(session);
   return { ok: true as const, row };
 }
 
@@ -937,6 +952,7 @@ export async function softDeleteAction(
     entity_id: id,
     project_id: row.project_id,
   });
+  await commitBeforeReply(session);
   return { ok: true as const };
 }
 
@@ -958,5 +974,6 @@ export async function restoreTrashAction(
   await requirePermission(session, "projects.edit", { projectId: row.project_id });
   if (kind === "document") restoreDocument(id);
   else restoreTrash(kind, id);
+  await commitBeforeReply(session);
   return { ok: true as const };
 }

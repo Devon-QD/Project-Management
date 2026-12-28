@@ -29,6 +29,7 @@ import {
 } from "@/modules/budget/store";
 import { projectLedger } from "@/modules/budget/ledger";
 import { projectForSession } from "@/modules/projects/resolve";
+import { commitBeforeReply } from "@/lib/persistence/request";
 
 export async function listCostCodesAction() {
   const session = await requireSession();
@@ -75,6 +76,7 @@ export async function createCostCodeAction(formData: FormData) {
     entity_id: row.id,
     entity_label: row.code,
   });
+  await commitBeforeReply(session);
   return { ok: true as const, row };
 }
 
@@ -135,6 +137,7 @@ export async function upsertBudgetLineAction(formData: FormData) {
     changed_fields: ["original_amount_base"],
   });
   revalidatePath(`/projects/${project.id}/budget`);
+  await commitBeforeReply(session);
   return { ok: true as const, line };
 }
 
@@ -187,6 +190,7 @@ export async function setForecastAction(formData: FormData) {
     changed_fields: ["forecast_base"],
   });
   revalidatePath(`/projects/${project.id}/budget`);
+  await commitBeforeReply(session);
   return { ok: true as const, line: row };
 }
 

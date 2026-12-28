@@ -9,6 +9,7 @@ import {
 } from "@/lib/request-context";
 import { isPersistenceActive } from "@/lib/persistence/state";
 import {
+  type RequestActor,
   ensureSqlSotHydrated as hydrateSqlSot,
   evictIdleSqlSot,
   flushPersistence,
@@ -16,6 +17,8 @@ import {
   pendingLiveUserWrite,
   requestFinished,
   requestStarted,
+  streamFinished,
+  streamStarted,
 } from "@/lib/persistence/sync";
 
 /**
@@ -31,28 +34,26 @@ export async function trackRequestForPersistence(
   session: SessionPayload | null
 ) {
   if (!isPersistenceActive()) return;
-  let ip: string | null = null;
-  let userAgent: string | null = null;
-  let requestId: string | null = null;
+  let h: Headers;
   try {
-    const h = await headers();
-    ip = extractClientIp(h);
-    userAgent = extractUserAgent(h);
-    requestId = h.get(REQUEST_ID_HEADER);
+    h = await headers();
   } catch {
     return;
   }
-  const actor = {
-    actor_id: session?.sub ?? null,
-    actor_name: session?.full_name ?? null,
-    actor_email: session?.email ?? null,
-    actor_role: session?.role_name ?? null,
-    org_id: session?.org_id ?? null,
-    ip,
-    user_agent: userAgent,
-    session_id: session?.sid ?? null,
-    request_id: requestId,
-  };
+  const actor = requestActor(session, h);
+  // after() of a live stream runs when the page is closed, maybe hours later.
+  if (h.get("accept")?.includes("text/event-stream")) {
+    streamStarted();
+    try {
+      after(streamFinished);
+    } catch {
+      streamFinished();
+    }
+    if (hasPendingPersistence()) {
+      await flushPersistence(actor, { live: pendingLiveUserWrite(), strict: false });
+    }
+    return;
+  }
   requestStarted();
   try {
     after(async () => {
@@ -65,6 +66,39 @@ export async function trackRequestForPersistence(
   } catch {
     requestFinished();
   }
+}
+
+/**
+ * Write what this action changed before it answers (1.57.1). after() runs
+ * once the reply has been sent, so the browser's next request could reach
+ * another worker before the change was in the database: a sign-out still let
+ * the old cookie in, a new file was "Not found". Every action that saves
+ * something calls this, or flushPersistence, last; actions-commit.test.ts
+ * checks that. A write the database refuses is reported to the person.
+ */
+export async function commitBeforeReply(session: SessionPayload | null) {
+  if (!isPersistenceActive() || !hasPendingPersistence()) return;
+  let actor: RequestActor | null = null;
+  try {
+    actor = requestActor(session, await headers());
+  } catch {
+    // no request headers (tests, jobs)
+  }
+  await flushPersistence(actor, { live: pendingLiveUserWrite(), strict: true });
+}
+
+function requestActor(session: SessionPayload | null, h: Headers): RequestActor {
+  return {
+    actor_id: session?.sub ?? null,
+    actor_name: session?.full_name ?? null,
+    actor_email: session?.email ?? null,
+    actor_role: session?.role_name ?? null,
+    org_id: session?.org_id ?? null,
+    ip: extractClientIp(h),
+    user_agent: extractUserAgent(h),
+    session_id: session?.sid ?? null,
+    request_id: h.get(REQUEST_ID_HEADER),
+  };
 }
 
 /**

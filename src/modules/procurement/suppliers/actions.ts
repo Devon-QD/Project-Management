@@ -14,6 +14,7 @@ import {
   listSuppliers,
   updateScorecard,
 } from "@/modules/procurement/suppliers/store";
+import { commitBeforeReply } from "@/lib/persistence/request";
 
 export async function listSuppliersAction() {
   const session = await requireSession();
@@ -96,6 +97,7 @@ export async function rateSupplierAction(companyId: string, rating: number) {
     entity_id: companyId,
     after_data: { rating },
   });
+  await commitBeforeReply(session);
   return { ok: true as const, scorecard };
 }
 
@@ -124,5 +126,6 @@ export async function addComplianceAction(formData: FormData) {
     expiry_date: parsed.data.expiry_date || null,
     status: "valid",
   });
+  await commitBeforeReply(session);
   return { ok: true as const, doc };
 }

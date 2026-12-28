@@ -1,6 +1,5 @@
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { requireProjectOrNotFound } from "@/lib/live/resolve-project";
-import { refreshTasksNow } from "@/lib/persistence/sync";
 
 import { PageShell } from "@/components/page-shell";
 import { listLocalUsers } from "@/lib/auth/local-users";
@@ -31,7 +30,6 @@ export default async function ProjectWorkloadPage({ params }: Props) {
   await requirePermissionOrRedirect(session, "tasks.view");
   const { id } = await params;
   await requireProjectOrNotFound(id);
-  await refreshTasksNow();
 
   const tasks = listTasks(id);
   const members = listProjectMembers(id);

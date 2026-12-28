@@ -14,6 +14,7 @@ import { processEmailMessage, queueEmail } from "@/lib/email/send";
 import { renderTestEmail } from "@/lib/email/templates";
 import { logAudit } from "@/lib/audit/log";
 import { requireSession } from "@/modules/auth/actions";
+import { commitBeforeReply } from "@/lib/persistence/request";
 
 const settingsSchema = z.object({
   provider: z.enum(["smtp", "resend", "stub"]),
@@ -109,6 +110,7 @@ export async function saveEmailSettingsAction(formData: FormData) {
     },
   });
 
+  await commitBeforeReply(session);
   return { ok: true as const, settings, secrets: secretStatus(session.org_id) };
 }
 

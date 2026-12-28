@@ -60,6 +60,7 @@ import {
   resetLiveRole,
   updateLiveRole,
 } from "@/modules/users/roles-store";
+import { commitBeforeReply } from "@/lib/persistence/request";
 
 function publicUser(user: LocalUser) {
   const { password_hash: _hash, mfa_secret: _secret, ...rest } = user;
@@ -490,6 +491,7 @@ export async function setUserPasswordAction(
     entity_label: result.user.email,
     after_data: { by_admin: true },
   });
+  await commitBeforeReply(session);
   return { ok: true as const, email: result.user.email };
 }
 
@@ -508,6 +510,7 @@ export async function resetUserPasswordAction(userId: string) {
     entity_label: result.user.email,
     after_data: { temporary: true, must_change: true },
   });
+  await commitBeforeReply(session);
   return {
     ok: true as const,
     email: result.user.email,
@@ -700,6 +703,7 @@ export async function setStatusAction(
     entity_label: result.user.email,
     after_data: { status },
   });
+  await commitBeforeReply(session);
   return { ok: true as const };
 }
 
@@ -717,6 +721,7 @@ export async function unlockUserAction(email: string) {
     entity_label: result.user.email,
     after_data: { status: "active", unlocked: true },
   });
+  await commitBeforeReply(session);
   return { ok: true as const, email: result.user.email };
 }
 

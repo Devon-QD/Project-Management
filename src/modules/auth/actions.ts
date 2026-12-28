@@ -32,8 +32,12 @@ import {
   touchSession,
 } from "@/lib/auth/user-sessions";
 import { LOGIN_SQL_KEYS } from "@/lib/auth/local-login";
-import { trackRequestForPersistence } from "@/lib/persistence/request";
-import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
+import { commitBeforeReply, trackRequestForPersistence } from "@/lib/persistence/request";
+import {
+  flushPersistence,
+  refreshStaleCollections,
+  reloadSqlCollections,
+} from "@/lib/persistence/sync";
 import { extractClientIp, extractUserAgent } from "@/lib/request-context";
 import {
   formatTotpSecret,
@@ -65,6 +69,8 @@ const readSession = cache(
     let session = verified;
     let revoked = false;
     if (verified) {
+      // Another worker may just have saved what this request shows (1.57.1).
+      await refreshStaleCollections();
       let ip: string | null = null;
       let ua: string | null = null;
       try {
@@ -311,6 +317,11 @@ export async function logoutAction() {
   }
   const jar = await cookies();
   jar.delete(SESSION_COOKIE);
+  // Every worker must refuse the old cookie from here on. If the database is
+  // away, still sign this browser out; the timer tries the write again.
+  await commitBeforeReply(session).catch((err) =>
+    console.error("[auth] sign-out not saved yet:", (err as Error).message)
+  );
   redirect("/login");
 }
 

@@ -29,6 +29,7 @@ import {
   submitPayApp,
   syncOfflineDrafts,
 } from "@/modules/scale/store";
+import { commitBeforeReply } from "@/lib/persistence/request";
 
 function boot() {
   ensureDemoSeed();
@@ -102,6 +103,7 @@ export async function syncOfflineDraftsAction(projectId: string) {
       after_data: result,
     });
   }
+  await commitBeforeReply(session);
   return { ok: true as const, ...result, drafts: listOfflineDrafts(project.id) };
 }
 
@@ -140,6 +142,7 @@ export async function addComplianceAction(formData: FormData) {
     entity_id: row.id,
     payload: { status: row.status, expiry_date: row.expiry_date },
   });
+  await commitBeforeReply(session);
   return { ok: true as const, row };
 }
 
@@ -170,6 +173,7 @@ export async function createIncidentAction(formData: FormData) {
     entity_id: row.id,
     project_id: row.project_id,
   });
+  await commitBeforeReply(session);
   return { ok: true as const, row };
 }
 
@@ -194,6 +198,7 @@ export async function createPayAppAction(formData: FormData) {
     project_id: project.id,
     ...parsed.data,
   });
+  await commitBeforeReply(session);
   return { ok: true as const, row };
 }
 
@@ -223,6 +228,7 @@ export async function createApiKeyAction(formData: FormData) {
     entity_id: key.id,
     entity_label: key.name,
   });
+  await commitBeforeReply(session);
   return { ok: true as const, key: { ...key, hash: undefined }, secret };
 }
 
@@ -236,6 +242,7 @@ export async function createWebhookAction(formData: FormData) {
     url,
     events: ["*"],
   });
+  await commitBeforeReply(session);
   return { ok: true as const, row };
 }
 
@@ -292,6 +299,7 @@ export async function queueImportAction(formData: FormData) {
     file_id: file.id,
     parsed,
   });
+  await commitBeforeReply(session);
   return { ok: true as const, row };
 }
 
@@ -330,5 +338,6 @@ export async function applyImportAction(id: string) {
     project_id: project.id,
     after_data: { created },
   });
+  await commitBeforeReply(session);
   return { ok: true as const, row };
 }

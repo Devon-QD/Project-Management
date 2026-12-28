@@ -89,6 +89,7 @@ import {
   resolveTaskDates,
   taskHoursPerDay,
 } from "@/modules/schedule/part-day-server";
+import { commitBeforeReply } from "@/lib/persistence/request";
 
 async function reloadTasksFromSql() {
   await reloadSqlCollections(
@@ -897,6 +898,7 @@ export async function markOverdueAction(input: {
     after_data: { overdue_flag_reason: reason },
     changed_fields: ["overdue_flag_reason"],
   });
+  await commitBeforeReply(session);
   return { ok: true as const, task: result.task };
 }
 
@@ -937,6 +939,7 @@ export async function clearOverdueFlagAction(input: {
     after_data: { overdue_flag_reason: null },
     changed_fields: ["overdue_flag_reason"],
   });
+  await commitBeforeReply(session);
   return { ok: true as const, task: result.task };
 }
 

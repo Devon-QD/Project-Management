@@ -75,18 +75,18 @@ async function flushPending() {
   st.pending = [];
   if (!batch.length) return;
   st.flushing = true;
-  const maxSeq = batch.reduce((m, e) => Math.max(m, e.seq), 0);
-  if (maxSeq > st.lastSeq) {
-    st.lastSeq = maxSeq;
-    try {
-      await reloadSqlCollections(keysForLiveEvents(batch), {
-        force: true,
-        listen: true,
-      });
-    } catch (err) {
-      st.lastError = (err as Error).message;
-      console.warn("[live] reload after NOTIFY failed:", st.lastError);
-    }
+  st.lastSeq = batch.reduce((m, e) => Math.max(m, e.seq), st.lastSeq);
+  // Also for events numbered below the last one: two workers' events can
+  // arrive out of order, and the browser asks this worker next (1.57.1).
+  // Without changes it is one small query.
+  try {
+    await reloadSqlCollections(keysForLiveEvents(batch), {
+      force: true,
+      listen: true,
+    });
+  } catch (err) {
+    st.lastError = (err as Error).message;
+    console.warn("[live] reload after NOTIFY failed:", st.lastError);
   }
   for (const event of latestLiveEventPerTopic(batch)) {
     fanoutLiveEvent(event);

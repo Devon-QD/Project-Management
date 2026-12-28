@@ -18,6 +18,7 @@ import {
 } from "@/modules/schedule/pmtu/permissions";
 import { restorePmtuPackage } from "@/modules/schedule/pmtu/restore";
 import { MAX_PMTU_BYTES } from "@/modules/schedule/pmtu/types";
+import { commitBeforeReply } from "@/lib/persistence/request";
 
 function b64ToBytes(b64: string): Uint8Array {
   return new Uint8Array(Buffer.from(b64, "base64"));
@@ -62,6 +63,7 @@ export async function exportPmtuPackageAction(projectId: string) {
         bytes: packed.bytes.byteLength,
       },
     });
+    await commitBeforeReply(session);
     return {
       ok: true as const,
       filename: packed.filename,
@@ -75,6 +77,7 @@ export async function exportPmtuPackageAction(projectId: string) {
       error: (err as Error).message || "Export failed.",
     };
   }
+  await commitBeforeReply(session);
 }
 
 export async function restorePmtuPackageAction(input: {

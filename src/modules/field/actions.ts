@@ -33,6 +33,7 @@ import { processMentions } from "@/modules/mentions/service";
 import { notifyFieldRecipients } from "@/modules/notifications/engine";
 import { getProject } from "@/modules/projects/store";
 import { resolveSitePin } from "@/modules/projects/site-pin";
+import { commitBeforeReply } from "@/lib/persistence/request";
 
 export async function listDailyLogsAction(projectId?: string) {
   const session = await requireSession();
@@ -127,6 +128,7 @@ export async function createDailyLogAction(formData: FormData) {
     text: log.summary,
     project_id: log.project_id,
   });
+  await commitBeforeReply(session);
   return { ok: true as const, log };
 }
 
@@ -155,6 +157,7 @@ export async function deleteDailyLogAction(formData: FormData) {
   const row = deleteDailyLog(id);
   if (!row) return { ok: false as const, error: "Diary entry not found." };
   unlinkPhotosForLog(row.id);
+  await commitBeforeReply(session);
   return { ok: true as const, id: row.id };
 }
 
@@ -218,5 +221,6 @@ export async function addPhotoAction(formData: FormData) {
     file_id: file.id,
     daily_log_id: explicitLog || diary?.id || null,
   });
+  await commitBeforeReply(session);
   return { ok: true as const, photo };
 }

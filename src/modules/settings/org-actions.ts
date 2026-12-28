@@ -10,6 +10,7 @@ import { DEFAULT_SIDEBAR_COLOR } from "@/lib/org/sidebar-brand";
 import { getOrgSettings, updateOrgSettings } from "@/lib/org/settings-store";
 import { flushPersistence, preparePgRequest } from "@/lib/persistence/sync";
 import { requireSession } from "@/modules/auth/actions";
+import { commitBeforeReply } from "@/lib/persistence/request";
 
 export async function getOrgSettingsAction() {
   const session = await requireSession();
@@ -46,6 +47,7 @@ export async function updateOrgSettingsAction(formData: FormData) {
   updateOrgSettings(session.org_id, { ...parsed.data, sidebar_color: hex });
   revalidatePath("/", "layout");
   revalidatePath("/settings/organization");
+  await commitBeforeReply(session);
   return { ok: true as const };
 }
 

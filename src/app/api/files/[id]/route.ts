@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { fileAccess, fileResponseHeaders } from "@/lib/files/access";
 import { getFileObject, readFileBytes } from "@/lib/files/store";
+import { ensureSqlSotHydrated } from "@/lib/persistence/request";
 import { getSession } from "@/modules/auth/actions";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +21,8 @@ const ERRORS = {
 export async function GET(request: Request, ctx: { params: Promise<{ id: string }> }) {
   const session = await getSession();
   const { id } = await ctx.params;
+  // A worker nobody used for a while holds no file list: load it first.
+  if (session) await ensureSqlSotHydrated();
   const file = session ? getFileObject(id) : null;
   const access = fileAccess(session, file);
   if (!access.ok) {

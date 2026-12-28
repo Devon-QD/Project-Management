@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { roleHasPermission } from "@/lib/permissions/matrix";
+import { ensureSqlSotHydrated } from "@/lib/persistence/request";
 import { getSession } from "@/modules/auth/actions";
 import { ensureContractLibrary } from "@/modules/contracts/library";
 import {
@@ -39,6 +40,7 @@ export async function GET(request: Request) {
   ) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
+  await ensureSqlSotHydrated();
   const url = new URL(request.url);
   const projectId = url.searchParams.get("projectId") ?? "";
   const kind = (url.searchParams.get("kind") ?? "claims") as RegisterKind;

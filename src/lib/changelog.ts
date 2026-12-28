@@ -15,6 +15,17 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.57.1",
+    date: "2026-12-28",
+    title: "What was just saved shows everywhere at once",
+    highlights: [
+      "A file opens straight after it was uploaded. Before, it could say \"Not found\" for a while.",
+      "Signing out ends that sign-in everywhere at once, also when the project is still open in another window.",
+      "When several people save at the same moment, a page can no longer go back to older dates or drop a change that was just saved.",
+      "If the database can't take a change, you are told right away in more places: site diary, RFIs, punch items, documents, contracts and budget.",
+    ],
+  },
+  {
     version: "1.57.0",
     date: "2026-12-28",
     title: "The critical path, links and summary dates match Microsoft Project",

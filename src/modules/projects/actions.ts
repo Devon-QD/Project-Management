@@ -65,6 +65,7 @@ import {
   filterVisibleProjects,
 } from "@/lib/permissions/project-acl";
 import { isProjectTeamRole } from "@/modules/projects/team-roles";
+import { commitBeforeReply } from "@/lib/persistence/request";
 
 const PROJECT_SOT = new Set(["projects", "project_members", "tasks"]);
 
@@ -779,6 +780,7 @@ export async function setProjectAutoWbsNumberingAction(
   }
   setAutoWbsNumbering(projectId, enabled);
   revalidateProjectShell(projectId);
+  await commitBeforeReply(session);
   return { ok: true as const, enabled };
 }
 
@@ -797,6 +799,7 @@ export async function setProjectProcurementEnabledAction(
   }
   setProcurementEnabled(projectId, enabled);
   revalidateProjectShell(projectId);
+  await commitBeforeReply(session);
   return { ok: true as const, enabled };
 }
 
@@ -820,6 +823,7 @@ export async function setProjectProcurementOnScheduleAction(
   setProcurementOnSchedule(projectId, enabled);
   revalidateProjectShell(projectId);
   revalidatePath("/procurement");
+  await commitBeforeReply(session);
   return { ok: true as const, enabled };
 }
 

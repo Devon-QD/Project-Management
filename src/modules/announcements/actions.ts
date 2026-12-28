@@ -14,6 +14,7 @@ import {
 import { procurementKpis } from "@/modules/procurement/kpis";
 import { ensureDemoSeed } from "@/lib/demo/seed";
 import { ensureProcurementDemoSeed } from "@/modules/procurement/store";
+import { commitBeforeReply } from "@/lib/persistence/request";
 
 export async function listAnnouncementsAction() {
   await requireSession();
@@ -48,6 +49,7 @@ export async function createAnnouncementAction(formData: FormData) {
     text: row.body,
     project_id: null,
   });
+  await commitBeforeReply(session);
   return { ok: true as const, row };
 }
 

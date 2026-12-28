@@ -49,5 +49,7 @@ export async function saveNotificationPrefsAction(
   patch: Partial<UserNotificationPrefs>
 ) {
   const session = await requireSession();
-  return savePrefs(session.sub, patch);
+  const prefs = savePrefs(session.sub, patch);
+  await flushPersistence(null);
+  return prefs;
 }

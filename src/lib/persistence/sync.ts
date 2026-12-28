@@ -822,6 +822,22 @@ async function bumpGenerations(tx: Queryable, keys: string[]) {
 }
 
 /**
+ * Counts what was put into RAM per generation key: this worker's own saves
+ * and applied reloads. A reload reads for a while; if the count moved
+ * meanwhile, its rows may be older than what RAM holds now, so it is dropped
+ * and read again (1.57.1). `key*` counts reloads of a whole collection.
+ */
+function noteRamChange(key: string) {
+  const { ramChanges } = syncState();
+  ramChanges.set(key, (ramChanges.get(key) ?? 0) + 1);
+}
+
+function ramChangeMark(keys: readonly string[]) {
+  const { ramChanges } = syncState();
+  return keys.map((k) => ramChanges.get(k) ?? 0).join(",");
+}
+
+/**
  * After our own commit: if nobody else wrote since our load (gen moved by
  * exactly one), RAM still equals Postgres. Otherwise forget the gen so the
  * next request reloads that collection.
@@ -829,6 +845,7 @@ async function bumpGenerations(tx: Queryable, keys: string[]) {
 function noteOwnWrite(bumped: Map<string, number>) {
   const st = syncState();
   for (const [key, gen] of bumped) {
+    noteRamChange(key);
     const at = key.indexOf("@");
     if (at >= 0) {
       const held = st.loadedProjectGen.get(key.slice(0, at));
@@ -930,8 +947,10 @@ async function readProjectGenerations(db: Queryable, specKeys: string[]) {
 
 /**
  * Projects of a held collection whose rows changed since this worker loaded
- * them, or null when only a full reload will do: nothing per project to go
- * on, rows without a project changed, or too many projects changed.
+ * them (none when only the count of the whole collection is behind, as after
+ * a save here that raced a reload), or null when only a full reload will do:
+ * nothing per project to go on, rows without a project changed, or too many
+ * projects changed.
  */
 function changedProjects(spec: EntitySpec, pg: ProjectGenerations | undefined) {
   const held = syncState().loadedProjectGen.get(spec.key);
@@ -943,7 +962,7 @@ function changedProjects(spec: EntitySpec, pg: ProjectGenerations | undefined) {
     if (project === "") return null;
     changed.push(project);
   }
-  if (!changed.length || changed.length > PARTIAL_RELOAD_MAX_PROJECTS) return null;
+  if (changed.length > PARTIAL_RELOAD_MAX_PROJECTS) return null;
   return changed;
 }
 
@@ -962,6 +981,9 @@ async function reloadProjects(
   const g = persistGlobal();
   if (g.containers.get(spec.key)?.kind !== "array") return false;
   const out = rowOutOfRamSql(spec, "r");
+  // An own save elsewhere in the collection is fine: only these rows are replaced.
+  const marked = [`${spec.key}*`, ...projectIds.map((id) => projectGenerationKey(spec.key, id))];
+  const before = ramChangeMark(marked);
   const where = `r.project_id = ANY($1::text[])${out ? ` AND NOT ${out}` : ""}`;
   const [parents, ...kids] = await Promise.all([
     db.query<Row>(
@@ -975,7 +997,8 @@ async function reloadProjects(
       )
     ),
   ]);
-  // An edit made while the rows loaded wins: leave the collection stale.
+  // An edit made, or newer rows put in, while these loaded win.
+  if (ramChangeMark(marked) !== before) return false;
   const container = g.containers.get(spec.key);
   if (container?.kind !== "array") return false;
   if (specCollectionKeys(spec).some((k) => g.touched.has(k))) return false;
@@ -1023,36 +1046,75 @@ async function reloadProjects(
     for (const r of kept) list.push(r);
     for (const r of rows) list.push(r);
   }
+  for (const id of projectIds) noteRamChange(projectGenerationKey(spec.key, id));
+  noteRamChange(spec.key);
   return true;
 }
 
+/** Tries to bring a collection up to date while this worker keeps changing it. */
+const RELOAD_ATTEMPTS = 6;
+
 /**
- * Reload only the requested collections whose generation changed (or that
- * this worker evicted), and of a collection with per-project generations only
- * the projects that changed. Returns the number of specs reloaded.
+ * Bring the requested collections up to date with Postgres: reload those
+ * whose generation changed (or that this worker evicted), and of a collection
+ * with per-project generations only the projects that changed. Returns the
+ * number of specs reloaded.
+ *
+ * Unsaved edits here are never replaced by the SQL copy. A concurrent
+ * request's reload used to wipe a just-created import project + tasks before
+ * its flush; only the calendar / baseline / batch rows were then written and
+ * quarantined as FK orphans. Until 1.57.1 such a collection was left as it
+ * was, so a sign-out or a new file on another worker could stay unseen; now
+ * the edits are written first. `flush: false` leaves them to whoever is
+ * making them.
  */
-async function reloadChanged(db: Db, keys: Set<string>): Promise<number> {
+async function reloadChanged(
+  db: Db,
+  keys: Set<string>,
+  opts?: { flush?: boolean }
+): Promise<number> {
+  const reloaded = new Set<string>();
+  let wanted = specsForKeys(keys);
+  for (let attempt = 0; wanted.length && attempt < RELOAD_ATTEMPTS; attempt++) {
+    const { done, retry, unsaved } = await reloadOnce(db, wanted);
+    for (const spec of done) reloaded.add(spec.key);
+    if (unsaved.length && opts?.flush !== false && attempt < 2) {
+      // Not this caller's edits: a refused write is reported to their maker.
+      await flushPersistence(null, { live: pendingLiveUserWrite(), strict: false });
+      wanted = [...retry, ...unsaved];
+    } else {
+      wanted = retry;
+    }
+  }
+  return reloaded.size;
+}
+
+function specUnsaved(spec: EntitySpec) {
+  const { touched } = persistGlobal();
+  return specHydrated(spec) && specCollectionKeys(spec).some((k) => touched.has(k));
+}
+
+/** One pass: what it reloaded, what changed here meanwhile, what has unsaved edits. */
+async function reloadOnce(db: Db, specs: EntitySpec[]) {
   const st = syncState();
-  const specs = specsForKeys(keys);
+  const done: EntitySpec[] = [];
+  const retry: EntitySpec[] = [];
+  const unsaved: EntitySpec[] = [];
+  const result = { done, retry, unsaved };
+  const marks = new Map(specs.map((s) => [s.key, ramChangeMark([s.key])]));
   const gens = await readGenerations(
     db,
     specs.map((s) => s.key)
   );
-  const g = persistGlobal();
-  const stale = specs.filter(
+  const behind = specs.filter(
     (spec) =>
-      // Never replace a collection holding unsaved edits with the SQL copy.
-      // A concurrent request's reload used to wipe a just-created import
-      // project + tasks before its flush; only the calendar / baseline / batch
-      // rows were then written and quarantined as FK orphans.
-      specHydrated(spec) &&
-      specCollectionKeys(spec).some((k) => g.touched.has(k))
-        ? false
-        : !specHydrated(spec) ||
-          !st.loadedGen.has(spec.key) ||
-          st.loadedGen.get(spec.key) !== (gens.get(spec.key) ?? 0)
+      !specHydrated(spec) ||
+      !st.loadedGen.has(spec.key) ||
+      st.loadedGen.get(spec.key) !== (gens.get(spec.key) ?? 0)
   );
-  if (!stale.length) return 0;
+  const stale: EntitySpec[] = [];
+  for (const spec of behind) (specUnsaved(spec) ? unsaved : stale).push(spec);
+  if (!stale.length) return result;
   const scoped = stale.filter(projectScoped);
   const projectGens = scoped.length
     ? await readProjectGenerations(db, scoped.map((spec) => spec.key))
@@ -1066,93 +1128,101 @@ async function reloadChanged(db: Db, keys: Set<string>): Promise<number> {
   if (full.length) {
     const reloadKeys = new Set(full.flatMap((spec) => specCollectionKeys(spec)));
     const snapshot = await loadSnapshot(db, reloadKeys);
-    applyLoadedSnapshot(snapshot, reloadKeys);
+    // Everything from here to the generations is one synchronous step.
+    for (const spec of full) {
+      const target = specUnsaved(spec)
+        ? unsaved
+        : ramChangeMark([spec.key]) !== marks.get(spec.key)
+          ? retry
+          : done;
+      target.push(spec);
+      if (target === done) continue;
+      for (const key of specCollectionKeys(spec)) {
+        reloadKeys.delete(key);
+        snapshot.delete(key);
+      }
+    }
+    if (reloadKeys.size) applyLoadedSnapshot(snapshot, reloadKeys);
+    for (const spec of done) {
+      noteRamChange(spec.key);
+      noteRamChange(`${spec.key}*`);
+      const pg = projectGens.get(spec.key);
+      st.loadedGen.set(spec.key, pg ? pg.gen : (gens.get(spec.key) ?? 0));
+      if (pg) st.loadedProjectGen.set(spec.key, new Map(pg.projects));
+    }
   }
-  const skipped = new Set<EntitySpec>();
   for (const [spec, projects] of partial) {
-    if (!(await reloadProjects(db, spec, projects))) skipped.add(spec);
-  }
-  for (const spec of stale) {
-    if (skipped.has(spec)) continue;
-    const pg = projectGens.get(spec.key);
-    st.loadedGen.set(spec.key, pg ? pg.gen : (gens.get(spec.key) ?? 0));
-    if (!pg) continue;
-    const changed = partial.get(spec);
-    if (!changed) {
-      st.loadedProjectGen.set(spec.key, new Map(pg.projects));
+    if (projects.length && !(await reloadProjects(db, spec, projects))) {
+      (specUnsaved(spec) ? unsaved : retry).push(spec);
       continue;
     }
+    const pg = projectGens.get(spec.key)!;
+    st.loadedGen.set(spec.key, pg.gen);
     const held = st.loadedProjectGen.get(spec.key);
-    for (const project of changed) held?.set(project, pg.projects.get(project) ?? 0);
+    for (const project of projects) held?.set(project, pg.projects.get(project) ?? 0);
+    done.push(spec);
   }
-  return stale.length;
+  return result;
 }
 
-let staleCheck: Promise<number> | null = null;
-let staleCheckedAt = 0;
-const STALE_CHECK_MIN_MS = 300;
+/**
+ * Share one run between callers, but only a run that starts after they ask:
+ * whoever asks while one is under way gets the next one. A run already under
+ * way may have read before the save the caller is looking for.
+ */
+export function shareNextRun<T>(run: () => Promise<T>): () => Promise<T> {
+  let current: Promise<unknown> | null = null;
+  let next: Promise<T> | null = null;
+  const start = (): Promise<T> => {
+    const mine = run();
+    const settled = mine.then(
+      () => {},
+      () => {}
+    );
+    current = settled;
+    void settled.then(() => {
+      if (current === settled) current = null;
+    });
+    return mine;
+  };
+  return () => {
+    if (next) return next;
+    if (!current) return start();
+    next = current.then(() => {
+      next = null;
+      return start();
+    });
+    return next;
+  };
+}
 
 /**
  * Bring every collection this worker holds in RAM up to date with other
  * workers' commits: one small query on collection_generations, then reload
  * only what changed. Non-SoT collections (contracts, directory, settings…)
  * were previously loaded once at boot and never refreshed on other workers.
+ *
+ * Every signed-in request asks once (readSession). Until 1.57.1 the query was
+ * skipped for 300 ms after the last one and most API routes never made it.
  */
-export async function refreshStaleCollections(): Promise<number> {
-  const st = syncState();
-  const db = st.db;
+export const refreshStaleCollections = shareNextRun(async (): Promise<number> => {
+  const db = syncState().db;
   if (!db || db.kind !== "pg") return 0;
-  if (staleCheck) return staleCheck;
-  if (Date.now() - staleCheckedAt < STALE_CHECK_MIN_MS) return 0;
-  staleCheck = (async () => {
-    const g = persistGlobal();
-    const held = new Set<string>();
-    for (const spec of ENTITY_SPECS) {
-      if (!specHydrated(spec)) continue;
-      // Unflushed local edits must not be replaced by the DB copy.
-      if (specCollectionKeys(spec).some((k) => g.touched.has(k))) continue;
-      // A missing loadedGen (concurrent write raced ours) means "stale":
-      // reloadChanged reloads it and records the current generation.
-      for (const k of specCollectionKeys(spec)) held.add(k);
-    }
-    if (!held.size) return 0;
-    return reloadChanged(db, held);
-  })();
+  const held = new Set<string>();
+  for (const spec of ENTITY_SPECS) {
+    if (!specHydrated(spec)) continue;
+    // A missing loadedGen (concurrent write raced ours) means "stale":
+    // reloadChanged reloads it and records the current generation.
+    for (const k of specCollectionKeys(spec)) held.add(k);
+  }
+  if (!held.size) return 0;
   try {
-    return await staleCheck;
+    return await reloadChanged(db, held);
   } catch (err) {
     console.warn("[persistence] stale check failed:", (err as Error).message);
     return 0;
-  } finally {
-    staleCheck = null;
-    staleCheckedAt = Date.now();
   }
-}
-
-const TASK_LIST_KEYS: ReadonlySet<string> = new Set([
-  "tasks",
-  "task_dependencies",
-  "task_checklist_items",
-  "task_status_updates",
-  "task_risk_episodes",
-]);
-
-/**
- * Bring this worker's tasks up to date before a page draws them (1.57.0).
- * refreshStaleCollections skips its check for STALE_CHECK_MIN_MS after the
- * last one, so a page opened right after a save on another worker could be
- * drawn without it, and the list then lost the task just added. One small
- * query when nothing changed; unsaved edits here are left alone.
- */
-export async function refreshTasksNow(): Promise<void> {
-  const db = syncState().db;
-  if (!db || db.kind !== "pg") return;
-  try {
-    await reloadChanged(db, new Set(TASK_LIST_KEYS));
-  } catch (err) {
-    console.warn("[persistence] task refresh failed:", (err as Error).message);
-  }
-}
+});
 
 /**
  * RAM rows of one spec from its SQL rows: parent rows with their children
@@ -1336,13 +1406,13 @@ type SyncState = {
   running: Promise<void> | null;
   again: boolean;
   inFlight: number;
+  /** Open live streams: not requests at work, but someone is looking (1.57.1). */
+  streams: number;
   dirtySince: number | null;
   failures: Map<string, string>;
   timer: NodeJS.Timeout | null;
   lastOkAt: number | null;
   lastErrorAt: number | null;
-  /** Skip duplicate SoT reloads in the same request after preparePgRequest. */
-  sotFreshUntil: number;
   /** Last ensure/request activity — idle workers drop heavy SQL SoT after this. */
   lastActiveAt: number;
   /** OR-ed across chained flushes so a user save still notifies if a tick is in flight. */
@@ -1364,6 +1434,8 @@ type SyncState = {
    * generation. Missing for a collection: its next reload is a full one.
    */
   loadedProjectGen: Map<string, Map<string, number>>;
+  /** Changes to RAM per generation key, see noteRamChange. */
+  ramChanges: Map<string, number>;
 };
 
 const SYNC_KEY = Symbol.for("pm-tu.persistence.sync");
@@ -1377,12 +1449,12 @@ function syncState(): SyncState {
       running: null,
       again: false,
       inFlight: 0,
+      streams: 0,
       dirtySince: null,
       failures: new Map(),
       timer: null,
       lastOkAt: null,
       lastErrorAt: null,
-      sotFreshUntil: 0,
       lastActiveAt: 0,
       publishLive: false,
       diffAll: false,
@@ -1390,10 +1462,12 @@ function syncState(): SyncState {
       failedJson: new Map(),
       loadedGen: new Map(),
       loadedProjectGen: new Map(),
+      ramChanges: new Map(),
     };
   }
   if (!g[SYNC_KEY]!.loadedGen) g[SYNC_KEY]!.loadedGen = new Map();
   if (!g[SYNC_KEY]!.loadedProjectGen) g[SYNC_KEY]!.loadedProjectGen = new Map();
+  if (!g[SYNC_KEY]!.ramChanges) g[SYNC_KEY]!.ramChanges = new Map();
   return g[SYNC_KEY]!;
 }
 
@@ -2976,7 +3050,7 @@ export function evictIdleSqlSot(opts?: { force?: boolean }) {
   const g = persistGlobal();
   if (!opts?.force) {
     if (!st.db || st.db.kind !== "pg") return false;
-    if (st.inFlight > 0) return false;
+    if (st.inFlight > 0 || st.streams > 0) return false;
     if (g.touched.size > 0) return false;
     if (st.running) return false;
     if (Date.now() - (st.lastActiveAt || 0) < IDLE_SQL_SOT_MS) return false;
@@ -2998,7 +3072,6 @@ export function evictIdleSqlSot(opts?: { force?: boolean }) {
     st.loadedGen.delete(spec.key);
     st.loadedProjectGen.delete(spec.key);
   }
-  st.sotFreshUntil = 0;
   return true;
 }
 
@@ -3074,7 +3147,6 @@ export async function preparePgRequest(
   await reloadChanged(st.db, SQL_SOT_KEYS);
   await refreshStaleCollections();
   st.lastActiveAt = Date.now();
-  st.sotFreshUntil = Date.now() + 250;
 }
 
 /**
@@ -3091,12 +3163,27 @@ export async function ensureSqlSotHydrated() {
   }
   await reloadChanged(st.db, SQL_SOT_KEYS);
   await refreshStaleCollections();
-  st.sotFreshUntil = Date.now() + 250;
 }
 
 export function requestStarted() {
   const st = syncState();
   st.inFlight += 1;
+  st.lastActiveAt = Date.now();
+}
+
+/**
+ * A live stream stays open for as long as the page does. Counted as a request
+ * at work, it kept the timer from writing this worker's unsaved edits (1.57.1).
+ */
+export function streamStarted() {
+  const st = syncState();
+  st.streams += 1;
+  st.lastActiveAt = Date.now();
+}
+
+export function streamFinished() {
+  const st = syncState();
+  st.streams = Math.max(0, st.streams - 1);
   st.lastActiveAt = Date.now();
 }
 
@@ -3289,13 +3376,5 @@ export async function reloadSqlCollections(
       await ensureSqlSotHydrated();
     }
   }
-  if (
-    !opts?.force &&
-    Date.now() < st.sotFreshUntil &&
-    [...reloadKeys].every((k) => SQL_SOT_KEYS.has(k))
-  ) {
-    return;
-  }
-  await reloadChanged(st.db, reloadKeys);
-  st.sotFreshUntil = Date.now() + 250;
+  await reloadChanged(st.db, reloadKeys, { flush: !opts?.listen });
 }

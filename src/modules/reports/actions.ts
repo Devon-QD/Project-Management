@@ -30,6 +30,7 @@ import {
 } from "@/modules/reports/runner";
 import { resolveLiveReportRun } from "@/modules/reports/resolve-run";
 import { getSchedule, listSchedules, updateRun } from "@/modules/reports/store";
+import { commitBeforeReply } from "@/lib/persistence/request";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const periodSchema = z
@@ -213,6 +214,7 @@ export async function saveReportTextAction(
     project_id: run.project_id,
     requiredPermission: "reports.view",
   });
+  await commitBeforeReply(session);
   return {
     ok: true as const,
     text_updated_at: updated.text_updated_at!,

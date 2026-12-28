@@ -64,6 +64,7 @@ import {
   submitPayApp,
 } from "@/modules/scale/store";
 import { registerCsv } from "@/modules/contracts/export-registers";
+import { commitBeforeReply } from "@/lib/persistence/request";
 
 const ourSideSchema = z.enum(["contractor", "employer", "engineer"]);
 
@@ -156,6 +157,7 @@ export async function saveContractProfileAction(
   revalidatePath(`/projects/${projectId}/payments`);
   revalidatePath(`/projects/${projectId}/dashboard`);
   revalidatePath(`/projects/${projectId}/budget`);
+  await commitBeforeReply(session);
   return { ok: true as const, contractId: row.id };
 }
 
@@ -201,6 +203,7 @@ export async function saveParameterOverrideAction(
     superseded_by_id: null,
   });
 
+  await commitBeforeReply(session);
   return { ok: true as const };
 }
 
@@ -253,6 +256,7 @@ export async function recordClaimAction(projectId: string, formData: FormData) {
 
   revalidatePath(`/projects/${projectId}/claims`);
   revalidatePath(`/projects/${projectId}/tasks`);
+  await commitBeforeReply(session);
   return { ok: true as const, claimId: claim.id };
 }
 
@@ -411,6 +415,7 @@ export async function recordNoticeIssuedAction(
 
   revalidatePath(`/projects/${projectId}/claims`);
   revalidatePath(`/projects/${projectId}/tasks`);
+  await commitBeforeReply(session);
   return { ok: true as const };
 }
 
@@ -472,6 +477,7 @@ export async function submitStatementAction(projectId: string, formData: FormDat
     kind: parsed.data.statement_kind === "advance" ? "advance" : "interim",
   });
   revalidateContract(projectId);
+  await commitBeforeReply(session);
   return { ok: true as const, statementId: statement.id, certificateId: cert.id };
 }
 
@@ -531,6 +537,7 @@ export async function certifyIpcAction(projectId: string, formData: FormData) {
   certifyCertificate(updated, parsed.data.certified_at);
   if (cert.statement_id) markPayAppCertified(cert.statement_id);
   revalidateContract(projectId);
+  await commitBeforeReply(session);
   return { ok: true as const };
 }
 
@@ -554,6 +561,7 @@ export async function recordPaymentReceivedAction(projectId: string, formData: F
   recordCertificatePaid(cert, parsed.data.paid_at, parsed.data.paid_amount_base);
   if (cert.statement_id) markPayAppPaid(cert.statement_id);
   revalidateContract(projectId);
+  await commitBeforeReply(session);
   return { ok: true as const };
 }
 
@@ -606,6 +614,7 @@ export async function recordVariationAction(projectId: string, formData: FormDat
     instructedAt: parsed.data.instructed_at,
   });
   revalidateContract(projectId);
+  await commitBeforeReply(session);
   return { ok: true as const, variationId: row.id };
 }
 
@@ -636,6 +645,7 @@ export async function grantEotAction(projectId: string, formData: FormData) {
     notes: parsed.data.notes ?? null,
   });
   revalidateContract(projectId);
+  await commitBeforeReply(session);
   return { ok: true as const };
 }
 
@@ -691,6 +701,7 @@ export async function recordSecurityAction(projectId: string, formData: FormData
     },
   });
   revalidateContract(projectId);
+  await commitBeforeReply(session);
   return { ok: true as const };
 }
 
@@ -728,6 +739,7 @@ export async function applyTakingOverAction(projectId: string, formData: FormDat
     notes: String(formData.get("notes") ?? "") || null,
   });
   revalidateContract(projectId);
+  await commitBeforeReply(session);
   return { ok: true as const };
 }
 
@@ -745,6 +757,7 @@ export async function issueTocAction(projectId: string, eventId: string) {
     issuedAt: todayIsoAst(),
   });
   revalidateContract(projectId);
+  await commitBeforeReply(session);
   return { ok: true as const };
 }
 
@@ -759,6 +772,7 @@ export async function issuePerformanceCertAction(projectId: string, dnpId: strin
     status: "certified",
   });
   revalidateContract(projectId);
+  await commitBeforeReply(session);
   return { ok: true as const };
 }
 
@@ -774,6 +788,7 @@ export async function referDisputeAction(projectId: string, formData: FormData) 
   }
   referDispute({ contract, orgId: session.org_id, subject, referredAt });
   revalidateContract(projectId);
+  await commitBeforeReply(session);
   return { ok: true as const };
 }
 
@@ -784,5 +799,6 @@ export async function recordDisputeDecisionAction(projectId: string, disputeId: 
   if (!row) return { ok: false as const, error: "not_found" };
   upsertDispute({ ...row, decided_at: todayIsoAst(), status: "decided" });
   revalidateContract(projectId);
+  await commitBeforeReply(session);
   return { ok: true as const };
 }

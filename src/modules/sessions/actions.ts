@@ -7,6 +7,7 @@ import { hasPermission } from "@/lib/permissions/check";
 import { getUserSession, listUserSessions, revokeUserSession } from "@/lib/auth/user-sessions";
 import { reloadLiveSessionLists } from "@/lib/live/session-lists";
 import { requireSession } from "@/modules/auth/actions";
+import { commitBeforeReply } from "@/lib/persistence/request";
 
 export async function listSessionsAction(scope: "mine" | "org" = "mine") {
   const session = await requireSession();
@@ -39,5 +40,6 @@ export async function revokeSessionAction(sid: string) {
     entity_label: row.email,
   });
   revalidatePath("/account/sessions");
+  await commitBeforeReply(session);
   return { ok: true as const };
 }

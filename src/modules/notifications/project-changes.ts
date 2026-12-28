@@ -13,6 +13,7 @@ import { resolveNotificationHref } from "@/modules/notifications/notification-hr
 import { listUnreadForProject, markManyRead } from "@/modules/notifications/store";
 import { isTaskChangeEvent } from "@/modules/notifications/task-change-model";
 import "@/modules/notifications/targets";
+import { commitBeforeReply } from "@/lib/persistence/request";
 
 export type ProjectChangeItem = {
   id: string;
@@ -72,5 +73,7 @@ export async function markProjectChangesSeenAction(projectId: string) {
   const ids = listUnreadForProject(session.sub, projectId, (n) => isTaskChangeEvent(n.event_key)).map(
     (n) => n.id
   );
-  return { ok: true as const, marked: markManyRead(ids, session.sub) };
+  const marked = markManyRead(ids, session.sub);
+  await commitBeforeReply(session);
+  return { ok: true as const, marked };
 }
