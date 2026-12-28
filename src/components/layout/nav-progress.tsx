@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 
+import { createNavNudge, NAV_START_EVENT } from "@/components/layout/nav-nudge";
+
 /**
  * Thin top bar while an in-app navigation is in flight.
  * Inline styles only — avoids fighting the UI-shell globals.css owner.
@@ -13,13 +15,26 @@ export function NavProgress() {
   const key = `${pathname}?${search?.toString() ?? ""}`;
   const [pending, setPending] = useState(false);
   const keyRef = useRef(key);
+  const [, setNudges] = useState(0);
+  const nudge = useRef<ReturnType<typeof createNavNudge> | null>(null);
 
   useEffect(() => {
     if (keyRef.current !== key) {
       keyRef.current = key;
       setPending(false);
+      nudge.current?.stop();
     }
   }, [key]);
+
+  useEffect(() => {
+    const n = createNavNudge(() => setNudges((count) => count + 1));
+    nudge.current = n;
+    window.addEventListener(NAV_START_EVENT, n.start);
+    return () => {
+      window.removeEventListener(NAV_START_EVENT, n.start);
+      n.stop();
+    };
+  }, []);
 
   useEffect(() => {
     const onClick = (event: MouseEvent) => {

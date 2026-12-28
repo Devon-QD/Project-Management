@@ -439,6 +439,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.57.2",
+    notReported: "Links that open the first time they are clicked. No new information.",
+  },
+  {
     version: "1.57.1",
     notReported: "How soon a save, a sign-out or a new file shows everywhere, and a second drag on the Gantt. No new information: a report reads the same saved data as before.",
   },

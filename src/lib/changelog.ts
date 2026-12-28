@@ -15,6 +15,14 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.57.2",
+    date: "2026-12-28",
+    title: "A click on a link always opens the page",
+    highlights: [
+      "Clicking a project or another link while a page was still loading could do nothing until you clicked again. The page now opens.",
+    ],
+  },
+  {
     version: "1.57.1",
     date: "2026-12-28",
     title: "What was just saved shows everywhere at once",
