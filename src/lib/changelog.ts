@@ -15,6 +15,19 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.55.2",
+    date: "2026-12-28",
+    title: "More ways to see if a project is on time and on budget",
+    highlights: [
+      "Project health now compares progress with the saved baseline. Before, moving late work to later dates made a project look on plan again, so some projects may turn amber or red after this update. Projects with no baseline are rated as before.",
+      "New on the Cost page and in the project report: Earned Schedule and SPI(t), which measure progress in days. Normal SPI always returns to 1.00 once the work is done; SPI(t) stays below 1.00 when it finished late.",
+      "Also new: TCPI, the cost efficiency needed from here to finish on budget, with SV, CV and ETC. Each figure on the Cost page has a short line saying what it means.",
+      "The Cost page has a Trend chart of SPI, SPI(t) and CPI. The figures are recorded once a day from this update on, so the chart appears on the second day.",
+      "CPI and the cost forecast show a dash until a cost is posted. The Cost page used to show 1.00, which looked like a good result.",
+      "The progress curve on a project's Overview now draws the planned line from the baseline, as the report does.",
+    ],
+  },
+  {
     version: "1.55.1",
     date: "2026-12-27",
     title: "Every new install gets its own first password",

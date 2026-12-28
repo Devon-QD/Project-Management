@@ -439,6 +439,11 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.55.2",
+    blocks: ["cost"],
+    shows: "The Cost block's earned value figures add TCPI, SV, CV, ETC, SPI(t), Earned schedule, Time passed and SV(t). Reports made before it leave out the Earned Schedule figures. The daily trend is on the Cost page only: it starts empty, and a report shows one date.",
+  },
+  {
     version: "1.55.1",
     notReported: "Installation and opening the app only: a new install's administrator gets a random first password, and the plain address goes straight to Projects. Nothing in a project changes, so the report shows the same as before.",
   },
