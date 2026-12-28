@@ -1088,71 +1088,68 @@ async function reloadChanged(db: Db, keys: Set<string>): Promise<number> {
   return stale.length;
 }
 
-let staleCheck: Promise<number> | null = null;
-let staleCheckedAt = 0;
-const STALE_CHECK_MIN_MS = 300;
+/**
+ * Share one run between callers, but only a run that starts after they ask:
+ * whoever asks while one is under way gets the next one. A run already under
+ * way may have read before the caller's own save was committed.
+ */
+export function shareNextRun<T>(run: () => Promise<T>): () => Promise<T> {
+  let current: Promise<unknown> | null = null;
+  let next: Promise<T> | null = null;
+  const start = (): Promise<T> => {
+    const mine = run();
+    const settled = mine.then(
+      () => {},
+      () => {}
+    );
+    current = settled;
+    void settled.then(() => {
+      if (current === settled) current = null;
+    });
+    return mine;
+  };
+  return () => {
+    if (next) return next;
+    if (!current) return start();
+    next = current.then(() => {
+      next = null;
+      return start();
+    });
+    return next;
+  };
+}
 
 /**
- * Bring every collection this worker holds in RAM up to date with other
- * workers' commits: one small query on collection_generations, then reload
- * only what changed. Non-SoT collections (contracts, directory, settings…)
- * were previously loaded once at boot and never refreshed on other workers.
+ * Bring this worker's read model up to date with other workers' commits: one
+ * small query on collection_generations, then reload only what changed.
+ * Non-SoT collections (contracts, directory, settings…) were previously
+ * loaded once at boot and never refreshed on other workers.
+ *
+ * Every signed-in request asks once (readSession). Until 1.57.0 the query was
+ * skipped for 300 ms after the last one, so a page opened right after a save
+ * on another worker could show the old data and stay that way.
  */
-export async function refreshStaleCollections(): Promise<number> {
-  const st = syncState();
-  const db = st.db;
+export const refreshStaleCollections = shareNextRun(async (): Promise<number> => {
+  const db = syncState().db;
   if (!db || db.kind !== "pg") return 0;
-  if (staleCheck) return staleCheck;
-  if (Date.now() - staleCheckedAt < STALE_CHECK_MIN_MS) return 0;
-  staleCheck = (async () => {
-    const g = persistGlobal();
-    const held = new Set<string>();
-    for (const spec of ENTITY_SPECS) {
-      if (!specHydrated(spec)) continue;
-      // Unflushed local edits must not be replaced by the DB copy.
-      if (specCollectionKeys(spec).some((k) => g.touched.has(k))) continue;
-      // A missing loadedGen (concurrent write raced ours) means "stale":
-      // reloadChanged reloads it and records the current generation.
-      for (const k of specCollectionKeys(spec)) held.add(k);
-    }
-    if (!held.size) return 0;
-    return reloadChanged(db, held);
-  })();
+  const g = persistGlobal();
+  const held = new Set<string>();
+  for (const spec of ENTITY_SPECS) {
+    if (!specHydrated(spec)) continue;
+    // Unflushed local edits must not be replaced by the DB copy.
+    if (specCollectionKeys(spec).some((k) => g.touched.has(k))) continue;
+    // A missing loadedGen (concurrent write raced ours) means "stale":
+    // reloadChanged reloads it and records the current generation.
+    for (const k of specCollectionKeys(spec)) held.add(k);
+  }
+  if (!held.size) return 0;
   try {
-    return await staleCheck;
+    return await reloadChanged(db, held);
   } catch (err) {
     console.warn("[persistence] stale check failed:", (err as Error).message);
     return 0;
-  } finally {
-    staleCheck = null;
-    staleCheckedAt = Date.now();
   }
-}
-
-const TASK_LIST_KEYS: ReadonlySet<string> = new Set([
-  "tasks",
-  "task_dependencies",
-  "task_checklist_items",
-  "task_status_updates",
-  "task_risk_episodes",
-]);
-
-/**
- * Bring this worker's tasks up to date before a page draws them (1.57.0).
- * refreshStaleCollections skips its check for STALE_CHECK_MIN_MS after the
- * last one, so a page opened right after a save on another worker could be
- * drawn without it, and the list then lost the task just added. One small
- * query when nothing changed; unsaved edits here are left alone.
- */
-export async function refreshTasksNow(): Promise<void> {
-  const db = syncState().db;
-  if (!db || db.kind !== "pg") return;
-  try {
-    await reloadChanged(db, new Set(TASK_LIST_KEYS));
-  } catch (err) {
-    console.warn("[persistence] task refresh failed:", (err as Error).message);
-  }
-}
+});
 
 /**
  * RAM rows of one spec from its SQL rows: parent rows with their children

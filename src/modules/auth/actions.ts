@@ -33,7 +33,11 @@ import {
 } from "@/lib/auth/user-sessions";
 import { LOGIN_SQL_KEYS } from "@/lib/auth/local-login";
 import { trackRequestForPersistence } from "@/lib/persistence/request";
-import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
+import {
+  flushPersistence,
+  refreshStaleCollections,
+  reloadSqlCollections,
+} from "@/lib/persistence/sync";
 import { extractClientIp, extractUserAgent } from "@/lib/request-context";
 import {
   formatTotpSecret,
@@ -65,6 +69,8 @@ const readSession = cache(
     let session = verified;
     let revoked = false;
     if (verified) {
+      // Another worker may just have saved what this request shows (1.57.0).
+      await refreshStaleCollections();
       let ip: string | null = null;
       let ua: string | null = null;
       try {
