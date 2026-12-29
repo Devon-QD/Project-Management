@@ -6,6 +6,8 @@ import { trustProxy } from "@/lib/install/config";
 export const CLIENT_IP_HEADER = "x-client-ip";
 export const CLIENT_UA_HEADER = "x-client-user-agent";
 export const REQUEST_ID_HEADER = "x-request-id";
+/** The address asked for; a layout has no other way to know it. */
+export const REQUEST_PATH_HEADER = "x-pm-tu-path";
 
 export type GeoContext = {
   city: string | null;

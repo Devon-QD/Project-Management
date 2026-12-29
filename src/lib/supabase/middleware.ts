@@ -10,6 +10,7 @@ import {
   extractClientIp,
   extractUserAgent,
   REQUEST_ID_HEADER,
+  REQUEST_PATH_HEADER,
   supabaseForwardHeaders,
 } from "@/lib/request-context";
 
@@ -88,6 +89,7 @@ export async function updateSession(request: NextRequest) {
 
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set(REQUEST_ID_HEADER, requestId);
+  requestHeaders.set(REQUEST_PATH_HEADER, request.nextUrl.pathname);
   if (ipAddress) requestHeaders.set(CLIENT_IP_HEADER, ipAddress);
   if (userAgent) requestHeaders.set(CLIENT_UA_HEADER, userAgent);
 

@@ -439,6 +439,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.57.3",
+    notReported: "Where a page sends people whose role can't open it. No new information.",
+  },
+  {
     version: "1.57.2",
     notReported: "Links that open the first time they are clicked. No new information.",
   },

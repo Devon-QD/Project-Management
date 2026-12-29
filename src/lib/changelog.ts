@@ -15,6 +15,14 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.57.3",
+    date: "2026-12-29",
+    title: "No error screen on pages your role can't open",
+    highlights: [
+      "Opening a page your role can't see from a bookmark, a typed address or a refresh, such as Portfolio for Site Staff, showed \"Application error\" for about a second. You now go straight to a page you can see.",
+    ],
+  },
+  {
     version: "1.57.2",
     date: "2026-12-28",
     title: "A click on a link always opens the page",

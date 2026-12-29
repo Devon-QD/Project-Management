@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
@@ -7,6 +8,7 @@ import { HighlightTarget } from "@/components/mentions/highlight-target";
 import { MentionDirectoryProvider } from "@/components/mentions/mention-directory";
 import { SIGNED_OUT_PATH } from "@/lib/auth/constants";
 import { getLocalUser } from "@/lib/auth/local-users";
+import { pageRedirect } from "@/lib/permissions/page-gates";
 import { formatRoleNames, sessionRoleNames } from "@/lib/permissions/session-roles";
 import { getSession } from "@/modules/auth/actions";
 import { IdleTimeout } from "@/modules/auth/idle-timeout";
@@ -16,6 +18,7 @@ import { mentionDirectory } from "@/modules/mentions/directory";
 import { serializeLivePermissionMatrix } from "@/modules/users/roles-store";
 import { ensureDemoOrgSettings, getOrgSettings, orgDisplayName } from "@/lib/org/settings-store";
 import { ensureSqlSotHydrated } from "@/lib/persistence/request";
+import { REQUEST_PATH_HEADER } from "@/lib/request-context";
 import { sessionIsAdmin } from "@/lib/permissions/session-roles";
 import { cachedUpdateCheck, refreshUpdateCheckSoon } from "@/modules/updates/store";
 
@@ -32,6 +35,14 @@ export default async function AppLayout({
   const session = await getSession();
   // Middleware already verified the cookie, so no session here means it was revoked.
   if (!session) redirect(SIGNED_OUT_PATH);
+  // A full page load this person may not see is answered here, before the
+  // response starts (page-gates.ts). In-app clicks skip this layout or don't
+  // ask for HTML; the page's own check sends those on.
+  const requested = await headers();
+  if (requested.get("accept")?.includes("text/html")) {
+    const elsewhere = pageRedirect(session, requested.get(REQUEST_PATH_HEADER) ?? "");
+    if (elsewhere) redirect(elsewhere);
+  }
   // Prefer live local-user store over session cookie so admin renames show in the
   // profile badge even if the cookie was signed before the rename (or soft-nav
   // left a sticky shell briefly). Session remains the auth source of truth.

@@ -52,6 +52,32 @@ test.describe("Phase 1 Done when (local)", () => {
     await expect(page.getByText(/Mobilisation|Strip-out/i).first()).toBeVisible();
   });
 
+  // 1.57.3: the page's own redirect came after the response had started, and
+  // "Application error" filled the window for a second first.
+  test("Site Staff opening a page they may not see lands elsewhere at once", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await login(page, "site@pm-tu.local");
+    await page.goto("/projects");
+    const project = await page
+      .getByRole("link", { name: "Chaguaramas Jetty Upgrade", exact: true })
+      .first()
+      .getAttribute("href");
+    for (const [from, to] of [
+      ["/portfolio", "/projects"],
+      ["/projects/new", "/"],
+      [`${project}/cost`, "/"],
+      ["/settings/updates", "/settings"],
+    ] as const) {
+      const response = await page.goto(from);
+      // The server answered with a redirect; nothing was left to the browser.
+      expect(response?.request().redirectedFrom()?.url()).toContain(from);
+      expect(new URL(page.url()).pathname).toBe(to);
+      await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+    }
+    expect(errors).toEqual([]);
+  });
+
   test("project dashboard shows progress against plan", async ({ page }) => {
     await login(page, "pm@pm-tu.local");
     await page.goto("/projects");
