@@ -15,7 +15,7 @@ import {
   weightedPctComplete,
 } from "@/lib/schedule/progress";
 import { listLocalUsers } from "@/lib/auth/local-users";
-import { formatIsoDate, formatMoney } from "@/lib/format";
+import { formatIsoDate, formatMoney, shownStart } from "@/modules/reports/format";
 import { mentionsToPlain } from "@/lib/mentions/tokens";
 import { listCostEntries } from "@/modules/budget/cost-entries";
 import { latestBaseline, projectEvm } from "@/modules/budget/evm";
@@ -100,6 +100,7 @@ import {
   getTask,
   listProjectStatusEvents,
   listTasks,
+  predecessorIds,
   type Task,
   type TaskStatusEvent,
 } from "@/modules/tasks/store";
@@ -113,6 +114,7 @@ import type {
   CompletedInPeriodSnap,
   ContractReportSnap,
   FinishBandSnap,
+  GanttRowSnap,
   ProjectReportData,
   StatusCount,
   TaskSnap,
@@ -183,7 +185,7 @@ function snap(t: Task, asOfDay: number, critical: Set<string>): TaskSnap {
   return {
     title: t.title,
     wbs: t.wbs_code ?? null,
-    start: t.start_date,
+    start: shownStart(t.start_date, t.end_date),
     end: t.end_date,
     status: t.status,
     progress: t.status === "done" ? 100 : t.progress,
@@ -201,7 +203,62 @@ function snap(t: Task, asOfDay: number, critical: Set<string>): TaskSnap {
     varianceDays: varianceDays(t),
     critical: critical.has(t.id),
     atRisk: isAtRisk(t),
+    assignee: t.assignee_name ?? null,
+    ...(t.contract_deadline_id ? { contractTask: true } : {}),
   };
+}
+
+const OUTLINE_ROWS = 12;
+
+/** Every task when they fit, else the first level that has more than one row. */
+export function outlineRows(rows: GanttRowSnap[]) {
+  const pick =
+    rows.length <= OUTLINE_ROWS
+      ? rows
+      : (() => {
+          for (let depth = 0; depth < 4; depth++) {
+            const at = rows.filter((r) => r.depth === depth);
+            if (at.length > 1) return at;
+          }
+          return rows;
+        })();
+  return { rows: pick.slice(0, OUTLINE_ROWS), more: Math.max(0, pick.length - OUTLINE_ROWS) };
+}
+
+/** What each overdue task waits on, and how much waits on it. */
+function overdueSnaps(overdue: Task[], leaves: Task[], asOfDay: number, critical: Set<string>): TaskSnap[] {
+  const open = new Map(
+    leaves
+      .filter((t) => !["done", "na", "cancelled"].includes(t.status) && t.progress < 100)
+      .map((t) => [t.id, t])
+  );
+  const after = new Map<string, string[]>();
+  for (const t of open.values()) {
+    for (const id of predecessorIds(t)) {
+      const list = after.get(id);
+      if (list) list.push(t.id);
+      else after.set(id, [t.id]);
+    }
+  }
+  let walks = 0;
+  return overdue.map((t) => {
+    const waitingOn = predecessorIds(t).flatMap((id) => open.get(id)?.title ?? []);
+    let holdsUp: number | undefined;
+    // Only tasks that could start now are ever named; 50 walks is plenty.
+    if (!waitingOn.length && walks++ < 50) {
+      const seen = new Set<string>([t.id]);
+      const queue = [t.id];
+      while (queue.length) {
+        for (const next of after.get(queue.pop()!) ?? []) {
+          if (seen.has(next)) continue;
+          seen.add(next);
+          queue.push(next);
+        }
+      }
+      holdsUp = seen.size - 1;
+    }
+    return { ...snap(t, asOfDay, critical), waitingOn, ...(holdsUp === undefined ? {} : { holdsUp }) };
+  });
 }
 
 function inPeriod(date: string | null | undefined, from: string, to: string) {
@@ -449,8 +506,16 @@ export function buildProjectReport(input: {
     baseline: baseline?.dates,
     maxPoints: 40,
   });
-  const rows = buildGanttRows(tasks, new Set());
-  const ganttRows = rows.slice(0, GANTT_MAX_ROWS).map((r) => {
+  // Drawn from the dates the report prints; the critical path and the
+  // percentages above keep the stored dates, as the Gantt does.
+  const rows = buildGanttRows(
+    tasks.map((t) => {
+      const start = shownStart(t.start_date, t.end_date);
+      return start === t.start_date ? t : { ...t, start_date: start, start_time: null, end_time: null };
+    }),
+    new Set()
+  );
+  const allRows: GanttRowSnap[] = rows.map((r) => {
     const b = baseline?.dates.get(r.task.id) ?? {
       start: r.task.baseline_start ?? null,
       end: r.task.baseline_due ?? null,
@@ -472,6 +537,12 @@ export function buildProjectReport(input: {
       milestone: r.milestone,
     };
   });
+  const ganttRows = allRows.slice(0, GANTT_MAX_ROWS);
+  const contractTaskIds = new Set(tasks.filter((t) => t.contract_deadline_id).map((t) => t.id));
+  const outline = outlineRows(allRows.filter((r) => !contractTaskIds.has(r.id)));
+  const last = leaves
+    .filter((t) => t.end_date)
+    .reduce<Task | null>((a, t) => (!a || t.end_date! > a.end_date! ? t : a), null);
   const spans = rows.flatMap((r) => (r.span ? [r.span.start, r.span.end] : []));
   const milestones: ProjectReportData["schedule"]["milestones"] = rows
     .filter((r) => r.milestone)
@@ -749,7 +820,7 @@ export function buildProjectReport(input: {
       severity: "high",
       category: "Procurement",
       title: `Late delivery ${d.po}`,
-      detail: `${d.supplier}; expected ${d.expected} (${d.daysLate} day(s) late).`,
+      detail: `${d.supplier}; expected ${formatIsoDate(d.expected)} (${d.daysLate} day(s) late).`,
     });
   }
   for (const a of pendingApprovals) {
@@ -757,7 +828,7 @@ export function buildProjectReport(input: {
       severity: a.status === "escalated" ? "high" : "medium",
       category: "Approvals",
       title: `${a.po} awaiting approval`,
-      detail: `${a.role}; ${a.status === "escalated" ? "escalated" : `due ${tzDateIso(a.due)}`}.`,
+      detail: `${a.role}; ${a.status === "escalated" ? "escalated" : `due ${formatIsoDate(tzDateIso(a.due))}`}.`,
     });
   }
   for (const c of pendingCos) {
@@ -827,14 +898,14 @@ export function buildProjectReport(input: {
           severity: "high",
           category: "Contract",
           title: `${sec.kind} security expired`,
-          detail: `${sec.issuer}; expired ${sec.expiresAt}.`,
+          detail: `${sec.issuer}; expired ${formatIsoDate(sec.expiresAt)}.`,
         });
       } else if (sec.daysToExpiry <= 30) {
         risks.push({
           severity: "medium",
           category: "Contract",
           title: `${sec.kind} security expires in ${sec.daysToExpiry} day(s)`,
-          detail: `${sec.issuer}; expires ${sec.expiresAt}.`,
+          detail: `${sec.issuer}; expires ${formatIsoDate(sec.expiresAt)}.`,
         });
       }
     }
@@ -956,8 +1027,10 @@ export function buildProjectReport(input: {
         rows: ganttRows,
         hiddenCount: Math.max(0, rows.length - GANTT_MAX_ROWS),
       },
+      outline,
+      planFinish: last ? { date: last.end_date!.slice(0, 10), title: last.title } : null,
       milestones,
-      overdue: overdue.map((t) => snap(t, asOfDay, critical)),
+      overdue: overdueSnaps(overdue, leaves, asOfDay, critical),
       atRisk: (() => {
         const pulses = latestPulses(pid);
         return atRisk.map((t) => ({
@@ -1139,6 +1212,19 @@ function snapContract(projectId: string): ContractReportSnap | null {
   if (!contract) return null;
   const today = todayIsoAst();
   const horizon = addCalendarDays(today, 14);
+  const taskByDeadline = new Map(
+    listTasks(projectId)
+      .filter((t) => t.contract_deadline_id && !t.deleted_at)
+      .map((t) => [t.contract_deadline_id!, t])
+  );
+  const subjects = new Map<string, string>([
+    ...listChangeOrders(projectId).map((c) => [c.id, `${c.number} ${c.title}`] as const),
+    ...listPayApps(projectId).map((s) => [s.id, s.number] as const),
+    ...listClaims(projectId, contract.id).map((c) => [c.id, `${c.number} ${c.event_summary}`] as const),
+    ...listSecurities(projectId, contract.id).map(
+      (s) => [s.id, s.issuer_name ?? companyDisplayName(s.issuer_company_id) ?? ""] as const
+    ),
+  ]);
   const deadlinesDue14 = listProjectDeadlines(projectId)
     .filter(
       (d) =>
@@ -1151,6 +1237,9 @@ function snapContract(projectId: string): ContractReportSnap | null {
       due: d.due_date,
       ours: d.is_ours,
       consequence: d.consequence ?? null,
+      subject: subjects.get(d.source_id) || null,
+      side: d.responsible_side ?? null,
+      who: taskByDeadline.get(d.id)?.assignee_name ?? null,
     }));
   const money = contractExposure(projectId);
   const payApps = listPayApps(projectId).filter(

@@ -93,6 +93,12 @@ export type ContractReportSnap = {
     due: string;
     ours: boolean;
     consequence: string | null;
+    /** What it is about ("VAR-001 Jetty fender upgrade"). Absent on older runs. */
+    subject?: string | null;
+    /** Contract side that must act ("contractor"). Absent on older runs. */
+    side?: string | null;
+    /** Person on the task made for it. Absent on older runs. */
+    who?: string | null;
   }[];
   claimsAtRisk: number;
   variationsPending: number;
@@ -147,6 +153,8 @@ export type ProjectReportData = {
   asOf: string;
   generatedAt: string;
   generatedBy: string;
+  /** This project's 1st, 2nd, 3rd … saved report. Absent on older runs. */
+  reportNo?: number;
   /**
    * At risk / Blocked episodes that overlap the period (1.46.0), as they
    * stood at its end, with the notes dated inside it. Shown under
@@ -189,6 +197,14 @@ export type ProjectReportData = {
       rows: GanttRowSnap[];
       hiddenCount: number;
     };
+    /**
+     * The schedule in at most 12 rows for the report's time page: every task
+     * of a small project, the top-level phases of a large one. Older runs
+     * lack it.
+     */
+    outline?: { rows: GanttRowSnap[]; more: number };
+    /** The last finish in the plan and the task that sets it. Older runs lack it. */
+    planFinish?: { date: string; title: string } | null;
     milestones: {
       title: string;
       baselineDate: string | null;
@@ -467,6 +483,13 @@ export type TaskSnap = {
   critical?: boolean;
   /** Live task.at_risk; legacy runs lack it. */
   atRisk?: boolean;
+  assignee?: string | null;
+  /** Made for a contract deadline: listed with the contract, not the site work. */
+  contractTask?: boolean;
+  /** Unfinished tasks this one follows (overdue tasks only). */
+  waitingOn?: string[];
+  /** How many unfinished tasks follow it, directly or not (overdue tasks only). */
+  holdsUp?: number;
   /**
    * Why an at-risk task is flagged (1.11): the latest status pulse when it
    * agrees with the flag, else a late delivery. Older runs lack it.

@@ -125,6 +125,7 @@ export function generateTaskForDeadline(
 
     const assignee = assigneeForRole(contract.id, tmpl.owner_role_key);
     const timeBar = deadline.consequence === "time_bar";
+    const today = todayIsoAst();
 
     const task = createTask({
       org_id: deadline.org_id,
@@ -132,7 +133,8 @@ export function generateTaskForDeadline(
       title: tmpl.title,
       description: `Contractual due ${contractualDue}`,
       priority: timeBar ? "critical" : "high",
-      start_date: todayIsoAst(),
+      // Recorded after it was due: it can't start later than it finishes.
+      start_date: targetDue < today ? targetDue : today,
       end_date: targetDue,
     });
 

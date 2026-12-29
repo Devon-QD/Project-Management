@@ -73,6 +73,8 @@ export function prepareProjectReport(input: {
     generatedBy: input.generatedBy.name,
     history: reportHistory(project.id),
   });
+  const earlier = listRuns(project.id).filter((r) => r.data);
+  data.reportNo = Math.max(earlier.length, ...earlier.map((r) => r.data!.reportNo ?? 0)) + 1;
   const narrative = generateNarrative(data);
   return {
     projectId: project.id,

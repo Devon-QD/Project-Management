@@ -15,6 +15,19 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.58.0",
+    date: "2026-12-29",
+    title: "A project report that gives the answer first",
+    highlights: [
+      "The project report is now about four pages: where the project stands and the decisions needed, then time, then money and contract, then risks, site and sign-off.",
+      "It says which late task holds up the others, and how far the planned finish can be trusted.",
+      "The full lists are still there, in an appendix. When you print or download a PDF, choose the report, the appendix or both.",
+      "Your own assessment and notes are printed on page 4. Reports you saved earlier open in the new layout with their saved figures.",
+      "Wide tables fit the page, contract deadlines have plain names, and dates and amounts are written one way throughout.",
+      "A task made for a contract deadline that has already passed no longer starts after it finishes.",
+    ],
+  },
+  {
     version: "1.57.3",
     date: "2026-12-29",
     title: "No error screen on pages your role can't open",

@@ -7,12 +7,12 @@ import { requireSession } from "@/modules/auth/actions";
 import { getProject } from "@/modules/projects/store";
 import { AutoPrint } from "@/modules/reports/auto-print";
 import { plainMentions } from "@/modules/mentions/plain";
-import { ReportDocument } from "@/modules/reports/report-document";
+import { ReportDocument, reportPart } from "@/modules/reports/report-document";
 import { resolveLiveReportRun } from "@/modules/reports/resolve-run";
 
 type Props = {
   params: Promise<{ runId: string }>;
-  searchParams: Promise<{ paper?: string; autoprint?: string }>;
+  searchParams: Promise<{ paper?: string; part?: string; autoprint?: string }>;
 };
 
 export const metadata: Metadata = { title: "Project report (print)" };
@@ -22,7 +22,7 @@ export default async function PrintReportPage({ params, searchParams }: Props) {
   const session = await requireSession();
   await requirePermissionOrRedirect(session, "reports.view");
   const { runId } = await params;
-  const { paper, autoprint } = await searchParams;
+  const { paper, part, autoprint } = await searchParams;
   const run = await resolveLiveReportRun(runId);
   if (
     !run?.data ||
@@ -38,7 +38,7 @@ export default async function PrintReportPage({ params, searchParams }: Props) {
       <style
         dangerouslySetInnerHTML={{
           __html: `html,body{background:#e5e7eb!important;color-scheme:light}
-.print-sheet{box-sizing:border-box;max-width:${size === "A4" ? "210mm" : "8.5in"};margin:24px auto;background:#fff;padding:18mm 14mm;box-shadow:0 2px 12px rgba(0,0,0,.15)}
+.print-sheet{box-sizing:border-box;max-width:${size === "A4" ? "210mm" : "8.5in"};margin:24px auto;background:#fff;padding:13mm 15mm 16mm;box-shadow:0 2px 12px rgba(0,0,0,.15)}
 @media print{html,body{background:#fff!important}.print-sheet{max-width:none;margin:0;padding:0;box-shadow:none}}`,
         }}
       />
@@ -46,6 +46,7 @@ export default async function PrintReportPage({ params, searchParams }: Props) {
         data={run.data}
         mode="print"
         paper={size}
+        part={reportPart(part)}
         meta={{
           runId: run.id,
           narrative: plainMentions(run.narrative),

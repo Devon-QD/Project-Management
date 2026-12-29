@@ -4,6 +4,7 @@ import { roleHasPermission } from "@/lib/permissions/matrix";
 import { canViewProject } from "@/lib/permissions/project-acl";
 import { getSession } from "@/modules/auth/actions";
 import { getProject } from "@/modules/projects/store";
+import { reportPart } from "@/modules/reports/report-document";
 import { resolveLiveReportRun } from "@/modules/reports/resolve-run";
 
 export const runtime = "nodejs";
@@ -28,9 +29,11 @@ export async function GET(request: Request, ctx: { params: Promise<{ runId: stri
   if (!run?.data || !project || !canViewProject(session, run.project_id)) {
     return NextResponse.json({ error: "Report not found" }, { status: 404 });
   }
-  const paper = new URL(request.url).searchParams.get("paper") === "letter" ? "letter" : "a4";
+  const query = new URL(request.url).searchParams;
+  const part = reportPart(query.get("part"));
+  const paper = query.get("paper") === "letter" ? "letter" : "a4";
   const port = process.env.PM_TU_PORT || process.env.PORT || "3000";
-  const target = `http://127.0.0.1:${port}/print/reports/${encodeURIComponent(run.id)}?paper=${paper}`;
+  const target = `http://127.0.0.1:${port}/print/reports/${encodeURIComponent(run.id)}?paper=${paper}&part=${part}`;
 
   let chromium: typeof import("playwright").chromium;
   try {
@@ -60,7 +63,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ runId: stri
       format: paper === "letter" ? "Letter" : "A4",
     });
     const safeCode = project.code.replace(/[^A-Za-z0-9_-]/g, "") || "project";
-    const name = `${safeCode}-report-${run.period_end ?? run.created_at.slice(0, 10)}.pdf`;
+    const name = `${safeCode}-${part === "appendix" ? "report-appendix" : "report"}-${run.period_end ?? run.created_at.slice(0, 10)}.pdf`;
     return new NextResponse(new Uint8Array(pdf), {
       headers: {
         "content-type": "application/pdf",

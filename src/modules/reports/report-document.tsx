@@ -2,15 +2,21 @@ import { tcpi } from "@/lib/evm";
 import { type EarnedSchedule, formatDaysVariance } from "@/lib/evm/earned-schedule";
 import type { ReactNode } from "react";
 
-import { HealthBadge } from "@/components/health-badge";
-import {
-  ProgressFill,
-  healthTone,
-  kpiHealthToKey,
-} from "@/components/progress-fill";
+import { ProgressFill } from "@/components/progress-fill";
 import { formatVariance } from "@/modules/tasks/overdue";
 import { cssString } from "@/lib/html/escape";
-import { formatDate, formatIsoDate, formatMoney } from "@/lib/format";
+import {
+  consequenceLabel,
+  deadlineLabel,
+  formatDate,
+  formatIsoDate,
+  formatMoney,
+  monthLabel,
+  plainAmount,
+  shownStart,
+} from "@/modules/reports/format";
+import { generateNarrative } from "@/modules/reports/narrative";
+import { ReportPages } from "@/modules/reports/report-pages";
 import { STATUS_LABEL } from "@/modules/schedule/gantt-model";
 import {
   CostByCodeChart,
@@ -89,6 +95,13 @@ const STM_STATUS: Record<string, string> = {
   certified: "Certified",
   paid: "Paid",
 };
+const CLAIM_KIND: Record<string, string> = {
+  both: "Time and money",
+  time: "Time",
+  eot: "Time",
+  money: "Money",
+  cost: "Money",
+};
 const VARIATION_KIND = Object.fromEntries(
   VARIATION_KINDS.map((k) => [k.value, k.label])
 );
@@ -114,23 +127,30 @@ function signed(n: number, digits = 1) {
   return `${v > 0 ? "+" : ""}${v}`;
 }
 
-/** Running header/footer for print (CSS @page margin boxes). */
+/** The four pages, the full lists behind them, or both in one document. */
+export type ReportPart = "report" | "appendix" | "all";
+
+export function reportPart(value: string | null | undefined): ReportPart {
+  return value === "appendix" || value === "all" ? value : "report";
+}
+
+/** Running footer for print (CSS @page margin boxes). */
 function PageChrome({
   d,
   paper,
+  part,
 }: {
   d: ProjectReportData;
   paper: "A4" | "Letter" | null;
+  part: ReportPart;
 }) {
-  const left = cssString(`EdgeProjects · ${d.project.code} · ${d.project.name}`);
-  const right = cssString(
-    `Generated ${formatDate(d.generatedAt, { withTime: true })} (America/Port_of_Spain)`
+  const foot = cssString(
+    `${d.project.name}, ${part === "appendix" ? "appendix to " : ""}report${d.reportNo ? ` ${d.reportNo}` : ""}, status at ${formatIsoDate(d.asOf)}`
   );
-  const css = `@page{${paper ? `size:${paper};` : ""}margin:18mm 14mm 18mm 14mm;
-@top-left{content:${left};font:600 8pt Arial,Helvetica,sans-serif;color:#111827}
-@top-right{content:${right};font:8pt Arial,Helvetica,sans-serif;color:#374151}
-@bottom-left{content:${cssString(`Status as of ${formatIsoDate(d.asOf)}`)};font:8pt Arial,Helvetica,sans-serif;color:#374151}
-@bottom-right{content:"Page " counter(page) " of " counter(pages);font:600 8pt Arial,Helvetica,sans-serif;color:#111827}}`;
+  const font = "8.5pt Inter,Arial,Helvetica,sans-serif;color:#4b5563";
+  const css = `@page{${paper ? `size:${paper};` : ""}margin:12mm 15mm 15mm;
+@bottom-left{content:${foot};font:${font}}
+@bottom-right{content:"Page " counter(page) " of " counter(pages);font:${font}}}`;
   return <style dangerouslySetInnerHTML={{ __html: css }} />;
 }
 
@@ -363,7 +383,7 @@ function TaskTable({
                 <span className="rpt-tag rpt-tag--at-risk">At risk</span>
               ) : null}
             </td>
-            <td>{formatIsoDate(t.start)}</td>
+            <td>{formatIsoDate(shownStart(t.start, t.end))}</td>
             <td>{formatIsoDate(t.end)}</td>
             <td>{taskStatus(t.status)}</td>
             <td>
@@ -475,21 +495,18 @@ function ContractRegisters({
       ) : null}
       {certificates.length ? (
         <SubTable
-          title="Payment certificates (IPC)"
+          title="Payment certificates (IPC), TT$"
           block="contract.ipc"
           csv={csv("certificates")}
         >
-          <table className="rpt-table">
+          <table className="rpt-table rpt-table--tight">
             <thead>
               <tr>
                 <th>No.</th>
-                <th>Kind</th>
-                <th>Statement</th>
                 <th>Status</th>
                 <th className="rpt-num">Certified</th>
                 <th className="rpt-num">Retention</th>
-                <th className="rpt-num">Adv. rec.</th>
-                <th className="rpt-num">Delay dam.</th>
+                <th className="rpt-num">Other deductions</th>
                 <th className="rpt-num">Net</th>
                 <th>Pay due</th>
                 <th className="rpt-num">Paid</th>
@@ -498,18 +515,29 @@ function ContractRegisters({
             <tbody>
               {certificates.map((x: CertificateSnap) => (
                 <tr key={x.number}>
-                  <td>{x.number}</td>
-                  <td>{CERT_KIND[x.kind] ?? x.kind}</td>
-                  <td>{x.statementNumber ?? "—"}</td>
+                  <td>
+                    {x.number}
+                    <div className="rpt-fine">
+                      {CERT_KIND[x.kind] ?? x.kind}
+                      {x.statementNumber ? ` · ${x.statementNumber}` : ""}
+                    </div>
+                  </td>
                   <td>{CERT_STATUS[x.status] ?? x.status}</td>
-                  <td className="rpt-num">{formatMoney(x.amountCertified)}</td>
-                  <td className="rpt-num">{formatMoney(x.retention)}</td>
-                  <td className="rpt-num">{formatMoney(x.advanceRecovery)}</td>
-                  <td className="rpt-num">{formatMoney(x.delayDamages)}</td>
-                  <td className="rpt-num">{formatMoney(x.net)}</td>
+                  <td className="rpt-num">{plainAmount(x.amountCertified)}</td>
+                  <td className="rpt-num">{plainAmount(x.retention)}</td>
+                  <td className="rpt-num">
+                    {plainAmount(x.advanceRecovery + x.delayDamages)}
+                    {x.advanceRecovery ? (
+                      <div className="rpt-fine">advance {plainAmount(x.advanceRecovery)}</div>
+                    ) : null}
+                    {x.delayDamages ? (
+                      <div className="rpt-fine">delay {plainAmount(x.delayDamages)}</div>
+                    ) : null}
+                  </td>
+                  <td className="rpt-num">{plainAmount(x.net)}</td>
                   <td>{formatIsoDate(x.payDue)}</td>
                   <td className="rpt-num">
-                    {x.paidAmount == null ? "—" : formatMoney(x.paidAmount)}
+                    {x.paidAmount == null ? "—" : plainAmount(x.paidAmount)}
                   </td>
                 </tr>
               ))}
@@ -647,7 +675,7 @@ function ContractRegisters({
                 <tr key={cl.number}>
                   <td>{cl.number}</td>
                   <td className="capitalize">{cl.claimant}</td>
-                  <td>{cl.kind}</td>
+                  <td>{CLAIM_KIND[cl.kind] ?? cl.kind}</td>
                   <td>{cl.summary}</td>
                   <td>{formatIsoDate(cl.awareDate)}</td>
                   <td>{statusLabel(cl.status)}</td>
@@ -716,6 +744,7 @@ export function ReportDocument({
   meta,
   mode,
   paper = null,
+  part = "all",
   narrativeEditor,
   csvHref,
 }: {
@@ -723,16 +752,16 @@ export function ReportDocument({
   meta: ReportMeta;
   mode: "screen" | "print";
   paper?: "A4" | "Letter" | null;
+  part?: ReportPart;
   /** Screen only: editable narrative + notes (client component). */
   narrativeEditor?: ReactNode;
   /** Screen only: CSV download URL builder. */
   csvHref?: (table: string) => string;
 }) {
   const s = d.summary;
-  const healthKey = kpiHealthToKey(s.health);
   const blocks = includedBlocks(d);
   const sections = includedSections(d);
-  let n = 1;
+  let n = 0;
   const next = () => {
     n += 1;
     return n;
@@ -743,7 +772,16 @@ export function ReportDocument({
         CSV
       </a>
     ) : null;
-  const svText = s.taskCount === 0 ? "—" : `${signed(s.svPts)} pts`;
+  // Cents would push a budget of 100 million and up off the page; the CSV has them.
+  const budgetAmount = (n: number) =>
+    Math.max(d.cost.totals.revised, d.cost.totals.forecast) >= 1e8
+      ? Math.round(n).toLocaleString("en-US")
+      : plainAmount(n);
+  const contentsOf = mode === "screen" ? "all" : part;
+  // The generated summary belongs with the lists; what somebody wrote goes on page 4.
+  const edited =
+    Boolean(meta.textUpdatedAt) &&
+    meta.narrative.trim() !== generateNarrative(d).trim();
 
   return (
     <article
@@ -753,120 +791,88 @@ export function ReportDocument({
       data-report-blocks={blocks.join(" ")}
       data-report-sections={sections.join(" ")}
     >
-      <PageChrome d={d} paper={paper} />
+      <PageChrome d={d} paper={paper} part={contentsOf} />
 
-      {/* 1 Cover / executive summary */}
-      <header className="rpt-cover">
-        <div className="rpt-cover-top">
-          <div>
-            <p className="rpt-eyebrow">EdgeProjects · Project report</p>
-            <h1 className="rpt-h1">{d.project.name}</h1>
-            <p className="rpt-sub">
-              {d.project.code}
-              {d.project.client ? ` · Client: ${d.project.client}` : ""}
-              {d.project.manager ? ` · PM: ${d.project.manager}` : ""}
-              {d.project.site_address
-                ? ` · Site: ${d.project.site_address}`
-                : ""}
-            </p>
-          </div>
-          <div className="rpt-health">
-            <span className="rpt-kpi-label">Health</span>
-            <HealthBadge health={healthKey} className="rpt-health-badge" />
-          </div>
+      {contentsOf !== "appendix" ? (
+        <ReportPages
+          data={d}
+          assessment={edited ? meta.narrative.trim() : ""}
+          notes={meta.notes.trim()}
+          runId={meta.runId}
+          showAppendix={contentsOf === "all"}
+        />
+      ) : null}
+
+      {mode === "screen" && narrativeEditor ? (
+        <section className="rpt-screen-only rpt-editor" aria-label="Assessment and notes">
+          <h3 className="rpt-h3">Your assessment and notes</h3>
+          <p className="rpt-fine">
+            What you write here is printed on page 4. Until you change it, the
+            generated text stays in the appendix.
+          </p>
+          {narrativeEditor}
+        </section>
+      ) : null}
+
+      {contentsOf === "report" ? null : mode === "screen" ? (
+        <details className="rpt-appendix" data-report-appendix>
+          <summary>Appendix: full lists</summary>
+          {appendix()}
+        </details>
+      ) : (
+        <div className="rpt-appendix" data-report-appendix>
+          <h1 className="rpt-h1">
+            Appendix{contentsOf === "appendix" ? `: ${d.project.name}` : ""}
+          </h1>
+          {appendix()}
         </div>
-        <h2 className="rpt-h2">
-          <span className="rpt-h2-n">1</span> Executive summary
-        </h2>
-        <dl className="rpt-facts">
-          <div>
-            <dt>Reporting period</dt>
-            <dd>
-              {formatIsoDate(d.period.from)} – {formatIsoDate(d.period.to)}
-            </dd>
-          </div>
-          <div>
-            <dt>Status as of</dt>
-            <dd>{formatIsoDate(d.asOf)}</dd>
-          </div>
-          <div>
-            <dt>Project dates</dt>
-            <dd>
-              {d.project.start_date || d.project.end_date
-                ? `${formatIsoDate(d.project.start_date)} – ${formatIsoDate(d.project.end_date)}`
-                : "Not set"}
-            </dd>
-          </div>
-          <div>
-            <dt>Generated</dt>
-            <dd>
-              {formatDate(d.generatedAt, { withTime: true })} AST by{" "}
-              {d.generatedBy}
-            </dd>
-          </div>
-          {d.project.site_address ? (
-            <div>
-              <dt>Site</dt>
-              <dd>{d.project.site_address}</dd>
-            </div>
-          ) : null}
-        </dl>
-        <p className="rpt-health-reason">
-          <strong>
-            Why{" "}
-            {healthKey === "no_data"
-              ? "no rating"
-              : `“${HEALTH_WORDS[s.health]}”`}
-            :
-          </strong>{" "}
-          {s.healthReasons.join("; ")}
-        </p>
-        <div className="rpt-kpis">
-          <Kpi
-            label="% complete"
-            sub={
-              s.taskCount ? `Planned ${Math.round(s.plannedPct)}%` : "No tasks"
-            }
-          >
-            <ProgressFill value={s.pctComplete} tone={healthTone(s.health)} />
-          </Kpi>
-          <Kpi
-            label="Schedule variance"
-            sub={
-              s.taskCount
-                ? `${signed(s.svDays, 0)} days · SPI ${s.spi.toFixed(2)}${
-                    s.progressAsOf ? ` · to status date ${formatIsoDate(s.progressAsOf)}` : ""
-                  }`
-                : "No tasks"
-            }
-          >
-            <span className={s.svPts < 0 ? "rpt-neg" : ""}>{svText}</span>
-          </Kpi>
-          <Kpi
-            label="Budget used"
-            sub={
-              s.bac > 0
-                ? `${formatMoney(s.actual)} of ${formatMoney(s.bac)}`
-                : "No budget"
-            }
-          >
-            {s.budgetUsedPct == null ? (
-              <span>—</span>
-            ) : (
-              <ProgressFill
-                value={s.budgetUsedPct}
-                tone={s.cpi != null && s.cpi < 0.95 ? "warning" : "default"}
-              />
-            )}
-          </Kpi>
-          <Kpi
-            label="Open issues"
-            sub={`RFI ${s.openIssues.rfis} · Sub ${s.openIssues.submittals} · Punch ${s.openIssues.punch} · CO ${s.openIssues.changeOrders} · Overdue ${s.openIssues.overdueTasks}`}
-          >
-            <span>{s.openIssues.total}</span>
-          </Kpi>
+      )}
+    </article>
+  );
+
+  function appendix() {
+    return (
+      <>
+      <dl className="rpt-facts">
+        <div>
+          <dt>Reporting period</dt>
+          <dd>
+            {formatIsoDate(d.period.from)} – {formatIsoDate(d.period.to)}
+          </dd>
         </div>
-      </header>
+        <div>
+          <dt>Project dates</dt>
+          <dd>
+            {d.project.start_date || d.project.end_date
+              ? `${formatIsoDate(d.project.start_date)} – ${formatIsoDate(d.project.end_date)}`
+              : "Not set"}
+          </dd>
+        </div>
+        <div>
+          <dt>Generated</dt>
+          <dd>
+            {formatDate(d.generatedAt, { withTime: true })} AST by{" "}
+            {d.generatedBy}
+          </dd>
+        </div>
+        <div>
+          <dt>Open issues</dt>
+          <dd>{s.openIssues.total}</dd>
+        </div>
+        {d.project.site_address ? (
+          <div>
+            <dt>Site</dt>
+            <dd>{d.project.site_address}</dd>
+          </div>
+        ) : null}
+      </dl>
+      <p className="rpt-health-reason">
+        <strong>
+          Why{" "}
+          {s.health === "na" ? "no rating" : `“${HEALTH_WORDS[s.health]}”`}:
+        </strong>{" "}
+        {s.healthReasons.join("; ")}
+      </p>
 
       {d.contract ? (
         <Section
@@ -958,13 +964,14 @@ export function ReportDocument({
                 <tbody>
                   {d.contract.deadlinesDue14.map((x, i) => (
                     <tr key={i}>
-                      <td>{x.ruleKey}</td>
+                      <td>
+                        {deadlineLabel(x.ruleKey)}
+                        {x.subject ? <div className="rpt-fine">{x.subject}</div> : null}
+                      </td>
                       <td>{formatIsoDate(x.due)}</td>
                       <td>{x.ours ? "Ours" : "Theirs"}</td>
                       <td>
-                        {x.consequence && x.consequence !== "none"
-                          ? x.consequence.replace(/_/g, " ")
-                          : "—"}
+                        {consequenceLabel(x.consequence)}
                       </td>
                     </tr>
                   ))}
@@ -978,38 +985,21 @@ export function ReportDocument({
       <Section
         n={next()}
         id="rpt-assessment"
-        title="Assessment and notes"
+        title="Generated summary"
         block="assessment"
       >
-        {mode === "screen" && narrativeEditor ? (
-          <div className="rpt-screen-only">{narrativeEditor}</div>
-        ) : null}
-        <div
-          className={
-            mode === "screen" && narrativeEditor ? "rpt-print-only" : ""
-          }
-        >
+        {edited ? (
+          <p className="rpt-fine">
+            The project team&apos;s own assessment, edited by{" "}
+            {meta.textUpdatedBy ?? "—"} on{" "}
+            {formatDate(meta.textUpdatedAt, { withTime: true })} AST, is on
+            page 4.
+          </p>
+        ) : (
           <Paragraphs text={meta.narrative} empty="No assessment written." />
-          {d.episodes?.length ? (
-            <EpisodeTable rows={d.episodes} periodEnd={d.asOf < d.period.to ? d.asOf : d.period.to} />
-          ) : null}
-          <h3 className="rpt-h3">Notes</h3>
-          <Paragraphs text={meta.notes} empty="No additional notes." />
-          {meta.textUpdatedAt ? (
-            <p className="rpt-fine">
-              Edited by {meta.textUpdatedBy ?? "—"} on{" "}
-              {formatDate(meta.textUpdatedAt, { withTime: true })} AST.
-            </p>
-          ) : (
-            <p className="rpt-fine">
-              Assessment generated automatically from project data.
-            </p>
-          )}
-        </div>
-        {mode === "screen" && narrativeEditor && d.episodes?.length ? (
-          <div className="rpt-screen-only">
-            <EpisodeTable rows={d.episodes} periodEnd={d.asOf < d.period.to ? d.asOf : d.period.to} />
-          </div>
+        )}
+        {d.episodes?.length ? (
+          <EpisodeTable rows={d.episodes} periodEnd={d.asOf < d.period.to ? d.asOf : d.period.to} />
         ) : null}
       </Section>
 
@@ -1082,7 +1072,7 @@ export function ReportDocument({
                     <li key={i}>
                       <span>{t.title}</span>
                       <span className="rpt-fine">
-                        {formatIsoDate(t.start)} – {formatIsoDate(t.end)} ·{" "}
+                        {formatIsoDate(shownStart(t.start, t.end))} – {formatIsoDate(t.end)} ·{" "}
                         {t.progress}%
                       </span>
                     </li>
@@ -1665,10 +1655,10 @@ export function ReportDocument({
             </h3>
             <CostByCodeChart lines={d.cost.lines} />
             {d.cost.lines.length ? (
-              <table className="rpt-table">
+              <table className="rpt-table rpt-table--tight">
                 <thead>
                   <tr>
-                    <th>Cost code</th>
+                    <th>Cost code, TT$</th>
                     <th className="rpt-num">Original</th>
                     <th className="rpt-num">Revised</th>
                     <th className="rpt-num">Committed</th>
@@ -1691,19 +1681,19 @@ export function ReportDocument({
                           </span>
                         ) : null}
                       </td>
-                      <td className="rpt-num">{formatMoney(l.original)}</td>
-                      <td className="rpt-num">{formatMoney(l.revised)}</td>
-                      <td className="rpt-num">{formatMoney(l.committed)}</td>
-                      <td className="rpt-num">{formatMoney(l.actual)}</td>
+                      <td className="rpt-num">{budgetAmount(l.original)}</td>
+                      <td className="rpt-num">{budgetAmount(l.revised)}</td>
+                      <td className="rpt-num">{budgetAmount(l.committed)}</td>
+                      <td className="rpt-num">{budgetAmount(l.actual)}</td>
                       <td
                         className={`rpt-num ${l.forecast > l.revised ? "rpt-neg" : ""}`}
                       >
-                        {formatMoney(l.forecast)}
+                        {budgetAmount(l.forecast)}
                       </td>
                       <td
                         className={`rpt-num ${l.available < 0 ? "rpt-neg" : ""}`}
                       >
-                        {formatMoney(l.available)}
+                        {budgetAmount(l.available)}
                       </td>
                       {d.cost.scheduleCost ? (
                         <td
@@ -1713,7 +1703,7 @@ export function ReportDocument({
                               : ""
                           }`}
                         >
-                          {formatMoney(d.cost.scheduleCost.byCostCodeId[l.cost_code_id] ?? 0)}
+                          {budgetAmount(d.cost.scheduleCost.byCostCodeId[l.cost_code_id] ?? 0)}
                         </td>
                       ) : null}
                     </tr>
@@ -1721,22 +1711,22 @@ export function ReportDocument({
                   <tr className="rpt-total">
                     <td>Total</td>
                     <td className="rpt-num">
-                      {formatMoney(d.cost.totals.original)}
+                      {budgetAmount(d.cost.totals.original)}
                     </td>
                     <td className="rpt-num">
-                      {formatMoney(d.cost.totals.revised)}
+                      {budgetAmount(d.cost.totals.revised)}
                     </td>
                     <td className="rpt-num">
-                      {formatMoney(d.cost.totals.committed)}
+                      {budgetAmount(d.cost.totals.committed)}
                     </td>
                     <td className="rpt-num">
-                      {formatMoney(d.cost.totals.actual)}
+                      {budgetAmount(d.cost.totals.actual)}
                     </td>
                     <td className="rpt-num">
-                      {formatMoney(d.cost.totals.forecast)}
+                      {budgetAmount(d.cost.totals.forecast)}
                     </td>
                     <td className="rpt-num">
-                      {formatMoney(
+                      {budgetAmount(
                         d.cost.totals.revised - d.cost.totals.committed
                       )}
                     </td>
@@ -1748,7 +1738,7 @@ export function ReportDocument({
                             : ""
                         }`}
                       >
-                        {formatMoney(d.cost.scheduleCost.total)}
+                        {budgetAmount(d.cost.scheduleCost.total)}
                       </td>
                     ) : null}
                   </tr>
@@ -1789,7 +1779,7 @@ export function ReportDocument({
                   : ""}
                 )
               </h3>
-              <CashFlowChart points={d.cost.cashFlow} className="rpt-chart rpt-chart--animate" />
+              <CashFlowChart points={d.cost.cashFlow} className="rpt-chart rpt-chart--animate" monthLabel={monthLabel} />
             </div>
           ) : null}
           {d.cost.changeOrders.length && !d.contract ? (
@@ -1949,7 +1939,7 @@ export function ReportDocument({
                     <th>Supplier</th>
                     <th>Status</th>
                     <th>Expected</th>
-                    <th className="rpt-num">Value (TT$)</th>
+                    <th className="rpt-num">Value</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2261,37 +2251,9 @@ export function ReportDocument({
         </Section>
       ) : null}
 
-      <Section n={next()} id="rpt-signoff" title="Sign-off" block="signoff">
-        <div className="rpt-signoff">
-          {[
-            ["Prepared by", d.generatedBy, formatDate(d.generatedAt)],
-            ["Reviewed by", "", ""],
-            ["Approved by", "", ""],
-          ].map(([role, name, date]) => (
-            <div key={role} className="rpt-sign">
-              <p className="rpt-kpi-label">{role}</p>
-              <p className="rpt-sign-line">
-                <span>Name</span>
-                <b>{name}</b>
-              </p>
-              <p className="rpt-sign-line">
-                <span>Signature</span>
-                <b />
-              </p>
-              <p className="rpt-sign-line">
-                <span>Date</span>
-                <b>{date}</b>
-              </p>
-            </div>
-          ))}
-        </div>
-        <p className="rpt-fine">
-          Report ID {meta.runId}. Figures are a snapshot of EdgeProjects data at
-          generation time.
-        </p>
-      </Section>
-    </article>
-  );
+      </>
+    );
+  }
 }
 
 const HEALTH_WORDS = {

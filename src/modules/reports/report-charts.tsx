@@ -1,6 +1,6 @@
 import { useId } from "react";
 
-import { formatMoney } from "@/lib/format";
+import { formatIsoDate, formatMoney } from "@/modules/reports/format";
 import { isoDay } from "@/lib/schedule/progress";
 import type { LedgerLine } from "@/modules/budget/ledger";
 import type { CostTrendPoint } from "@/modules/budget/ledger";
@@ -13,8 +13,7 @@ import type { ProjectReportData, StatusCount } from "@/modules/reports/types";
  * motion for screen; print and prefers-reduced-motion keep the final frame.
  */
 
-const ddmm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
-const ddmmyy = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(2, 4)}`;
+const monthName = (iso: string) => formatIsoDate(iso).split(" ")[1]!;
 
 function ticks(lo: number, hi: number, n: number) {
   if (hi <= lo) return [lo];
@@ -134,7 +133,7 @@ export function SCurveChart({
           const iso = new Date(d * 86_400_000).toISOString().slice(0, 10);
           return (
             <text key={d} x={x(iso)} y={H - 10} textAnchor={tickAnchor(i, all.length)} className="rpt-axis">
-              {ddmmyy(iso)}
+              {formatIsoDate(iso)}
             </text>
           );
         })}
@@ -308,7 +307,7 @@ export function CostTrendChart({
           const iso = new Date(d * 86_400_000).toISOString().slice(0, 10);
           return (
             <text key={d} x={x(iso)} y={H - 10} textAnchor={tickAnchor(i, all.length)} className="rpt-axis">
-              {ddmmyy(iso)}
+              {formatIsoDate(iso)}
             </text>
           );
         })}
@@ -423,20 +422,23 @@ export function MiniGantt({ gantt, asOf }: { gantt: ProjectReportData["schedule"
     months.push(Math.floor(dt.getTime() / 86_400_000));
   }
   const asOfDay = isoDay(asOf);
+  const every = Math.max(1, Math.ceil(months.length / 14));
   return (
     <figure className="rpt-chart rpt-chart--animate">
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Schedule snapshot (Gantt)">
         <text x={m.l} y={13} className="rpt-axis">
-          {ddmmyy(gantt.from)}
+          {formatIsoDate(gantt.from)}
         </text>
-        {months.map((d) => {
+        {months.map((d, i) => {
           const iso = new Date(d * 86_400_000).toISOString().slice(0, 10);
           return (
             <g key={d}>
               <line x1={x(d)} x2={x(d)} y1={m.t - 4} y2={H - m.b} className="rpt-grid" />
-              <text x={x(d) + 3} y={13} className="rpt-axis">
-                {ddmm(iso)}
-              </text>
+              {i % every === 0 && x(d) - m.l > 62 ? (
+                <text x={x(d) + 3} y={13} className="rpt-axis">
+                  {iso.slice(5, 7) === "01" ? iso.slice(0, 4) : monthName(iso)}
+                </text>
+              ) : null}
             </g>
           );
         })}

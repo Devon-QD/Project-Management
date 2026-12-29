@@ -19,6 +19,7 @@
   --rpt-neg: #dc2626; /* Delayed / Blocked */
   --rpt-warn: #f26b1d; /* At Risk / Hi-Vis Orange */
   --rpt-ok: #16a34a; /* Complete */
+  --rpt-soon: #b45309; /* A date that is close */
   --rpt-critical: #dc2626;
   --rpt-seg-1: #0f766e;
   --rpt-seg-2: #2563eb;
@@ -46,6 +47,7 @@
   --rpt-neg: #f87171;
   --rpt-warn: #fb923c;
   --rpt-ok: #4ade80;
+  --rpt-soon: #fbbf24;
   --rpt-seg-1: #2dd4bf;
   --rpt-seg-2: #60a5fa;
   --rpt-seg-3: #fbbf24;
@@ -69,7 +71,7 @@
 .pm-report--print {
   border: 0;
   padding: 0;
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans), Arial, Helvetica, sans-serif;
   font-size: 10.5pt;
 }
 
@@ -289,6 +291,14 @@
   padding: 4px 6px;
   vertical-align: top;
 }
+.rpt-table--tight th,
+.rpt-table--tight td {
+  padding-inline: 4px;
+}
+.rpt-table--tight th:first-child,
+.rpt-table--tight td:first-child {
+  padding-left: 0;
+}
 .rpt-table thead {
   display: table-header-group;
 }
@@ -407,7 +417,8 @@
   margin: 8px 0 14px;
   padding: 4px 0 2px;
 }
-.rpt-chart svg {
+/* The chart itself; a legend's small svg keys keep their own size. */
+.rpt-chart > svg {
   width: 100%;
   height: auto;
   display: block;
@@ -848,7 +859,8 @@ html[data-motion="reduce"] .pm-report--screen .rpt-donut.rpt-chart--animate figc
   display: none;
 }
 
-@media (max-width: 760px) {
+/* Screens only: an A4 page is narrower than this, and must not get the phone layout. */
+@media screen and (max-width: 760px) {
   .pm-report {
     padding: 16px;
   }
@@ -893,6 +905,7 @@ html[data-motion="reduce"] .pm-report--screen .rpt-donut.rpt-chart--animate figc
     --rpt-neg: #dc2626;
     --rpt-warn: #f26b1d;
     --rpt-ok: #16a34a;
+    --rpt-soon: #b45309;
   }
   /* Print / PDF: no motion — keep final painted state. */
   .rpt-chart--animate .rpt-area,
@@ -913,7 +926,7 @@ html[data-motion="reduce"] .pm-report--screen .rpt-donut.rpt-chart--animate figc
     padding: 0;
     background: #ffffff;
     color: #111827;
-    font-family: Arial, Helvetica, sans-serif;
+    font-family: var(--font-sans), Arial, Helvetica, sans-serif;
     font-size: 10pt;
     box-shadow: none;
   }
@@ -931,10 +944,13 @@ html[data-motion="reduce"] .pm-report--screen .rpt-donut.rpt-chart--animate figc
     font-size: 22pt;
   }
   .rpt-kpi-value {
-    font-size: 18pt;
+    font-size: 13pt;
   }
   .rpt-table {
     font-size: 9pt;
+  }
+  .rpt-table--tight {
+    font-size: 8.25pt;
   }
   .rpt-kpi {
     background: #f3f4f6;
@@ -942,6 +958,463 @@ html[data-motion="reduce"] .pm-report--screen .rpt-donut.rpt-chart--animate figc
   a {
     color: inherit;
     text-decoration: none;
+  }
+}
+
+/* ---- The report: four pages, then the appendix ---- */
+.rpt-pages {
+  font-size: 14px;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.rpt-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.rpt-page > .rpt-more {
+  margin-top: -10px;
+}
+.rpt-page + .rpt-page {
+  margin-top: 36px;
+  padding-top: 32px;
+  border-top: 1px solid var(--rpt-line);
+}
+.rpt-pages p {
+  margin: 0;
+}
+.rpt-masthead {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px 24px;
+  padding-bottom: 14px;
+  border-bottom: 2px solid var(--rpt-accent);
+}
+.rpt-masthead h1 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+.rpt-masthead p {
+  margin-top: 4px;
+  color: var(--rpt-muted);
+}
+.rpt-masthead-side {
+  display: flex;
+  flex-direction: column;
+  text-align: right;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.rpt-masthead-side span {
+  color: var(--rpt-muted);
+}
+.rpt-answer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.rpt-answer p {
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+.rpt-answer .rpt-health-badge {
+  font-size: 13px;
+}
+.rpt-figures {
+  display: grid;
+  grid-template-columns: 0.75fr 1fr 1.15fr 1fr;
+  gap: 16px 20px;
+  padding: 14px 0;
+  border-top: 1px solid var(--rpt-line);
+  border-bottom: 1px solid var(--rpt-line);
+  break-inside: avoid;
+}
+.rpt-figure {
+  min-width: 0;
+}
+.rpt-figure-label,
+.rpt-figure-sub {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--rpt-muted);
+}
+.rpt-figure-value {
+  font-size: 23px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.rpt-figure-value.rpt-neg {
+  font-weight: 600;
+}
+.rpt-lead {
+  break-after: avoid;
+}
+.rpt-lead h2 {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+.rpt-lead p {
+  margin-top: 5px;
+  color: var(--rpt-muted);
+}
+.rpt-part h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+  break-after: avoid;
+}
+.rpt-part--note {
+  padding: 14px 18px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--rpt-soft) 80%, var(--rpt-bg));
+  break-inside: avoid;
+}
+.rpt-two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 22px;
+  font-size: 13px;
+}
+.rpt-two-value {
+  font-size: 19px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.rpt-quiet,
+.rpt-more,
+.rpt-detail {
+  color: var(--rpt-muted);
+}
+.rpt-more,
+.rpt-detail {
+  font-size: 12.5px;
+}
+.rpt-pages .rpt-more,
+.rpt-list-wrap + .rpt-quiet {
+  margin-top: 6px;
+}
+.rpt-list-wrap {
+  overflow-x: auto;
+}
+.rpt-list {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+.rpt-list th {
+  padding: 6px 14px 6px 0;
+  text-align: left;
+  vertical-align: bottom;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--rpt-muted);
+  border-bottom: 1px solid color-mix(in oklch, var(--rpt-fg) 45%, transparent);
+}
+.rpt-list td {
+  padding: 7px 14px 7px 0;
+  vertical-align: top;
+  border-bottom: 1px solid var(--rpt-line);
+  overflow-wrap: break-word;
+}
+.rpt-list th:last-child,
+.rpt-list td:last-child {
+  padding-right: 0;
+}
+.rpt-list tr {
+  break-inside: avoid;
+}
+.rpt-list .rpt-r {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.rpt-list .rpt-neg,
+.rpt-soon {
+  font-weight: 600;
+}
+.rpt-soon {
+  color: var(--rpt-soon);
+}
+.rpt-sum td {
+  font-weight: 600;
+  border-bottom: 0;
+}
+.rpt-nowrap {
+  white-space: nowrap;
+}
+
+.rpt-figure-chart {
+  margin: 0;
+  break-inside: avoid;
+}
+.rpt-figure-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.rpt-rule {
+  stroke: var(--rpt-line);
+  stroke-width: 1;
+  stroke-opacity: 0.7;
+}
+.rpt-today {
+  stroke: var(--rpt-fg);
+  stroke-width: 1.25;
+  stroke-dasharray: 3 3;
+}
+.rpt-target {
+  stroke: var(--rpt-fg);
+  stroke-width: 1.5;
+}
+.rpt-tick,
+.rpt-mark {
+  font-size: 12px;
+  fill: var(--rpt-muted);
+}
+.rpt-mark,
+.rpt-row-name,
+.rpt-name {
+  fill: var(--rpt-fg);
+}
+.rpt-row-name {
+  font-size: 13px;
+}
+.rpt-name {
+  font-size: 13px;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: var(--rpt-bg);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+.rpt-curve {
+  fill: none;
+  stroke-linejoin: round;
+}
+.rpt-curve--planned {
+  stroke: var(--rpt-planned);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+}
+.rpt-curve--done {
+  stroke: var(--rpt-actual);
+  stroke-width: 3;
+}
+.rpt-end {
+  stroke: var(--rpt-bg);
+  stroke-width: 2;
+}
+.rpt-end--planned {
+  fill: var(--rpt-planned);
+}
+.rpt-end--done,
+.rpt-done {
+  fill: var(--rpt-actual);
+}
+.rpt-plan {
+  fill: color-mix(in oklch, var(--rpt-actual) 24%, var(--rpt-bg));
+}
+.rpt-ms {
+  fill: var(--rpt-fg);
+}
+.rpt-late-line {
+  stroke: var(--rpt-neg);
+  stroke-width: 1.5;
+  stroke-dasharray: 2 4;
+}
+.rpt-late-text {
+  font-size: 12px;
+  font-weight: 600;
+  fill: var(--rpt-neg);
+}
+.rpt-paper {
+  fill: var(--rpt-bg);
+}
+.rpt-budget {
+  fill: color-mix(in oklch, var(--rpt-planned) 20%, var(--rpt-bg));
+}
+.rpt-ordered {
+  fill: color-mix(in oklch, var(--rpt-actual) 45%, var(--rpt-bg));
+}
+.rpt-spent {
+  fill: color-mix(in oklch, var(--rpt-actual) 84%, var(--rpt-fg));
+}
+.rpt-chart-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 4px 0 8px;
+  font-size: 12.5px;
+  color: var(--rpt-muted);
+}
+.rpt-chart-key span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rpt-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+}
+.rpt-swatch--done {
+  background: var(--rpt-actual);
+}
+.rpt-swatch--plan {
+  background: color-mix(in oklch, var(--rpt-actual) 24%, var(--rpt-bg));
+}
+.rpt-swatch--today {
+  width: 0;
+  border-radius: 0;
+  border-left: 1.5px dashed var(--rpt-fg);
+}
+.rpt-swatch--spent {
+  background: color-mix(in oklch, var(--rpt-actual) 84%, var(--rpt-fg));
+}
+.rpt-swatch--ordered {
+  background: color-mix(in oklch, var(--rpt-actual) 45%, var(--rpt-bg));
+}
+.rpt-swatch--budget {
+  background: color-mix(in oklch, var(--rpt-planned) 20%, var(--rpt-bg));
+}
+
+.rpt-site {
+  display: grid;
+  grid-template-columns: 230px minmax(0, 1fr);
+  gap: 24px;
+}
+.rpt-site-photo {
+  margin: 0;
+}
+.rpt-site-photo img {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.rpt-site-photo figcaption {
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--rpt-muted);
+}
+.rpt-signs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px 26px;
+  margin-top: 8px;
+  font-size: 12.5px;
+  color: var(--rpt-muted);
+  break-inside: avoid;
+}
+.rpt-signs span {
+  display: block;
+}
+.rpt-signs b {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+  margin-bottom: 5px;
+  padding-bottom: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--rpt-fg);
+  border-bottom: 1px solid var(--rpt-fg);
+}
+.rpt-signs small {
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.rpt-editor,
+details.rpt-appendix {
+  margin-top: 32px;
+  padding-top: 20px;
+  border-top: 1px solid var(--rpt-line);
+}
+.rpt-appendix > summary {
+  cursor: pointer;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+/* Screens only: an A4 page is narrower than this, and must not get the phone layout. */
+@media screen and (max-width: 760px) {
+  .rpt-figures {
+    grid-template-columns: 1fr 1fr;
+  }
+  .rpt-masthead {
+    flex-direction: column;
+  }
+  .rpt-masthead-side {
+    text-align: left;
+  }
+  .rpt-two,
+  .rpt-site,
+  .rpt-signs {
+    grid-template-columns: 1fr;
+  }
+  .rpt-appendix .rpt-table {
+    display: block;
+    overflow-x: auto;
+  }
+  /* Charts keep readable words on a phone: they scroll instead of shrinking. */
+  .rpt-figure-chart {
+    overflow-x: auto;
+  }
+  .rpt-figure-chart svg {
+    min-width: 520px;
+  }
+  .rpt-figure-chart--fit svg {
+    min-width: 0;
+  }
+  .rpt-figure-chart--fit .rpt-tick,
+  .rpt-figure-chart--fit .rpt-name {
+    font-size: 15px;
+  }
+  .rpt-pages .rpt-nowrap {
+    white-space: normal;
+  }
+}
+
+@media print {
+  .rpt-page + .rpt-page {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+    break-before: page;
+  }
+  .rpt-page + .rpt-page--brief {
+    margin-top: 18px;
+    break-before: auto;
+  }
+  .rpt-pages {
+    --rpt-line: #d5d9e0;
+    font-size: 10.5pt;
+  }
+  .rpt-list-wrap {
+    overflow: visible;
+  }
+  details.rpt-appendix {
+    display: none;
+  }
+  .rpt-pages + .rpt-appendix {
+    break-before: page;
   }
 }
 

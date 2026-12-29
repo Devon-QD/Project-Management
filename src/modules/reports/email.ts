@@ -1,5 +1,5 @@
 import { html } from "@/lib/html/escape";
-import { formatDate, formatIsoDate, formatMoney } from "@/lib/format";
+import { formatDate, formatIsoDate, formatMoney } from "@/modules/reports/format";
 import { plainMentions } from "@/modules/mentions/plain";
 import type { ProjectReportData } from "@/modules/reports/types";
 

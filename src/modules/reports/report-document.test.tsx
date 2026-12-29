@@ -10,6 +10,7 @@ import { addTimesheetEntry, setTimesheetStatus } from "@/modules/field/timesheet
 import { createMeetingNote } from "@/modules/notes/store";
 import { createProjectFromWizard } from "@/modules/projects/store";
 import { buildProjectReport } from "@/modules/reports/build";
+import { generateNarrative } from "@/modules/reports/narrative";
 import { ReportDocument } from "@/modules/reports/report-document";
 import type { ProjectReportData } from "@/modules/reports/types";
 import { addAssignment, addResource } from "@/modules/schedule/import/store";
@@ -165,5 +166,25 @@ describe("report document", () => {
     expect(html).not.toContain("report-recurring");
     expect(html).not.toContain("report-pauses");
     expect(html).not.toContain("Schedule cost</th>");
+  });
+
+  it("prints the four pages, the appendix, or both", () => {
+    const p = createProjectFromWizard({ org_id: DEMO_ORG_ID, code: "DOC-PART", name: "Parts", creator: actor }).project;
+    createTask({ org_id: DEMO_ORG_ID, project_id: p.id, title: "Pour slab", start_date: "2026-11-16", end_date: "2026-11-30" });
+    const d = buildProjectReport({ projectId: p.id, period, generatedBy: "Tester", now });
+    const print = (part: "report" | "appendix" | "all", over: Partial<typeof meta> | object = {}) =>
+      renderToStaticMarkup(<ReportDocument data={d} meta={{ ...meta, ...over }} mode="print" part={part} />);
+    const pages = (html: string) => html.match(/data-report-page=/g)?.length ?? 0;
+    expect(pages(print("report"))).toBe(4);
+    expect(print("report")).not.toContain("data-report-appendix");
+    expect(pages(print("appendix"))).toBe(0);
+    expect(print("appendix")).toContain("Pour slab");
+    expect(pages(print("all"))).toBe(4);
+    expect(print("all")).toContain("data-report-appendix");
+
+    // Generated words stay in the appendix; what the team wrote is on page 4.
+    expect(print("report", { narrative: generateNarrative(d) })).not.toContain("From the project team");
+    const written = print("report", { narrative: "Access was opened on Monday.", textUpdatedAt: "2026-11-25T12:00:00Z" });
+    expect(written).toMatch(/From the project team[\s\S]*Access was opened on Monday\./);
   });
 });

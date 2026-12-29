@@ -226,6 +226,7 @@ export function ReportRunActions({
 }) {
   const router = useRouter();
   const [paper, setPaper] = useState<"a4" | "letter">("a4");
+  const [part, setPart] = useState<"report" | "all" | "appendix">("report");
   const csvTables = data ? csvTablesFor(data) : [];
   const [table, setTable] = useState<string>(csvTables[0]?.key ?? "tasks");
   const [pending, setPending] = useState(false);
@@ -245,9 +246,19 @@ export function ReportRunActions({
         <option value="a4">A4</option>
         <option value="letter">Letter</option>
       </Select>
+      <Select
+        aria-label="What to print"
+        className="w-52"
+        value={part}
+        onChange={(e) => setPart(e.target.value as "report" | "all" | "appendix")}
+      >
+        <option value="report">Report</option>
+        <option value="all">Report and appendix</option>
+        <option value="appendix">Appendix only</option>
+      </Select>
       <a
         className={outline}
-        href={`/print/reports/${runId}?paper=${paper}&autoprint=1`}
+        href={`/print/reports/${runId}?paper=${paper}&part=${part}&autoprint=1`}
         target="_blank"
         rel="noopener"
       >
@@ -267,7 +278,7 @@ export function ReportRunActions({
           void (async () => {
             try {
               const res = await fetch(
-                `/api/reports/runs/${runId}/pdf?paper=${paper}`,
+                `/api/reports/runs/${runId}/pdf?paper=${paper}&part=${part}`,
                 { signal }
               );
               if (pdf.cancelledRef.current) return;

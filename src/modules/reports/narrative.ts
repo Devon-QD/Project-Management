@@ -1,4 +1,4 @@
-import { formatIsoDate, formatMoney } from "@/lib/format";
+import { formatIsoDate, formatMoney } from "@/modules/reports/format";
 import type { ProjectReportData } from "@/modules/reports/types";
 import { CLOSE_REASON_LABEL } from "@/modules/tasks/episodes";
 
