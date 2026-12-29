@@ -21,6 +21,7 @@
  */
 import { revalidatePath } from "next/cache";
 
+import { formatIsoDate } from "@/lib/format";
 import { logAudit } from "@/lib/audit/log";
 import { flushPersistence, reloadSqlCollections } from "@/lib/persistence/sync";
 import { requirePermission } from "@/lib/permissions/check";
@@ -191,7 +192,7 @@ export async function updateProjectAction(input: {
   const set = await setStatusDateAction({ projectId, date: statusDate });
   if (!set.ok) return { ok: false, error: set.error };
   const { session } = gate;
-  const label = `Update Project as at ${statusDate}`;
+  const label = `Update Project as at ${formatIsoDate(statusDate)}`;
   const ops = opsFor(plan.changes, byId);
   let result: GridEditResult = ops.length
     ? await applyGridEditsAction({ projectId, ops, reason: label })

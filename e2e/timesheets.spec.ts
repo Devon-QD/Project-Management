@@ -47,7 +47,7 @@ test("log hours, approve, export, and see who else is on the sheet", async ({ br
 
   const day = page.locator(`[data-timesheet-day="${WEEK}"]`);
   const row = day.locator("tr", { hasText: stamp });
-  await expect(row).toContainText("TTD 550.00");
+  await expect(row).toContainText("TT$550.00");
   await expect(row).toContainText(/draft/i);
 
   // Copy previous day onto Tuesday.

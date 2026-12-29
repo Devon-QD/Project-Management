@@ -37,7 +37,7 @@ export function InsightsPanel({ insights }: Props) {
 
   function runByDate() {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
-      setByDateError("Pick a calendar date (YYYY-MM-DD).");
+      setByDateError("Pick a date.");
       return;
     }
     setByDateError(null);
@@ -112,7 +112,7 @@ export function InsightsPanel({ insights }: Props) {
                     </li>
                   ))}
                   <li className="text-muted-foreground text-xs">
-                    {insights.monteCarlo.sims.toLocaleString()} simulations ·
+                    {insights.monteCarlo.sims.toLocaleString("en-US")} simulations ·
                     sampling weekly completions with replacement
                   </li>
                 </ul>

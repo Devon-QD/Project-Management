@@ -4,6 +4,7 @@
  * (webpack would pull node:crypto into the wizard bundle).
  */
 
+import { formatIsoDate } from "@/lib/format";
 import type {
   ScheduleDiffChange,
   ScheduleImportDiff,
@@ -96,5 +97,6 @@ export function isChangeSelectable(c: ScheduleDiffChange): boolean {
 
 export function fieldValueLabel(value: string | number | null): string {
   if (value == null || value === "") return "—";
-  return String(value);
+  // Dates come as "2026-03-02→2026-03-06".
+  return String(value).replace(/\b\d{4}-\d{2}-\d{2}\b/g, (iso) => formatIsoDate(iso)).replace(/(\S)→(\S)/, "$1 → $2");
 }

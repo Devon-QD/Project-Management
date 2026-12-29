@@ -39,7 +39,7 @@ import {
 } from "@/modules/field-control/tabs";
 import { useMentionDirectory } from "@/components/mentions/mention-directory";
 import { roleHasPermission } from "@/lib/permissions/matrix";
-import { formatIsoDate } from "@/lib/format";
+import { formatDate, formatIsoDate, formatMoney } from "@/lib/format";
 import { PUNCH_NEXT_STEP } from "@/modules/field-control/punch-steps";
 import { statusLabel } from "@/lib/status-label";
 
@@ -82,6 +82,12 @@ function controlCanEdit(tab: FieldControlTab, role: string): boolean {
     trash: ["projects.edit"],
   };
   return (keys[tab] ?? []).some((k) => roleHasPermission(role, k));
+}
+
+/** A typed meeting time has no time zone, so it is shown as typed. */
+function meetingTime(at: string) {
+  const typed = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(:\d{2})?$/.exec(at);
+  return typed ? `${formatIsoDate(typed[1])}, ${typed[2]}` : formatDate(at, { withTime: true });
 }
 
 export function FieldControlClient({
@@ -200,7 +206,7 @@ export function FieldControlClient({
                 </div>
                 <p className="text-muted-foreground text-xs">
                   Ball in court: {r.ball_in_court_name ?? "Unassigned"}
-                  {r.due_date ? ` · due ${r.due_date}` : ""}
+                  {r.due_date ? ` · due ${formatIsoDate(r.due_date)}` : ""}
                 </p>
                 <p className="text-muted-foreground">
                   <MentionText text={r.question} />
@@ -323,7 +329,7 @@ export function FieldControlClient({
                   <span className="text-muted-foreground">
                     {" "}
                     · {s.ball_in_court_name ?? "Unassigned"}
-                    {s.due_date ? ` · due ${s.due_date}` : ""}
+                    {s.due_date ? ` · due ${formatIsoDate(s.due_date)}` : ""}
                   </span>
                 </span>
                 {canEdit &&
@@ -492,7 +498,7 @@ export function FieldControlClient({
             {data.changeOrders.map((c) => (
               <li key={c.id} className="flex flex-wrap items-center gap-2 border-b py-2">
                 <span>
-                  {c.number} · {c.title} · {c.amount_base} TT$ · +
+                  {c.number} · {c.title} · {formatMoney(c.amount_base)} · +
                   {c.schedule_impact_days}d · {statusLabel(c.status)}
                   {" · "}
                   {c.cost_code_id
@@ -730,7 +736,7 @@ export function FieldControlClient({
           <ul className="space-y-2 text-sm">
             {data.meetings.map((m) => (
               <li key={m.id} id={`meeting-${m.id}`} className="border-b py-2">
-                {m.title} · {m.meeting_at}
+                {m.title} · {meetingTime(m.meeting_at)}
                 <div className="text-muted-foreground text-xs">
                   <MentionText text={m.notes} />
                 </div>
@@ -785,7 +791,7 @@ export function FieldControlClient({
                   <span>
                     {t.kind} · <MentionText text={t.label} />
                     <span className="text-muted-foreground ml-2 text-xs">
-                      {t.deleted_at}
+                      {formatDate(t.deleted_at)}
                     </span>
                   </span>
                   {canEdit ? (

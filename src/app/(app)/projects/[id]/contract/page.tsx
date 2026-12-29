@@ -1,3 +1,4 @@
+import { formatIsoDate } from "@/lib/format";
 import { requirePermissionOrRedirect } from "@/lib/permissions/guard";
 import { requireProjectOrNotFound } from "@/lib/live/resolve-project";
 import Link from "next/link";
@@ -64,7 +65,7 @@ export default async function ProjectContractPage({ params, searchParams }: Prop
             {contract.default_view_key ?? contract.our_side}
           </Link>
           {tfc?.currentDate
-            ? ` · Time for Completion ${tfc.currentDate} (${tfc.currentDays} d, EOT +${tfc.grantedDays})`
+            ? ` · Time for Completion ${formatIsoDate(tfc.currentDate)} (${tfc.currentDays} d, EOT +${tfc.grantedDays})`
             : null}
         </p>
       ) : null}
@@ -81,7 +82,7 @@ export default async function ProjectContractPage({ params, searchParams }: Prop
         <ul className="text-muted-foreground mb-4 text-xs">
           {eots.map((e) => (
             <li key={e.id}>
-              {e.number}: +{e.days_granted} d → {e.new_completion_date}
+              {e.number}: +{e.days_granted} d → {formatIsoDate(e.new_completion_date)}
               {e.notes ? ` · ${e.notes}` : ""}
             </li>
           ))}

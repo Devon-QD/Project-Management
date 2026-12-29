@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
+import { formatDate } from "@/lib/format";
 import { logAudit } from "@/lib/audit/log";
 import { emitEvent } from "@/lib/events/emit";
 import { queueEmail } from "@/lib/email/send";
@@ -544,7 +545,7 @@ export async function submitPOAction(poId: string) {
     org_id: session.org_id,
     entity_type: "purchase_order",
     entity_id: poId,
-    message: `Pending ${result.approval.assignee_role} approval · due ${new Date(result.approval.due_at).toLocaleString("en-TT", { timeZone: "America/Port_of_Spain" })}`,
+    message: `Pending ${result.approval.assignee_role} approval · due ${formatDate(result.approval.due_at, { withTime: true })}`,
     severity: "warning",
   });
   await emitEvent({

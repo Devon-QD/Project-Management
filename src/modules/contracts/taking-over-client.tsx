@@ -3,6 +3,7 @@
 import { useTransition } from "react";
 import { toast } from "sonner";
 
+import { formatIsoDate } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -72,8 +73,8 @@ export function TakingOverClient({
             <li key={e.id} className="flex flex-wrap items-center gap-2 border-b py-2">
               <span>
                 {e.number} · Cl. {e.clause_ref} · {statusLabel(e.status)}
-                {e.applied_at ? ` · applied ${e.applied_at}` : ""}
-                {e.issued_at ? ` · TOC ${e.issued_at}` : ""}
+                {e.applied_at ? ` · applied ${formatIsoDate(e.applied_at)}` : ""}
+                {e.issued_at ? ` · TOC ${formatIsoDate(e.issued_at)}` : ""}
               </span>
               {e.status === "applied" ? (
                 <Button
@@ -115,10 +116,10 @@ export function TakingOverClient({
               return (
               <li key={d.id} className="flex flex-wrap items-center gap-2 border-b py-2">
                 <span>
-                  Cl. {d.clause_ref} · {statusLabel(d.status)} · {d.start_date} → {d.expires_at} (
+                  Cl. {d.clause_ref} · {statusLabel(d.status)} · {formatIsoDate(d.start_date)} → {formatIsoDate(d.expires_at)} (
                   {d.duration_days} d)
                   {d.performance_cert_due_at
-                    ? ` · PC due ${d.performance_cert_due_at}`
+                    ? ` · PC due ${formatIsoDate(d.performance_cert_due_at)}`
                     : ""}
                 </span>
                 <div className="min-w-[140px] flex-1" data-testid={`dnp-progress-${d.id}`}>
@@ -144,7 +145,7 @@ export function TakingOverClient({
                   </Button>
                 ) : (
                   <span className="text-muted-foreground text-xs">
-                    PC {d.performance_cert_issued_at}
+                    PC {formatIsoDate(d.performance_cert_issued_at)}
                   </span>
                 )}
               </li>

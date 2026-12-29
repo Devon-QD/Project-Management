@@ -86,7 +86,7 @@ test("an inactive task from Project XML stays out of the schedule until it is tu
 
   // Pour follows Survey only while Rework is inactive.
   drawer = await openTask(page, projectId, `${stamp} Pour`);
-  await expect(drawer.getByTestId("task-current-dates")).toContainText("2027-03-08", { timeout: 30_000 });
+  await expect(drawer.getByTestId("task-current-dates")).toContainText("8 Mar 2027", { timeout: 30_000 });
 
   drawer = await openTask(page, projectId, `${stamp} Rework`);
   // The box follows the saved task (like Milestone), so it shows ticked only
@@ -96,6 +96,6 @@ test("an inactive task from Project XML stays out of the schedule until it is tu
   await expect(drawer.getByTestId("task-inactive-note")).toBeHidden({ timeout: 30_000 });
 
   drawer = await openTask(page, projectId, `${stamp} Pour`);
-  await expect(drawer.getByTestId("task-current-dates")).toContainText("2027-03-11", { timeout: 30_000 });
+  await expect(drawer.getByTestId("task-current-dates")).toContainText("11 Mar 2027", { timeout: 30_000 });
   await page.screenshot({ path: "test-results/inactive-2-active.png" });
 });

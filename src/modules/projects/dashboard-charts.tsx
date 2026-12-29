@@ -133,7 +133,7 @@ export function WorkforceBars({ days }: { days: { date: string; people: number }
               style={{ height: `${Math.max(2, Math.round((d.people / max) * 120))}px` }}
             />
             <span className="text-muted-foreground text-xs tabular-nums">
-              {Number(d.date.slice(8, 10))}/{Number(d.date.slice(5, 7))}
+              {formatDayMonth(d.date, false)}
             </span>
           </li>
         ))}

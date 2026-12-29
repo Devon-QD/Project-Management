@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { packageKpis, phaseStepsProgress } from "@/modules/procurement/packages/progress";
 import {
   barTone,
   baselineDatesMoved,
@@ -11,6 +12,7 @@ import {
   filterTasksByWbsPrefix,
   isoToDay,
   masterProjectGroupId,
+  packagePct,
   packagePhases,
   rollupTasks,
   spanStats,
@@ -245,8 +247,23 @@ describe("gantt model", () => {
         { id: "B", name: "Docs" },
       ]
     );
-    expect(phases[0]).toMatchObject({ start: "2026-01-05", end: "2026-01-14", pct: 50, status: "in_progress" });
+    expect(phases[0]).toMatchObject({ start: "2026-01-05", end: "2026-01-14", pct: 75, status: "in_progress" });
     expect(phases[1]).toMatchObject({ start: null, pct: 0, status: "not_started" });
+  });
+
+  it("gives phases and packages the progress Procurement shows", () => {
+    const step = (key: string, phase_id: string, status: "not_started" | "in_progress" | "done" | "na") => ({ key, phase_id, status, planned_start: null, planned_end: null });
+    const steps = [
+      ...["1", "2", "3", "4"].map((k) => step(k, "A", "done")),
+      step("5", "A", "in_progress"),
+      step("6", "B", "na"),
+      ...Array.from({ length: 22 }, (_, i) => step(`c${i}`, "B", "not_started")),
+    ];
+    const phases = packagePhases(steps, [{ id: "A", name: "Planning" }, { id: "B", name: "Docs" }, { id: "C", name: "None" }]);
+    expect(phases.map((p) => p.pct)).toEqual([90, 0, 0]);
+    expect(phases[0]!.pct).toBe(phaseStepsProgress(steps, "A").pct);
+    expect(packagePct(phases)).toBe(packageKpis(steps, "2026-12-29").overallPct);
+    expect(packagePct(phases)).toBe(17);
   });
 
   it("filters WBS prefix without matching 1.20 as 1.2", () => {

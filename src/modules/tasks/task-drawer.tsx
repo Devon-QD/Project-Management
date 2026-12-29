@@ -34,7 +34,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { newClientId } from "@/lib/client-id";
 import { cn } from "@/lib/utils";
-import { formatDayMonth } from "@/lib/format";
+import { formatDate, formatDayMonth, formatIsoDate } from "@/lib/format";
 import {
   autoDayLabel,
   effectiveScheduleMode,
@@ -1241,14 +1241,7 @@ export function TaskDrawer({
                 </span>{" "}
                 by {task.overdue_flagged_by_name ?? "—"}
                 {task.overdue_flagged_at
-                  ? ` · ${new Date(task.overdue_flagged_at).toLocaleString(
-                      "en-TT",
-                      {
-                        timeZone: "America/Port_of_Spain",
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                      }
-                    )}`
+                  ? ` · ${formatDate(task.overdue_flagged_at, { withTime: true })}`
                   : ""}
               </p>
               <p className="italic">“{task.overdue_flag_reason}”</p>
@@ -1532,7 +1525,7 @@ export function TaskDrawer({
             </dd>
             <dt className="text-muted-foreground">Baseline</dt>
             <dd>
-              {task.baseline_start ?? "—"} → {task.baseline_due ?? "—"}
+              {formatIsoDate(task.baseline_start)} → {formatIsoDate(task.baseline_due)}
             </dd>
             <dt className="text-muted-foreground">Variance</dt>
             <dd>
@@ -1855,21 +1848,17 @@ export function TaskDrawer({
                   <li key={c.id} className="border-b pb-1.5">
                     <div>
                       <span className="text-muted-foreground">
-                        {c.old_start ?? "—"} → {c.old_due ?? "—"}
+                        {formatIsoDate(c.old_start)} → {formatIsoDate(c.old_due)}
                       </span>{" "}
                       ⇒{" "}
                       <span className="font-semibold">
-                        {c.new_start ?? "—"} → {c.new_due ?? "—"}
+                        {formatIsoDate(c.new_start)} → {formatIsoDate(c.new_due)}
                       </span>
                     </div>
                     <div className="italic">“{c.reason}”</div>
                     <div className="text-muted-foreground">
                       {byId.get(c.changed_by)?.name ?? c.changed_by_name} ·{" "}
-                      {new Date(c.changed_at).toLocaleString("en-TT", {
-                        timeZone: "America/Port_of_Spain",
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                      })}{" "}
+                      {formatDate(c.changed_at, { withTime: true })}{" "}
                       · {c.source}
                     </div>
                   </li>

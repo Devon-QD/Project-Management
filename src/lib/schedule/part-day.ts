@@ -32,6 +32,7 @@
  * - **Lags** in hours (`lag_unit` "h") are kept exactly in `lag_hours` and
  *   reach the engines as working days: hours ÷ hours per day.
  */
+import { formatIsoDate } from "@/lib/format";
 import {
   addWorkMinutes,
   dayRanges,
@@ -66,7 +67,7 @@ export function hasTimes(t: { start_time?: string | null; end_time?: string | nu
 export function withTime(date: string | null | undefined, time?: string | null): string {
   if (!date) return "—";
   const t = normalizeTime(time);
-  return t ? `${date.slice(0, 10)} ${t}` : date.slice(0, 10);
+  return t ? `${formatIsoDate(date)}, ${t}` : formatIsoDate(date);
 }
 
 /** "2027-03-01" + "13:00" → "2027-03-01T13:00"; no time → the date. */

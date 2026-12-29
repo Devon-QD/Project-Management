@@ -5,7 +5,7 @@ import { Can } from "@/components/can";
 import { KpiTile } from "@/components/kpi-tile";
 import { PageHeader } from "@/components/page-header";
 import { PageShell } from "@/components/page-shell";
-import { formatMoney } from "@/lib/format";
+import { formatIsoDate, formatMoney } from "@/lib/format";
 import { hasPermission } from "@/lib/permissions/check";
 import { requireSession } from "@/modules/auth/actions";
 import { DirectoryEntryMenu } from "@/modules/directory/directory-entry-menu";
@@ -66,7 +66,7 @@ export default async function SupplierDetailPage({ params }: Props) {
               <span className="text-muted-foreground">
                 {" "}
                 · {c.doc_type} · {statusLabel(c.status)}
-                {c.expiry_date ? ` · expires ${c.expiry_date}` : ""}
+                {c.expiry_date ? ` · expires ${formatIsoDate(c.expiry_date)}` : ""}
               </span>
             </li>
           ))}

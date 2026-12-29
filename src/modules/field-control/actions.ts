@@ -68,7 +68,7 @@ import {
   isUpload,
   saveUpload,
 } from "@/lib/files/store";
-import { formatDayMonth } from "@/lib/format";
+import { formatDayMonth, formatIsoDate } from "@/lib/format";
 import { bundleProjectForSession, projectForSession } from "@/modules/projects/resolve";
 import { createTask } from "@/modules/tasks/store";
 import { listLocalUsers } from "@/lib/auth/local-users";
@@ -242,7 +242,7 @@ export async function createRfiAction(formData: FormData) {
     entity_id: rfi.id,
     title: `${rfi.number} ${rfi.subject}`,
     body: rfi.due_date
-      ? `Due ${rfi.due_date}. Ball in court: ${rfi.ball_in_court_name ?? "unassigned"}.`
+      ? `Due ${formatIsoDate(rfi.due_date)}. Ball in court: ${rfi.ball_in_court_name ?? "unassigned"}.`
       : rfi.question,
     href,
     actor: session,
@@ -281,7 +281,7 @@ export async function assignRfiAction(formData: FormData) {
       entity_type: "rfi",
       entity_id: rfi.id,
       title: `${rfi.number} is with you`,
-      body: rfi.due_date ? `Due ${rfi.due_date}. ${rfi.subject}` : rfi.subject,
+      body: rfi.due_date ? `Due ${formatIsoDate(rfi.due_date)}. ${rfi.subject}` : rfi.subject,
       href: `/projects/${rfi.project_id}/control?tab=rfis#rfi-${rfi.id}`,
       actor: session,
       userIds: [rfi.ball_in_court_id],
@@ -353,7 +353,7 @@ export async function createSubmittalAction(formData: FormData) {
     entity_id: row.id,
     title: `${row.number} ${row.title}`,
     body: row.due_date
-      ? `Review due ${row.due_date}. Ball in court: ${row.ball_in_court_name ?? "unassigned"}.`
+      ? `Review due ${formatIsoDate(row.due_date)}. Ball in court: ${row.ball_in_court_name ?? "unassigned"}.`
       : `§${row.spec_section}`,
     href,
     actor: session,
@@ -384,7 +384,7 @@ export async function assignSubmittalAction(formData: FormData) {
       entity_type: "submittal",
       entity_id: row.id,
       title: `${row.number} is with you`,
-      body: row.due_date ? `Due ${row.due_date}. ${row.title}` : row.title,
+      body: row.due_date ? `Due ${formatIsoDate(row.due_date)}. ${row.title}` : row.title,
       href: `/projects/${row.project_id}/control?tab=submittals`,
       actor: session,
       userIds: [row.ball_in_court_id],

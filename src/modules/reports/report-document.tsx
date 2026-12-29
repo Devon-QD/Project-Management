@@ -11,7 +11,6 @@ import {
   formatDate,
   formatIsoDate,
   formatMoney,
-  monthLabel,
   plainAmount,
   shownStart,
 } from "@/modules/reports/format";
@@ -1779,7 +1778,7 @@ export function ReportDocument({
                   : ""}
                 )
               </h3>
-              <CashFlowChart points={d.cost.cashFlow} className="rpt-chart rpt-chart--animate" monthLabel={monthLabel} />
+              <CashFlowChart points={d.cost.cashFlow} className="rpt-chart rpt-chart--animate" />
             </div>
           ) : null}
           {d.cost.changeOrders.length && !d.contract ? (
@@ -2066,7 +2065,7 @@ export function ReportDocument({
                 {d.field.labour.labourHours} labour h
                 {d.field.labour.overtimeHours ? ` + ${d.field.labour.overtimeHours} overtime` : ""} ·{" "}
                 {d.field.labour.plantHours} plant h · peak {d.field.labour.peakHeadcount} on site ·{" "}
-                TTD {d.field.labour.cost.toLocaleString("en-TT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                {formatMoney(d.field.labour.cost)}
                 {d.field.labour.unpriced ? ` (${d.field.labour.unpriced} entries without a rate)` : ""} ·{" "}
                 {d.field.labour.approved}/{d.field.labour.entries} approved
               </p>

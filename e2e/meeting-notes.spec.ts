@@ -32,7 +32,7 @@ function iso(d: Date, addDays = 0) {
   return x.toISOString().slice(0, 10);
 }
 
-/** 2026-12-16 → 16/12/2026 (day first, as the app shows dates). */
+/** 2026-12-16 → 16/12/2026 (day first, as people type dates). */
 function dayFirst(isoDate: string) {
   const [y, m, d] = isoDate.split("-");
   return `${d}/${m}/${y}`;

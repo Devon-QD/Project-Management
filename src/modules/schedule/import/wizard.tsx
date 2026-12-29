@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { formatDate, formatIsoDate } from "@/lib/format";
 import { LoadProgressDialog } from "@/components/load-progress-dialog";
 import { ProgressFill } from "@/components/progress-fill";
 import { Drawer } from "@/components/drawer";
@@ -1236,8 +1237,8 @@ export function ScheduleImportBar({
                             {t.summary ? <strong>{t.name}</strong> : t.name}
                             {t.milestone ? " ◆" : ""}
                           </td>
-                          <td className="p-1">{t.start ?? "—"}</td>
-                          <td className="p-1">{t.finish ?? "—"}</td>
+                          <td className="p-1">{formatIsoDate(t.start)}</td>
+                          <td className="p-1">{formatIsoDate(t.finish)}</td>
                           <td className="p-1" data-cpm-delta={t.uid}>
                             {t.startShiftDays || t.finishShiftDays
                               ? [
@@ -1390,7 +1391,7 @@ export function ScheduleImportBar({
                       {preview.duplicateOf ? (
                         <span className="mt-2 block text-amber-700 dark:text-amber-400" data-import-duplicate>
                           This exact file was already imported here ({preview.duplicateOf.filename},{" "}
-                          {new Date(preview.duplicateOf.createdAt).toLocaleString()} by{" "}
+                          {formatDate(preview.duplicateOf.createdAt, { withTime: true })} by{" "}
                           {preview.duplicateOf.createdBy}). Importing it again adds its tasks again.
                         </span>
                       ) : null}

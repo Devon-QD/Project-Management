@@ -4,7 +4,7 @@ import {
   DATE_LOCALE,
 } from "@/lib/constants";
 
-/** Format money as TT$1,250,000.00 (SPEC §6.8 / §18). */
+/** Format money as TT$1,250,000.00, or -TT$591,971.63 (SPEC §6.8 / §18). */
 export function formatMoney(
   amount: number | string,
   currency: string = BASE_CURRENCY,
@@ -17,16 +17,18 @@ export function formatMoney(
     minimumFractionDigits: options?.compact ? 0 : 2,
     maximumFractionDigits: options?.compact ? 1 : 2,
     notation: options?.compact ? "compact" : "standard",
-  }).format(value);
+  }).format(Math.abs(value));
 
-  if (currency === "TTD") return `${BASE_CURRENCY_SYMBOL}${formatted}`;
-  if (currency === "USD") return `US$${formatted}`;
-  return `${currency} ${formatted}`;
+  // The sign goes before the currency, and an amount that rounds to 0 has none.
+  const sign = value < 0 && /[1-9]/.test(formatted) ? "-" : "";
+  if (currency === "TTD") return `${sign}${BASE_CURRENCY_SYMBOL}${formatted}`;
+  if (currency === "USD") return `${sign}US$${formatted}`;
+  return `${sign}${currency} ${formatted}`;
 }
 
 /**
- * Format a date for display in America/Port_of_Spain as DD/MM/YYYY.
- * Accepts Date, ISO string, or null/undefined.
+ * A moment in America/Port_of_Spain, or a calendar date: "29 Dec 2026", or
+ * "29 Dec 2026, 3:14 pm" with the time. Accepts Date, ISO string, or nothing.
  */
 export function formatDate(
   value: Date | string | null | undefined,
@@ -51,19 +53,24 @@ export function formatDate(
   const get = (type: Intl.DateTimeFormatPartTypes) =>
     parts.find((p) => p.type === type)?.value ?? "";
 
-  const datePart = `${get("day")}/${get("month")}/${get("year")}`;
+  const datePart = formatDayMonth(`${get("year")}-${get("month")}-${get("day")}`);
   if (!options?.withTime) return datePart;
 
   const dayPeriod = get("dayPeriod");
   const timePart = `${get("hour")}:${get("minute")}${dayPeriod ? ` ${dayPeriod}` : ""}`;
-  return `${datePart} ${timePart}`;
+  return `${datePart}, ${timePart}`;
 }
 
-/** Calendar date "YYYY-MM-DD" → DD/MM/YYYY with no timezone shift. */
+/** Calendar date "YYYY-MM-DD" → "29 Dec 2026" with no timezone shift. */
 export function formatIsoDate(iso: string | null | undefined): string {
   if (!iso) return "—";
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-  return m ? `${m[3]}/${m[2]}/${m[1]}` : formatDate(iso);
+  return /^\d{4}-\d{2}-\d{2}/.test(iso) ? formatDayMonth(iso) : formatDate(iso);
+}
+
+/** "YYYY-MM…" → "Jan 26" for a chart's month axis, or "Jan 2026" in a sentence. */
+export function formatMonth(iso: string, fullYear = false): string {
+  const [, month, year] = formatDayMonth(`${iso.slice(0, 7)}-01`).split(" ");
+  return month && year ? `${month} ${fullYear ? year : year.slice(2)}` : iso;
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

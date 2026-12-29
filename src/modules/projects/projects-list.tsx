@@ -378,7 +378,7 @@ export function ProjectsList({
                   <td
                     className={`${dataTableTdClass} whitespace-nowrap max-md:hidden`}
                     data-testid="projects-row-dates"
-                    title={`${p.start_date ?? "—"} → ${p.end_date ?? "—"}`}
+                    title={`${formatDayMonth(p.start_date)} → ${formatDayMonth(p.end_date)}`}
                   >
                     {p.end_date ? formatDayMonth(p.end_date) : "—"}
                     <span className={cn("block text-xs", HEALTH_TEXT[p.health])} data-health={p.health}>

@@ -8,6 +8,8 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 
+import { shownDate } from "./shown-date";
+
 import { pressTool } from "./schedule-menus";
 
 async function login(page: Page) {
@@ -112,7 +114,7 @@ test("hour by hour moves the second morning lift to 13:00, and Apply keeps the t
   const href = await page.getByRole("link", { name: B }).first().getAttribute("href");
   await page.goto(href!);
   const drawer = page.getByRole("dialog", { name: B });
-  await expect(drawer.getByTestId("task-current-dates")).toContainText(`${mon} 13:00 → ${mon}`, { timeout: 30_000 });
+  await expect(drawer.getByTestId("task-current-dates")).toContainText(`${shownDate(mon)}, 13:00 → ${shownDate(mon)}`, { timeout: 30_000 });
   await expect(drawer.locator("#task-schedule").getByText(/Resource levelling: Delayed 4 hours \(to 13:00\)/)).toBeVisible({
     timeout: 30_000,
   });

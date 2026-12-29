@@ -373,7 +373,7 @@ function auditPlan(plan: RecurrencePlan) {
       [...new Set(held.map((k) => k.reason))].map((r) => [r, held.filter((k) => k.reason === r).length])
     ),
     unchanged: plan.keep.length - held.length,
-    moves: plan.moves.slice(0, 40).map((m) => `${m.from} → ${moveText(m)}`),
+    moves: plan.moves.slice(0, 40).map((m) => `${formatRecurrenceDate(m.from)} → ${moveText(m)}`),
     skipped: plan.skipped.slice(0, 40).map(skipText),
   };
 }

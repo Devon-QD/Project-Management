@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { formatDate } from "@/lib/format";
 import type { SessionPayload } from "@/lib/auth/session";
 import { logAudit } from "@/lib/audit/log";
 import { fanoutImport } from "@/lib/live/hub";
@@ -737,7 +738,7 @@ async function execute(
     const dup = findImportBatchBySha(projectId, sha);
     if (dup) {
       throw new ImportJobError(
-        `This exact file was already imported into this project (${dup.filename}, ${new Date(dup.created_at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" })} UTC by ${dup.created_by_name}). Import it again only if you mean to.`,
+        `This exact file was already imported into this project (${dup.filename}, ${formatDate(dup.created_at, { withTime: true })} by ${dup.created_by_name}). Import it again only if you mean to.`,
         "duplicate_file",
         409,
         { duplicateOf: summarizeBatch(dup) }

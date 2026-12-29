@@ -16,6 +16,7 @@
  * (weekly / 5) × working days in the period (Mon–Fri baseline).
  */
 
+import { formatDayMonth } from "@/lib/format";
 import { addDaysIso } from "@/lib/schedule/cpm";
 import { partDayShares } from "@/lib/schedule/timephased";
 import { calendarHoursOn } from "@/lib/schedule/working-time";
@@ -260,7 +261,7 @@ function isoWeekId(monday: string): { id: string; label: string } {
   const y = thu.getUTCFullYear();
   return {
     id: `${y}-W${pad2(week)}`,
-    label: `W${week} · ${monday.slice(5)}`,
+    label: `W${week} · ${formatDayMonth(monday, false)}`,
   };
 }
 

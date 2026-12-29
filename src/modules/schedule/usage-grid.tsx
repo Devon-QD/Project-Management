@@ -19,7 +19,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { usePendingAction } from "@/hooks/use-pending-action";
-import { formatMoney } from "@/lib/format";
+import { formatDayMonth, formatMoney } from "@/lib/format";
 import { CONTOURS, CONTOUR_HINT, CONTOUR_LABEL, type Contour } from "@/lib/schedule/contours";
 import { addDaysIso, roundHours, spreadPeriodEdit } from "@/lib/schedule/timephased";
 import { cn } from "@/lib/utils";
@@ -307,7 +307,7 @@ export function UsageGrid({
     const byDate = new Map(c.spread.days.map((d) => [d.date, d.hours + d.overtime]));
     const days = col.days.filter((d) => d >= c.start!);
     if (!days.length) {
-      setError(`That is before the task starts (${c.start}). Move its start first.`);
+      setError(`That is before the task starts (${formatDayMonth(c.start)}). Move its start first.`);
       return;
     }
     const edits =
@@ -389,7 +389,7 @@ export function UsageGrid({
     setMoves(shifting);
     setNotice(
       res.dateChanges.length
-        ? res.dateChanges.map((m) => `“${m.title}” now finishes ${m.to}.`).join(" ")
+        ? res.dateChanges.map((m) => `“${m.title}” now finishes ${formatDayMonth(m.to)}.`).join(" ")
         : "Saved."
     );
     onChanged();

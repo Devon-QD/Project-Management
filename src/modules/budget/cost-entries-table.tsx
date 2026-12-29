@@ -8,7 +8,7 @@ import { ConflictDialog, isConflictResult } from "@/components/live/conflict-dia
 import { LineItemMenu } from "@/components/line-item-menu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { formatMoney } from "@/lib/format";
+import { formatIsoDate, formatMoney } from "@/lib/format";
 import {
   deleteCostEntryAction,
   updateCostEntryAction,
@@ -179,7 +179,7 @@ export function CostEntriesTable({
                     </td>
                   ) : (
                     <>
-                      <td className="py-2">{e.entry_date}</td>
+                      <td className="py-2 whitespace-nowrap">{formatIsoDate(e.entry_date)}</td>
                       <td className="py-2">{e.description}</td>
                       <td className="py-2 font-mono text-xs">
                         {codeById.get(e.cost_code_id)?.code ?? "—"}

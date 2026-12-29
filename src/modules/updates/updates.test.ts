@@ -13,6 +13,7 @@ import {
   normalizeRepo,
   notesToLines,
   parseGithubRelease,
+  updateSummary,
 } from "@/modules/updates/release";
 
 function release(version: string, extra: Record<string, unknown> = {}) {
@@ -145,5 +146,13 @@ describe("update check and request", () => {
     });
     expect(store.readUpdateRequest()?.version).toBe("1.53.0");
     expect(store.readUpdateStatus()?.state).toBe("queued");
+  });
+
+  it("only says up to date after a check that worked", () => {
+    const base = { enabled: true, available: false, latest: null, error: null, checked_at: "2026-12-29T07:00:00Z" };
+    expect(updateSummary(base)).toBe("You have the latest version.");
+    expect(updateSummary({ ...base, error: "Couldn't reach GitHub (is this machine online?)" })).toBe("Couldn't check for a newer version.");
+    expect(updateSummary({ ...base, checked_at: null })).toBe("Not checked yet.");
+    expect(updateSummary({ ...base, available: true, latest: { version: "1.60.0" }, error: "x" })).toBe("Version 1.60.0 is available.");
   });
 });

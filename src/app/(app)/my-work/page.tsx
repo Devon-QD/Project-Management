@@ -7,7 +7,7 @@ import { PlanBar } from "@/components/plan-bar";
 import { plannedTaskPct } from "@/lib/schedule/plan-tone";
 import { buttonVariants } from "@/components/ui/button";
 import { densePadClass, floatSurfaceClass } from "@/components/ui/card";
-import { formatMoney } from "@/lib/format";
+import { formatIsoDate, formatMoney } from "@/lib/format";
 import { mentionsToPlain } from "@/lib/mentions/tokens";
 import { tzDateIso } from "@/lib/schedule/progress";
 import { cn } from "@/lib/utils";
@@ -275,7 +275,7 @@ export default async function MyWorkPage({ searchParams }: Props) {
                     <div className="text-muted-foreground text-xs">
                       {projects.get(r.project_id)?.name ?? r.project_id} · RFI ·
                       ball in court: You
-                      {r.due_date ? ` · due ${r.due_date}` : ""}
+                      {r.due_date ? ` · due ${formatIsoDate(r.due_date)}` : ""}
                     </div>
                   </li>
                 ))}
@@ -294,7 +294,7 @@ export default async function MyWorkPage({ searchParams }: Props) {
                     <div className="text-muted-foreground text-xs">
                       {projects.get(s.project_id)?.name ?? s.project_id} ·
                       submittal · ball in court: You
-                      {s.due_date ? ` · due ${s.due_date}` : ""}
+                      {s.due_date ? ` · due ${formatIsoDate(s.due_date)}` : ""}
                     </div>
                   </li>
                 ))}
@@ -333,7 +333,7 @@ export default async function MyWorkPage({ searchParams }: Props) {
                       href={`/projects/${log.project_id}/field/daily-logs`}
                       className="font-medium hover:underline"
                     >
-                      Daily log {log.log_date}
+                      Daily log {formatIsoDate(log.log_date)}
                     </Link>
                     <div className="text-muted-foreground text-xs">
                       {projects.get(log.project_id)?.name ?? log.project_id} ·{" "}

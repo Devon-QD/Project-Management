@@ -1,4 +1,4 @@
-import { formatMoney } from "@/lib/format";
+import { formatMoney, formatMonth } from "@/lib/format";
 import { isoDay } from "@/lib/schedule/progress";
 import type { CashFlowPoint } from "@/modules/budget/cash-flow";
 
@@ -45,12 +45,9 @@ function Key({
 export function CashFlowChart({
   points,
   className,
-  monthLabel = (iso) => `${iso.slice(5, 7)}/${iso.slice(2, 4)}`,
 }: {
   points: CashFlowPoint[];
   className?: string;
-  /** How the axis writes a month. */
-  monthLabel?: (iso: string) => string;
 }) {
   if (!points.length) {
     return (
@@ -125,7 +122,7 @@ export function CashFlowChart({
             textAnchor="middle"
             className="fill-muted-foreground text-[10px]"
           >
-            {monthLabel(p.date)}
+            {formatMonth(p.date)}
           </text>
         ))}
         <path

@@ -1,3 +1,4 @@
+import { formatIsoDate } from "@/lib/format";
 import {
   densePadClass,
   floatHoverClass,
@@ -35,7 +36,7 @@ export function AwaitingActionList({
           >
             <p className="text-xs font-medium">{humanizeRuleKey(d.rule_key)}</p>
             <p className="text-muted-foreground mt-1 text-xs tabular-nums">
-              Due {d.due_date} · {left < 0 ? "missed" : `${left}d`}
+              Due {formatIsoDate(d.due_date)} · {left < 0 ? "missed" : `${left}d`}
               {d.consequence && d.consequence !== "none" ? ` · ${d.consequence.replace(/_/g, " ")}` : ""}
             </p>
           </li>

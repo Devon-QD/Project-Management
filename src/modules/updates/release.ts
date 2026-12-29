@@ -83,3 +83,17 @@ export function notesToLines(md: string): { text: string; bullet: boolean }[] {
       return { text, bullet };
     });
 }
+
+/** What the Updates page says first. A check that failed says nothing about being up to date. */
+export function updateSummary(check: {
+  enabled: boolean;
+  available: boolean;
+  latest: { version: string } | null;
+  error: string | null;
+  checked_at: string | null;
+}): string {
+  if (!check.enabled) return "Checking for updates is turned off on this install (PM_TU_UPDATE_CHECK).";
+  if (check.available && check.latest) return `Version ${check.latest.version} is available.`;
+  if (check.error) return "Couldn't check for a newer version.";
+  return check.checked_at ? "You have the latest version." : "Not checked yet.";
+}

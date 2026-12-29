@@ -1,5 +1,6 @@
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 
+import { formatIsoDate } from "@/lib/format";
 import type { AuditChainReport } from "@/lib/audit/chain";
 import { cn } from "@/lib/utils";
 
@@ -76,7 +77,7 @@ export function AuditChainReportDetails({
               {p.removed !== null ? `${n(p.removed)} rows` : "rows"} removed
               between #{n(p.from_seq)} and #{n(p.to_seq)}
               {p.from_date && p.to_date
-                ? ` (${p.from_date} to ${p.to_date})`
+                ? ` (${formatIsoDate(p.from_date)} to ${formatIsoDate(p.to_date)})`
                 : ""}
               . {n(p.gaps)} later row(s) link to a removed row.
               {p.archive ? (

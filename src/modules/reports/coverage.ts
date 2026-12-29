@@ -439,6 +439,10 @@ export type ReleaseReporting =
 
 export const RELEASE_REPORTING: readonly ReleaseReporting[] = [
   {
+    version: "1.58.1",
+    notReported: "How pages write dates and money, the Gantt's procurement progress (the report already had it right), and two page fixes. No new information.",
+  },
+  {
     version: "1.58.0",
     blocks: ["cover", "contract.deadlines", "schedule", "cost", "risks", "signoff"],
     shows: "The report itself: four pages (the answer and decisions, time, money and contract, risks and sign-off) worked out from the same snapshot, with every earlier list kept in the appendix.",

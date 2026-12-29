@@ -107,7 +107,7 @@ function pctOf(earned: number, total: number) {
   return Math.round((earned / total) * 100);
 }
 
-export function stepsProgress(steps: readonly ProgressStep[]): PhaseProgress {
+export function stepsProgress(steps: readonly Pick<ProgressStep, "status">[]): PhaseProgress {
   const actionable = steps.filter((s) => s.status !== "na");
   const done = actionable.filter((s) => s.status === "done").length;
   const inProgress = actionable.filter((s) => s.status === "in_progress").length;

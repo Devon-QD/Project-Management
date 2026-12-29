@@ -15,6 +15,17 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "1.58.1",
+    date: "2026-12-29",
+    title: "One way of writing dates and money, and three small fixes",
+    highlights: [
+      "Dates read 29 Dec 2026 on every page, and a loss reads -TT$591,971.63. Files for spreadsheets keep 2026-12-29.",
+      "The Gantt shows the same progress for a procurement package and its phases as Procurement does: a step in progress counts as half.",
+      "The Forecast page no longer logs an error when it opens, and its chart shows its pop-up labels.",
+      "Settings → Updates no longer says you have the latest version when it couldn't reach GitHub.",
+    ],
+  },
+  {
     version: "1.58.0",
     date: "2026-12-29",
     title: "A project report that gives the answer first",

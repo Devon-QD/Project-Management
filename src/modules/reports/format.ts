@@ -1,41 +1,7 @@
-import {
-  formatDate as appDate,
-  formatDayMonth,
-  formatMoney as appMoney,
-} from "@/lib/format";
+import { formatDate, formatIsoDate, formatMoney, formatMonth } from "@/lib/format";
 
-/**
- * How a project report writes dates and money: one style from the first page
- * to the appendix and the e-mail. Dates are "29 Dec 2026"; a negative amount
- * carries its sign in front ("-TT$591,971.63").
- */
-
-/** Calendar date "YYYY-MM-DD" → "29 Dec 2026" (no timezone shift). */
-export function formatIsoDate(iso: string | null | undefined): string {
-  return formatDayMonth(iso);
-}
-
-/** A moment, or a calendar date, in America/Port_of_Spain. */
-export function formatDate(
-  value: string | null | undefined,
-  options?: { withTime?: boolean }
-): string {
-  if (!value) return "—";
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return formatDayMonth(value);
-  const text = appDate(value, options);
-  const m = /^(\d{2})\/(\d{2})\/(\d{4})(.*)$/.exec(text);
-  return m ? `${formatDayMonth(`${m[3]}-${m[2]}-${m[1]}`)}${m[4] ? `,${m[4]}` : ""}` : text;
-}
-
-export function formatMoney(
-  amount: number,
-  currency?: string,
-  options?: { compact?: boolean }
-): string {
-  return amount < 0
-    ? `-${appMoney(-amount, currency, options)}`
-    : appMoney(amount, currency, options);
-}
+/** The app's own formats, and the few that only a project report needs. */
+export { formatDate, formatIsoDate, formatMoney, formatMonth as monthLabel };
 
 /** Whole dollars, for headline figures: "TT$147,000". */
 export function wholeMoney(amount: number, currency = "TTD"): string {
@@ -53,12 +19,6 @@ export function plainAmount(amount: number): string {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
-}
-
-/** "Jan 26" for a chart's month axis. */
-export function monthLabel(iso: string): string {
-  const [, month, year] = formatDayMonth(iso).split(" ");
-  return `${month} ${year!.slice(2)}`;
 }
 
 /**

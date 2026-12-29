@@ -12,7 +12,7 @@ import {
   floatSurfaceClass,
 } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-import { formatMoney } from "@/lib/format";
+import { formatIsoDate, formatMoney, formatMonth } from "@/lib/format";
 import { todayIsoAst } from "@/modules/contracts/calendar";
 import {
   certifyIpcAction,
@@ -135,7 +135,7 @@ export function PaymentsClient({
                   {formatMoney(s.amount_base, currency)} · ret {formatMoney(s.retention_base, currency)}
                 </p>
                 <p className="text-muted-foreground mt-1 text-xs tabular-nums">
-                  {s.period} · {s.submitted_at ?? "draft"}
+                  {formatMonth(s.period, true)} · {s.submitted_at ? formatIsoDate(s.submitted_at) : "draft"}
                 </p>
               </article>
             ))}
@@ -181,13 +181,13 @@ export function PaymentsClient({
                   </p>
                   {ipcDue ? (
                     <p className="mt-1 text-xs">
-                      Certify due {ipcDue.due_date}
+                      Certify due {formatIsoDate(ipcDue.due_date)}
                       {ipcDue.is_ours ? " · Ours" : " · Theirs"}
                     </p>
                   ) : null}
                   {payDue ? (
                     <p className="mt-1 text-xs">
-                      Pay due {payDue.due_date}
+                      Pay due {formatIsoDate(payDue.due_date)}
                       {payDue.is_ours ? " · Ours" : " · Theirs (waiting on)"}
                     </p>
                   ) : null}
@@ -347,7 +347,7 @@ export function PaymentsClient({
                   {s.issuer_name} · {formatMoney(s.amount, s.currency)}
                 </p>
                 <p className="text-muted-foreground mt-1 text-xs tabular-nums">
-                  Expires {s.expires_at ?? "—"}
+                  Expires {formatIsoDate(s.expires_at)}
                 </p>
               </article>
             ))}

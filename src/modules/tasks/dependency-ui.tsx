@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 
+import { formatIsoDate } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { usePendingAction } from "@/hooks/use-pending-action";
 import { elapsedWorkingEstimate } from "@/lib/schedule/part-day";
@@ -189,16 +190,16 @@ export function SuccessorShiftPrompt({
               </td>
               {/* Each date stays whole; a range may wrap after its arrow in a narrow drawer. */}
               <td className="py-1 pr-2">
-                <span className="whitespace-nowrap">{s.from.start ?? "—"} →</span>{" "}
-                <span className="whitespace-nowrap">{s.from.end ?? "—"}</span>
+                <span className="whitespace-nowrap">{formatIsoDate(s.from.start)} →</span>{" "}
+                <span className="whitespace-nowrap">{formatIsoDate(s.from.end)}</span>
               </td>
               <td className="py-1 pr-2 font-semibold">
                 {s.locked ? (
                   <span className="text-muted-foreground">Locked — not moved</span>
                 ) : (
                   <>
-                    <span className="whitespace-nowrap">{s.to.start} →</span>{" "}
-                    <span className="whitespace-nowrap">{s.to.end}</span>
+                    <span className="whitespace-nowrap">{formatIsoDate(s.to.start)} →</span>{" "}
+                    <span className="whitespace-nowrap">{formatIsoDate(s.to.end)}</span>
                   </>
                 )}
               </td>

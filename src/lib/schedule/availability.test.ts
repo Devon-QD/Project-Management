@@ -49,7 +49,7 @@ describe("availability periods (1.40)", () => {
     expect(by.at(dayOf("2027-03-15"))).toBe(1);
     expect(by.at(dayOf("2027-06-15"))).toBe(0);
     expect(unitsByDay([{ max_units: 2 }], dayOf)).toMatchObject({ constant: 2 });
-    expect(describeAvailability(crane.availability)).toBe("100% from 2027-03-01 to 2027-05-31");
+    expect(describeAvailability(crane.availability)).toBe("100% from 1 Mar 2027 to 31 May 2027");
   });
 
   it("one person on two projects has the most either gives them each day", () => {

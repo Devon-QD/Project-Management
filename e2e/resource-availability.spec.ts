@@ -9,6 +9,8 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 
+import { shownDate } from "./shown-date";
+
 import { pressTool } from "./schedule-menus";
 
 async function login(page: Page) {
@@ -86,7 +88,7 @@ test("a crane on hire from week 3: levelling waits for it, and table B stays on 
   await form.getByRole("button", { name: "Add resource" }).click();
   await expect(form).toBeHidden({ timeout: 20_000 });
   const row = drawer.locator("[data-resource-row]", { hasText: crane });
-  await expect(row).toContainText(`available 100% from ${iso(mon, 14)}`);
+  await expect(row).toContainText(`available 100% from ${shownDate(iso(mon, 14))}`);
 
   // Open it again: the period and both tables are as saved.
   await drawer.getByRole("button", { name: `Edit ${crane}` }).click();

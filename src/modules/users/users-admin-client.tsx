@@ -21,6 +21,7 @@ import {
   UserX,
 } from "lucide-react";
 
+import { formatDate } from "@/lib/format";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { RoleAvatar, RoleDot } from "@/components/role-avatar";
 import { Button } from "@/components/ui/button";
@@ -130,10 +131,7 @@ function linkSummary(link: IssuedLink) {
 
 function IssuedLinkBox({ link }: { link: IssuedLink }) {
   const [copied, setCopied] = useState(false);
-  const expires = new Date(link.expiresAt).toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+  const expires = formatDate(link.expiresAt, { withTime: true });
   return (
     <div
       className="border-border bg-muted/40 mb-4 flex flex-col gap-2 border px-3 py-2.5 text-sm"

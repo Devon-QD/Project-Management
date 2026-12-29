@@ -3,6 +3,7 @@
 import { History } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { formatIsoDate } from "@/lib/format";
 import { usePendingAction } from "@/hooks/use-pending-action";
 import type { ImportChangeSummary } from "@/modules/schedule/import/change-summary";
 import { importHistoryAction, importReviewAction } from "@/modules/schedule/import/actions";
@@ -12,15 +13,7 @@ import { UpdateReviewPanel } from "@/modules/schedule/quality/update-review-pane
 
 type Row = Awaited<ReturnType<typeof importHistoryAction>>[number];
 
-const fmtDate = (iso: string | null) =>
-  iso
-    ? new Date(`${iso.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-GB", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-        timeZone: "America/Port_of_Spain",
-      })
-    : "—";
+const fmtDate = formatIsoDate;
 
 const fmtWhen = (iso: string) =>
   new Date(iso).toLocaleString("en-GB", {

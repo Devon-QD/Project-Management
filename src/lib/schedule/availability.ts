@@ -10,6 +10,8 @@
  * Pure (no I/O).
  */
 
+import { formatIsoDate } from "@/lib/format";
+
 export type AvailabilityPeriod = {
   /** YYYY-MM-DD; null = from the start. */
   from: string | null;
@@ -176,13 +178,13 @@ export function mergeAvailability(owners: readonly AvailabilityOwner[]): Availab
   return out;
 }
 
-/** "100% from the start to 28 Feb, 200% from 1 Mar": for titles and checks. */
+/** "100% from the start to 28 Feb 2027, 200% from 1 Mar 2027": for titles and checks. */
 export function describeAvailability(periods: readonly AvailabilityPeriod[]): string {
   return periods
     .map((p) => {
       const pct = `${Math.round(p.units * 100)}%`;
-      const from = p.from ? `from ${p.from}` : "from the start";
-      const to = p.to ? ` to ${p.to}` : "";
+      const from = p.from ? `from ${formatIsoDate(p.from)}` : "from the start";
+      const to = p.to ? ` to ${formatIsoDate(p.to)}` : "";
       return `${pct} ${from}${to}`;
     })
     .join(", ");

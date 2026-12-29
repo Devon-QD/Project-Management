@@ -1,4 +1,4 @@
-import { formatIsoDate } from "@/lib/format";
+import { formatDayMonth, formatIsoDate } from "@/lib/format";
 import {
   CFD_BOARD_STATUSES,
   CFD_STATUS_COLOR,
@@ -17,6 +17,12 @@ function niceMax(v: number) {
 
 function tickAnchor(i: number, n: number) {
   return n > 1 && i === 0 ? "start" : n > 1 && i === n - 1 ? "end" : "middle";
+}
+
+/** Every few weeks and the last one, with room between the last two. */
+function showWeek(i: number, n: number) {
+  const step = Math.ceil(n / 6);
+  return i === n - 1 || (i % step === 0 && n - 1 - i >= step);
 }
 
 export function ThroughputBars({ weekly }: { weekly: WeeklyThroughput[] }) {
@@ -64,18 +70,17 @@ export function ThroughputBars({ weekly }: { weekly: WeeklyThroughput[] }) {
                 fill="#0f766e"
                 opacity={0.85}
               >
-                <title>
-                  {formatIsoDate(w.weekStart)}: {w.completions} completed
-                </title>
+                {/* One string: the server drops a title made of several pieces. */}
+                <title>{`${formatIsoDate(w.weekStart)}: ${w.completions} completed`}</title>
               </rect>
-              {i % Math.ceil(weekly.length / 6) === 0 || i === weekly.length - 1 ? (
+              {showWeek(i, weekly.length) ? (
                 <text
                   x={x + barW / 2}
                   y={H - 8}
                   textAnchor={tickAnchor(i, weekly.length)}
                   style={{ fill: "currentColor", fontSize: 9, opacity: 0.65 }}
                 >
-                  {w.weekStart.slice(8, 10)}/{w.weekStart.slice(5, 7)}
+                  {formatDayMonth(w.weekStart, false)}
                 </text>
               ) : null}
             </g>
@@ -126,9 +131,7 @@ export function FinishHistogram({
                 fill="#1d4ed8"
                 opacity={0.8}
               >
-                <title>
-                  {b.label} weeks: {b.count} sims
-                </title>
+                <title>{`${b.label} weeks: ${b.count} sims`}</title>
               </rect>
               {i % Math.ceil(bins.length / 8) === 0 || i === bins.length - 1 ? (
                 <text

@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 
+import { formatIsoDate } from "@/lib/format";
 import { ensureDemoSeed } from "@/lib/demo/seed";
 import {
   conflictResult,
@@ -113,7 +114,7 @@ export async function createDailyLogAction(formData: FormData) {
     event_key: "daily_log.submitted",
     entity_type: "daily_log",
     entity_id: log.id,
-    title: `Site diary ${log.log_date}`,
+    title: `Site diary ${formatIsoDate(log.log_date)}`,
     body: `${session.full_name} filed the diary · ${log.weather}${
       log.temperature_c != null ? ` ${log.temperature_c}°C` : ""
     }.`,

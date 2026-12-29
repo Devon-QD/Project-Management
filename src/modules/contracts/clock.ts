@@ -1,3 +1,4 @@
+import { formatIsoDate } from "@/lib/format";
 import { persistentArray, touch } from "@/lib/persistence/state";
 import { listLocalUsers } from "@/lib/auth/local-users";
 import { DEFAULT_RULES } from "@/modules/notifications/rules";
@@ -128,7 +129,7 @@ async function notify(
       org_id: d.org_id,
       user_id: user.id,
       title,
-      body: `Due ${d.due_date}${d.is_ours ? "" : " (counterparty)"}`,
+      body: `Due ${formatIsoDate(d.due_date)}${d.is_ours ? "" : " (counterparty)"}`,
       event_key: eventKey,
       project_id: projectId,
       entity_type: "contract_deadline",

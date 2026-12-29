@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { formatIsoDate } from "@/lib/format";
 import {
   densePadClass,
   floatHoverClass,
@@ -68,7 +69,7 @@ export function ClaimCard({
           {claim.event_summary}
         </p>
         <div className="text-muted-foreground mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs">
-          <span className="tabular-nums">Aware {claim.aware_date}</span>
+          <span className="tabular-nums">Aware {formatIsoDate(claim.aware_date)}</span>
           <StatusChip status={claim.status} />
         </div>
       </article>
@@ -87,7 +88,7 @@ export function NoticeCard({
     ? `/projects/${projectId}/claims/${notice.claim_id}`
     : `/projects/${projectId}/claims`;
   const body = notice.subject || notice.notice_type.replace(/_/g, " ");
-  const when = notice.issued_at ?? notice.received_at ?? "—";
+  const when = formatIsoDate(notice.issued_at ?? notice.received_at);
 
   return (
     <Link

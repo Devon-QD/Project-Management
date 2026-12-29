@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { CheckCircle2, Download, Loader2, RefreshCw, TriangleAlert } from "lucide-react";
 
+import { formatDate } from "@/lib/format";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { densePadClass, floatSurfaceClass } from "@/components/ui/card";
@@ -11,17 +12,14 @@ import {
   checkForUpdatesNowAction,
   installUpdateAction,
 } from "@/modules/updates/actions";
-import { notesToLines } from "@/modules/updates/release";
+import { notesToLines, updateSummary } from "@/modules/updates/release";
 import type { UpdateOverview } from "@/modules/updates/store";
 
 const RUNNING = new Set(["queued", "downloading", "installing"]);
 
 function when(iso: string | null | undefined) {
   if (!iso) return "never";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? "never"
-    : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return Number.isNaN(Date.parse(iso)) ? "never" : formatDate(iso, { withTime: true });
 }
 
 function size(bytes: number | null) {
@@ -108,17 +106,11 @@ export function UpdatesClient({ initial }: { initial: UpdateOverview }) {
               EdgeProjects {check.current}
             </h2>
             <p className="text-muted-foreground text-sm" data-testid="update-summary">
-              {!check.enabled
-                ? "Checking for updates is turned off on this install (PM_TU_UPDATE_CHECK)."
-                : check.available && check.latest
-                  ? `Version ${check.latest.version} is available.`
-                  : check.checked_at
-                    ? "You have the latest version."
-                    : "Not checked yet."}
+              {updateSummary(check)}
             </p>
             {check.enabled ? (
               <p className="text-muted-foreground mt-1 text-xs">
-                Last checked {when(check.checked_at)}
+                {check.error ? "Last tried" : "Last checked"} {when(check.checked_at)}
                 {check.error ? ` · ${check.error}` : ""}
               </p>
             ) : null}

@@ -3,16 +3,11 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
+import { formatDate } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import type { UserSession } from "@/lib/auth/user-sessions";
 import { cn } from "@/lib/utils";
 import { revokeSessionAction } from "@/modules/sessions/actions";
-
-const fmt = new Intl.DateTimeFormat("en-TT", {
-  dateStyle: "medium",
-  timeStyle: "short",
-  timeZone: "America/Port_of_Spain",
-});
 
 function device(ua: string | null) {
   if (!ua) return "Unknown device";
@@ -87,9 +82,9 @@ export function SessionsClient({
                 ) : null}
               </td>
               <td className="py-2 pr-3 font-mono text-xs">{s.ip ?? "—"}</td>
-              <td className="py-2 pr-3">{fmt.format(new Date(s.created_at))}</td>
-              <td className="py-2 pr-3">{fmt.format(new Date(s.last_seen_at))}</td>
-              <td className="py-2 pr-3">{fmt.format(new Date(s.expires_at))}</td>
+              <td className="py-2 pr-3">{formatDate(s.created_at, { withTime: true })}</td>
+              <td className="py-2 pr-3">{formatDate(s.last_seen_at, { withTime: true })}</td>
+              <td className="py-2 pr-3">{formatDate(s.expires_at, { withTime: true })}</td>
               <td className="py-2 pr-3 text-right">
                 {s.sid === currentSid ? (
                   <span className="text-muted-foreground text-xs">This session</span>

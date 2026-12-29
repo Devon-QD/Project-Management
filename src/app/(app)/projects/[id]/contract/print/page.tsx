@@ -15,7 +15,7 @@ import {
   listSecurities,
 } from "@/modules/contracts/store";
 import { listChangeOrders } from "@/modules/field-control/store";
-import { formatMoney } from "@/lib/format";
+import { formatIsoDate, formatMoney } from "@/lib/format";
 import { statusLabel } from "@/lib/status-label";
 
 export const dynamic = "force-dynamic";
@@ -70,9 +70,9 @@ export default async function ContractPrintPage({ params }: Props) {
                 <tr key={c.id} className="border-t">
                   <td>{c.number}</td>
                   <td>{c.event_summary}</td>
-                  <td>{c.aware_date}</td>
+                  <td>{formatIsoDate(c.aware_date)}</td>
                   <td>{statusLabel(c.status)}</td>
-                  <td>{dl ? `${dl.rule_key} ${dl.due_date}` : "—"}</td>
+                  <td>{dl ? `${dl.rule_key} ${formatIsoDate(dl.due_date)}` : "—"}</td>
                 </tr>
               );
             })}
@@ -96,7 +96,7 @@ export default async function ContractPrintPage({ params }: Props) {
                 <td>{n.number}</td>
                 <td>{n.subject}</td>
                 <td>{n.direction}</td>
-                <td>{n.issued_at ?? n.received_at}</td>
+                <td>{formatIsoDate(n.issued_at ?? n.received_at)}</td>
               </tr>
             ))}
           </tbody>
@@ -145,7 +145,7 @@ export default async function ContractPrintPage({ params }: Props) {
                 <td>{c.number}</td>
                 <td>{c.kind}</td>
                 <td>{formatMoney(certificateNetDue(c), c.currency)}</td>
-                <td>{c.pay_due_at}</td>
+                <td>{formatIsoDate(c.pay_due_at)}</td>
                 <td>{statusLabel(c.status)}</td>
               </tr>
             ))}
@@ -169,7 +169,7 @@ export default async function ContractPrintPage({ params }: Props) {
                 <td>{s.kind}</td>
                 <td>{s.issuer_name}</td>
                 <td>{formatMoney(s.amount, s.currency)}</td>
-                <td>{s.expires_at}</td>
+                <td>{formatIsoDate(s.expires_at)}</td>
               </tr>
             ))}
           </tbody>
@@ -190,7 +190,7 @@ export default async function ContractPrintPage({ params }: Props) {
               <tr key={e.id} className="border-t">
                 <td>{e.number}</td>
                 <td>{e.days_granted}</td>
-                <td>{e.new_completion_date}</td>
+                <td>{formatIsoDate(e.new_completion_date)}</td>
               </tr>
             ))}
           </tbody>

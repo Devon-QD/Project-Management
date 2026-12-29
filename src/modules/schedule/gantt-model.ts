@@ -4,6 +4,7 @@ import {
   isWorkingDay,
   type WorkCalendar,
 } from "@/lib/working-days";
+import { IN_PROGRESS_CREDIT, stepsProgress } from "@/modules/procurement/packages/progress";
 import type { Task, TaskPriority, TaskStatus } from "@/modules/tasks/store";
 
 export type GanttZoom = "hours" | "day" | "week" | "month" | "quarter";
@@ -664,9 +665,12 @@ export type GanttPhase = {
   pct: number;
   status: "not_started" | "in_progress" | "done";
   steps: number;
+  /** Steps that count (not N/A), and how many are earned (in progress = half). */
+  counted: number;
+  earned: number;
 };
 
-/** A–H phase spans + progress from package steps (N/A steps excluded from %). */
+/** A–H phase spans, with the progress Procurement shows (N/A steps don't count). */
 export function packagePhases(
   steps: PhaseStepLike[],
   defs: { id: string; name: string }[]
@@ -675,27 +679,27 @@ export function packagePhases(
     const own = steps.filter((s) => s.phase_id === def.id);
     const starts = own.map((s) => s.planned_start).filter(Boolean) as string[];
     const ends = own.map((s) => s.planned_end).filter(Boolean) as string[];
-    const actionable = own.filter((s) => s.status !== "na");
-    const done = actionable.filter((s) => s.status === "done").length;
-    const pct = actionable.length
-      ? Math.round((done / actionable.length) * 100)
-      : 0;
-    const status: GanttPhase["status"] =
-      actionable.length > 0 && done === actionable.length
-        ? "done"
-        : done > 0 || actionable.some((s) => s.status === "in_progress")
-          ? "in_progress"
-          : "not_started";
+    // The same sum as Procurement: a step in progress counts as half.
+    const p = stepsProgress(own);
     return {
       id: def.id,
       name: def.name,
       start: starts.length ? starts.sort()[0]! : null,
       end: ends.length ? ends.sort()[ends.length - 1]! : null,
-      pct,
-      status,
+      pct: own.length ? p.pct : 0,
+      status: p.status === "na" ? "not_started" : p.status,
       steps: own.length,
+      counted: p.total,
+      earned: p.done + p.inProgress * IN_PROGRESS_CREDIT,
     };
   });
+}
+
+/** A package's progress over all its steps, as Procurement shows it. */
+export function packagePct(phases: Pick<GanttPhase, "steps" | "counted" | "earned">[]): number {
+  if (!phases.some((p) => p.steps > 0)) return 0;
+  const counted = phases.reduce((n, p) => n + p.counted, 0);
+  return counted ? Math.round((phases.reduce((n, p) => n + p.earned, 0) / counted) * 100) : 100;
 }
 
 /** Local "today" as a UTC day number (dates in the app are calendar dates). */

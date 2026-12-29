@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 
+import { formatMoney } from "@/lib/format";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PresenceAvatars, usePresence } from "@/components/live/presence";
@@ -29,8 +30,7 @@ import { StatusChip } from "@/components/status-chip";
 
 type TaskOpt = { id: string; title: string; wbs: string | null };
 
-const money = (n: number) =>
-  `TTD ${n.toLocaleString("en-TT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const money = (n: number) => formatMoney(n);
 const dayLabel = (iso: string) =>
   new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "short", timeZone: "UTC" });
 const addDays = (iso: string, n: number) => {

@@ -69,7 +69,7 @@ test("status date, Update Project, progress line and one undo", async ({ page })
   await expect(page.getByTestId("update-project-finish")).toHaveText(/^Project finish (stays|moves from) /);
   await page.getByTestId("update-project-apply").click();
   await expect(dialog).toBeHidden({ timeout: 30_000 });
-  await expect(page.getByRole("status").filter({ hasText: "Update Project as at 2026-03-20" })).toContainText(
+  await expect(page.getByRole("status").filter({ hasText: "Update Project as at 20 Mar 2026" })).toContainText(
     "Saved 3 changes"
   );
 
@@ -85,10 +85,10 @@ test("status date, Update Project, progress line and one undo", async ({ page })
   await expect(page.getByTestId("gantt-progress-line").locator("polyline")).toHaveAttribute("points", /\d/);
 
   // 4. One Undo takes the whole update back: the same preview comes again.
-  const undo = page.getByRole("button", { name: "Undo · Update Project as at 2026-03-20" });
+  const undo = page.getByRole("button", { name: "Undo · Update Project as at 20 Mar 2026" });
   await expect(undo).toBeEnabled({ timeout: 20_000 });
   await undo.click();
-  await expect(page.getByRole("button", { name: "Redo · Update Project as at 2026-03-20" })).toBeEnabled({
+  await expect(page.getByRole("button", { name: "Redo · Update Project as at 20 Mar 2026" })).toBeEnabled({
     timeout: 20_000,
   });
   dialog = await openDialog(page);
@@ -106,7 +106,7 @@ test("status date, Update Project, progress line and one undo", async ({ page })
   await expect(list.locator("li").filter({ hasText: "Pour blinding" })).toContainText("Moves to 23 Mar 2026");
   await page.getByTestId("update-project-apply").click();
   await expect(dialog).toBeHidden({ timeout: 30_000 });
-  await expect(page.getByRole("status").filter({ hasText: "Update Project as at 2026-03-20" })).toContainText("Saved");
+  await expect(page.getByRole("status").filter({ hasText: "Update Project as at 20 Mar 2026" })).toContainText("Saved");
 
   // 6. The status date stays after a reload.
   await page.reload();

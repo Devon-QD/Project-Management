@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDayMonth } from "@/lib/format";
 import { ChangedDot } from "@/modules/notifications/changed-dot";
 import Link from "next/link";
 import dynamic from "next/dynamic";
@@ -145,6 +146,7 @@ import { type RecentBaseline, withRecentBaselines } from "@/modules/schedule/rec
 import { SaveBaselineDialog } from "@/modules/schedule/save-baseline-dialog";
 import { formatPredecessorsCell, parsePasteBlock } from "@/modules/schedule/grid-entry";
 import {
+  packagePct,
   PRIORITY_LABEL,
   STATUS_LABEL,
   ZOOM_DAY_PX,
@@ -609,11 +611,7 @@ function packageSummary(pkg: GanttPackage) {
         end: Math.max(...spans.map((s) => s.end)),
       }
     : null;
-  const weighted = pkg.phases.filter((p) => p.steps > 0);
-  const pct = weighted.length
-    ? Math.round(weighted.reduce((a, p) => a + p.pct, 0) / weighted.length)
-    : 0;
-  return { span, pct };
+  return { span, pct: packagePct(pkg.phases) };
 }
 
 type DragMode = "move" | "start" | "end";
@@ -4453,7 +4451,7 @@ function GanttViewInner({
         <span
           aria-hidden
           data-testid={`gantt-cpm-overlay-${t.id}`}
-          title={`CPM overlay ${over.start} → ${over.finish} (stored dates unchanged)`}
+          title={`CPM overlay ${formatDayMonth(over.start)} → ${formatDayMonth(over.finish)} (stored dates unchanged)`}
           className="bg-info pointer-events-none absolute top-[2px] h-[4px]"
           style={{
             left: x(isoToDay(over.start)),

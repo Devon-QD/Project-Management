@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
+import { formatIsoDate } from "@/lib/format";
 import { logAudit } from "@/lib/audit/log";
 import { CONTOURS, CONTOUR_LABEL, contourOf, type Contour } from "@/lib/schedule/contours";
 import {
@@ -266,7 +267,7 @@ export async function setAssignmentDaysAction(input: SetAssignmentDaysInput): Pr
     if (!start || !finish) return { ok: false, error: `“${task.title}” has no dates yet. Give it dates first.` };
     const early = c.days.find((d) => d.date < start);
     if (early) {
-      return { ok: false, error: `${early.date} is before “${task.title}” starts (${start}). Move its start first.` };
+      return { ok: false, error: `${formatIsoDate(early.date)} is before “${task.title}” starts (${formatIsoDate(start)}). Move its start first.` };
     }
     for (const d of c.days) {
       if (d.hours > 0 && d.date > finish && d.date > (newFinish.get(task.id) ?? finish)) {

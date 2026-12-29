@@ -3,6 +3,7 @@
 import { useTransition } from "react";
 import { toast } from "sonner";
 
+import { formatIsoDate } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -67,7 +68,7 @@ export function DisputesClient({
               <li key={d.id} className="flex flex-wrap items-center gap-2 border-b py-2">
                 <span>
                   {d.number} · {d.kind.toUpperCase()} Cl. {d.clause_ref} · {d.subject} ·{" "}
-                  {statusLabel(d.status)} · decision due {d.decision_due_at}
+                  {statusLabel(d.status)} · decision due {formatIsoDate(d.decision_due_at)}
                 </span>
                 {d.status === "referred" ? (
                   <Button

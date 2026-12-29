@@ -317,7 +317,7 @@ flowchart TD
 ### 6.8 Writing style
 - Sentence case. Short, plain words. Verb-first buttons ("Create project", "Approve PO").
 - Errors say what happened + what to do: "Couldn't save — you're offline. We'll retry when you're back."
-- Dates `DD/MM/YYYY`; money `TT$1,250,000.00`.
+- Dates `29 Dec 2026`; money `TT$1,250,000.00`, a loss `-TT$591,971.63`. Files for other programs keep `2026-12-29`.
 
 > [!NOTE]
 > **📝 Notes — Design**
@@ -499,7 +499,7 @@ Every create · update · delete · restore · approve · reject · status chang
 5. ✅ **Integrity check** and 📤 **export** (export itself is logged).
 
 ### 10.5 History tab on every record
-> **Kevin Ramdial** changed **Delivery date** from **12/12/2026** → **20/12/2026** on **PO-1042** · 24/11/2026 3:14 pm · Port of Spain, TT
+> **Kevin Ramdial** changed **Delivery date** from **12 Dec 2026** → **20 Dec 2026** on **PO-1042** · 24 Nov 2026, 3:14 pm · Port of Spain, TT
 
 ### 10.6 Privacy & compliance
 - Privacy notice for staff; data minimisation (no passwords, no unnecessary personal data).
@@ -941,7 +941,7 @@ Rules: automations run as a **system actor** (audited as "Automation: <name>"), 
 | Base currency | **TTD** (TT$) |
 | Also active | **USD** (US$); others (EUR, GBP, CAD…) can be enabled |
 | Time zone | `America/Port_of_Spain` |
-| Date / week | `DD/MM/YYYY`, week starts Monday |
+| Date / week | `29 Dec 2026`, week starts Monday |
 | Number format | `en-TT` |
 
 - Each project has a currency; each money record stores **amount, currency, exchange rate to base (locked at transaction date), amount in base**.
@@ -1126,7 +1126,7 @@ alwaysApply: true
 - All DB changes as SQL migrations in supabase/migrations. Every table: id, org_id, audit columns, deleted_at, version, RLS enabled, audit trigger attached.
 - Write path: zod validate → permission check → write → emit domain event → typed result.
 - Never expose the service-role key or SMTP secrets to the client.
-- Money = numeric(16,2) + currency; store UTC; display America/Port_of_Spain, DD/MM/YYYY.
+- Money = numeric(16,2) + currency; store UTC; display America/Port_of_Spain, 29 Dec 2026.
 - Use design tokens and status colors from SPEC §6; every screen has skeleton, empty and error states.
 - Optimistic updates for user edits; lazy-load heavy libraries; respect §7 performance budgets.
 - Notifications only via the notification engine (never send email directly from UI code).

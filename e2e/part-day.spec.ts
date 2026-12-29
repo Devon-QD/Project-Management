@@ -11,6 +11,8 @@
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { shownDate } from "./shown-date";
+
 async function login(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(process.env.E2E_EMAIL ?? "d3serv@outlook.com");
@@ -198,14 +200,14 @@ test("part-day dates: import with times, Day and Hours zoom bars, a 4 h lag that
 
   // Inspect formwork becomes a 4 h job: type the duration.
   drawer = await openTask(page, aId, A);
-  await expect(drawer.getByTestId("task-current-dates")).toContainText(`${mon} → ${mon} 10:00`);
+  await expect(drawer.getByTestId("task-current-dates")).toContainText(`${shownDate(mon)} → ${shownDate(mon)}, 10:00`);
   await expect(drawer.getByTestId("task-duration")).toHaveText("2h");
   await drawer.getByRole("button", { name: "Edit dates" }).click();
   await expect(drawer.getByLabel("Start time")).toBeVisible();
   await drawer.getByLabel("Duration", { exact: true }).fill("4h");
   await drawer.getByLabel("Reason for date change").fill("Inspection needs the whole morning");
   await drawer.getByRole("button", { name: "Save dates" }).click();
-  await expect(drawer.getByTestId("task-current-dates")).toContainText(`${mon} → ${mon} 12:00`, {
+  await expect(drawer.getByTestId("task-current-dates")).toContainText(`${shownDate(mon)} → ${shownDate(mon)}, 12:00`, {
     timeout: 30_000,
   });
   await expect(drawer.getByTestId("task-duration")).toHaveText("4h");
@@ -219,7 +221,7 @@ test("part-day dates: import with times, Day and Hours zoom bars, a 4 h lag that
     timeout: 30_000,
   });
   drawer = await openTask(page, bId, B);
-  await expect(drawer.getByTestId("task-current-dates")).toContainText(`${tue} → ${tue} 12:00`);
+  await expect(drawer.getByTestId("task-current-dates")).toContainText(`${shownDate(tue)} → ${shownDate(tue)}, 12:00`);
   await closeTask(drawer);
   await bar(page, B).scrollIntoViewIfNeeded();
   await page.screenshot({ path: "test-results/part-day-4-lag-moved-successor.png" });

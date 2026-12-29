@@ -3,6 +3,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
+import { formatDate } from "@/lib/format";
 import { MentionText } from "@/components/mentions/mention-text";
 import { RoleAvatar } from "@/components/role-avatar";
 import { Button } from "@/components/ui/button";
@@ -113,9 +114,7 @@ export function InboxClient({ initial, initialUnread }: Props) {
                     <MentionText text={n.body} />
                   </div>
                   <div className="text-muted-foreground mt-1 text-xs">
-                    {new Date(n.created_at).toLocaleString("en-TT", {
-                      timeZone: "America/Port_of_Spain",
-                    })}{" "}
+                    {formatDate(n.created_at, { withTime: true })}{" "}
                     · {n.channels.join(", ")}
                   </div>
                 </div>
