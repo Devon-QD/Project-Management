@@ -473,6 +473,22 @@ export function scheduleRows(d: ProjectReportData): { rows: (GanttRowSnap & { da
   };
 }
 
+type Milestone = ProjectReportData["schedule"]["milestones"][number];
+
+/**
+ * The milestones worth a line: those still to come, soonest first, then the
+ * latest missed. A date that passed unfinished is late even when nobody has
+ * moved it, so it never counts as "On time".
+ */
+export function milestoneRows(d: ProjectReportData): { rows: (Milestone & { daysLate: number })[]; missed: number } {
+  const open = d.schedule.milestones
+    .filter((m) => m.title !== "Project completion" && m.date && !["done", "na", "cancelled"].includes(m.status))
+    .map((m) => ({ ...m, daysLate: Math.max(0, -daysTo(d, m.date!)) }))
+    .sort((a, b) => a.date!.localeCompare(b.date!));
+  const missed = open.filter((m) => m.daysLate > 0);
+  return { rows: [...open.filter((m) => !m.daysLate), ...missed.reverse()], missed: missed.length };
+}
+
 export type SiteItem = { item: string; state: string };
 
 export function siteItems(d: ProjectReportData): SiteItem[] {

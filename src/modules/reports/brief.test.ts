@@ -9,6 +9,7 @@ import {
   decisions,
   headline,
   lateWork,
+  milestoneRows,
   moneyTitle,
   riskLines,
   scheduleRows,
@@ -127,6 +128,22 @@ describe("the four-page report", () => {
     expect(headline(fine)).toBe(
       "The work is 84% done, in line with the plan. The planned finish is 20 May 2027, 7 days before the contract date."
     );
+  });
+
+  it("lists milestones still to come and counts the missed ones", () => {
+    const p = structuredClone(d);
+    const m = (title: string, date: string, status: string) => ({ title, date, baselineDate: date, varianceDays: 0, status });
+    p.asOf = "2026-12-29T12:00:00Z";
+    p.schedule.milestones = [
+      m("Award", "2026-04-23", "done"),
+      m("Drawings", "2026-06-26", "todo"),
+      m("Roof on", "2027-02-01", "todo"),
+      m("Slab", "2027-01-05", "todo"),
+      m("Project completion", "2026-01-01", "8% complete"),
+    ];
+    const { rows, missed } = milestoneRows(p);
+    expect(rows.map((r) => [r.title, r.daysLate])).toEqual([["Slab", 0], ["Roof on", 0], ["Drawings", 186]]);
+    expect(missed).toBe(1);
   });
 
   it("shows a large schedule by its phases", () => {

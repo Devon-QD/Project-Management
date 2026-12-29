@@ -19,6 +19,7 @@ import {
   MAX_CONTRACT_LINES,
   MAX_DECISIONS,
   MAX_RISKS,
+  milestoneRows,
   moneyTitle,
   riskLines,
   scheduleRows,
@@ -407,7 +408,7 @@ export function ReportPages({
   const contractLate = d.schedule.overdue.filter((t) => t.contractTask).length;
   const time = timeTitle(d);
   const next = d.schedule.lookahead;
-  const milestones = d.schedule.milestones.filter((m) => m.title !== "Project completion");
+  const { rows: milestones, missed } = milestoneRows(d);
   const finished = d.schedule.completedInPeriod ?? [];
   const cost = costRows(d);
   const moneyHead = moneyTitle(d);
@@ -532,20 +533,26 @@ export function ReportPages({
           </p>
         ) : null}
         {milestones.length ? (
-          <Part title="Milestones">
+          <Part title="Next milestones">
             <List head={["Milestone", "Baseline", "Now", "Difference"]}>
               {milestones.slice(0, MILESTONE_ROWS).map((x, i) => (
                 <tr key={i}>
                   <td>{x.title}</td>
                   <td>{formatIsoDate(x.baselineDate)}</td>
                   <td>{formatIsoDate(x.date)}</td>
-                  <td className={(x.varianceDays ?? 0) > 0 ? "rpt-neg" : undefined}>
-                    {x.varianceDays == null ? "—" : x.varianceDays === 0 ? "On time" : `${days(Math.abs(x.varianceDays))} ${x.varianceDays > 0 ? "later" : "earlier"}`}
+                  <td className={x.daysLate || (x.varianceDays ?? 0) > 0 ? "rpt-neg" : undefined}>
+                    {x.daysLate ? `${days(x.daysLate)} late` : x.varianceDays == null ? "—" : x.varianceDays === 0 ? "As planned" : `${days(Math.abs(x.varianceDays))} ${x.varianceDays > 0 ? "later" : "earlier"}`}
                   </td>
                 </tr>
               ))}
             </List>
-            <More n={milestones.length - MILESTONE_ROWS} what="milestones" />
+            {missed ? (
+              <p className="rpt-more">
+                {countOf(missed, "milestone has", "milestones have")} passed the date without being finished. The full list is in the appendix.
+              </p>
+            ) : (
+              <More n={milestones.length - MILESTONE_ROWS} what="milestones" />
+            )}
           </Part>
         ) : null}
         {s.taskCount ? (

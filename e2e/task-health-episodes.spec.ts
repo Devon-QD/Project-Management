@@ -176,6 +176,8 @@ test("Blocked from Status opens Health; notes, a moved date and back on track sh
   // ---- The report: Assessment and notes lists the episode with its notes.
   await page.goto(`/projects/${projectId}/reports`);
   await page.getByRole("button", { name: "Generate report" }).click();
+  // The full lists are in the appendix, closed on screen until asked for.
+  await page.getByText("Appendix: full lists").filter({ visible: true }).click({ timeout: 90_000 });
   // The report page draws it twice: for print (hidden on screen) and on screen.
   const table = page.getByTestId("report-episodes").filter({ visible: true }).first();
   await expect(table).toBeVisible({ timeout: 90_000 });
